@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-11-28
+
 ### Added
 
 - A weekly check installs the released programs on Linux, macOS and Windows with the install scripts and goes through a first run: setup, search, and a question without a model ([#198](https://github.com/brokspace/brok/issues/198)).
