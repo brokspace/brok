@@ -1,0 +1,45 @@
+name: First run
+
+# What a new user does, with the released programs on each platform: install
+# with the script, set up a project without a terminal, search, and ask without
+# a model (scripts/first_run_check.py).
+on:
+  pull_request:
+    paths:
+      - scripts/install.sh
+      - scripts/install.ps1
+      - scripts/first_run_check.py
+      - .github/workflows/first-run.yml
+  schedule:
+    - cron: "30 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  first-run:
+    name: first run (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install (Linux and macOS)
+        if: runner.os != 'Windows'
+        run: BROK_INSTALL_DIR="$RUNNER_TEMP/brok-bin" sh scripts/install.sh
+      - name: Install (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:BROK_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'brok-bin'
+          $env:BROK_NO_MODIFY_PATH = '1'
+          Get-Content -Raw scripts/install.ps1 | Invoke-Expression
+      - name: First run
+        shell: bash
+        run: |
+          python="$(command -v python3 || command -v python)"
+          "$python" scripts/first_run_check.py "$RUNNER_TEMP/brok-bin"
