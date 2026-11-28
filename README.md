@@ -62,6 +62,13 @@ curl -fsSL https://raw.githubusercontent.com/brokspace/brok/main/scripts/install
 irm https://raw.githubusercontent.com/brokspace/brok/main/scripts/install.ps1 | iex
 ```
 
+**Homebrew** (macOS and Linux): `brew install brokspace/brok/brok` and, for
+the default agent, `brew install brokspace/brok/brok-agent`.
+
+**APT** (Debian and Ubuntu): add the repository as shown in
+[Getting started](docs/getting-started.md#1-install-brok), then
+`sudo apt install brok brok-agent`.
+
 Managed (corporate) Windows machines often block downloaded scripts. Then
 install by hand: download `brok-windows-x86_64.exe` and
 `brok-agent-windows-x86_64.exe` from the

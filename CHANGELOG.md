@@ -6,8 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A weekly check installs the released programs on Linux, macOS and Windows with the install scripts and goes through a first run: setup, search, and a question without a model ([#198](https://github.com/brokspace/brok/issues/198)).
+- Release files carry a build provenance attestation, checked with `gh attestation verify <file> --repo brokspace/brok` ([#44](https://github.com/brokspace/brok/issues/44)).
+
 ### Changed
 
+- Installing `brok` with Homebrew or APT brings `brok-agent` with it, from the next package update ([#46](https://github.com/brokspace/brok/issues/46)).
 - Documentation: installing and upgrading with Homebrew and APT, and a step-by-step guide to adding a source-control provider, including what it cannot do yet ([#111](https://github.com/brokspace/brok/issues/111)).
 
 ### Fixed

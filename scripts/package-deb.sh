@@ -50,6 +50,11 @@ install -Dm0644 LICENSE-APACHE "$root/usr/share/doc/$package/LICENSE-APACHE"
   sed 's/^/ /' LICENSE-APACHE
 } > "$root/usr/share/doc/$package/copyright"
 
+# brok answers through the agent, so APT installs it along with brok unless asked
+# not to (--no-install-recommends). brok checks that their versions work together.
+recommends=""
+if [[ "$package" == brok ]]; then recommends=$'\nRecommends: brok-agent'; fi
+
 cat > "$root/DEBIAN/control" <<CONTROL
 Package: $package
 Version: $version
@@ -57,7 +62,7 @@ Section: devel
 Priority: optional
 Architecture: $architecture
 Maintainer: Brokspace contributors
-Depends: $depends
+Depends: $depends$recommends
 Homepage: https://brokspace.org
 Description: Local-first developer workspace search and agent tools
  Brokspace indexes and searches local workspaces and connects coding agents

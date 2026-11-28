@@ -71,6 +71,18 @@ and `brok-agent-windows-x86_64.exe` from the
 rename them `brok.exe` and `brok-agent.exe`, put both in one folder and add
 that folder to your `PATH`.
 
+**Checking where a download was built.** Files of releases after 0.13.2
+(brok-agent: after 0.5.3) carry a build provenance attestation. With the
+[GitHub CLI](https://cli.github.com):
+
+```sh
+gh attestation verify brok-windows-x86_64.exe --repo brokspace/brok
+gh attestation verify brok-agent-windows-x86_64.exe --repo brokspace/brok-agent
+```
+
+It confirms that the file was built by the repository's release workflow. It
+is not code signing: Windows and macOS can still warn about the download.
+
 **Prefer Cargo?** `cargo install brok-cli brok-agent` (needs a C compiler and
 `protoc`), or `cargo install brok-cli brok-agent --no-default-features` for a
 lighter build with text search only.
