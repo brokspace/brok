@@ -10,6 +10,8 @@ mod nomic;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+#[cfg(feature = "onnx")]
+use std::sync::{Mutex, PoisonError};
 
 use anyhow::{Context, Result, bail};
 use brok_core::config::{EmbeddingsConfig, ModelVariant};
@@ -121,6 +123,9 @@ impl ModelFiles {
 
 /// Loads the configured embedder. Returns `Ok(None)` when embeddings are
 /// disabled, and an error when they are enabled but cannot be loaded.
+///
+/// A model is loaded once per process: workspaces that use the same files and
+/// settings share it.
 pub fn load_embedder(config: &EmbeddingsConfig, workspace_models_dir: &Path) -> Result<Option<Arc<dyn Embedder>>> {
     if !config.enabled {
         return Ok(None);
@@ -134,12 +139,27 @@ pub fn load_embedder(config: &EmbeddingsConfig, workspace_models_dir: &Path) -> 
     }
     #[cfg(feature = "onnx")]
     {
-        Ok(Some(Arc::new(nomic::NomicEmbedder::load(&files, config)?)))
+        Ok(Some(loaded(&files, config)?))
     }
     #[cfg(not(feature = "onnx"))]
     {
         bail!("this brok build has no ONNX support (feature `onnx`); set embeddings.enabled: false")
     }
+}
+
+/// The embedder for `files` and `config`, loading it on first use.
+#[cfg(feature = "onnx")]
+fn loaded(files: &ModelFiles, config: &EmbeddingsConfig) -> Result<Arc<dyn Embedder>> {
+    type Key = (PathBuf, usize, usize, brok_core::config::Device);
+    static LOADED: Mutex<Vec<(Key, Arc<dyn Embedder>)>> = Mutex::new(Vec::new());
+    let key: Key = (files.model.clone(), config.dimensions, config.batch_size, config.device);
+    let mut models = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, embedder)) = models.iter().find(|(k, _)| *k == key) {
+        return Ok(Arc::clone(embedder));
+    }
+    let embedder: Arc<dyn Embedder> = Arc::new(nomic::NomicEmbedder::load(files, config)?);
+    models.push((key, Arc::clone(&embedder)));
+    Ok(embedder)
 }
 
 /// Mean pooling + layer norm + Matryoshka truncation + L2 normalization,
