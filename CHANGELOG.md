@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Installing `brok` with Homebrew or APT brings `brok-agent` with it, from the next package update ([#46](https://github.com/brokspace/brok/issues/46)).
 - Documentation: installing and upgrading with Homebrew and APT, and a step-by-step guide to adding a source-control provider, including what it cannot do yet ([#111](https://github.com/brokspace/brok/issues/111)).
 
 ## [0.13.2] - 2026-11-28
