@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-11-28
+
+### Fixed
+
+- Searching across a Meta Workspace (`--scope workspace` in `brok search`, the MCP `brok_search` tool and shard searches) searches members by meaning. They fell back to keyword search with `only one environment is allowed per process`. The search model is also loaded once per process instead of once per member ([#228](https://github.com/brokspace/brok/issues/228)).
+
 ## [0.13.1] - 2026-11-28
 
 ### Fixed
