@@ -1,7 +1,7 @@
 //! nomic-embed-text-v1.5 on ONNX Runtime.
 
 use std::borrow::Cow;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use anyhow::{Context, Result, anyhow};
 use brok_core::config::{Device, EmbeddingsConfig};
@@ -20,19 +20,30 @@ use super::{EmbedKind, Embedder, ModelFiles, postprocess};
 /// linearly (attention quadratically) with this value.
 const MAX_TOKENS: usize = 512;
 
+/// The ONNX Runtime environment of this process. `ort` allows only one, ever,
+/// so every model shares it.
+fn environment() -> Result<Environment> {
+    static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
+    let mut slot = ENVIRONMENT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(environment) = slot.as_ref() {
+        return Ok(environment.clone());
+    }
+    let environment = ort::init().with_name("brok").build().context("initializing ONNX Runtime")?;
+    *slot = Some(environment.clone());
+    Ok(environment)
+}
+
 pub(super) struct NomicEmbedder {
     session: Mutex<Session>,
     tokenizer: Tokenizer,
     input_names: Vec<String>,
     dims: usize,
     batch_size: usize,
-    // The environment must outlive every session created from it.
-    _environment: Environment,
 }
 
 impl NomicEmbedder {
     pub(super) fn load(files: &ModelFiles, config: &EmbeddingsConfig) -> Result<Self> {
-        let environment = ort::init().with_name("brok").build().context("initializing ONNX Runtime")?;
+        let environment = environment()?;
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
         let mut builder = Session::builder(&environment)?
             .with_optimization_level(GraphOptimizationLevel::Level3)
@@ -58,7 +69,6 @@ impl NomicEmbedder {
             input_names,
             dims: config.dimensions,
             batch_size: config.batch_size.max(1),
-            _environment: environment,
         })
     }
 
@@ -155,4 +165,17 @@ fn execution_providers(device: Device) -> Vec<ExecutionProviderDispatch> {
     }
     let _ = wants;
     providers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_model_shares_one_runtime_environment() {
+        let first = std::thread::spawn(|| environment().map(drop));
+        environment().unwrap();
+        first.join().unwrap().unwrap();
+        environment().unwrap();
+    }
 }
