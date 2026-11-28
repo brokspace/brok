@@ -29,7 +29,7 @@ def checksum(repo: str, tag: str, asset: str) -> str:
 
 
 def formula(class_name: str, formula_name: str, binary: str, description: str,
-            repo: str, tag: str, version: str) -> str:
+            repo: str, tag: str, version: str, depends_on: str | None = None) -> str:
     blocks = []
     for os_block in ("on_macos", "on_linux"):
         cpus = []
@@ -46,11 +46,12 @@ def formula(class_name: str, formula_name: str, binary: str, description: str,
             )
         blocks.append(f"  {os_block} do\n" + "\n\n".join(cpus) + "\n  end")
     platform_blocks = "\n\n".join(blocks)
+    dependency = f'\n  depends_on "{depends_on}"\n' if depends_on else ""
     return f'''class {class_name} < Formula
   desc "{description}"
   homepage "https://brokspace.org"
   license any_of: ["MIT", "Apache-2.0"]
-
+{dependency}
 {platform_blocks}
 
   def install
@@ -80,7 +81,9 @@ def main() -> None:
     (args.tap / "Formula").mkdir(parents=True, exist_ok=True)
     args.tap.joinpath("Formula/brok.rb").write_text(
         formula("Brok", "brok", "brok", "Local-first developer workspace search and agents",
-                "brokspace/brok", args.brok_tag, args.brok_tag[1:]), encoding="utf-8")
+                "brokspace/brok", args.brok_tag, args.brok_tag[1:],
+                # brok answers through the agent: installing brok brings it.
+                depends_on="brokspace/brok/brok-agent"), encoding="utf-8")
     (args.tap / "Formula/brok-agent.rb").write_text(
         formula("BrokAgent", "brok-agent", "brok-agent", "Default Brokspace agent and shard runtime",
                 "brokspace/brok-agent", args.agent_tag, args.agent_tag[1:]), encoding="utf-8")
