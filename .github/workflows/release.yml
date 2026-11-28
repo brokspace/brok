@@ -41,6 +41,11 @@ jobs:
           - { platform: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, ext: .exe }
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
+    # id-token and attestations: sign a statement of where each file was built.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       # gcc-13 is needed by the prebuilt ONNX Runtime (C++20 standard library);
       # libssl-dev only by the ort build script that downloads it.
@@ -133,6 +138,14 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           scripts/package-deb.sh brok "$version" "${{ matrix.deb_arch }}" "$ASSET" "libc6 (>= ${{ matrix.deb_min_glibc }}), ${{ matrix.deb_depends }}"
           echo "DEB_ASSET=brok_${version}_${{ matrix.deb_arch }}.deb" >> "$GITHUB_ENV"
+      # Lets anyone check, with `gh attestation verify`, that a file was built
+      # by this workflow from the tagged commit. Only Linux builds have a .deb.
+      - name: Attest the build's provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            brok/brok-${{ matrix.platform }}${{ matrix.ext }}
+            brok/*.deb
       - name: Upload
         shell: bash
         working-directory: brok
