@@ -128,6 +128,15 @@ pub async fn run(_cwd: &Path, args: Args) -> Result<()> {
         ui::hint("cargo install brok-cli brok-agent");
         return Ok(());
     }
+    // A package manager records what it installed: replacing the files would
+    // leave it wrong about them.
+    let installed = std::fs::canonicalize(&exe).unwrap_or_else(|_| exe.clone());
+    if let Some(manager) = package_manager(&installed, Path::new(DPKG_FILES)) {
+        println!();
+        ui::step(&format!("brok was installed with {}; upgrade it the same way:", manager.name));
+        ui::hint(manager.upgrade);
+        return Ok(());
+    }
     if args.check {
         println!();
         ui::hint("Install it with `brok upgrade`.");
@@ -338,6 +347,27 @@ fn installed_with_cargo(exe: &Path) -> bool {
     }
 }
 
+/// The list of files dpkg keeps for the `brok` package.
+const DPKG_FILES: &str = "/var/lib/dpkg/info/brok.list";
+
+struct PackageManager {
+    name: &'static str,
+    upgrade: &'static str,
+}
+
+/// The package manager that owns `exe` (a canonical path): Homebrew keeps what
+/// it installs in its Cellar; the Debian package puts `brok` in `/usr/bin` and
+/// leaves `dpkg_files` behind.
+fn package_manager(exe: &Path, dpkg_files: &Path) -> Option<PackageManager> {
+    if exe.components().any(|part| part.as_os_str() == "Cellar") {
+        return Some(PackageManager { name: "Homebrew", upgrade: "brew update && brew upgrade brok brok-agent" });
+    }
+    (exe.parent() == Some(Path::new("/usr/bin")) && dpkg_files.is_file()).then_some(PackageManager {
+        name: "APT",
+        upgrade: "sudo apt update && sudo apt install --only-upgrade brok brok-agent",
+    })
+}
+
 /// Workspaces whose background brok (`brok -C <root> run`) runs from `exe`.
 fn running_workspaces(exe: &Path) -> Vec<PathBuf> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
@@ -441,6 +471,23 @@ mod tests {
             "## [0.2.2] - 2026-11-01\n\n### Fixed\n\n- two"
         );
         assert_eq!(changelog_between(CHANGELOG, &v("0.3.0"), &v("0.3.0")), "");
+    }
+
+    #[test]
+    fn package_installs_are_left_to_their_manager() {
+        let tmp = tempfile::tempdir().unwrap();
+        let listed = tmp.path().join("brok.list");
+        std::fs::write(&listed, "/usr/bin/brok\n").unwrap();
+        let none = tmp.path().join("absent");
+        let owner = |exe: &str, list: &Path| package_manager(Path::new(exe), list).map(|m| m.name);
+
+        assert_eq!(owner("/usr/bin/brok", &listed), Some("APT"));
+        assert_eq!(owner("/usr/bin/brok", &none), None);
+        // Another copy on a machine that also has the package.
+        assert_eq!(owner("/home/dev/.local/bin/brok", &listed), None);
+        assert_eq!(owner("/opt/homebrew/Cellar/brok/0.13.2/bin/brok", &none), Some("Homebrew"));
+        assert_eq!(owner("/home/linuxbrew/.linuxbrew/Cellar/brok/0.13.2/bin/brok", &none), Some("Homebrew"));
+        assert_eq!(owner("/usr/local/bin/brok", &none), None);
     }
 
     #[test]

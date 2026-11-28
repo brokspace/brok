@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `brok upgrade` no longer replaces a brok installed with APT or Homebrew: it shows the package manager's command instead. Before, `/usr/bin/brok` could change while `dpkg` still reported the old version ([#232](https://github.com/brokspace/brok/issues/232)).
+- `brok workspace discover` no longer lists the workspace itself ([#233](https://github.com/brokspace/brok/issues/233)).
+
 ## [0.13.2] - 2026-11-28
 
 ### Fixed
