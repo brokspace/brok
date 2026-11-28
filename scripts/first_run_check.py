@@ -19,6 +19,7 @@ import time
 
 # The Windows runner console is not UTF-8; brok's output is.
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 EXE = ".exe" if os.name == "nt" else ""
 programs = pathlib.Path(sys.argv[1]).resolve()
 brok = programs / f"brok{EXE}"
