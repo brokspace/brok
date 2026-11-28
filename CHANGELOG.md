@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- APT and Homebrew are published automatically after a release, and Homebrew's update merges once its install checks pass ([#42](https://github.com/brokspace/brok/issues/42)).
+
 ## [0.13.3] - 2026-11-28
 
 ### Added
