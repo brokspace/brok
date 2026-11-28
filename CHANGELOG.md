@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Documentation: installing and upgrading with Homebrew and APT, and a step-by-step guide to adding a source-control provider, including what it cannot do yet ([#111](https://github.com/brokspace/brok/issues/111)).
+
 ### Fixed
 
 - `brok upgrade` no longer replaces a brok installed with APT or Homebrew: it shows the package manager's command instead. Before, `/usr/bin/brok` could change while `dpkg` still reported the old version ([#232](https://github.com/brokspace/brok/issues/232)).
