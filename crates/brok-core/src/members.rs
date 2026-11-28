@@ -471,6 +471,7 @@ pub fn register_git(
 /// ones already registered. Does not recurse.
 pub fn discover(workspace_root: &Path, dir: &Path, members: &BTreeMap<String, MemberConfig>) -> Vec<PathBuf> {
     let registered: Vec<PathBuf> = members.iter().map(|(id, m)| Member::resolve(workspace_root, id, m).root).collect();
+    let own = dunce_canonicalize(workspace_root).ok();
     let provider = default_source_control();
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut found: Vec<PathBuf> = entries
@@ -482,7 +483,7 @@ pub fn discover(workspace_root: &Path, dir: &Path, members: &BTreeMap<String, Me
         .map(|entry| entry.path())
         .filter(|path| path.is_dir() && path.join(".git").exists() && provider.is_repository(path))
         .filter_map(|path| dunce_canonicalize(&path).ok())
-        .filter(|path| !registered.contains(path))
+        .filter(|path| !registered.contains(path) && own.as_ref() != Some(path))
         .collect();
     found.sort();
     found
@@ -647,6 +648,8 @@ mod tests {
         repo(&tmp.path().join("a"));
         repo(&tmp.path().join("b"));
         repo(&tmp.path().join(".hidden"));
+        // The workspace itself is a repository too, and cannot be its own member.
+        repo(&meta);
         std::fs::create_dir_all(tmp.path().join("plain")).unwrap();
         let mut members = BTreeMap::new();
         add(&meta, &mut members, "../a", None).unwrap();
