@@ -38,6 +38,32 @@ checksums. Open a new terminal and check:
 brok --version
 ```
 
+**Homebrew** (macOS and Linux):
+
+```sh
+brew install brokspace/brok/brok
+brew install brokspace/brok/brok-agent   # optional, the default agent
+```
+
+**APT** (Debian and Ubuntu, `amd64` and `arm64`; on `arm64` glibc 2.39 or
+newer):
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://apt.brokspace.org/brokspace-archive-keyring.asc \
+  | sudo gpg --dearmor -o /etc/apt/keyrings/brokspace.gpg
+echo "deb [arch=amd64,arm64 signed-by=/etc/apt/keyrings/brokspace.gpg] https://apt.brokspace.org stable main" \
+  | sudo tee /etc/apt/sources.list.d/brokspace.list
+sudo apt update
+sudo apt install brok brok-agent
+```
+
+Homebrew and APT are updated after a release, so they can be a version behind.
+
+**Using the VS Code extension?** You can skip this step: if `brok` is missing,
+the extension offers to download it (checked against its published SHA-256 and
+kept in the extension's own folder). A `brok` installed here takes precedence.
+
 **Company laptop blocks the script?** Download `brok-windows-x86_64.exe`
 from the [brok release](https://github.com/brokspace/brok/releases/latest)
 and `brok-agent-windows-x86_64.exe` from the
@@ -328,7 +354,14 @@ that restart). `brok doctor` tells you when a new version is out.
 Then run `brok skill export` in your workspaces so your coding agents get
 the updated built-in skills.
 
-Installed with Cargo? Upgrade with `cargo install brok-cli brok-agent`.
+Installed another way? Upgrade the same way:
+
+| Installed with | Upgrade with |
+|---|---|
+| Cargo | `cargo install brok-cli brok-agent` |
+| Homebrew | `brew update && brew upgrade brok brok-agent` |
+| APT | `sudo apt update && sudo apt install --only-upgrade brok brok-agent` |
+
 Coming from brok 0.2.1 or older (no `upgrade` command yet)? Run the install
 command from [step 1](#1-install-brok) again, once.
 

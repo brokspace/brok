@@ -61,7 +61,7 @@ For clarity, these are tracked but **not** in the product: engineering-context a
 
 ## Writing a provider
 
-The source-control contract and how to add and test an adapter are in [architecture](architecture.md#source-control-providers). Start from the Git adapter's tests: repository detection, nested repositories, a repository without commits and the `Unsupported` paths.
+The source-control contract and the steps to add and test an adapter are in [architecture](architecture.md#adding-a-provider). Today brok always uses Git: a new adapter can be registered but not yet selected.
 
 ## When a provider or member is unavailable
 
