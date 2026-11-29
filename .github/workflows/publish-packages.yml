@@ -1,0 +1,56 @@
+name: Publish packages
+
+# Publishes APT and Homebrew on its own once a release is out: after every brok
+# release, and every six hours for brok-agent releases (made in another
+# repository). It publishes only what is behind (scripts/packages_due.py), so
+# running it again is harmless. The two publishers can still be run by hand.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: brokspace-publish-packages
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      brok_tag: ${{ steps.due.outputs.brok_tag }}
+      agent_tag: ${{ steps.due.outputs.agent_tag }}
+      apt: ${{ steps.due.outputs.apt }}
+      homebrew: ${{ steps.due.outputs.homebrew }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Find what is behind
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/packages_due.py
+
+  apt:
+    needs: plan
+    if: needs.plan.outputs.apt == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/publish-apt.yml
+    secrets: inherit
+
+  homebrew:
+    needs: plan
+    if: needs.plan.outputs.homebrew == 'true'
+    uses: ./.github/workflows/update-homebrew-tap.yml
+    with:
+      brok_tag: ${{ needs.plan.outputs.brok_tag }}
+      agent_tag: ${{ needs.plan.outputs.agent_tag }}
+    secrets: inherit

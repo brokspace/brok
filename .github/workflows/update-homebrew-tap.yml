@@ -1,7 +1,17 @@
 name: Update Homebrew tap
 
-# Manual by design until brokspace/homebrew-brok exists and its write token is configured.
+# Opens the formula pull request in the tap and sets it to merge once the tap's
+# required checks (style, audit and install on Linux and macOS) pass. Called by
+# publish-packages.yml, or run by hand.
 on:
+  workflow_call:
+    inputs:
+      brok_tag:
+        required: true
+        type: string
+      agent_tag:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       brok_tag:
@@ -65,11 +75,12 @@ jobs:
           git -C "$tap_dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git -C "$tap_dir" commit -m "chore: update Brokspace formulae"
           git -C "$tap_dir" push --set-upstream origin "$branch"
-          existing="$(gh pr list --repo "$tap_repo" --head "$branch" --state open --json url --jq '.[0].url // empty')"
-          if [ -z "$existing" ]; then
-            gh pr create --repo "$tap_repo" --base "$base" --head "$branch" \
+          url="$(gh pr list --repo "$tap_repo" --head "$branch" --state open --json url --jq '.[0].url // empty')"
+          if [ -z "$url" ]; then
+            url="$(gh pr create --repo "$tap_repo" --base "$base" --head "$branch" \
               --title "chore: update Homebrew formulae ($BROK_TAG, $AGENT_TAG)" \
-              --body "Updates brok and brok-agent independently. SHA-256 values are read from the corresponding GitHub Release sidecars."
-          else
-            echo "Updated existing pull request: $existing"
+              --body "Updates brok and brok-agent independently. SHA-256 values are read from the corresponding GitHub Release sidecars. Merges itself once the required checks pass.")"
           fi
+          echo "Pull request: $url"
+          # The tap's ruleset requires its checks on Linux and macOS: auto-merge waits for them.
+          gh pr merge "$url" --repo "$tap_repo" --auto --squash

@@ -8,8 +8,8 @@ Brokspace ships through independent release streams. Keep the CLI, agent and VS 
 |---|---|---|
 | GitHub Releases | Versioned standalone binaries, SHA-256 sidecars and Debian packages | Tag-triggered release workflow in each repository |
 | crates.io | `brok-cli` workspace crates and `brok-agent` | Tag-triggered Trusted Publishing OIDC workflows |
-| Homebrew | `brokspace/homebrew-brok` tap | Manual formula update workflow in `brokspace/brok` |
-| APT | `https://apt.brokspace.org` | Manual signed GitHub Pages deployment from `brokspace/brok` |
+| Homebrew | `brokspace/homebrew-brok` tap | Formula pull request from `brokspace/brok`, merged by the tap's checks |
+| APT | `https://apt.brokspace.org` | Signed GitHub Pages deployment from `brokspace/brok` |
 | Visual Studio Marketplace | Publisher `brokspace`, extension `brokspace` | VS Code tag-triggered OIDC workflow |
 | Open VSX | Namespace `brokspace` (Cursor, Windsurf, VSCodium) | Same VS Code workflow, with the `OVSX_PAT` secret |
 
@@ -42,7 +42,7 @@ The public repository `brokspace/homebrew-brok` exists and is seeded with the fo
 
 Create a fine-grained token scoped only to `brokspace/homebrew-brok`, with Contents read/write and Pull requests read/write permissions. Store it as `HOMEBREW_TAP_TOKEN` in the `brokspace/brok` Actions secrets.
 
-After both Rust GitHub Releases are published, run **Actions → Update Homebrew tap** in `brokspace/brok` and supply the `brok_tag` and `agent_tag` independently. The workflow obtains the checksums from each `.sha256` release sidecar, generates `Formula/brok.rb` and `Formula/brok-agent.rb`, and opens a pull request in the tap. Review and merge that PR.
+**Publish packages** (below) runs **Update Homebrew tap** when the formulae are behind; it can also be run by hand with the `brok_tag` and `agent_tag`. The workflow obtains the checksums from each `.sha256` release sidecar, generates `Formula/brok.rb` and `Formula/brok-agent.rb`, opens a pull request in the tap and enables auto-merge: it merges when the tap's required checks (style, audit and install on Linux and macOS) pass, and stays open when one fails.
 
 Install commands:
 
@@ -55,7 +55,7 @@ The formulae use upstream standalone executables, not source builds. Linux x86_6
 
 ## APT repository
 
-The APT publisher runs from `.github/workflows/publish-apt.yml` and is intentionally manual. It selects the latest stable release from each Rust repository and requires `.deb` artifacts from both.
+The APT publisher runs from `.github/workflows/publish-apt.yml`, called by **Publish packages** or by hand. It selects the latest stable release from each Rust repository and requires `.deb` artifacts from both.
 
 One-time setup:
 
@@ -65,7 +65,7 @@ One-time setup:
 4. Configure repository Settings → Pages to use GitHub Actions.
 5. Configure the DNS CNAME `apt` to `brokspace.github.io`, set the Pages custom domain to `apt.brokspace.org`, and enable HTTPS when available.
 
-After both Rust releases contain `.deb` files, run **Actions → Publish APT repository**. It creates `Packages` indexes for `amd64` and `arm64`, signs `InRelease` and `Release.gpg`, exports the public key and deploys the static repository to Pages. The private key remains in GitHub Actions secrets and is not deployed.
+It needs the latest stable release of both programs to contain `.deb` files. It creates `Packages` indexes for `amd64` and `arm64`, signs `InRelease` and `Release.gpg`, exports the public key and deploys the static repository to Pages. The private key remains in GitHub Actions secrets and is not deployed.
 
 Client setup:
 
@@ -112,8 +112,10 @@ Official guidance: https://code.visualstudio.com/api/working-with-extensions/pub
 
 ### Homebrew and APT
 
-1. After both Rust releases are complete, update and review the Homebrew tap formula PR.
-2. Run the APT publishing workflow and verify `InRelease` and the public key are reachable over HTTPS.
+**Publish packages** (`.github/workflows/publish-packages.yml`) runs after every `brok` release, and every six hours so that a `brok-agent` release is picked up. It compares the latest releases with the APT index and the tap (`scripts/packages_due.py`) and publishes what is behind. No approval is asked: publishing a release publishes its packages. To hold them back, disable that workflow before releasing.
+
+1. After a release, check that the tap pull request merged and the workflow is green.
+2. Verify `InRelease` and the public key are reachable over HTTPS.
 3. Test installation and upgrades on clean Ubuntu/Debian `amd64` and `arm64` environments.
 
 ### VS Code
