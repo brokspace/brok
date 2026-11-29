@@ -1,7 +1,9 @@
 name: Publish APT repository
 
-# Manual by design: run only after both independent Rust releases contain .deb assets.
+# Publishes the latest stable release of both programs; both must carry .deb
+# assets. Called by publish-packages.yml, or run by hand.
 on:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
