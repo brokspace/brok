@@ -4,6 +4,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use brok_core::Workspace;
+use brok_core::isolation::Isolation;
 use brok_index::{Access, Index, PartitionStatus};
 use brok_shard::{InstalledShard, Registry};
 use console::style;
@@ -107,6 +108,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
 
     println!();
     ui::header("Memory");
+    let isolation = Isolation::read(workspace.paths(), config);
+    if isolation.on() {
+        println!("  isolated ({}): global memories and the Obsidian vault are off", isolation.reason());
+    }
     if config.memory.enabled {
         let counts = memory_counts(&workspace);
         println!(
@@ -177,6 +182,7 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
         .iter()
         .map(|m| json!({ "id": m.id, "root": m.root, "state": m.state(), "has_brokspace": m.is_workspace(), "git": m.config.git }))
         .collect();
+    let isolated = Isolation::read(workspace.paths(), config).on();
     let mut status = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "initialized": true,
@@ -200,13 +206,17 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
         "memory": {
             "enabled": config.memory.enabled,
             "sessions": config.memory.sessions,
-            "global": config.memory.global,
+            "global": config.memory.global && !isolated,
             "counts": { "private": memories.0, "shared": memories.1, "global": memories.2 },
         },
     });
     // Present only in a Meta Workspace, so the output of every other workspace is unchanged.
     if !members.is_empty() {
         status["members"] = json!(members);
+    }
+    // Likewise: present only when it applies.
+    if isolated {
+        status["isolated"] = json!(true);
     }
     Ok(status)
 }

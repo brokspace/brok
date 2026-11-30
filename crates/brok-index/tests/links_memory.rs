@@ -131,3 +131,28 @@ async fn searches_linked_workspaces_and_memories() {
     let index = Index::open(&user, None, Access::ReadOnly).await.unwrap();
     assert!(index.search(&query("idempotent")).await.unwrap().hits.iter().all(|h| h.kind != "memory"));
 }
+
+/// `brok run` keeps one index open: turning isolation on has to count there.
+#[tokio::test]
+async fn isolation_reaches_an_index_that_is_already_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join("vault/Brokspace");
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::write(vault.join("zebra.md"), "# Zebra rotation\n\nzebra rotation policy\n").unwrap();
+    let mut user = user_workspace(tmp.path());
+    let mut config = user.config().clone();
+    config.workspace.links.clear();
+    config.memory.obsidian.vault = Some("../vault".into());
+    user.save_config(config).unwrap();
+
+    let index = Index::open(&user, None, Access::ReadOnly).await.unwrap();
+    let found = || async {
+        let results = index.search(&query("zebra rotation")).await.unwrap();
+        results.hits.iter().any(|h| h.symbol.as_deref() == Some("Zebra rotation"))
+    };
+    assert!(found().await);
+    brok_core::isolation::set_local(user.paths(), true).unwrap();
+    assert!(!found().await, "still searched after isolating");
+    brok_core::isolation::set_local(user.paths(), false).unwrap();
+    assert!(found().await);
+}

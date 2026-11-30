@@ -9,6 +9,7 @@ pub mod doctor;
 pub mod git_assist;
 pub mod index;
 pub mod init;
+pub mod isolate;
 pub mod link;
 pub mod mcp;
 pub mod memory;

@@ -26,6 +26,7 @@ databases/
 /links/
 /shards-data/
 /reports/
+/local.yml
 ";
 
 /// Folders of `.brokspace/` holding personal or private data.

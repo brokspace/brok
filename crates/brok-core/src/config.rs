@@ -21,6 +21,10 @@ pub const CONFIG_VERSION: u32 = 1;
 pub struct BrokConfig {
     /// Schema version.
     pub version: u32,
+    /// Neither read nor write the user's global memories or Obsidian vault
+    /// here (see [`crate::isolation`]). Absent when off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub isolated: bool,
     /// Workspace topology.
     pub workspace: WorkspaceConfig,
     /// What gets indexed and how.
@@ -48,6 +52,7 @@ impl Default for BrokConfig {
     fn default() -> Self {
         Self {
             version: CONFIG_VERSION,
+            isolated: false,
             workspace: WorkspaceConfig::default(),
             index: IndexConfig::default(),
             embeddings: EmbeddingsConfig::default(),

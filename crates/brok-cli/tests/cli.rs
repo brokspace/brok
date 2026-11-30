@@ -667,3 +667,33 @@ fn members_do_not_bring_back_memories_the_searching_workspace_turned_off() {
     assert!(found.status.success(), "{}", String::from_utf8_lossy(&found.stderr));
     assert!(!String::from_utf8_lossy(&found.stdout).contains("zebra preference"));
 }
+
+#[test]
+fn an_isolated_workspace_keeps_user_memories_out() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with(dir.path(), "main.rs", "fn main() {}\n");
+    assert!(brok(dir.path(), &["memory", "add", "--scope", "global", "zebra preference"]).status.success());
+    let found = |args: &[&str]| String::from_utf8_lossy(&brok(dir.path(), args).stdout).contains("zebra preference");
+    assert!(found(&["search", "zebra"]) && found(&["memory", "list"]));
+    let before = json(&brok(dir.path(), &["status", "--json"]));
+    assert!(before.get("isolated").is_none(), "absent when off");
+
+    let on = brok(dir.path(), &["isolate"]);
+    assert!(on.status.success(), "{}", String::from_utf8_lossy(&on.stderr));
+    assert!(!found(&["search", "zebra"]) && !found(&["memory", "list"]) && !found(&["memory", "search", "zebra"]));
+    let refused = brok(dir.path(), &["memory", "add", "--scope", "global", "other"]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("isolated"));
+    assert!(brok(dir.path(), &["memory", "add", "a private zebra note"]).status.success());
+    let status = json(&brok(dir.path(), &["status", "--json"]));
+    assert_eq!((status["isolated"].as_bool(), status["memory"]["global"].as_bool()), (Some(true), Some(false)));
+    assert_eq!(status["memory"]["counts"]["global"], 0);
+    assert!(String::from_utf8_lossy(&brok(dir.path(), &["doctor"]).stdout).contains("isolation"));
+
+    assert!(brok(dir.path(), &["config", "set", "isolated", "true"]).status.success());
+    let off = brok(dir.path(), &["isolate", "--off"]);
+    assert!(String::from_utf8_lossy(&[off.stdout, off.stderr].concat()).contains("still isolated"));
+    assert!(!found(&["search", "zebra"]));
+    assert!(brok(dir.path(), &["config", "unset", "isolated"]).status.success());
+    assert!(found(&["search", "zebra"]));
+}
