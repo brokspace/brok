@@ -69,7 +69,8 @@ older versions) keeps working.
 `brok setup llm` also stores your LLM choice in the user configuration
 (`~/.config/brokspace/config.yml`, `~/Library/Application Support/brokspace/`
 or `%APPDATA%\brokspace\`; override with `BROK_CONFIG_DIR`). `brok init`
-applies it to every new workspace, so you choose a model once per machine.
+applies it to every new workspace, so you choose a model once per machine. An
+[isolated workspace](memory.md#isolated-workspaces) neither takes it without your agreement nor changes it.
 
 ## `search`
 

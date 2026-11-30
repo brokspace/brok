@@ -75,6 +75,7 @@ a shared memory is deleted (git keeps its history).
 When you work for several clients, or on anything that must not mix with the rest, isolate the workspace:
 
 ```sh
+brok init --isolated  # a new workspace, isolated from the start
 brok isolate          # for this machine; the repository's files are not changed
 brok isolate --off
 ```
@@ -90,6 +91,9 @@ usual. `brok status` and `brok doctor` say that it is on and who turned it on.
   as isolated.
 - The machine setting is `.brokspace/local.yml`, which Git ignores. A brok older than this feature does
   not read it, so it does not isolate: check with `brok doctor`.
+- **Models stay apart.** `brok init --isolated` shows your default model and uses it only if you agree in
+  a terminal (`--yes` is not that agreement), and a model chosen with `brok setup llm` in an isolated
+  workspace does not become your default.
 - **What you register is still searched.** `brok link add` and `brok workspace add` ask before bringing
   another folder's content into an isolated workspace (`--yes` without a terminal).
 - **Others get less from it.** A workspace that links an isolated one, or has it as a member, searches its

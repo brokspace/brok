@@ -9,6 +9,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use brok_core::Workspace;
 use brok_core::config::LlmProvider;
+use brok_core::isolation::Isolation;
 use dialoguer::{Confirm, Select};
 
 use crate::local_llm::{self, Server, Tier};
@@ -182,6 +183,13 @@ fn save(workspace: &mut Workspace, provider: &str, base_url: Option<&str>, model
     config.llm.default = provider.to_owned();
     let llm = config.llm.clone();
     workspace.save_config(config)?;
+
+    // An isolated workspace's model is its own: it must not become the default
+    // of the next one.
+    if Isolation::read(workspace.paths(), workspace.config()).on() {
+        ui::hint("this workspace is isolated: the choice stays here and is not your default for new workspaces");
+        return Ok(());
+    }
 
     // Remember the choice for every future `brok init`.
     let mut user = brok_core::user::UserConfig::load();
