@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `brok search --scope workspace` applies this workspace's memory settings to everything it returns: searching a Meta Workspace member no longer brings in your global memories or Obsidian vault through the member's configuration ([GHSA-677c-qrmp-c944](https://github.com/brokspace/brok/security/advisories/GHSA-677c-qrmp-c944)).
+
 ## [0.14.0] - 2026-11-30
 
 ### Added
