@@ -165,6 +165,16 @@ impl Workspace {
         &self.config
     }
 
+    /// This workspace without the memories that are the user's rather than its
+    /// own: global ones and an Obsidian vault. For searching it on behalf of
+    /// another workspace, whose settings decide whether those are searched.
+    #[must_use]
+    pub fn without_user_memories(mut self) -> Self {
+        self.config.memory.global = false;
+        self.config.memory.obsidian.vault = None;
+        self
+    }
+
     /// Replaces and persists the configuration.
     pub fn save_config(&mut self, config: BrokConfig) -> Result<()> {
         config.validate()?;

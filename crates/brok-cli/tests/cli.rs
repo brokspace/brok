@@ -640,3 +640,30 @@ fn verify_json_is_one_document_and_never_asks() {
     let shown = brok(dir.path(), &["verify", "--yes"]);
     assert!(String::from_utf8_lossy(&shown.stdout).contains("memory add check-ran"));
 }
+
+#[test]
+fn members_do_not_bring_back_memories_the_searching_workspace_turned_off() {
+    let root = tempfile::tempdir().unwrap();
+    let (web, api) = (root.path().join("web"), root.path().join("api"));
+    workspace_with(&web, "ui.rs", "fn render_dashboard() {}\n");
+    workspace_with(&api, "billing.rs", "fn compute_invoice_total() {}\n");
+    // One user configuration directory for both, as on a real machine.
+    let config = root.path().join("user-config");
+    let run = |dir: &Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_brok"))
+            .args(args)
+            .current_dir(dir)
+            .env("BROK_MODELS_DIR", root.path().join(".models"))
+            .env("BROK_CONFIG_DIR", &config)
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("brok runs")
+    };
+    assert!(run(&api, &["memory", "add", "--scope", "global", "zebra preference"]).status.success());
+    assert!(run(&web, &["config", "set", "memory.global", "false"]).status.success());
+    assert!(run(&web, &["workspace", "add", "../api"]).status.success());
+
+    let found = run(&web, &["search", "zebra", "--scope", "workspace"]);
+    assert!(found.status.success(), "{}", String::from_utf8_lossy(&found.stderr));
+    assert!(!String::from_utf8_lossy(&found.stdout).contains("zebra preference"));
+}
