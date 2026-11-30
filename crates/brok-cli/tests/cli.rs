@@ -609,3 +609,34 @@ fn verify_changed_runs_only_the_steps_that_apply() {
     assert_eq!(brok(dir.path(), &["verify", "--changed", "--yes"]).status.code(), Some(1));
     assert_eq!(brok(dir.path(), &["verify", "--staged", "--yes"]).status.code(), Some(0), "nothing staged");
 }
+
+#[test]
+fn verify_json_is_one_document_and_never_asks() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with_a_check(dir.path());
+
+    let refused = brok(dir.path(), &["verify", "--json"]);
+    assert_eq!(refused.status.code(), Some(3));
+    let report: Value = serde_json::from_slice(&refused.stdout).expect("one JSON document");
+    assert_eq!((report["result"].as_str(), report["approved"].as_bool()), (Some("incomplete"), Some(false)));
+    assert_eq!(report["steps"][0]["status"], "not_run");
+    assert!(!check_ran(dir.path()));
+
+    let ran = brok(dir.path(), &["verify", "--json", "--yes"]);
+    assert_eq!(ran.status.code(), Some(0), "{}", String::from_utf8_lossy(&ran.stderr));
+    let report: Value = serde_json::from_slice(&ran.stdout).expect("one JSON document");
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["scope"], "all");
+    assert_eq!(report["steps"][0]["status"], "passed");
+    assert_eq!(report["steps"][0]["command"][1], "memory");
+
+    let failed = brok(dir.path(), &["verify", "--profile", "broken", "--json", "--yes"]);
+    assert_eq!(failed.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&failed.stdout).expect("one JSON document");
+    assert_eq!(report["result"], "failed");
+    assert!(report["steps"][0]["output"].as_str().is_some_and(|o| o.contains("no-such-command")));
+
+    // What runs is shown, in CI too.
+    let shown = brok(dir.path(), &["verify", "--yes"]);
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("memory add check-ran"));
+}
