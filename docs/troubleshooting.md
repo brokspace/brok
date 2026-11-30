@@ -18,6 +18,7 @@ Add `-v` (or `-vv`) to any command for more detail on stderr, and `--json` to
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
+| Windows: `brok` or `brok-agent` ends at once with no output (exit code `-1073741515`) | The Microsoft Visual C++ Redistributable (x64) is missing | `winget install --id Microsoft.VCRedist.2015+.x64`, then open a new terminal |
 | `brok ask` says "no answer from the agent" | The LLM is not running or not reachable | Start Ollama or LM Studio; `brok doctor` shows the URL brok tries |
 | Answers are slow to start | A large local model on the CPU | `brok stats` shows the time to the first words; pick a smaller model with `brok setup llm` |
 | Search misses recent edits | The background brok is stopped | `brok start` (it follows your edits); or `brok index` |

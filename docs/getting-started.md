@@ -32,7 +32,11 @@ irm https://raw.githubusercontent.com/brokspace/brok/main/scripts/install.ps1 | 
 ```
 
 Both install two programs, `brok` and `brok-agent`, and check their
-checksums. Open a new terminal and check:
+checksums. On Windows both need the
+[Microsoft Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
+(x64): most machines have it, and the script says when it is missing
+(`winget install --id Microsoft.VCRedist.2015+.x64`). Open a new terminal and
+check:
 
 ```sh
 brok --version
