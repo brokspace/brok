@@ -24,6 +24,7 @@ pub mod stats;
 pub mod status;
 pub mod storage;
 pub mod upgrade;
+pub mod verify;
 pub mod workspace;
 
 use std::path::Path;

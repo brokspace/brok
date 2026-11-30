@@ -531,3 +531,52 @@ fn the_daemon_takes_over_when_another_writer_finishes() {
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
 }
+
+/// A workspace whose check saves a memory, so a test sees whether it ran.
+fn workspace_with_a_check(dir: &Path) {
+    workspace_with(dir, "main.rs", "fn main() {}\n");
+    let config = dir.join(".brokspace/brok.yml");
+    let mut yaml = std::fs::read_to_string(&config).unwrap();
+    let program = env!("CARGO_BIN_EXE_brok").replace('\\', "/");
+    yaml.push_str(&format!(
+        "validation:\n  profiles:\n    default:\n      steps:\n        - name: marker\n          command: '{program}'\n          args: [memory, add, check-ran]\n    broken:\n      steps:\n        - name: fails\n          command: '{program}'\n          args: [no-such-command]\n    missing:\n      steps:\n        - name: absent\n          command: brok-no-such-program\n"
+    ));
+    std::fs::write(config, yaml).unwrap();
+}
+
+fn check_ran(dir: &Path) -> bool {
+    String::from_utf8_lossy(&brok(dir, &["memory", "list"]).stdout).contains("check-ran")
+}
+
+#[test]
+fn verify_runs_nothing_without_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with_a_check(dir.path());
+
+    let listed = brok(dir.path(), &["verify", "--list"]);
+    assert_eq!(listed.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&listed.stdout).contains("memory add check-ran"));
+
+    // No terminal here: as in a script, or an agent.
+    let output = brok(dir.path(), &["verify"]);
+    assert_eq!(output.status.code(), Some(3), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not approved"));
+    assert!(!check_ran(dir.path()));
+}
+
+#[test]
+fn verify_yes_runs_once_and_the_exit_code_says_how_it_went() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with_a_check(dir.path());
+
+    let output = brok(dir.path(), &["verify", "--yes"]);
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(check_ran(dir.path()));
+    assert_eq!(brok(dir.path(), &["verify"]).status.code(), Some(3), "--yes approves one run only");
+
+    assert_eq!(brok(dir.path(), &["verify", "--profile", "broken", "--yes"]).status.code(), Some(1));
+    assert_eq!(brok(dir.path(), &["verify", "--profile", "missing", "--yes"]).status.code(), Some(3));
+    let unknown = brok(dir.path(), &["verify", "--profile", "nope", "--yes"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("broken, default, missing"));
+}
