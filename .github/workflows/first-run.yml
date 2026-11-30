@@ -43,3 +43,23 @@ jobs:
         run: |
           python="$(command -v python3 || command -v python)"
           "$python" scripts/first_run_check.py "$RUNNER_TEMP/brok-bin"
+
+  # Server Core has no Visual C++ runtime, like a clean Windows machine: the
+  # installer must say what is missing instead of reporting success.
+  windows-without-runtime:
+    name: installer without the Visual C++ runtime
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install in a clean container
+        shell: pwsh
+        run: |
+          $output = docker run --rm -e BROK_NO_MODIFY_PATH=1 -v "${PWD}\scripts:C:\scripts" mcr.microsoft.com/windows/servercore:ltsc2025 `
+            powershell -NoProfile -Command "Get-Content -Raw C:\scripts\install.ps1 | Invoke-Expression" 2>&1 | Out-String
+          Write-Host $output
+          # PowerShell wraps long errors: compare without the line breaks.
+          $flat = $output -replace '\s+', ' '
+          if ($flat -notmatch 'cannot start: the Microsoft Visual C\+\+ Redistributable') { throw 'the installer did not name the missing runtime' }
+          if ($flat -match 'OK: installed') { throw 'the installer reported success' }
+          exit 0

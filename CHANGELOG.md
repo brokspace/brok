@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- On a Windows machine without the Microsoft Visual C++ Redistributable, the install script reported success for programs that could not start. It now checks both and says what to install; the guides list the requirement.
+
 ### Changed
 
 - APT and Homebrew are published automatically after a release, and Homebrew's update merges once its install checks pass ([#42](https://github.com/brokspace/brok/issues/42)).
