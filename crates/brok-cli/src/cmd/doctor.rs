@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{Result, bail};
 use brok_core::Workspace;
 use brok_core::config::{Device, EmbeddingsConfig};
-use brok_core::isolation::Isolation;
+use brok_core::isolation::{Isolation, brought_in};
 use brok_index::{Access, Index, ModelFiles};
 use brok_shard::{Registry, SYSTEM_AGENT};
 use console::style;
@@ -139,7 +139,11 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
             Some("fix the file, or run `brok isolate --off` to remove this machine's setting"),
         );
     } else if isolation.on() {
-        let detail = format!("on ({}): global memories and the Obsidian vault are off", isolation.reason());
+        let mut detail = format!("on ({}): global memories and the Obsidian vault are off", isolation.reason());
+        let outside = brought_in(config);
+        if !outside.is_empty() {
+            detail.push_str(&format!("; still searched from other folders: {}", outside.join(", ")));
+        }
         report.line(Status::Ok, "isolation", &detail, None);
     }
 

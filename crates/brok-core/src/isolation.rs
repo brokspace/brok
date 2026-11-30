@@ -88,6 +88,13 @@ pub fn of_directory(root: &Path) -> bool {
     Isolation::read(&WorkspacePaths::new(root), &BrokConfig::default()).on()
 }
 
+/// What a workspace brings in from other folders, as `link x` and `member y`:
+/// still searched when it is isolated, so it is shown.
+pub fn brought_in(config: &BrokConfig) -> Vec<String> {
+    let links = config.workspace.links.keys().map(|name| format!("link {name}"));
+    links.chain(config.workspace.members.keys().map(|id| format!("member {id}"))).collect()
+}
+
 /// Path of the local file.
 pub fn local_file(paths: &WorkspacePaths) -> PathBuf {
     paths.brokspace.join(LOCAL_FILE)

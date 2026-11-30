@@ -138,6 +138,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     ui::hint("brok review   /   brok commit      # AI review of your diff, commit message from staged changes");
     ui::hint("brok skill list                  # workflows: /ask-brok, /grill-me, /to-spec, tdd...");
     ui::hint("brok doctor                      # if anything looks off");
+    if !Isolation::read(workspace.paths(), workspace.config()).on() {
+        ui::hint("brok isolate                     # client work? keep your other memories out of it");
+    }
     Ok(())
 }
 

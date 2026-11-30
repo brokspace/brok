@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `brok status` and `brok doctor` of an isolated workspace list the links and members still searched from other folders, and `brok init` mentions `brok isolate` ([#272](https://github.com/brokspace/brok/issues/272)).
 - `brok init --isolated` sets up an isolated workspace. An isolated workspace takes your default model only if you agree in a terminal, and the model chosen there with `brok setup llm` does not become your default ([#272](https://github.com/brokspace/brok/issues/272)).
 - Isolated workspaces: `brok isolate` (this machine) or `isolated: true` in `brok.yml` (everyone) stops global memories and the Obsidian vault from being read or written in a workspace, also by running agents. `brok status` and `brok doctor` show it. Others that link an isolated workspace, or have it as a member, get its code and shared memories, never its private ones, and adding a link or member to an isolated workspace asks first (`--yes`) ([#272](https://github.com/brokspace/brok/issues/272)).
 

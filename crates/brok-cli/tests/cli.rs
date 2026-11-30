@@ -794,3 +794,20 @@ fn an_isolated_workspace_does_not_take_or_give_the_default_model() {
     assert!(std::fs::read_to_string(client.join(".brokspace/brok.yml")).unwrap().contains("client-model"));
     assert_eq!(std::fs::read_to_string(config.join("config.yml")).unwrap(), defaults);
 }
+
+#[test]
+fn an_isolated_workspace_shows_what_it_still_searches_from_outside() {
+    let root = tempfile::tempdir().unwrap();
+    let (client, other) = (root.path().join("client"), root.path().join("other"));
+    workspace_with(&client, "a.rs", "fn a() {}\n");
+    workspace_with(&other, "b.rs", "fn b() {}\n");
+    assert!(brok(&client, &["link", "add", "billing", "../other"]).status.success());
+    assert!(brok(&client, &["workspace", "add", "../other"]).status.success());
+    let out = |args: &[&str]| String::from_utf8_lossy(&brok(&client, args).stdout).into_owned();
+    assert!(!out(&["status"]).contains("still searched"), "nothing to say when not isolated");
+    assert!(brok(&client, &["isolate"]).status.success());
+    for args in [["status"], ["doctor"]] {
+        let said = out(&args);
+        assert!(said.contains("still searched from other folders: link billing, member other"), "{args:?}: {said}");
+    }
+}
