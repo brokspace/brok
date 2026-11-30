@@ -7,9 +7,12 @@
 //! ([`Approvals`]).
 
 mod approval;
+mod changes;
 mod run;
 
 pub use approval::{Approvals, fingerprint};
+pub(crate) use changes::glob;
+pub use changes::{Changes, Scope};
 pub use run::{StepResult, StepStatus, run_step};
 
 use crate::validation::ValidationStep;

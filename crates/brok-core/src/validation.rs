@@ -104,6 +104,11 @@ pub(crate) fn validate(config: &ValidationConfig) -> Vec<String> {
                     "{at}: `paths` must be relative to the workspace (no `..`, not empty, `/` between folders)"
                 ));
             }
+            for path in &step.paths {
+                if let Err(e) = crate::verify::glob(path) {
+                    errors.push(format!("{at}: `paths`: {e}"));
+                }
+            }
         }
     }
     errors
@@ -164,6 +169,7 @@ mod tests {
             ("        - name: a\n          command: x\n          paths: [../other]\n", "`paths`"),
             ("        - name: a\n          command: x\n          paths: [/etc]\n", "`paths`"),
             ("        - name: a\n          command: x\n          paths: ['C:/x']\n", "`paths`"),
+            ("        - name: a\n          command: x\n          paths: ['src/[']\n", "unclosed character class"),
             ("        - name: a\n          command: x\n          shell: true\n", "shell"),
             ("        - name: a\n", "command"),
         ] {

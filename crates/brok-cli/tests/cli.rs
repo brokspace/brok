@@ -580,3 +580,32 @@ fn verify_yes_runs_once_and_the_exit_code_says_how_it_went() {
     assert_eq!(unknown.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("broken, default, missing"));
 }
+
+#[test]
+fn verify_changed_runs_only_the_steps_that_apply() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with(dir.path(), "main.rs", "fn main() {}\n");
+    let config = dir.path().join(".brokspace/brok.yml");
+    let mut yaml = std::fs::read_to_string(&config).unwrap();
+    let program = env!("CARGO_BIN_EXE_brok").replace('\\', "/");
+    yaml.push_str(&format!(
+        "validation:\n  profiles:\n    default:\n      steps:\n        - name: python\n          command: '{program}'\n          args: [no-such-command]\n          paths: ['**/*.py']\n"
+    ));
+    std::fs::write(config, yaml).unwrap();
+
+    let outside = brok(dir.path(), &["verify", "--changed", "--yes"]);
+    assert_eq!(outside.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&outside.stderr).contains("need a Git repository"));
+
+    let git = Command::new("git").args(["init", "-q"]).current_dir(dir.path()).status().unwrap();
+    assert!(git.success());
+    // Nothing a step cares about: nothing to approve, and the result says partial.
+    let skipped = brok(dir.path(), &["verify", "--changed"]);
+    assert_eq!(skipped.status.code(), Some(0), "{}", String::from_utf8_lossy(&skipped.stderr));
+    assert!(String::from_utf8_lossy(&skipped.stdout).contains("Verification partial"));
+
+    std::fs::write(dir.path().join("tool.py"), "print()\n").unwrap();
+    assert_eq!(brok(dir.path(), &["verify", "--changed"]).status.code(), Some(3), "not approved");
+    assert_eq!(brok(dir.path(), &["verify", "--changed", "--yes"]).status.code(), Some(1));
+    assert_eq!(brok(dir.path(), &["verify", "--staged", "--yes"]).status.code(), Some(0), "nothing staged");
+}

@@ -134,6 +134,8 @@ A brok older than this section stops on it as an unknown key.
 ```sh
 brok verify                      # the default profile
 brok verify --profile release
+brok verify --changed            # only steps whose paths match what is not committed
+brok verify --staged             # only steps whose paths match what is staged
 brok verify --list               # show the commands, run nothing
 brok verify --yes                # for CI: approve this run only
 ```
@@ -149,10 +151,17 @@ approve a repository you do not trust.
 | Result | Meaning | Exit code |
 |---|---|---:|
 | passed | every required step passed | 0 |
+| partial | all that applied passed, and some steps were skipped | 0 |
 | failed | a required step failed or ran out of time | 1 |
 | incomplete | a required step could not start, or did not run | 3 |
 
-All steps run, in order, even after one fails. When a step runs out of time, or you press Ctrl+C, the
+With `--changed` or `--staged` (both need Git), a step with `paths` runs only when one of them matches a
+changed path; `*` stays inside a folder and `**` crosses folders. Deleted files and both names of a
+renamed file count. Steps without `paths` always run, and a changed submodule or nested repository
+selects every step. `--staged` only chooses the steps: they run on the files as they are on disk, and
+brok says so when those differ from what is staged.
+
+Every step that applies runs, in order, even after one fails. When a step runs out of time, or you press Ctrl+C, the
 step and the processes it started are ended. The end of a failed step's output is shown, with what
 looks like a secret masked. On Windows, commands such as `npm` are found as `npm.cmd`.
 

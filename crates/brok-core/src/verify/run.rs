@@ -54,6 +54,11 @@ pub struct StepResult {
 }
 
 impl StepResult {
+    /// A step that no changed path matches.
+    pub fn skipped(step: &ValidationStep) -> Self {
+        Self { status: StepStatus::Skipped, ..Self::not_run(step) }
+    }
+
     /// A step that did not run.
     pub fn not_run(step: &ValidationStep) -> Self {
         Self {
