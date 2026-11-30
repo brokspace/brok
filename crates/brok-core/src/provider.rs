@@ -96,6 +96,12 @@ pub struct Change {
     pub path: String,
     /// What happened to it.
     pub kind: ChangeKind,
+    /// Where a renamed path was.
+    pub previous: Option<String>,
+    /// Part of what the next revision will hold.
+    pub staged: bool,
+    /// Differs on disk from what is staged (untracked files too).
+    pub unstaged: bool,
 }
 
 /// Errors of a provider.
@@ -133,6 +139,12 @@ pub trait SourceControl: Send + Sync {
 
     /// Paths with uncommitted changes.
     fn status(&self, _root: &Path) -> Result<Vec<Change>, ProviderError> {
+        Err(self.unsupported(Capability::Status))
+    }
+
+    /// Where `root` is inside its repository, as the prefix of the paths of
+    /// [`Self::status`]: empty at the top, else ending in `/`.
+    fn prefix(&self, _root: &Path) -> Result<String, ProviderError> {
         Err(self.unsupported(Capability::Status))
     }
 
@@ -189,8 +201,23 @@ impl SourceControl for GitProvider {
     }
 
     fn status(&self, root: &Path) -> Result<Vec<Change>, ProviderError> {
-        let out = crate::git::run_raw(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
+        // No file system monitor: a repository's configuration can name a
+        // program for it, and reading the status must not run one.
+        let args = [
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+        ];
+        let out = crate::git::run_raw(root, &args)?;
         Ok(parse_status(&out))
+    }
+
+    fn prefix(&self, root: &Path) -> Result<String, ProviderError> {
+        Ok(crate::git::run(root, &["rev-parse", "--show-prefix"])?)
     }
 
     fn submodules(&self, root: &Path) -> Result<Vec<String>, ProviderError> {
@@ -207,18 +234,24 @@ fn parse_status(output: &str) -> Vec<Change> {
         let (Some(code), Some(path)) = (field.get(..2), field.get(3..)) else { continue };
         let mut chars = code.chars();
         let (x, y) = (chars.next().unwrap_or(' '), chars.next().unwrap_or(' '));
+        // A rename or a copy is followed by the path it came from.
+        let previous = (matches!(x, 'R' | 'C') || matches!(y, 'R' | 'C')).then(|| fields.next()).flatten();
         let kind = match (x, y) {
             ('?', '?') => ChangeKind::Untracked,
-            ('R' | 'C', _) | (_, 'R' | 'C') => {
-                fields.next(); // the old path
-                ChangeKind::Renamed
-            }
+            ('R' | 'C', _) | (_, 'R' | 'C') => ChangeKind::Renamed,
             ('A', _) => ChangeKind::Added,
             ('D', _) | (_, 'D') => ChangeKind::Deleted,
             ('M', _) | (_, 'M') => ChangeKind::Modified,
             _ => ChangeKind::Other,
         };
-        changes.push(Change { path: path.to_owned(), kind });
+        changes.push(Change {
+            path: path.to_owned(),
+            kind,
+            // A copy leaves its source unchanged.
+            previous: previous.filter(|_| x == 'R' || y == 'R').map(str::to_owned),
+            staged: !matches!(x, ' ' | '?' | '!'),
+            unstaged: y != ' ',
+        });
     }
     changes
 }
@@ -412,14 +445,15 @@ mod tests {
         assert!(provider.status(root).unwrap().is_empty());
 
         std::fs::write(root.join("a.txt"), "one").unwrap();
-        assert_eq!(provider.status(root).unwrap(), [Change { path: "a.txt".into(), kind: ChangeKind::Untracked }]);
+        let changed = |kind, unstaged| Change { path: "a.txt".into(), kind, previous: None, staged: false, unstaged };
+        assert_eq!(provider.status(root).unwrap(), [changed(ChangeKind::Untracked, true)]);
         git(root, &["add", "."]);
         git(root, &["commit", "-q", "-m", "first"]);
         let head = provider.head_revision(root).unwrap().expect("a commit");
         assert_eq!(head.0.len(), 40);
         assert!(provider.status(root).unwrap().is_empty());
         std::fs::write(root.join("a.txt"), "two").unwrap();
-        assert_eq!(provider.status(root).unwrap(), [Change { path: "a.txt".into(), kind: ChangeKind::Modified }]);
+        assert_eq!(provider.status(root).unwrap(), [changed(ChangeKind::Modified, true)]);
     }
 
     #[test]

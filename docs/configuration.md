@@ -97,6 +97,144 @@ See [memory.md](memory.md) for where memories live and how they are captured.
 
 See [troubleshooting.md](troubleshooting.md#metrics) for what is recorded.
 
+## `validation`
+
+The project's checks, run by `brok verify`
+([ADR 0019](adr/0019-validation-profiles-and-approval.md)). Without this section, `brok.yml` and every
+other command behave as before.
+
+```yaml
+validation:
+  profiles:
+    default:
+      steps:
+        - name: format
+          command: cargo
+          args: [fmt, --check]
+          paths: ["**/*.rs", rustfmt.toml]
+        - name: tests
+          command: cargo
+          args: [test]
+          timeout_secs: 900
+```
+
+| Key | Description |
+|---|---|
+| `profiles.<name>.steps` | Checks, run in order. `default` is used when no profile is named. |
+| `name` | Name shown in results, unique in its profile. |
+| `command` / `args` | One program and its arguments. There is no shell: no pipes, `&&` or variable expansion. |
+| `paths` | Globs relative to the workspace that make the step apply when only changed or staged files are checked. Empty: it always applies. |
+| `timeout_secs` | Default 600, at most 86400. |
+| `required` | Default `true`. An optional step never changes the overall result. |
+
+A brok older than this section stops on it as an unknown key.
+
+### Running the checks
+
+```sh
+brok verify                      # the default profile
+brok verify --profile release
+brok verify --changed            # only steps whose paths match what is not committed
+brok verify --staged             # only steps whose paths match what is staged
+brok verify --list               # show the commands, run nothing
+brok verify --yes                # for CI: approve this run only
+brok verify --yes --json         # the result as JSON
+```
+
+`brok.yml` comes with the repository, so `brok verify` shows the commands and asks before it runs them.
+Your answer is kept in your user configuration directory (`approvals.json`) for that folder and that
+profile, until the profile changes. Without a terminal, unapproved commands do not run.
+
+Approval is not a sandbox: the checks run with your permissions and environment, and approving
+`./scripts/test.sh` approves that command line, not what the script contains. Read them before you
+approve a repository you do not trust.
+
+| Result | Meaning | Exit code |
+|---|---|---:|
+| passed | every required step passed | 0 |
+| partial | all that applied passed, and some steps were skipped | 0 |
+| failed | a required step failed or ran out of time | 1 |
+| incomplete | a required step could not start, or did not run | 3 |
+
+With `--changed` or `--staged` (both need Git), a step with `paths` runs only when one of them matches a
+changed path; `*` stays inside a folder and `**` crosses folders. Deleted files and both names of a
+renamed file count. Steps without `paths` always run, and a changed submodule or nested repository
+selects every step. `--staged` only chooses the steps: they run on the files as they are on disk, and
+brok says so when those differ from what is staged.
+
+Every step that applies runs, in order, even after one fails. When a step runs out of time, or you press Ctrl+C, the
+step and the processes it started are ended. The end of a failed step's output is shown, with what
+looks like a secret masked. On Windows, commands such as `npm` are found as `npm.cmd`.
+
+### JSON output
+
+`--json` prints one document on standard output, and nothing else there. It never asks: commands that are
+not approved do not run, and the result is `incomplete`. A problem with the command itself (no such
+profile, invalid `brok.yml`, `--changed` outside Git) prints an error and no document, with exit code 1.
+
+```json
+{
+  "schema_version": 1,
+  "profile": "default",
+  "scope": "all",
+  "result": "failed",
+  "approved": true,
+  "unstaged_changes": false,
+  "steps": [
+    {
+      "name": "tests",
+      "command": ["cargo", "test"],
+      "required": true,
+      "status": "failed",
+      "exit_code": 101,
+      "timed_out": false,
+      "duration_ms": 5210,
+      "output": "..."
+    }
+  ]
+}
+```
+
+| Field | Values |
+|---|---|
+| `scope` | `all`, `changed`, `staged` |
+| `result` | `passed`, `partial`, `failed`, `incomplete` |
+| `steps[].status` | `passed`, `failed`, `skipped`, `unavailable`, `not_run` |
+| `steps[].output` | The last 16 KB the step printed, secrets masked; for `unavailable`, why |
+
+Later versions add fields; any other change raises `schema_version`. Masking is a precaution, not a
+guarantee: treat a saved report like the build log it came from.
+
+### In CI
+
+Commit `.brokspace/brok.yml`, install brok, and approve the run with `--yes`. With GitHub Actions:
+
+```yaml
+name: Verify
+on: [pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install brok
+        run: curl -fsSL https://raw.githubusercontent.com/brokspace/brok/main/scripts/install.sh | sh
+      - name: Run the checks
+        run: |
+          set -o pipefail
+          "$HOME/.local/bin/brok" verify --yes --json | tee verify.json
+```
+
+The tools your steps call (`cargo`, `npm`, ...) must be installed in the job, as for any build. Run every
+step in CI: a fresh checkout has nothing uncommitted, so `--changed` would skip each step with `paths`.
+
+`--yes` runs the commands of the branch being tested. As with any job that runs a contributor's code, give
+it no secrets: use `pull_request`, not `pull_request_target`.
+
 ## `llm`
 
 OpenAI-compatible chat completion endpoints used by `brok-agent`.

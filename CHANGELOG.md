@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-11-30
+
+### Added
+
+- `brok verify --json` prints the result as one versioned document, for scripts and CI, and the guide shows a GitHub Actions job ([#76](https://github.com/brokspace/brok/issues/76)). `brok verify` also lists the commands before running them when they are already approved.
+- `brok verify --changed` and `--staged` run only the steps whose `paths` match what changed or what is staged, and report the result as partial when steps were skipped ([#76](https://github.com/brokspace/brok/issues/76)).
+- `brok verify` runs a project's checks, described in `validation.profiles` in `brok.yml`: each is one program and its arguments, with a time limit. It runs them only after you approve them (or with `--yes`, for CI), shows what passed, failed or could not run, and says so with its exit code ([#76](https://github.com/brokspace/brok/issues/76)).
+
 ## [0.13.5] - 2026-11-30
 
 ### Fixed

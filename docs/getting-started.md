@@ -189,6 +189,7 @@ switches are picked up within seconds.
 | See what it is doing | `brok logs -f` |
 | See what is indexed | `brok status` |
 | Review only staged changes, or a branch | `brok review --staged` / `brok review --base main` |
+| Run the project's checks ([set them up](configuration.md#validation)) | `brok verify` |
 | Just print a commit message | `brok commit --print` |
 | Use a different model for one question | `brok ask -p anthropic "..."` |
 | Show whole results, or JSON for scripts | `brok search "..." --full` / `--json` |

@@ -531,3 +531,112 @@ fn the_daemon_takes_over_when_another_writer_finishes() {
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
 }
+
+/// A workspace whose check saves a memory, so a test sees whether it ran.
+fn workspace_with_a_check(dir: &Path) {
+    workspace_with(dir, "main.rs", "fn main() {}\n");
+    let config = dir.join(".brokspace/brok.yml");
+    let mut yaml = std::fs::read_to_string(&config).unwrap();
+    let program = env!("CARGO_BIN_EXE_brok").replace('\\', "/");
+    yaml.push_str(&format!(
+        "validation:\n  profiles:\n    default:\n      steps:\n        - name: marker\n          command: '{program}'\n          args: [memory, add, check-ran]\n    broken:\n      steps:\n        - name: fails\n          command: '{program}'\n          args: [no-such-command]\n    missing:\n      steps:\n        - name: absent\n          command: brok-no-such-program\n"
+    ));
+    std::fs::write(config, yaml).unwrap();
+}
+
+fn check_ran(dir: &Path) -> bool {
+    String::from_utf8_lossy(&brok(dir, &["memory", "list"]).stdout).contains("check-ran")
+}
+
+#[test]
+fn verify_runs_nothing_without_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with_a_check(dir.path());
+
+    let listed = brok(dir.path(), &["verify", "--list"]);
+    assert_eq!(listed.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&listed.stdout).contains("memory add check-ran"));
+
+    // No terminal here: as in a script, or an agent.
+    let output = brok(dir.path(), &["verify"]);
+    assert_eq!(output.status.code(), Some(3), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not approved"));
+    assert!(!check_ran(dir.path()));
+}
+
+#[test]
+fn verify_yes_runs_once_and_the_exit_code_says_how_it_went() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with_a_check(dir.path());
+
+    let output = brok(dir.path(), &["verify", "--yes"]);
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(check_ran(dir.path()));
+    assert_eq!(brok(dir.path(), &["verify"]).status.code(), Some(3), "--yes approves one run only");
+
+    assert_eq!(brok(dir.path(), &["verify", "--profile", "broken", "--yes"]).status.code(), Some(1));
+    assert_eq!(brok(dir.path(), &["verify", "--profile", "missing", "--yes"]).status.code(), Some(3));
+    let unknown = brok(dir.path(), &["verify", "--profile", "nope", "--yes"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("broken, default, missing"));
+}
+
+#[test]
+fn verify_changed_runs_only_the_steps_that_apply() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with(dir.path(), "main.rs", "fn main() {}\n");
+    let config = dir.path().join(".brokspace/brok.yml");
+    let mut yaml = std::fs::read_to_string(&config).unwrap();
+    let program = env!("CARGO_BIN_EXE_brok").replace('\\', "/");
+    yaml.push_str(&format!(
+        "validation:\n  profiles:\n    default:\n      steps:\n        - name: python\n          command: '{program}'\n          args: [no-such-command]\n          paths: ['**/*.py']\n"
+    ));
+    std::fs::write(config, yaml).unwrap();
+
+    let outside = brok(dir.path(), &["verify", "--changed", "--yes"]);
+    assert_eq!(outside.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&outside.stderr).contains("need a Git repository"));
+
+    let git = Command::new("git").args(["init", "-q"]).current_dir(dir.path()).status().unwrap();
+    assert!(git.success());
+    // Nothing a step cares about: nothing to approve, and the result says partial.
+    let skipped = brok(dir.path(), &["verify", "--changed"]);
+    assert_eq!(skipped.status.code(), Some(0), "{}", String::from_utf8_lossy(&skipped.stderr));
+    assert!(String::from_utf8_lossy(&skipped.stdout).contains("Verification partial"));
+
+    std::fs::write(dir.path().join("tool.py"), "print()\n").unwrap();
+    assert_eq!(brok(dir.path(), &["verify", "--changed"]).status.code(), Some(3), "not approved");
+    assert_eq!(brok(dir.path(), &["verify", "--changed", "--yes"]).status.code(), Some(1));
+    assert_eq!(brok(dir.path(), &["verify", "--staged", "--yes"]).status.code(), Some(0), "nothing staged");
+}
+
+#[test]
+fn verify_json_is_one_document_and_never_asks() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with_a_check(dir.path());
+
+    let refused = brok(dir.path(), &["verify", "--json"]);
+    assert_eq!(refused.status.code(), Some(3));
+    let report: Value = serde_json::from_slice(&refused.stdout).expect("one JSON document");
+    assert_eq!((report["result"].as_str(), report["approved"].as_bool()), (Some("incomplete"), Some(false)));
+    assert_eq!(report["steps"][0]["status"], "not_run");
+    assert!(!check_ran(dir.path()));
+
+    let ran = brok(dir.path(), &["verify", "--json", "--yes"]);
+    assert_eq!(ran.status.code(), Some(0), "{}", String::from_utf8_lossy(&ran.stderr));
+    let report: Value = serde_json::from_slice(&ran.stdout).expect("one JSON document");
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["scope"], "all");
+    assert_eq!(report["steps"][0]["status"], "passed");
+    assert_eq!(report["steps"][0]["command"][1], "memory");
+
+    let failed = brok(dir.path(), &["verify", "--profile", "broken", "--json", "--yes"]);
+    assert_eq!(failed.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&failed.stdout).expect("one JSON document");
+    assert_eq!(report["result"], "failed");
+    assert!(report["steps"][0]["output"].as_str().is_some_and(|o| o.contains("no-such-command")));
+
+    // What runs is shown, in CI too.
+    let shown = brok(dir.path(), &["verify", "--yes"]);
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("memory add check-ran"));
+}
