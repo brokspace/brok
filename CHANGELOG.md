@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-11-30
+
 ### Added
 
 - `brok verify --json` prints the result as one versioned document, for scripts and CI, and the guide shows a GitHub Actions job ([#76](https://github.com/brokspace/brok/issues/76)). `brok verify` also lists the commands before running them when they are already approved.
