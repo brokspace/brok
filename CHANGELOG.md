@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.5] - 2026-11-30
+
 ### Fixed
 
 - The Linux x86_64 release build no longer depends on Launchpad answering to add its compiler packages.
