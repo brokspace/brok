@@ -52,6 +52,9 @@ pub struct AddArgs {
     /// Print the link as JSON.
     #[arg(long)]
     json: bool,
+    /// In an isolated workspace: add it without asking.
+    #[arg(short, long)]
+    yes: bool,
 }
 
 /// Arguments of `brok link remove`.
@@ -125,6 +128,7 @@ async fn add(workspace: &mut Workspace, args: AddArgs) -> Result<()> {
     };
     link.description = args.description.filter(|d| !d.trim().is_empty());
     link.memory = !args.no_memory;
+    super::outside::confirm(workspace, &args.target, args.yes, args.json)?;
 
     let mut config = workspace.config().clone();
     config.workspace.links.insert(args.name.clone(), link);

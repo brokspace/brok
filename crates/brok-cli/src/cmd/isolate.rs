@@ -23,7 +23,7 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
     if !args.off {
         ui::success("This workspace is isolated on this machine");
         ui::hint("global memories and your Obsidian vault are neither read nor written here");
-        ui::hint("linked workspaces and members are searched as before");
+        ui::hint("what this workspace links or has as members is still searched; adding more asks first");
     } else if now.on() {
         ui::warn(&format!("still isolated: {}", now.reason()));
         ui::hint("remove `isolated: true` from brok.yml to turn it off for everyone");

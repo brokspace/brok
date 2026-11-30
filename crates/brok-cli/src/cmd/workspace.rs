@@ -60,6 +60,9 @@ pub struct AddArgs {
     /// Print JSON.
     #[arg(long)]
     json: bool,
+    /// In an isolated workspace: add it without asking.
+    #[arg(short, long)]
+    yes: bool,
 }
 
 /// Arguments of `brok workspace sync`.
@@ -158,6 +161,7 @@ async fn add(workspace: &mut Workspace, args: AddArgs) -> Result<()> {
     };
     // Only touch brok.yml when something changed, so repeating the command is a true no-op.
     if changed {
+        super::outside::confirm(workspace, &args.target, args.yes, args.json)?;
         config.validate()?;
         workspace.save_config(config)?;
     }

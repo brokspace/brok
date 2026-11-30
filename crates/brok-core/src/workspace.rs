@@ -6,6 +6,7 @@ use brok_sdk::Endpoint;
 
 use crate::config::BrokConfig;
 use crate::error::{CoreError, Result};
+use crate::isolation::Isolation;
 
 /// Name of the per-workspace state directory.
 pub const BROKSPACE_DIR: &str = ".brokspace";
@@ -118,6 +119,8 @@ impl WorkspacePaths {
 pub struct Workspace {
     paths: WorkspacePaths,
     config: BrokConfig,
+    /// Opened to be searched by another workspace (see [`Workspace::visited`]).
+    visited: bool,
 }
 
 impl Workspace {
@@ -139,7 +142,7 @@ impl Workspace {
             return Err(CoreError::NotAWorkspace(paths.root));
         }
         let config = BrokConfig::load(&paths.config_file)?;
-        Ok(Self { paths, config })
+        Ok(Self { paths, config, visited: false })
     }
 
     /// A workspace for the sources in `root` with its state (index) in
@@ -147,7 +150,7 @@ impl Workspace {
     /// workspace that has no `.brokspace/` of its own.
     pub fn detached(root: &Path, state: &Path, config: BrokConfig) -> Result<Self> {
         let paths = WorkspacePaths::with_state(dunce_canonicalize(root)?, state);
-        Ok(Self { paths, config })
+        Ok(Self { paths, config, visited: false })
     }
 
     /// Workspace root.
@@ -165,14 +168,22 @@ impl Workspace {
         &self.config
     }
 
-    /// This workspace without the memories that are the user's rather than its
-    /// own: global ones and an Obsidian vault. For searching it on behalf of
-    /// another workspace, whose settings decide whether those are searched.
+    /// This workspace as another one searches it, for a Meta Workspace
+    /// member. The user's own memories (global ones, an Obsidian vault) are
+    /// left out: the searching workspace decides about those. When this
+    /// workspace is isolated, so are its private memories and its links.
     #[must_use]
-    pub fn without_user_memories(mut self) -> Self {
+    pub fn visited(mut self) -> Self {
         self.config.memory.global = false;
         self.config.memory.obsidian.vault = None;
+        self.visited = true;
         self
+    }
+
+    /// Whether only what an isolated workspace gives to others may be read:
+    /// its code and shared memories.
+    pub fn shielded(&self) -> bool {
+        self.visited && Isolation::read(&self.paths, &self.config).on()
     }
 
     /// Replaces and persists the configuration.

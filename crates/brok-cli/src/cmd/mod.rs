@@ -14,6 +14,7 @@ pub mod link;
 pub mod mcp;
 pub mod memory;
 pub mod model;
+pub mod outside;
 pub mod run;
 pub mod scope;
 pub mod search;
