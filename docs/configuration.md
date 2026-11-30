@@ -97,6 +97,39 @@ See [memory.md](memory.md) for where memories live and how they are captured.
 
 See [troubleshooting.md](troubleshooting.md#metrics) for what is recorded.
 
+## `validation`
+
+The project's checks, for `brok verify` ([brok#76](https://github.com/brokspace/brok/issues/76),
+[ADR 0019](adr/0019-validation-profiles-and-approval.md)). **Nothing runs them yet:** this version reads
+and validates the section. Without it, `brok.yml` and every command behave as before.
+
+```yaml
+validation:
+  profiles:
+    default:
+      steps:
+        - name: format
+          command: cargo
+          args: [fmt, --check]
+          paths: ["**/*.rs", rustfmt.toml]
+        - name: tests
+          command: cargo
+          args: [test]
+          timeout_secs: 900
+```
+
+| Key | Description |
+|---|---|
+| `profiles.<name>.steps` | Checks, run in order. `default` is used when no profile is named. |
+| `name` | Name shown in results, unique in its profile. |
+| `command` / `args` | One program and its arguments. There is no shell: no pipes, `&&` or variable expansion. |
+| `paths` | Globs relative to the workspace that make the step apply when only changed or staged files are checked. Empty: it always applies. |
+| `timeout_secs` | Default 600, at most 86400. |
+| `required` | Default `true`. An optional step never changes the overall result. |
+
+`brok.yml` comes with the repository, so these commands will only run after you approve them. A brok
+older than this section stops on it as an unknown key.
+
 ## `llm`
 
 OpenAI-compatible chat completion endpoints used by `brok-agent`.

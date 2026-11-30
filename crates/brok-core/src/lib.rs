@@ -16,6 +16,7 @@ pub mod metrics;
 pub mod partition;
 pub mod provider;
 pub mod user;
+pub mod validation;
 pub mod workspace;
 
 pub use config::BrokConfig;

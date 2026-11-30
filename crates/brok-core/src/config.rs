@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{CoreError, Result};
+use crate::validation::ValidationConfig;
 
 /// The commented template written by `brok init`.
 pub const DEFAULT_TEMPLATE: &str = include_str!("../templates/brok.yml");
@@ -32,6 +33,9 @@ pub struct BrokConfig {
     pub memory: MemoryConfig,
     /// Local usage metrics (`brok stats`).
     pub metrics: MetricsConfig,
+    /// The project's checks, as profiles of commands. Absent without checks.
+    #[serde(skip_serializing_if = "ValidationConfig::is_empty")]
+    pub validation: ValidationConfig,
     /// LLM routing (OpenAI-compatible providers).
     pub llm: LlmConfig,
     /// Index mirroring.
@@ -50,6 +54,7 @@ impl Default for BrokConfig {
             search: SearchConfig::default(),
             memory: MemoryConfig::default(),
             metrics: MetricsConfig::default(),
+            validation: ValidationConfig::default(),
             llm: LlmConfig::default(),
             sync: SyncConfig::default(),
             shards: BTreeMap::new(),
@@ -576,6 +581,7 @@ impl BrokConfig {
             }
         }
         errors.extend(crate::members::validate(&self.workspace.members, &self.workspace.relationships));
+        errors.extend(crate::validation::validate(&self.validation));
         if let Some(vault) = &self.memory.obsidian.vault {
             if vault.trim().is_empty() {
                 errors.push("memory.obsidian.vault must not be empty (remove it to turn the vault off)".into());

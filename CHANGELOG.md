@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `brok.yml` can describe a project's checks in `validation.profiles`, for the coming `brok verify`. This version reads and validates them and runs nothing ([#76](https://github.com/brokspace/brok/issues/76)).
+
 ## [0.13.5] - 2026-11-30
 
 ### Fixed
