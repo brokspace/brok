@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `brok.yml` can describe a project's checks in `validation.profiles`, for the coming `brok verify`. This version reads and validates them and runs nothing ([#76](https://github.com/brokspace/brok/issues/76)).
+
 ### Fixed
 
 - On a Windows machine without the Microsoft Visual C++ Redistributable, the install script reported success for programs that could not start. It now checks both and says what to install; the guides list the requirement.
