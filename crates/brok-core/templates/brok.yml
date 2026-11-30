@@ -2,6 +2,8 @@
 # Every key is optional: delete what you do not need and the default applies.
 # Reference: https://github.com/brokspace/brok/blob/main/docs/configuration.md
 version: 1
+# isolated: true   # no global memories or Obsidian vault in this workspace
+#                  # (`brok isolate` does it for this machine only)
 
 workspace:
   # Index git submodules and nested git repositories (a folder of repos) as

@@ -70,6 +70,33 @@ passwords in `KEY=value` form, credentials in URLs) is replaced with
 memory moves it to `.forgotten/` next to it, so nothing is lost by mistake;
 a shared memory is deleted (git keeps its history).
 
+## Isolated workspaces
+
+When you work for several clients, or on anything that must not mix with the rest, isolate the workspace:
+
+```sh
+brok isolate          # for this machine; the repository's files are not changed
+brok isolate --off
+```
+
+or put `isolated: true` in `brok.yml` so it applies to everyone who clones the repository.
+
+In an isolated workspace, global memories and your Obsidian vault are neither searched nor written: not by
+the CLI, the agent, the editor or the tools your coding agents use. Private and shared memories work as
+usual. `brok status` and `brok doctor` say that it is on and who turned it on.
+
+- **The stricter setting wins.** `brok isolate --off` does not override `brok.yml`.
+- **It takes effect at once**, also in processes already running. A setting file that cannot be read counts
+  as isolated.
+- The machine setting is `.brokspace/local.yml`, which Git ignores. A brok older than this feature does
+  not read it, so it does not isolate: check with `brok doctor`.
+- **Not covered yet:** linked workspaces and Meta Workspace members are searched as before, including the
+  private memories of a linked workspace on your machine
+  ([brok#272](https://github.com/brokspace/brok/issues/272)). Do not register one client's workspace in
+  another's.
+- It is not a sandbox: shards and coding agents run with your permissions and can read files. Memories
+  already saved as global stay global (`brok memory list --scope global`).
+
 ## Linked workspaces
 
 Services and libraries rarely live alone. When you work on the `user`

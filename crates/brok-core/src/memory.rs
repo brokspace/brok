@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{BrokConfig, ObsidianNames};
 use crate::error::{CoreError, Result};
+use crate::isolation::Isolation;
 use crate::workspace::WorkspacePaths;
 
 /// Folder, next to the memories, where forgotten ones are moved.
@@ -227,15 +228,19 @@ pub struct MemoryDirs {
     pub obsidian_names: ObsidianNames,
     /// The vault is configured as read only, so the `obsidian` scope cannot be written.
     pub obsidian_read_only: bool,
+    /// The workspace is isolated: no global memories and no vault.
+    pub isolated: bool,
 }
 
 impl MemoryDirs {
     /// The folders of a workspace, as configured.
     pub fn of(paths: &WorkspacePaths, config: &BrokConfig) -> Self {
+        let isolated = Isolation::read(paths, config).on();
         Self {
+            isolated,
             private: paths.memory.clone(),
             shared: paths.shared_memory.clone(),
-            global: config.memory.global.then(global_dir).flatten(),
+            global: (config.memory.global && !isolated).then(global_dir).flatten(),
             obsidian: obsidian_dir(paths, config),
             obsidian_names: config.memory.obsidian.names,
             obsidian_read_only: config.memory.obsidian.read_only,
@@ -247,6 +252,11 @@ impl MemoryDirs {
         match scope {
             Scope::Private => Ok(&self.private),
             Scope::Shared => Ok(&self.shared),
+            Scope::Global | Scope::Obsidian if self.isolated => Err(CoreError::Config(
+                "this workspace is isolated: global memories and the Obsidian vault are off (`brok status` says who \
+                 turned it on); save to the private or shared scope"
+                    .into(),
+            )),
             Scope::Global => self.global.as_deref().ok_or_else(|| {
                 CoreError::Config("global memories are off (memory.global) or the config directory is unknown".into())
             }),
@@ -428,7 +438,7 @@ pub fn obsidian_dir(paths: &WorkspacePaths, config: &BrokConfig) -> Option<PathB
     let obsidian = &config.memory.obsidian;
     let vault = obsidian.vault.as_deref().map(str::trim).filter(|v| !v.is_empty())?;
     // A read-only vault is no memory store: nothing is saved into or forgotten from it.
-    if obsidian.read_only || !obsidian.folder_is_valid() {
+    if obsidian.read_only || !obsidian.folder_is_valid() || Isolation::read(paths, config).on() {
         return None;
     }
     let vault = crate::links::absolute(&paths.root, vault);
@@ -440,7 +450,7 @@ pub fn obsidian_dir(paths: &WorkspacePaths, config: &BrokConfig) -> Option<PathB
 /// and the vault exists.
 pub fn obsidian_vault(paths: &WorkspacePaths, config: &BrokConfig) -> Option<PathBuf> {
     let obsidian = &config.memory.obsidian;
-    if obsidian.search != crate::config::ObsidianSearch::Vault {
+    if obsidian.search != crate::config::ObsidianSearch::Vault || Isolation::read(paths, config).on() {
         return None;
     }
     let vault = obsidian.vault.as_deref().map(str::trim).filter(|v| !v.is_empty())?;
@@ -759,6 +769,7 @@ mod tests {
 
     fn dirs(root: &Path) -> MemoryDirs {
         MemoryDirs {
+            isolated: false,
             private: root.join("private"),
             shared: root.join("shared"),
             global: Some(root.join("global")),

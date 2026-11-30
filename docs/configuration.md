@@ -13,6 +13,13 @@ same validation.
 Changing `embeddings.model`, `embeddings.dimensions` or `index.store`
 triggers a rebuild of the affected partitions on the next `brok index`.
 
+## `isolated`
+
+`isolated: true` keeps a workspace apart from your other ones: global memories and your Obsidian vault
+are neither read nor written in it ([Isolated workspaces](memory.md#isolated-workspaces)). It applies to
+everyone who uses the repository; `brok isolate` does it for your machine only. A brok older than this
+key stops on it.
+
 ## `workspace`
 
 | Key | Default | Description |

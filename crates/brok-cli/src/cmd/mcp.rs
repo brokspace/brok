@@ -177,6 +177,9 @@ impl Server {
             let about = link.description.map(|d| format!(" — {d}")).unwrap_or_default();
             text.push_str(&format!("linked workspace {} ({}): {state}{about}\n", link.name, link.root));
         }
+        if brok_core::isolation::Isolation::read(workspace.paths(), workspace.config()).on() {
+            text.push_str("isolated: global memories and the Obsidian vault are off\n");
+        }
         if workspace.config().memory.enabled {
             let count = MemoryDirs::of(workspace.paths(), workspace.config()).list().len();
             text.push_str(&format!("memories: {count}\n"));
