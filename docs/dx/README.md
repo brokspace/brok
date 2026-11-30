@@ -1,22 +1,22 @@
 # DX 1.0 proposal: powerful inside, effortless outside
 
-Status: **priority roadmap**, taken ahead of the orchestrator and PR Intelligence work (2026-11-26).
-Released so far: brokspace/brok#195, #197, #198 and #199, text-first search (brok#200), readiness
-(brok#201), packages (brok#46) and the editor milestones through extension 0.6.2; the issues hold the
-state of the rest. Documents: [audit](audit.md) · [principles, specifications, wireframes,
-metrics](specs.md) · [diagrams](diagrams/).
+Status: **DX 1.0 delivered** (2026-11-29). It was taken ahead of the orchestrator and PR
+Intelligence work (2026-11-26). The sections after the status are the proposal as written, kept as the
+record. Documents: [audit](audit.md) · [principles, specifications, wireframes, metrics](specs.md) ·
+[diagrams](diagrams/).
 
-## Status on 2026-11-28
+## Status on 2026-11-29
 
 | What | State |
 |---|---|
 | First run | Checked weekly on Linux, macOS and Windows: install scripts and the editor's download, setup, search, a question without a model |
-| Open until checked by hand | vscode#40, #41, #44, #46, #47: Copilot Chat, a screen reader, the editor on macOS and Windows |
-| Packaging | APT and Homebrew published for each release (brok#42: making it automatic). winget, Scoop (brok#43) and code signing (brok#44) need maintainer accounts; build attestations ship |
+| Checks by hand | Passed with extension 0.6.2 and 0.6.3: first run, keyboard on macOS and Windows, screen reader, Copilot Chat. vscode#40, #41, #44, #46 and #47 are closed |
+| Packaging | Published to APT and Homebrew. Automatic publishing is merged and closes with the first release that uses it (brok#42). Build attestations ship |
+| Waiting for maintainer accounts | winget and Scoop (brok#43), code signing (brok#44) |
 
 Left out of DX 1.0 by maintainer decision:
 
-- brok#152 and the approval criteria of vscode#45: the assistant does not change files today.
+- brok#152 and the approval criteria of vscode#45 (closed): the assistant does not change files today.
 - brok#72 resource profiles: on hold.
 - brok-agent#24 history compaction: when the current limit causes trouble.
 
