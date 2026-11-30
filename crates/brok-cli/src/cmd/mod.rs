@@ -6,6 +6,7 @@ pub mod bus;
 pub mod chat;
 pub mod config;
 pub mod doctor;
+pub mod export;
 pub mod git_assist;
 pub mod index;
 pub mod init;

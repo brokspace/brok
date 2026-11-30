@@ -34,6 +34,8 @@ pub enum Command {
     Unrelate(RelateArgs),
     /// List repositories next to this workspace (or in a directory) that are not members yet.
     Discover(DiscoverArgs),
+    /// Write a handover document: repositories, shared memories, skills and shards.
+    Export(super::export::Args),
 }
 
 /// Arguments of `brok workspace add`.
@@ -125,6 +127,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         Command::Relate(args) => relate(&mut workspace, &args, true),
         Command::Unrelate(args) => relate(&mut workspace, &args, false),
         Command::Discover(args) => discover(&workspace, &args),
+        Command::Export(args) => super::export::run(&workspace, &args),
     }
 }
 

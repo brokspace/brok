@@ -811,3 +811,78 @@ fn an_isolated_workspace_shows_what_it_still_searches_from_outside() {
         assert!(said.contains("still searched from other folders: link billing, member other"), "{args:?}: {said}");
     }
 }
+
+/// Every file under `dir` with its size, to show nothing was written.
+fn snapshot(dir: &Path) -> Vec<(std::path::PathBuf, u64)> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        // Metrics record every command, this one too.
+        if path.ends_with("metrics") {
+            continue;
+        }
+        if path.is_dir() {
+            files.extend(snapshot(&path));
+        } else {
+            files.push((path.clone(), std::fs::metadata(&path).unwrap().len()));
+        }
+    }
+    files.sort();
+    files
+}
+
+#[test]
+fn workspace_export_hands_over_the_shared_knowledge_only() {
+    let root = tempfile::tempdir().unwrap();
+    let (client, api) = (root.path().join("client"), root.path().join("api"));
+    workspace_with(&client, "a.rs", "fn a() {}\n");
+    workspace_with(&api, "b.rs", "fn secret_source_line() {}\n");
+    let absolute = client.canonicalize().unwrap().join("src/pay.rs");
+    let body = format!(
+        "Retries are safe.\n# a heading\nSee {} and /home/someone/notes.\napi_key=abcdefghijklmnop1234",
+        absolute.display()
+    );
+    std::fs::create_dir_all(client.join(".brokspace-memory")).unwrap();
+    std::fs::write(client.join(".brokspace-memory/retries.md"), format!("# Orders are idempotent\n\n{body}\n"))
+        .unwrap();
+    assert!(brok(&client, &["memory", "add", "private zebra"]).status.success());
+    assert!(brok(&client, &["memory", "add", "--scope", "global", "global giraffe"]).status.success());
+    let api_path = api.to_string_lossy().into_owned();
+    assert!(brok(&client, &["workspace", "add", &api_path, "-d", "Payments service"]).status.success());
+
+    let before = snapshot(&client);
+    let output = brok(&client, &["workspace", "export"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(snapshot(&client), before, "export only reads");
+    let md = String::from_utf8_lossy(&output.stdout);
+    for expected in ["# Handover: client", "**api**", "Payments service", "### Orders are idempotent", "> # a heading"]
+    {
+        assert!(md.contains(expected), "{expected}: {md}");
+    }
+    let root_text = root.path().canonicalize().unwrap().to_string_lossy().into_owned();
+    for hidden in [
+        "abcdefghijklmnop1234",
+        root_text.as_str(),
+        "/home/someone",
+        "private zebra",
+        "global giraffe",
+        "secret_source_line",
+    ] {
+        assert!(!md.contains(hidden), "{hidden} leaked: {md}");
+    }
+
+    let all =
+        json(&brok(&client, &["workspace", "export", "--format", "json", "--include-private", "--include-global"]));
+    assert_eq!(all["schema_version"], 1);
+    let titles: Vec<_> = all["memories"].as_array().unwrap().iter().map(|m| m["title"].as_str().unwrap()).collect();
+    for title in ["Orders are idempotent", "private zebra", "global giraffe"] {
+        assert!(titles.contains(&title), "{titles:?}");
+    }
+
+    let target = root.path().join("handover.md");
+    let target_text = target.to_string_lossy().into_owned();
+    assert!(brok(&client, &["workspace", "export", "-o", &target_text]).status.success());
+    assert!(!brok(&client, &["workspace", "export", "-o", &target_text]).status.success(), "not replaced silently");
+    assert!(brok(&client, &["workspace", "export", "-o", &target_text, "--force"]).status.success());
+    assert!(std::fs::read_to_string(target).unwrap().starts_with("# Handover: client"));
+}
