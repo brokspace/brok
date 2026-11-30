@@ -156,3 +156,25 @@ async fn isolation_reaches_an_index_that_is_already_open() {
     brok_core::isolation::set_local(user.paths(), false).unwrap();
     assert!(found().await);
 }
+
+#[tokio::test]
+async fn a_linked_workspace_that_isolates_stops_giving_private_memories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user = user_workspace(tmp.path());
+    let checkout = tmp.path().join("checkout");
+    std::fs::create_dir_all(&checkout).unwrap();
+    let checkout = init_workspace(&checkout, InitOptions::default()).unwrap().workspace;
+    for (dir, title) in [(".brokspace/memory", "zebra private"), (".brokspace-memory", "zebra shared")] {
+        std::fs::create_dir_all(checkout.root().join(dir)).unwrap();
+        std::fs::write(checkout.root().join(dir).join("note.md"), format!("# {title}\n\nzebra note\n")).unwrap();
+    }
+    let index = Index::open(&user, None, Access::ReadOnly).await.unwrap();
+    let titles = || async {
+        let results = index.search(&query("zebra note")).await.unwrap();
+        results.hits.into_iter().filter_map(|h| h.symbol).filter(|s| s.starts_with("zebra")).collect::<Vec<_>>()
+    };
+    assert_eq!(titles().await.len(), 2);
+    // Turned on in the other workspace while this index is open.
+    brok_core::isolation::set_local(checkout.paths(), true).unwrap();
+    assert_eq!(titles().await, ["zebra shared"]);
+}

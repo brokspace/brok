@@ -63,7 +63,9 @@ pub struct LinkStatus {
 impl LinkedIndex {
     /// Every link of `workspace`, not opened yet.
     pub(crate) fn all(workspace: &Workspace) -> Vec<Self> {
-        Link::all(workspace)
+        // An isolated workspace searched by another does not pass on its links.
+        let links = if workspace.shielded() { Vec::new() } else { Link::all(workspace) };
+        links
             .into_iter()
             .map(|link| Self { prefix: prefix(&link, workspace), link, index: None, stamp: None, error: None })
             .collect()

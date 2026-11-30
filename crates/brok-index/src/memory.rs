@@ -63,8 +63,8 @@ struct State {
 
 /// Where the memories come from.
 struct Sources {
-    /// Whether the workspace was isolated when these were chosen.
-    isolated: bool,
+    /// Who was isolated when these were chosen (see [`isolation_of`]).
+    isolation: Vec<bool>,
     folders: Vec<Folder>,
     vault: Option<Vault>,
     links: Vec<Entry>,
@@ -81,17 +81,24 @@ impl MemorySearch {
 
 impl Sources {
     fn of(workspace: &Workspace, links: &[(Link, String)]) -> Self {
-        let isolated = isolated(workspace);
+        let isolation = isolation_of(workspace, links);
+        let shielded = workspace.shielded();
         let root = workspace.root();
         let mut folders = Vec::new();
         let dirs = MemoryDirs::of(workspace.paths(), workspace.config());
         for (scope, dir) in dirs.all() {
+            // An isolated workspace searched by another gives its shared ones only.
+            if shielded && scope != Scope::Shared {
+                continue;
+            }
             let shown_as = brok_core::fsutil::to_workspace_relative(root, dir)
                 .unwrap_or_else(|| dir.to_string_lossy().replace('\\', "/"));
             folders.push(Folder { dir: dir.to_path_buf(), scope, origin: None, shown_as });
         }
 
         let mut link_entries = Vec::new();
+        // Nor what it links: that is not its own to give.
+        let links = if shielded { &[] } else { links };
         for (link, prefix) in links {
             if link.config.memory {
                 let mut add = |dir: PathBuf, scope: Scope, rel: &str| {
@@ -103,7 +110,8 @@ impl Sources {
                     });
                 };
                 add(link.root.join(brok_core::workspace::SHARED_MEMORY_DIR), Scope::Shared, ".brokspace-memory");
-                if link.index() == brok_core::links::LinkIndex::Own {
+                // Never the private memories of a workspace that is isolated.
+                if link.index() == brok_core::links::LinkIndex::Own && !brok_core::isolation::of_directory(&link.root) {
                     add(link.root.join(".brokspace").join("memory"), Scope::Private, ".brokspace/memory");
                 }
             }
@@ -143,12 +151,16 @@ impl Sources {
             }
             Vault::new(root, exclude, config.index.max_file_kb * 1024)
         });
-        Self { isolated, folders, vault, links: link_entries }
+        Self { isolation, folders, vault, links: link_entries }
     }
 }
 
-fn isolated(workspace: &Workspace) -> bool {
-    Isolation::read(workspace.paths(), workspace.config()).on()
+/// Whether this workspace, and then each linked one, is isolated: what is
+/// searched depends on it.
+fn isolation_of(workspace: &Workspace, links: &[(Link, String)]) -> Vec<bool> {
+    std::iter::once(Isolation::read(workspace.paths(), workspace.config()).on())
+        .chain(links.iter().map(|(link, _)| brok_core::isolation::of_directory(&link.root)))
+        .collect()
 }
 
 impl MemorySearch {
@@ -158,7 +170,7 @@ impl MemorySearch {
         let mut guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let state = &mut *guard;
         // Isolation turned on or off while this process runs counts at once.
-        if state.sources.isolated != isolated(&self.workspace) {
+        if state.sources.isolation != isolation_of(&self.workspace, &self.links) {
             *state = State { sources: Sources::of(&self.workspace, &self.links), loaded: None };
         }
         let stamp = state.sources.stamp();

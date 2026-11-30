@@ -82,6 +82,12 @@ impl Isolation {
     }
 }
 
+/// Whether the workspace in the directory `root` is isolated, asked by
+/// another workspace that links it. A directory without Brokspace files is not.
+pub fn of_directory(root: &Path) -> bool {
+    Isolation::read(&WorkspacePaths::new(root), &BrokConfig::default()).on()
+}
+
 /// Path of the local file.
 pub fn local_file(paths: &WorkspacePaths) -> PathBuf {
     paths.brokspace.join(LOCAL_FILE)

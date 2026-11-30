@@ -90,10 +90,11 @@ usual. `brok status` and `brok doctor` say that it is on and who turned it on.
   as isolated.
 - The machine setting is `.brokspace/local.yml`, which Git ignores. A brok older than this feature does
   not read it, so it does not isolate: check with `brok doctor`.
-- **Not covered yet:** linked workspaces and Meta Workspace members are searched as before, including the
-  private memories of a linked workspace on your machine
-  ([brok#272](https://github.com/brokspace/brok/issues/272)). Do not register one client's workspace in
-  another's.
+- **What you register is still searched.** `brok link add` and `brok workspace add` ask before bringing
+  another folder's content into an isolated workspace (`--yes` without a terminal).
+- **Others get less from it.** A workspace that links an isolated one, or has it as a member, searches its
+  code and shared memories, never its private memories. As a member, it also does not pass on what it
+  links.
 - It is not a sandbox: shards and coding agents run with your permissions and can read files. Memories
   already saved as global stay global (`brok memory list --scope global`).
 
@@ -140,8 +141,8 @@ and are labeled with the link (`@checkout`). They are weighted by
 `search.link_weight` (0.8), so your own code wins ties. A link's
 description is searchable too: questions about the dependency find what it
 is and how you use it. Linked workspaces' shared memories (and private ones,
-when the link is a Brokspace workspace on your machine) are searched unless
-`memory: false`.
+when the link is a Brokspace workspace on your machine that is not
+[isolated](#isolated-workspaces)) are searched unless `memory: false`.
 
 Links do not chain: the links of a linked workspace are not followed.
 `brok link add` restarts the background brok when it runs, so searches see

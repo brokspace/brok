@@ -697,3 +697,54 @@ fn an_isolated_workspace_keeps_user_memories_out() {
     assert!(brok(dir.path(), &["config", "unset", "isolated"]).status.success());
     assert!(found(&["search", "zebra"]));
 }
+
+#[test]
+fn an_isolated_member_gives_its_code_and_shared_memories_only() {
+    let root = tempfile::tempdir().unwrap();
+    let (web, api) = (root.path().join("web"), root.path().join("api"));
+    workspace_with(&web, "ui.rs", "fn render_dashboard() {}\n");
+    workspace_with(&api, "billing.rs", "fn compute_zebra_total() {}\n");
+    let money = root.path().join("money");
+    workspace_with(&money, "money.rs", "fn zebra_currency() {}\n");
+    assert!(brok(&api, &["memory", "add", "zebra private note"]).status.success());
+    assert!(brok(&api, &["memory", "add", "--scope", "shared", "zebra shared note"]).status.success());
+    assert!(brok(&api, &["link", "add", "money", "../money"]).status.success());
+    assert!(brok(&web, &["workspace", "add", "../api"]).status.success());
+    let search = || {
+        let output = brok(&web, &["search", "zebra", "--scope", "workspace", "-n", "20"]);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let before = search();
+    for text in ["zebra private note", "zebra shared note", "zebra_currency", "compute_zebra_total"] {
+        assert!(before.contains(text), "{text} missing before: {before}");
+    }
+
+    assert!(brok(&api, &["isolate"]).status.success());
+    let after = search();
+    assert!(after.contains("compute_zebra_total") && after.contains("zebra shared note"), "{after}");
+    assert!(!after.contains("zebra private note") && !after.contains("zebra_currency"), "{after}");
+    // The workspace itself still sees what is its own.
+    assert!(String::from_utf8_lossy(&brok(&api, &["search", "zebra"]).stdout).contains("zebra private note"));
+}
+
+#[test]
+fn an_isolated_workspace_asks_before_taking_in_another_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let (client, other) = (root.path().join("client"), root.path().join("other"));
+    workspace_with(&client, "a.rs", "fn a() {}\n");
+    workspace_with(&other, "b.rs", "fn b() {}\n");
+    assert!(brok(&client, &["isolate"]).status.success());
+    let config = client.join(".brokspace/brok.yml");
+    let before = std::fs::read_to_string(&config).unwrap();
+    for args in [&["link", "add", "other", "../other"][..], &["workspace", "add", "../other", "--json"][..]] {
+        let refused = brok(&client, args);
+        assert!(!refused.status.success(), "{args:?}");
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("--yes"), "{args:?}");
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), before, "{args:?} changed brok.yml");
+    }
+    assert!(brok(&client, &["link", "add", "other", "../other", "--yes"]).status.success());
+    assert!(brok(&client, &["workspace", "add", "../other", "--yes"]).status.success());
+    // Adding what is already there is not asked about again.
+    assert!(brok(&client, &["workspace", "add", "../other"]).status.success());
+}

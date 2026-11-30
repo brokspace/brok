@@ -93,6 +93,11 @@ brok search "invoice total" --scope workspace    # this repository and every mem
 
 `--scope workspace` searches each member that has its own Brokspace (its own `.brokspace`, created with `brok init` there) through its existing index, read-only: a member is never indexed, written to or started by a search. Results name the member (`api:src/billing.rs`, and a `member` field in `--json`). Members without a Brokspace, or whose index cannot be read, are listed as skipped (`skipped_members` in `--json`) and the search continues.
 
+A member that is [isolated](memory.md#isolated-workspaces) gives its code and shared memories, never its
+private ones, and does not pass on what it links. Your global memories and Obsidian vault come from this
+workspace's settings only, never through a member's. In an isolated coordinating workspace,
+`brok workspace add` asks before registering (`--yes` without a terminal).
+
 Searching members by meaning needs brok 0.13.2 or newer; with older versions, members can be ranked by keywords alone.
 
 Each index scores on its own scale, so hits are ranked by their score relative to the best hit of their own index; on a tie this repository comes first. Semantic and text search follow each member's own `embeddings` setting.
