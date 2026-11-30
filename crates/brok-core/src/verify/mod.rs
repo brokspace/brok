@@ -8,17 +8,22 @@
 
 mod approval;
 mod changes;
+mod report;
 mod run;
 
 pub use approval::{Approvals, fingerprint};
 pub(crate) use changes::glob;
 pub use changes::{Changes, Scope};
+pub use report::{Report, ReportStep, SCHEMA_VERSION};
 pub use run::{StepResult, StepStatus, run_step};
+
+use serde::Serialize;
 
 use crate::validation::ValidationStep;
 
 /// The result of a whole profile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Outcome {
     /// Every required step passed.
     Passed,

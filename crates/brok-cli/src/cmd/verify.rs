@@ -11,13 +11,15 @@ use anyhow::{Context, Result, bail};
 use brok_core::provider::default_source_control;
 use brok_core::validation::{ValidationProfile, ValidationStep};
 use brok_core::verify::{
-    Approvals, Changes, Outcome, Scope, StepResult, StepStatus, display_command, run_step, visible,
+    Approvals, Changes, Outcome, Report, Scope, StepResult, StepStatus, display_command, run_step, visible,
 };
 use console::style;
 use dialoguer::Confirm;
 use indicatif::HumanDuration;
 
 use crate::ui;
+
+const NOT_APPROVED: &str = "these commands are not approved: run `brok verify` in a terminal, or pass --yes (for CI)";
 
 /// Arguments of `brok verify`.
 #[derive(Debug, clap::Args)]
@@ -37,6 +39,10 @@ pub struct Args {
     /// Approve the commands for this run only (for CI).
     #[arg(short, long)]
     yes: bool,
+    /// Print the result as one JSON document. Never asks: unapproved
+    /// commands do not run.
+    #[arg(long, conflicts_with = "list")]
+    json: bool,
 }
 
 pub async fn run(cwd: &Path, args: Args) -> Result<ExitCode> {
@@ -60,7 +66,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<ExitCode> {
         (_, true) => Some(Scope::Staged),
         _ => None,
     };
-    let selected = select(root, profile, scope)?;
+    let (selected, unstaged) = select(root, profile, scope)?;
 
     if args.list {
         list(&name, profile, &selected);
@@ -68,24 +74,41 @@ pub async fn run(cwd: &Path, args: Args) -> Result<ExitCode> {
     }
 
     // Nothing to run needs no approval.
-    let approved = !selected.contains(&true) || args.yes || {
-        let approvals = Approvals::user();
-        approvals.as_ref().is_some_and(|a| a.approved(root, &args.profile, profile))
-            || ask(&name, profile, &selected, approvals.as_ref(), root, &args.profile)?
-    };
+    let needed = selected.contains(&true);
+    let approvals = Approvals::user();
+    let remembered = approvals.as_ref().is_some_and(|a| a.approved(root, &args.profile, profile));
+    let mut approved = !needed || args.yes || remembered;
+    if !approved {
+        if args.json {
+            ui::warn(NOT_APPROVED);
+        } else {
+            approved = ask(&name, profile, &selected, approvals.as_ref(), root, &args.profile)?;
+        }
+    } else if needed && !args.json {
+        // What is about to run is always shown.
+        list(&name, profile, &selected);
+    }
 
     let results = if approved {
-        execute(root, profile, &selected).await
+        execute(root, profile, &selected, args.json).await
     } else {
         profile.steps.iter().zip(&selected).map(|(step, &applies)| waiting(step, applies)).collect()
     };
-    Ok(summarize(&results))
+    if !args.json {
+        return Ok(summarize(&results));
+    }
+    let report = Report::new(&args.profile, profile, scope, approved, unstaged, results);
+    let code = ExitCode::from(report.result.exit_code());
+    // A closed pipe is not an error.
+    let _ = writeln!(std::io::stdout(), "{}", serde_json::to_string_pretty(&report)?);
+    Ok(code)
 }
 
 /// Which steps of the profile apply, in order.
-fn select(root: &Path, profile: &ValidationProfile, scope: Option<Scope>) -> Result<Vec<bool>> {
+/// The second value: with `--staged`, files on disk differ from what is staged.
+fn select(root: &Path, profile: &ValidationProfile, scope: Option<Scope>) -> Result<(Vec<bool>, bool)> {
     let Some(scope) = scope else {
-        return Ok(vec![true; profile.steps.len()]);
+        return Ok((vec![true; profile.steps.len()], false));
     };
     let changes = Changes::read(default_source_control().as_ref(), root, scope)
         .context("--changed and --staged need a Git repository")?;
@@ -96,7 +119,7 @@ fn select(root: &Path, profile: &ValidationProfile, scope: Option<Scope>) -> Res
     if changes.unstaged {
         ui::warn("the checks run on the files as they are on disk, including changes that are not staged");
     }
-    Ok(profile.steps.iter().map(|step| changes.select(step)).collect())
+    Ok((profile.steps.iter().map(|step| changes.select(step)).collect(), changes.unstaged))
 }
 
 /// The result of a step that is not going to run.
@@ -125,7 +148,7 @@ fn ask(
 ) -> Result<bool> {
     list(name, profile, selected);
     if !ui::interactive() {
-        ui::warn("these commands are not approved: run `brok verify` in a terminal, or pass --yes (for CI)");
+        ui::warn(NOT_APPROVED);
         return Ok(false);
     }
     let yes = Confirm::new()
@@ -139,7 +162,8 @@ fn ask(
     Ok(yes)
 }
 
-async fn execute(root: &Path, profile: &ValidationProfile, selected: &[bool]) -> Vec<StepResult> {
+/// Runs the selected steps. `quiet`: nothing but the report goes to stdout.
+async fn execute(root: &Path, profile: &ValidationProfile, selected: &[bool], quiet: bool) -> Vec<StepResult> {
     let cancel = Arc::new(AtomicBool::new(false));
     // On Unix a step runs in its own process group, which Ctrl+C in the
     // terminal does not reach: end it from here.
@@ -155,17 +179,21 @@ async fn execute(root: &Path, profile: &ValidationProfile, selected: &[bool]) ->
     for (step, &applies) in profile.steps.iter().zip(selected) {
         if !applies {
             let result = StepResult::skipped(step);
-            show(&result);
+            if !quiet {
+                show(&result);
+            }
             results.push(result);
             continue;
         }
-        let spinner = ui::spinner(format!("{}: {}", visible(&step.name), display_command(step)));
+        let spinner = (!quiet).then(|| ui::spinner(format!("{}: {}", visible(&step.name), display_command(step))));
         let (root, running, flag) = (root.to_path_buf(), step.clone(), cancel.clone());
         let result = tokio::task::spawn_blocking(move || run_step(&root, &running, &flag))
             .await
             .unwrap_or_else(|_| StepResult::not_run(step));
-        spinner.finish_and_clear();
-        show(&result);
+        if let Some(spinner) = spinner {
+            spinner.finish_and_clear();
+            show(&result);
+        }
         results.push(result);
     }
     interrupt.abort();
