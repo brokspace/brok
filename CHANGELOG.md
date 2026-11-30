@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Isolated workspaces: `brok isolate` (this machine) or `isolated: true` in `brok.yml` (everyone) stops global memories and the Obsidian vault from being read or written in a workspace, also by running agents. `brok status` and `brok doctor` show it. Linked workspaces and members are not covered yet ([#272](https://github.com/brokspace/brok/issues/272)).
+
 ## [0.14.1] - 2026-11-30
 
 ### Fixed

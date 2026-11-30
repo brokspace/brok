@@ -69,6 +69,8 @@ enum Command {
     /// Read and change brok.yml (`brok config get search`, `brok config set search.limit 12`).
     #[command(subcommand)]
     Config(cmd::config::Command),
+    /// Keep this workspace apart: no global memories or Obsidian vault here.
+    Isolate(cmd::isolate::Args),
     /// What Brokspace remembers between sessions: decisions, facts, notes, chat sessions.
     #[command(subcommand)]
     Memory(cmd::memory::Command),
@@ -182,6 +184,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Status(args) => cmd::status::run(&cwd, args).await,
         Command::Setup(args) => cmd::setup::run(&cwd, args).await,
         Command::Config(command) => cmd::config::run(&cwd, command).await,
+        Command::Isolate(args) => cmd::isolate::run(&cwd, &args),
         Command::Memory(command) => cmd::memory::run(&cwd, command).await,
         Command::Link(command) => cmd::link::run(&cwd, command).await,
         Command::Workspace(command) => cmd::workspace::run(&cwd, command).await,
@@ -226,6 +229,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Status(_) => "status",
         Command::Setup(_) => "setup",
         Command::Config(_) => "config",
+        Command::Isolate(_) => "isolate",
         Command::Memory(_) => "memory",
         Command::Link(_) => "link",
         Command::Workspace(_) => "workspace",

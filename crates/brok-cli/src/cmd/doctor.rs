@@ -5,6 +5,7 @@ use std::path::Path;
 use anyhow::{Result, bail};
 use brok_core::Workspace;
 use brok_core::config::{Device, EmbeddingsConfig};
+use brok_core::isolation::Isolation;
 use brok_index::{Access, Index, ModelFiles};
 use brok_shard::{Registry, SYSTEM_AGENT};
 use console::style;
@@ -128,6 +129,19 @@ pub async fn checks(cwd: &Path) -> Vec<Check> {
 async fn check_workspace(workspace: &Workspace, report: &mut Report) {
     let config = workspace.config();
     report.line(Status::Ok, "workspace", &workspace.root().display().to_string(), None);
+
+    let isolation = Isolation::read(workspace.paths(), config);
+    if let Some(problem) = &isolation.problem {
+        report.line(
+            Status::Warn,
+            "isolation",
+            &format!("{problem}; the workspace is treated as isolated"),
+            Some("fix the file, or run `brok isolate --off` to remove this machine's setting"),
+        );
+    } else if isolation.on() {
+        let detail = format!("on ({}): global memories and the Obsidian vault are off", isolation.reason());
+        report.line(Status::Ok, "isolation", &detail, None);
+    }
 
     // Index files sit ~110 characters below the workspace root.
     let deepest = workspace.root().as_os_str().len() + 110;

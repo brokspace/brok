@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
+use brok_core::isolation::Isolation;
 use brok_core::memory::{Kind, Memory, Scope, load_dir, obsidian_vault};
 use brok_core::{Link, MemoryDirs, Workspace};
 use brok_sdk::payload::SearchHit;
@@ -49,16 +50,38 @@ struct Loaded {
 
 /// The memories visible from a workspace.
 pub(crate) struct MemorySearch {
+    workspace: Workspace,
+    links: Vec<(Link, String)>,
+    state: Mutex<State>,
+}
+
+/// What is searched, and what was read from it.
+struct State {
+    sources: Sources,
+    loaded: Option<Loaded>,
+}
+
+/// Where the memories come from.
+struct Sources {
+    /// Whether the workspace was isolated when these were chosen.
+    isolated: bool,
     folders: Vec<Folder>,
     vault: Option<Vault>,
     links: Vec<Entry>,
-    loaded: Mutex<Option<Loaded>>,
 }
 
 impl MemorySearch {
     /// The memories of `workspace` and of the linked workspaces in `links`
     /// (with the path prefix their files are shown with).
     pub(crate) fn new(workspace: &Workspace, links: &[(Link, String)]) -> Self {
+        let state = Mutex::new(State { sources: Sources::of(workspace, links), loaded: None });
+        Self { workspace: workspace.clone(), links: links.to_vec(), state }
+    }
+}
+
+impl Sources {
+    fn of(workspace: &Workspace, links: &[(Link, String)]) -> Self {
+        let isolated = isolated(workspace);
         let root = workspace.root();
         let mut folders = Vec::new();
         let dirs = MemoryDirs::of(workspace.paths(), workspace.config());
@@ -120,18 +143,29 @@ impl MemorySearch {
             }
             Vault::new(root, exclude, config.index.max_file_kb * 1024)
         });
-        Self { folders, vault, links: link_entries, loaded: Mutex::new(None) }
+        Self { isolated, folders, vault, links: link_entries }
     }
+}
 
+fn isolated(workspace: &Workspace) -> bool {
+    Isolation::read(workspace.paths(), workspace.config()).on()
+}
+
+impl MemorySearch {
     /// The best memories for `query`, scored by their relevance (0 to 1,
     /// see `Bm25Index::search_relevance`).
     pub(crate) fn search(&self, query: &str, limit: usize) -> Vec<SearchHit> {
-        let mut guard = self.loaded.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let stamp = self.stamp();
-        if guard.as_ref().is_none_or(|loaded| loaded.stamp != stamp) {
-            *guard = Some(self.load(stamp));
+        let mut guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = &mut *guard;
+        // Isolation turned on or off while this process runs counts at once.
+        if state.sources.isolated != isolated(&self.workspace) {
+            *state = State { sources: Sources::of(&self.workspace, &self.links), loaded: None };
         }
-        let Some(loaded) = guard.as_ref() else { return Vec::new() };
+        let stamp = state.sources.stamp();
+        if state.loaded.as_ref().is_none_or(|loaded| loaded.stamp != stamp) {
+            state.loaded = Some(state.sources.load(stamp));
+        }
+        let Some(loaded) = state.loaded.as_ref() else { return Vec::new() };
         loaded
             .bm25
             .search_relevance(query, limit)
@@ -139,7 +173,9 @@ impl MemorySearch {
             .filter_map(|(id, relevance)| Some(hit(&loaded.entries[id.parse::<usize>().ok()?], relevance)))
             .collect()
     }
+}
 
+impl Sources {
     /// Modification time and entry count of every folder.
     fn stamp(&self) -> Vec<(u64, u64)> {
         self.folders

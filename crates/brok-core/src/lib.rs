@@ -9,6 +9,7 @@ mod error;
 pub mod fsutil;
 pub mod git;
 pub mod init;
+pub mod isolation;
 pub mod links;
 pub mod members;
 pub mod memory;
