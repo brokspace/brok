@@ -48,6 +48,8 @@ enum Command {
     Chat(cmd::chat::Args),
     /// AI code review of your changes (uncommitted, staged or a branch).
     Review(cmd::git_assist::ReviewArgs),
+    /// Run the project's checks from brok.yml, after you approve them.
+    Verify(cmd::verify::Args),
     /// Write a commit message for the staged changes, then commit.
     Commit(cmd::git_assist::CommitArgs),
     /// Start brok in the background (bus, live indexing, agent).
@@ -146,7 +148,7 @@ fn main() -> ExitCode {
     };
     let command = command_name(&cli.command);
     match runtime.block_on(run(cli)) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(e) => {
             let message = format!("{e:#}");
             metrics::recorder().record_error(command, &message);
@@ -156,13 +158,15 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(cli: Cli) -> anyhow::Result<()> {
+async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     let cwd = match cli.dir {
         Some(dir) => dir,
         None => std::env::current_dir()?,
     };
     metrics::init(&cwd);
-    match cli.command {
+    let done = match cli.command {
+        // Its exit code says how the checks went.
+        Command::Verify(args) => return cmd::verify::run(&cwd, args).await,
         Command::Init(args) => cmd::init::run(&cwd, args).await,
         Command::Index(args) => cmd::index::run(&cwd, args).await,
         Command::Search(args) => cmd::search::run(&cwd, args).await,
@@ -199,7 +203,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Shard(command) => cmd::shard::run(&cwd, command).await,
         Command::Model(command) => cmd::model::run(&cwd, command).await,
         Command::Bus(command) => cmd::bus::run(&cwd, command).await,
-    }
+    };
+    done.map(|()| ExitCode::SUCCESS)
 }
 
 /// The subcommand's name, for metrics and reports.
@@ -212,6 +217,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Chat(_) => "chat",
         Command::Review(_) => "review",
         Command::Commit(_) => "commit",
+        Command::Verify(_) => "verify",
         Command::Start => "start",
         Command::Stop => "stop",
         Command::Restart => "restart",

@@ -8,7 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `brok.yml` can describe a project's checks in `validation.profiles`, for the coming `brok verify`. This version reads and validates them and runs nothing ([#76](https://github.com/brokspace/brok/issues/76)).
+- `brok verify` runs a project's checks, described in `validation.profiles` in `brok.yml`: each is one program and its arguments, with a time limit. It runs them only after you approve them (or with `--yes`, for CI), shows what passed, failed or could not run, and says so with its exit code ([#76](https://github.com/brokspace/brok/issues/76)).
 
 ## [0.13.5] - 2026-11-30
 

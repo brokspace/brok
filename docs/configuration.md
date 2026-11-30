@@ -99,9 +99,9 @@ See [troubleshooting.md](troubleshooting.md#metrics) for what is recorded.
 
 ## `validation`
 
-The project's checks, for `brok verify` ([brok#76](https://github.com/brokspace/brok/issues/76),
-[ADR 0019](adr/0019-validation-profiles-and-approval.md)). **Nothing runs them yet:** this version reads
-and validates the section. Without it, `brok.yml` and every command behave as before.
+The project's checks, run by `brok verify`
+([ADR 0019](adr/0019-validation-profiles-and-approval.md)). Without this section, `brok.yml` and every
+other command behave as before.
 
 ```yaml
 validation:
@@ -127,8 +127,34 @@ validation:
 | `timeout_secs` | Default 600, at most 86400. |
 | `required` | Default `true`. An optional step never changes the overall result. |
 
-`brok.yml` comes with the repository, so these commands will only run after you approve them. A brok
-older than this section stops on it as an unknown key.
+A brok older than this section stops on it as an unknown key.
+
+### Running the checks
+
+```sh
+brok verify                      # the default profile
+brok verify --profile release
+brok verify --list               # show the commands, run nothing
+brok verify --yes                # for CI: approve this run only
+```
+
+`brok.yml` comes with the repository, so `brok verify` shows the commands and asks before it runs them.
+Your answer is kept in your user configuration directory (`approvals.json`) for that folder and that
+profile, until the profile changes. Without a terminal, unapproved commands do not run.
+
+Approval is not a sandbox: the checks run with your permissions and environment, and approving
+`./scripts/test.sh` approves that command line, not what the script contains. Read them before you
+approve a repository you do not trust.
+
+| Result | Meaning | Exit code |
+|---|---|---:|
+| passed | every required step passed | 0 |
+| failed | a required step failed or ran out of time | 1 |
+| incomplete | a required step could not start, or did not run | 3 |
+
+All steps run, in order, even after one fails. When a step runs out of time, or you press Ctrl+C, the
+step and the processes it started are ended. The end of a failed step's output is shown, with what
+looks like a secret masked. On Windows, commands such as `npm` are found as `npm.cmd`.
 
 ## `llm`
 
