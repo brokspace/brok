@@ -69,6 +69,10 @@ the default agent, `brew install brokspace/brok/brok-agent`.
 [Getting started](docs/getting-started.md#1-install-brok), then
 `sudo apt install brok brok-agent`.
 
+On Windows both programs need the
+[Microsoft Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
+(x64). Most machines have it, and the script says when it is missing.
+
 Managed (corporate) Windows machines often block downloaded scripts. Then
 install by hand: download `brok-windows-x86_64.exe` and
 `brok-agent-windows-x86_64.exe` from the

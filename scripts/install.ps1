@@ -49,6 +49,21 @@ elseif (-not (($UserPath -split ';') -contains $InstallDir)) {
     Write-Host "- added $InstallDir to your user PATH (new terminals pick it up)"
 }
 
+# Both need the Microsoft Visual C++ runtime. Without it Windows ends them
+# before they can say anything: 0xC0000135 (missing) or 0xC0000139 (too old).
+foreach ($Bin in @('brok', 'brok-agent')) {
+    & (Join-Path $InstallDir "$Bin.exe") --version | Out-Null
+    if (@(-1073741515, -1073741511) -contains $LASTEXITCODE) {
+        throw @"
+$Bin is installed in $InstallDir but cannot start: the Microsoft Visual C++ Redistributable (x64) is missing or too old.
+Install it, then run '$Bin --version' in a new terminal:
+  winget install --id Microsoft.VCRedist.2015+.x64
+  or download https://aka.ms/vs/17/release/vc_redist.x64.exe
+"@
+    }
+    if ($LASTEXITCODE -ne 0) { throw "$Bin is installed in $InstallDir but '$Bin --version' failed (exit code $LASTEXITCODE)." }
+}
+
 Write-Host "OK: installed brok and brok-agent into $InstallDir"
 Write-Host ""
 Write-Host "Next, in your project:  brok init"
