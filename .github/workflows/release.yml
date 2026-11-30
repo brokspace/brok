@@ -55,8 +55,19 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            build-essential ca-certificates cmake curl git gpg-agent libssl-dev perl pkg-config software-properties-common unzip
-          add-apt-repository -y ppa:ubuntu-toolchain-r/test
+            build-essential ca-certificates cmake curl git gnupg libssl-dev perl pkg-config unzip
+          # The ubuntu-toolchain-r/test PPA, added by hand: add-apt-repository
+          # asks Launchpad for its key and fails the release when that times
+          # out. The key must have the PPA's published fingerprint.
+          toolchain_key=C8EC952E2A0E1FBDC5090F6A2C277A0A352154E5
+          curl -fsSL --retry 8 --retry-delay 15 --retry-connrefused --max-time 60 \
+            "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$toolchain_key" -o /tmp/toolchain.asc
+          found="$(gpg --show-keys --with-colons /tmp/toolchain.asc | awk -F: '$1 == "fpr" { print $10 }')"
+          if [ "$found" != "$toolchain_key" ]; then
+            echo "::error::unexpected toolchain PPA key: $found"; exit 1
+          fi
+          gpg --dearmor < /tmp/toolchain.asc > /usr/share/keyrings/ubuntu-toolchain-r.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-toolchain-r.gpg] https://ppa.launchpadcontent.net/ubuntu-toolchain-r/test/ubuntu focal main" > /etc/apt/sources.list.d/ubuntu-toolchain-r.list
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc-13 g++-13
           # gh uploads the release asset
