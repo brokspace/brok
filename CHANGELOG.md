@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - On a Windows machine without the Microsoft Visual C++ Redistributable, the install script reported success for programs that could not start. It now checks both and says what to install; the guides list the requirement.
+- The Linux x86_64 release build no longer depends on Launchpad answering to add its compiler packages.
 
 ### Changed
 
