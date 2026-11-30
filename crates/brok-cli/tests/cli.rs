@@ -748,3 +748,49 @@ fn an_isolated_workspace_asks_before_taking_in_another_folder() {
     // Adding what is already there is not asked about again.
     assert!(brok(&client, &["workspace", "add", "../other"]).status.success());
 }
+
+#[test]
+fn an_isolated_workspace_does_not_take_or_give_the_default_model() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("user-config");
+    std::fs::create_dir_all(&config).unwrap();
+    let defaults = "llm:\n  default: mine\n  providers:\n    mine:\n      base_url: http://127.0.0.1:9/v1\n      model: my-own-model\n";
+    std::fs::write(config.join("config.yml"), defaults).unwrap();
+    let init = |name: &str, extra: &[&str]| {
+        let dir = root.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_brok"))
+            .args(["init", "--yes", "--no-agent", "--skip-model", "--no-integrations", "--no-index"])
+            .args(extra)
+            .current_dir(&dir)
+            .env("BROK_MODELS_DIR", root.path().join(".models"))
+            .env("BROK_CONFIG_DIR", &config)
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("brok runs");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let yaml = std::fs::read_to_string(dir.join(".brokspace/brok.yml")).unwrap();
+        (dir, yaml, String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+
+    let (_, yaml, _) = init("ordinary", &[]);
+    assert!(yaml.contains("my-own-model"), "applied as before: {yaml}");
+
+    // `--yes` is not agreement to use it in an isolated workspace.
+    let (client, yaml, said) = init("client", &["--isolated"]);
+    assert!(!yaml.contains("my-own-model"), "{yaml}");
+    assert!(said.contains("my-own-model") && said.contains("Not applied"), "{said}");
+    assert!(client.join(".brokspace/local.yml").is_file());
+
+    // And its own choice does not become the default.
+    let chosen = Command::new(env!("CARGO_BIN_EXE_brok"))
+        .args(["setup", "llm", "--provider", "ollama", "--model", "client-model"])
+        .current_dir(&client)
+        .env("BROK_CONFIG_DIR", &config)
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("brok runs");
+    assert!(chosen.status.success(), "{}", String::from_utf8_lossy(&chosen.stderr));
+    assert!(std::fs::read_to_string(client.join(".brokspace/brok.yml")).unwrap().contains("client-model"));
+    assert_eq!(std::fs::read_to_string(config.join("config.yml")).unwrap(), defaults);
+}
