@@ -95,7 +95,8 @@ usual. `brok status` and `brok doctor` say that it is on and who turned it on.
   a terminal (`--yes` is not that agreement), and a model chosen with `brok setup llm` in an isolated
   workspace does not become your default.
 - **What you register is still searched.** `brok link add` and `brok workspace add` ask before bringing
-  another folder's content into an isolated workspace (`--yes` without a terminal).
+  another folder's content into an isolated workspace (`--yes` without a terminal), and `brok status` and
+  `brok doctor` list what is searched from other folders.
 - **Others get less from it.** A workspace that links an isolated one, or has it as a member, searches its
   code and shared memories, never its private memories. As a member, it also does not pass on what it
   links.

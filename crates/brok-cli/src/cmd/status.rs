@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use brok_core::Workspace;
-use brok_core::isolation::Isolation;
+use brok_core::isolation::{Isolation, brought_in};
 use brok_index::{Access, Index, PartitionStatus};
 use brok_shard::{InstalledShard, Registry};
 use console::style;
@@ -111,6 +111,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let isolation = Isolation::read(workspace.paths(), config);
     if isolation.on() {
         println!("  isolated ({}): global memories and the Obsidian vault are off", isolation.reason());
+        let outside = brought_in(config);
+        if !outside.is_empty() {
+            println!("  still searched from other folders: {}", outside.join(", "));
+        }
     }
     if config.memory.enabled {
         let counts = memory_counts(&workspace);
