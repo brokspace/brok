@@ -58,6 +58,8 @@ jobs:
           $output = docker run --rm -e BROK_NO_MODIFY_PATH=1 -v "${PWD}\scripts:C:\scripts" mcr.microsoft.com/windows/servercore:ltsc2025 `
             powershell -NoProfile -Command "Get-Content -Raw C:\scripts\install.ps1 | Invoke-Expression" 2>&1 | Out-String
           Write-Host $output
-          if ($output -notmatch 'cannot start: the Microsoft Visual C\+\+ Redistributable') { throw 'the installer did not name the missing runtime' }
-          if ($output -match 'OK: installed') { throw 'the installer reported success' }
+          # PowerShell wraps long errors: compare without the line breaks.
+          $flat = $output -replace '\s+', ' '
+          if ($flat -notmatch 'cannot start: the Microsoft Visual C\+\+ Redistributable') { throw 'the installer did not name the missing runtime' }
+          if ($flat -match 'OK: installed') { throw 'the installer reported success' }
           exit 0
