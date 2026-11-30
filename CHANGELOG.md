@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.4] - 2026-11-30
+
 ### Fixed
 
 - On a Windows machine without the Microsoft Visual C++ Redistributable, the install script reported success for programs that could not start. It now checks both and says what to install; the guides list the requirement.
