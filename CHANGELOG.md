@@ -6,11 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Search finds endpoints and tables: OpenAPI and Swagger files are indexed one operation and one schema at a time, SQL files one `CREATE TABLE` or `CREATE VIEW` at a time. An existing index picks this up for a file when it changes, or at once with `brok index --rebuild` ([#265](https://github.com/brokspace/brok/issues/265)).
+
 ## [0.15.0] - 2026-12-01
 
 ### Added
 
-- Search finds endpoints and tables: OpenAPI and Swagger files are indexed one operation and one schema at a time, SQL files one `CREATE TABLE` or `CREATE VIEW` at a time. An existing index picks this up for a file when it changes, or at once with `brok index --rebuild` ([#265](https://github.com/brokspace/brok/issues/265)).
 - A guide to installing brok, the agent, the search model, a local model and the extension on a machine without internet access, with checksum and attestation checks ([#267](https://github.com/brokspace/brok/issues/267)).
 - A shard activity log for debugging, off by default: `brok config set debug.shard_log true` records installs, starts, exits and granted permissions in `.brokspace/audit/` ([#263](https://github.com/brokspace/brok/issues/263)).
 - `brok workspace export` writes a handover document (Markdown or JSON) with the repositories, shared memories, skills and shards of a workspace: nothing personal unless asked for, secrets masked and this machine's paths rewritten ([#261](https://github.com/brokspace/brok/issues/261)).
