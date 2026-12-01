@@ -1,0 +1,99 @@
+# Installing without internet access
+
+For a machine that cannot reach the internet: download on a connected machine, copy the files, and check
+them on the other side. After this, search, answers from a local model and the editor extension work with no
+network.
+
+The commands are for Linux x86_64. For another platform take its release files; the paths on macOS and
+Windows are noted, and those platforms were not tried.
+
+**Needed on the offline machine:** Git, a local model server such as [Ollama](https://ollama.com) installed
+the way its own documentation describes, and VS Code (or a fork) if you want the extension.
+
+## 1. On a connected machine
+
+Needs `curl`, the [GitHub CLI](https://cli.github.com) (`gh`) and Ollama.
+
+```sh
+mkdir -p bundle/bin bundle/models/nomic-embed-text-v1.5 && cd bundle
+
+# brok and brok-agent, each with its checksum
+(cd bin && for repo in brok brok-agent; do
+  gh release download --repo brokspace/$repo --pattern "$repo-linux-x86_64" --pattern "$repo-linux-x86_64.sha256"
+done)
+
+# Build provenance of brok, and what is needed to check it offline
+gh attestation download bin/brok-linux-x86_64 --repo brokspace/brok
+mv sha256:*.jsonl brok.attestation.jsonl
+gh attestation trusted-root > trusted_root.jsonl
+cp "$(command -v gh)" bin/            # only if the offline machine has no gh (same platform)
+
+# The search model (about 140 MB)
+base=https://huggingface.co/nomic-ai/nomic-embed-text-v1.5/resolve/main
+curl -fL -o models/nomic-embed-text-v1.5/tokenizer.json $base/tokenizer.json
+curl -fL -o models/nomic-embed-text-v1.5/model_quantized.onnx $base/onnx/model_quantized.onnx
+
+# A language model: pick one for the offline machine (docs/local-llm.md)
+ollama pull qwen2.5-coder:7b
+cp -r ~/.ollama/models ollama-models  # macOS: ~/.ollama/models, Windows: %USERPROFILE%\.ollama\models
+
+# The editor extension
+gh release download --repo brokspace/vscode --pattern '*.vsix'
+```
+
+Copy the `bundle` folder to the offline machine.
+
+## 2. On the offline machine
+
+Check the files first:
+
+```sh
+cd bundle/bin
+for f in brok-linux-x86_64 brok-agent-linux-x86_64; do
+  echo "$(cat $f.sha256)  $f" | sha256sum -c       # macOS: shasum -a 256 -c
+done
+gh attestation verify brok-linux-x86_64 --repo brokspace/brok \
+  --bundle ../brok.attestation.jsonl --custom-trusted-root ../trusted_root.jsonl && echo verified
+cd ..
+```
+
+`gh` may print nothing when the output is not a terminal: the exit code says whether it verified.
+
+What can be checked today: `brok` has a checksum and a build attestation. `brok-agent` has a checksum, and
+attestations from its next release on. The extension file has neither: get it from the release page over
+HTTPS.
+
+Then install:
+
+```sh
+mkdir -p ~/.local/bin ~/.cache/brokspace
+install -m 755 bin/brok-linux-x86_64 ~/.local/bin/brok
+install -m 755 bin/brok-agent-linux-x86_64 ~/.local/bin/brok-agent   # next to brok
+cp -r models ~/.cache/brokspace/        # macOS: ~/Library/Caches/brokspace, Windows: %LOCALAPPDATA%\brokspace
+mkdir -p ~/.ollama && cp -r ollama-models/. ~/.ollama/models/        # then start Ollama
+code --install-extension brokspace-*.vsix
+```
+
+Make sure `~/.local/bin` is on your `PATH`, then:
+
+```sh
+cd your-project
+brok init            # finds the copied search model, the agent and Ollama's model
+brok doctor
+brok search "how does X work"
+brok ask "what does this project do?"
+```
+
+## What does not work offline
+
+- `brok upgrade`, the extension's **Install brok** download and extension updates: repeat this guide with
+  newer files.
+- Git links and Git members of a Meta Workspace, and shards installed from a URL: use folders you copied.
+- Hosted model providers.
+
+## How this was checked
+
+With brok 0.14.1, brok-agent 0.5.3 and extension 0.6.3 on 2026-12-01: checksums, the attestation (and that a
+changed file fails it), `brok init`, search, a question answered by a small Ollama model and `brok doctor`
+in a Linux container without a network (it had Ollama installed, and no Git, which `brok doctor` reports);
+the extension installed from its file with networking turned off.
