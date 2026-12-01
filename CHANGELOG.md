@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A guide to installing brok, the agent, the search model, a local model and the extension on a machine without internet access, with checksum and attestation checks ([#267](https://github.com/brokspace/brok/issues/267)).
 - A shard activity log for debugging, off by default: `brok config set debug.shard_log true` records installs, starts, exits and granted permissions in `.brokspace/audit/` ([#263](https://github.com/brokspace/brok/issues/263)).
 - `brok workspace export` writes a handover document (Markdown or JSON) with the repositories, shared memories, skills and shards of a workspace: nothing personal unless asked for, secrets masked and this machine's paths rewritten ([#261](https://github.com/brokspace/brok/issues/261)).
 - `brok status` and `brok doctor` of an isolated workspace list the links and members still searched from other folders, and `brok init` mentions `brok isolate` ([#272](https://github.com/brokspace/brok/issues/272)).
