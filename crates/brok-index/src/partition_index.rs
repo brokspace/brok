@@ -29,6 +29,9 @@ const HALF_VECTORS_VERSION: u32 = 2;
 /// Manifest of a partition whose rows may wait for their vectors (ADR 0018).
 /// brok 0.11 and earlier rebuild it.
 const PENDING_VECTORS_VERSION: u32 = 3;
+/// Manifest of a partition whose built-in store is made of segments, written
+/// by what changed (brokspace/brok#308). brok 0.17 and earlier rebuild it.
+const SEGMENTS_VERSION: u32 = 4;
 
 /// Embedding settings an index was built with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,8 +111,10 @@ impl PartitionIndex {
 
         let manifest = match stored {
             Some(m)
-                if matches!(m.version, MANIFEST_VERSION | HALF_VECTORS_VERSION | PENDING_VECTORS_VERSION)
-                    && m.backend == expected.backend
+                if matches!(
+                    m.version,
+                    MANIFEST_VERSION | HALF_VECTORS_VERSION | PENDING_VECTORS_VERSION | SEGMENTS_VERSION
+                ) && m.backend == expected.backend
                     && m.embedding == expected.embedding =>
             {
                 m
@@ -174,6 +179,7 @@ impl PartitionIndex {
         self.store.commit().await?;
         let format = self.store.format();
         self.manifest.version = match self.store.dims() {
+            _ if self.store.backend_name() == "arrow" => SEGMENTS_VERSION,
             Some(_) if format.optional => PENDING_VECTORS_VERSION,
             Some(_) if format.precision == Precision::Half => HALF_VECTORS_VERSION,
             _ => MANIFEST_VERSION,
@@ -235,19 +241,19 @@ mod tests {
         old.store.append(&[sample("a1", "a.rs")], Some(&[vec![1.0, 0.0]])).await.unwrap();
         old.record("a.rs".into(), FileRecord { hash: "h".into(), size: 1, modified: 1, chunks: 1, pending: false });
         old.save().await.unwrap();
-        assert_eq!(version(), 1);
+        assert_eq!(version(), 4, "the built-in store is made of segments from 0.18");
 
         let mut kept = open().await.unwrap();
         assert_eq!((kept.files().len(), kept.store.format().precision), (1, Precision::Single), "not rebuilt");
         assert!(!kept.defers_vectors(), "its table requires them");
         kept.save().await.unwrap();
-        assert_eq!(version(), 1);
+        assert_eq!(version(), 4);
 
         kept.reset(StoreBackend::Arrow).await.unwrap();
         kept.store.append(&[sample("a1", "a.rs")], Some(&[vec![1.0, 0.0]])).await.unwrap();
         kept.record("a.rs".into(), FileRecord { hash: "h".into(), size: 1, modified: 1, chunks: 1, pending: false });
         kept.save().await.unwrap();
-        assert_eq!(version(), 3);
+        assert_eq!(version(), 4);
         let reopened = open().await.unwrap();
         assert_eq!((reopened.files().len(), reopened.store.format()), (1, VectorFormat::default()));
     }

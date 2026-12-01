@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The built-in (Arrow) store writes only what changed: saving one file at 100 000 chunks takes 15 ms instead of 0.7 to 4 s, and the index no longer grows with updates. Small pieces are merged, and removed content leaves the disk when its piece is rewritten (at once with `brok index --rebuild`). An index made by an earlier brok is read as it is and converted by its next save, without embedding again; a brok 0.17 or older meeting a converted index rebuilds it, so set `index.store: arrow` and keep one version per workspace ([#308](https://github.com/brokspace/brok/issues/308)).
 - Search by meaning in the built-in (Arrow) store uses all cores: on a 20 thread machine, 6 ms instead of 74 ms at 100 000 chunks ([#309](https://github.com/brokspace/brok/issues/309)).
 
 ## [0.17.0] - 2026-12-01
