@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use brok_core::config::LlmConfig;
 use brok_sdk::payload::{AskChunk, AskDone, AskFailed, AskRequest};
 use brok_sdk::{BrokClient, Event};
 use console::style;
@@ -57,7 +58,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         skill: None,
         history,
     };
-    answer(&client, &request, Output::text_or_json(args.json)).await.map(drop)
+    answer(&client, &request, Output::text_or_json(args.json), &workspace.config().llm).await.map(drop)
 }
 
 /// Where answer fragments go.
@@ -82,17 +83,19 @@ impl Output {
 
 /// Sends `request` to the agent and streams the answer to stdout (sources
 /// go to stderr so the answer can be piped). Returns the full answer.
-pub async fn stream(client: &BrokClient, request: &AskRequest) -> Result<String> {
-    answer(client, request, Output::Terminal).await
+pub async fn stream(client: &BrokClient, request: &AskRequest, llm: &LlmConfig) -> Result<String> {
+    answer(client, request, Output::Terminal, llm).await
 }
 
 /// Sends `request` and returns the full answer text.
-pub async fn answer(client: &BrokClient, request: &AskRequest, output: Output) -> Result<String> {
+pub async fn answer(client: &BrokClient, request: &AskRequest, output: Output, llm: &LlmConfig) -> Result<String> {
     let mut waiting = (output == Output::Terminal && ui::interactive())
         .then(|| ui::spinner("Thinking (a local model on a CPU can take a minute or more)"));
     let started = Instant::now();
     let mut first_token = None;
-    let result = receive(client, request, output, &mut waiting, &mut first_token).await;
+    let asked = request.provider.as_deref().unwrap_or(&llm.default);
+    let fallback = llm.fallback.as_deref().map(|fallback| (asked, fallback));
+    let result = receive(client, request, output, fallback, &mut waiting, &mut first_token).await;
     if let Some(spinner) = waiting {
         spinner.finish_and_clear();
     }
@@ -117,6 +120,7 @@ async fn receive(
     client: &BrokClient,
     request: &AskRequest,
     output: Output,
+    fallback: Option<(&str, &str)>,
     waiting: &mut Option<indicatif::ProgressBar>,
     first_token: &mut Option<Instant>,
 ) -> Result<(String, AskDone)> {
@@ -145,15 +149,26 @@ async fn receive(
             stdout.flush()?;
             text.push_str(&chunk.text);
         } else if let Ok(done) = reply.decode::<AskDone>() {
+            let replaced = replaced_provider(fallback, &done.provider);
+            if output == Output::Terminal {
+                writeln!(stdout)?;
+            }
+            // On stderr, so the answer (or a commit message) stays as it is.
+            if let Some(asked) = replaced {
+                ui::warn(&format!(
+                    "Answered by the fallback `{}` ({}): `{asked}` is out of quota or rate limited",
+                    done.provider, done.model
+                ));
+            }
             match output {
-                Output::Terminal => {
-                    writeln!(stdout)?;
-                    print_sources(&done);
-                }
+                Output::Terminal => print_sources(&done),
                 Output::Json => {
-                    let event = json!({
+                    let mut event = json!({
                         "type": "done", "provider": done.provider, "model": done.model, "sources": done.sources,
                     });
+                    if let Some(asked) = replaced {
+                        event["fallback_from"] = json!(asked);
+                    }
                     writeln!(stdout, "{event}")?;
                     stdout.flush()?;
                 }
@@ -166,6 +181,12 @@ async fn receive(
     }
 }
 
+/// The provider that was asked, when the answer came from the fallback
+/// instead. `fallback` is `(asked, fallback)`.
+fn replaced_provider<'a>(fallback: Option<(&'a str, &str)>, answered: &str) -> Option<&'a str> {
+    fallback.filter(|(asked, fallback)| *fallback == answered && *asked != answered).map(|(asked, _)| asked)
+}
+
 fn print_sources(done: &AskDone) {
     if done.sources.is_empty() {
         return;
@@ -174,5 +195,19 @@ fn print_sources(done: &AskDone) {
     for source in &done.sources {
         let symbol = source.symbol.as_deref().map(|s| format!(" ({s})")).unwrap_or_default();
         eprintln!("  {}", style(format!("{}:{}-{}{symbol}", source.path, source.start_line, source.end_line)).dim());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_fallback_is_named_only_when_it_took_over() {
+        let configured = Some(("hosted", "local"));
+        assert_eq!(replaced_provider(configured, "local"), Some("hosted"));
+        assert_eq!(replaced_provider(configured, "hosted"), None);
+        assert_eq!(replaced_provider(Some(("local", "local")), "local"), None, "asked for it");
+        assert_eq!(replaced_provider(None, "local"), None);
     }
 }

@@ -98,7 +98,8 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 }),
                 history: Vec::new(),
             };
-            super::ask::answer(&client, &request, super::ask::Output::text_or_json(json)).await.map(drop)
+            let output = super::ask::Output::text_or_json(json);
+            super::ask::answer(&client, &request, output, &workspace.config().llm).await.map(drop)
         }
         Command::New { name, user_invoked, dir } => {
             let parent = dir.unwrap_or_else(|| brok_skills::workspace_skills_dir(&workspace));

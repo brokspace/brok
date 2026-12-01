@@ -4,6 +4,7 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 use brok_core::Workspace;
+use brok_core::config::LlmConfig;
 use brok_core::config::{Device, EmbeddingsConfig};
 use brok_core::isolation::{Isolation, brought_in};
 use brok_index::{Access, Index, ModelFiles};
@@ -126,6 +127,51 @@ pub async fn checks(cwd: &Path) -> Vec<Check> {
     report.checks
 }
 
+/// Whether the provider `name` can answer.
+async fn check_model(llm: &LlmConfig, name: &str, label: &str, report: &mut Report) {
+    match llm.providers.get(name) {
+        Some(provider) => {
+            let missing_key = provider.api_key_env.as_ref().filter(|var| std::env::var_os(var).is_none());
+            if let Some(var) = missing_key {
+                report.line(
+                    Status::Warn,
+                    label,
+                    &format!("{name}: {var} is not set"),
+                    Some(&format!("export {var}=...")),
+                );
+            } else {
+                match local_llm::list_models(&provider.base_url).await {
+                    Some(models) if local_llm::has_model(&models, &provider.model) || models.is_empty() => report.line(
+                        Status::Ok,
+                        label,
+                        &format!("{name}: {} at {}", provider.model, provider.base_url),
+                        None,
+                    ),
+                    Some(_) if name == "ollama" => report.line(
+                        Status::Warn,
+                        label,
+                        &format!("{name} is running but `{}` is not installed", provider.model),
+                        Some(&format!("ollama pull {}", provider.model)),
+                    ),
+                    Some(_) => report.line(
+                        Status::Warn,
+                        label,
+                        &format!("{name}: model `{}` not listed", provider.model),
+                        Some("brok setup llm"),
+                    ),
+                    None => report.line(
+                        Status::Warn,
+                        label,
+                        &format!("{name} not reachable at {}", provider.base_url),
+                        Some("start Ollama / LM Studio, then `brok setup llm` (search works without it)"),
+                    ),
+                }
+            }
+        }
+        None => report.line(Status::Fail, label, "llm.default is not a configured provider", Some("brok setup llm")),
+    }
+}
+
 async fn check_workspace(workspace: &Workspace, report: &mut Report) {
     let config = workspace.config();
     report.line(Status::Ok, "workspace", &workspace.root().display().to_string(), None);
@@ -205,47 +251,9 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
         report.line(Status::Warn, "batch size", &detail, Some(fix));
     }
 
-    match config.llm.providers.get(&config.llm.default) {
-        Some(provider) => {
-            let name = &config.llm.default;
-            let missing_key = provider.api_key_env.as_ref().filter(|var| std::env::var_os(var).is_none());
-            if let Some(var) = missing_key {
-                report.line(
-                    Status::Warn,
-                    "llm",
-                    &format!("{name}: {var} is not set"),
-                    Some(&format!("export {var}=...")),
-                );
-            } else {
-                match local_llm::list_models(&provider.base_url).await {
-                    Some(models) if local_llm::has_model(&models, &provider.model) || models.is_empty() => report.line(
-                        Status::Ok,
-                        "llm",
-                        &format!("{name}: {} at {}", provider.model, provider.base_url),
-                        None,
-                    ),
-                    Some(_) if name == "ollama" => report.line(
-                        Status::Warn,
-                        "llm",
-                        &format!("{name} is running but `{}` is not installed", provider.model),
-                        Some(&format!("ollama pull {}", provider.model)),
-                    ),
-                    Some(_) => report.line(
-                        Status::Warn,
-                        "llm",
-                        &format!("{name}: model `{}` not listed", provider.model),
-                        Some("brok setup llm"),
-                    ),
-                    None => report.line(
-                        Status::Warn,
-                        "llm",
-                        &format!("{name} not reachable at {}", provider.base_url),
-                        Some("start Ollama / LM Studio, then `brok setup llm` (search works without it)"),
-                    ),
-                }
-            }
-        }
-        None => report.line(Status::Fail, "llm", "llm.default is not a configured provider", Some("brok setup llm")),
+    check_model(&config.llm, &config.llm.default, "llm", report).await;
+    if let Some(fallback) = &config.llm.fallback {
+        check_model(&config.llm, fallback, "llm fallback", report).await;
     }
 
     match Registry::new(workspace.paths()).get(SYSTEM_AGENT) {
@@ -324,12 +332,16 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
             _ if member.is_workspace() => {
                 report.line(Status::Ok, "member", &format!("{}: searchable (own brokspace)", member.id), None);
             }
-            _ => report.line(
+            _ if member.is_indexed(workspace.root()) => {
+                report.line(Status::Ok, "member", &format!("{}: searchable (indexed here)", member.id), None);
+            }
+            _ if member.as_link(workspace.root()).is_some() => report.line(
                 Status::Warn,
                 "member",
-                &format!("{}: no Brokspace of its own, so `--scope workspace` skips it", member.id),
-                Some(&format!("brok -C {} init", member.root.display())),
+                &format!("{}: not indexed yet, so `--scope workspace` skips it", member.id),
+                Some(&format!("brok workspace sync {}", member.id)),
             ),
+            _ => report.line(Status::Ok, "member", &format!("{}: part of this workspace's own index", member.id), None),
         }
     }
 

@@ -73,6 +73,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         index_unavailable.store(true, Ordering::Relaxed);
     }
     catch_up_links(&workspace);
+    catch_up_members(&workspace);
     brok_core::metrics::prune(workspace.paths(), &workspace.config().metrics);
 
     // Shards.
@@ -234,6 +235,32 @@ fn catch_up_links(workspace: &Workspace) {
                 }
             }
             Err(e) => tracing::warn!(error = %e, "cannot update linked workspaces"),
+        }
+    });
+}
+
+/// The same for the Meta Workspace directories without a Brokspace of their
+/// own: brok keeps their index, and brings it up to date at every start.
+fn catch_up_members(workspace: &Workspace) {
+    let managed: Vec<String> = brok_core::members::Member::all(workspace)
+        .into_iter()
+        .filter(|m| !m.is_git() && m.root.is_dir() && m.as_link(workspace.root()).is_some())
+        .map(|m| m.id)
+        .collect();
+    if managed.is_empty() {
+        return;
+    }
+    let workspace = workspace.clone();
+    tokio::spawn(async move {
+        match super::workspace::sync_members(&workspace, &managed, false).await {
+            Ok(results) => {
+                for result in results {
+                    if let Some(error) = result["error"].as_str() {
+                        tracing::warn!(member = %result["id"], %error, "member not indexed");
+                    }
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "cannot index members"),
         }
     });
 }

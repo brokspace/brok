@@ -43,7 +43,9 @@ Files that hold credentials are never indexed, whatever the patterns say: `.env`
 `.env.example`, `.env.sample` and `.env.template`), private keys and key stores (`id_rsa*` and the like,
 `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.kdbx`, `*.asc`, `*.gpg`), `.npmrc`, `.netrc`,
 `.pypirc`, `.git-credentials`, `credentials`, `credentials.json` and `secrets.json`/`.yml`/`.yaml`. This goes by
-file name: a secret written inside another file is indexed with it.
+file name: a secret written inside another file is indexed with it. `brok review` and `brok commit` leave changes
+to these files out of what the model sees, and say so. After upgrading from brok 0.15.0 or older, run
+`brok index --rebuild` to remove their earlier content from disk.
 
 | Key | Default | Description |
 |---|---|---|
@@ -273,6 +275,10 @@ llm:
 | `providers.<name>.model` | Model name as the provider expects it. |
 | `providers.<name>.api_key_env` | **Name** of the environment variable holding the key. Keys never go in this file. |
 | `providers.<name>.temperature` / `max_tokens` | Optional sampling settings. |
+| `providers.<name>.max_input_tokens` | Estimated tokens a prompt for this model may use. The smaller of this and `shards.brok-agent.settings.context.max_input_tokens` applies. |
+| `fallback` | Provider **on this machine** that answers when another is out of quota or rate limited. Off unless set. See [Switching to a local model](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out). |
+
+A brok older than these two keys stops on them.
 
 ## `sync`
 

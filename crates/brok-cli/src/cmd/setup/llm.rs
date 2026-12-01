@@ -173,6 +173,7 @@ fn save(workspace: &mut Workspace, provider: &str, base_url: Option<&str>, model
         api_key_env: None,
         temperature: None,
         max_tokens: None,
+        max_input_tokens: None,
     });
     if let Some(url) = base_url {
         entry.base_url = url.to_owned();
