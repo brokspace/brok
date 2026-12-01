@@ -10,6 +10,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 - A Meta Workspace directory without a Brokspace of its own is indexed by the coordinating workspace and searched with `--scope workspace`; nothing is written in it. `brok workspace add`, `sync` and `brok run` keep the index ([#264](https://github.com/brokspace/brok/issues/264)).
 
+### Fixed
+
+- `brok review` and `brok commit` no longer send changes to files that hold credentials to the model; they name the files they leave out ([GHSA-mcpq-r36h-9ch9](https://github.com/brokspace/brok/security/advisories/GHSA-mcpq-r36h-9ch9)).
+
 ## [0.16.0] - 2026-12-01
 
 ### Added
@@ -18,7 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- Files that hold credentials (`.env`, private keys and key stores, `.npmrc`, `.netrc`, credential and secrets files) are no longer indexed, so their content cannot reach search results, the model or coding agents. Content indexed by earlier versions is removed by the next indexing run ([GHSA-mcpq-r36h-9ch9](https://github.com/brokspace/brok/security/advisories/GHSA-mcpq-r36h-9ch9)).
+- Files that hold credentials (`.env`, private keys and key stores, `.npmrc`, `.netrc`, credential and secrets files) are no longer indexed, so their content cannot reach search results, the model or coding agents. Content indexed by earlier versions leaves search results with the next indexing run; `brok index --rebuild` also removes it from disk ([GHSA-mcpq-r36h-9ch9](https://github.com/brokspace/brok/security/advisories/GHSA-mcpq-r36h-9ch9)).
 
 ## [0.15.0] - 2026-12-01
 
