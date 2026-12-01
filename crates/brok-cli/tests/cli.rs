@@ -886,3 +886,41 @@ fn workspace_export_hands_over_the_shared_knowledge_only() {
     assert!(brok(&client, &["workspace", "export", "-o", &target_text, "--force"]).status.success());
     assert!(std::fs::read_to_string(target).unwrap().starts_with("# Handover: client"));
 }
+
+#[test]
+fn the_shard_activity_log_is_off_until_enabled() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with(dir.path(), "a.rs", "fn a() {}\n");
+    let shard = dir.path().join("notes-shard");
+    std::fs::create_dir_all(shard.join("skills/note")).unwrap();
+    std::fs::write(
+        shard.join("shard.json"),
+        r#"{"name":"notes-shard","version":"0.1.0","description":"d","runtime":"native","skills":["skills/note"]}"#,
+    )
+    .unwrap();
+    std::fs::write(shard.join("skills/note/SKILL.md"), "---\nname: note\ndescription: Notes\n---\nWrite.\n").unwrap();
+    let source = shard.to_string_lossy().into_owned();
+    let log = dir.path().join(".brokspace/audit/shards.jsonl");
+    let install = || {
+        let output = brok(dir.path(), &["shard", "install", "--yes", "--force", &source]);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    };
+
+    install();
+    assert!(!log.exists());
+    assert!(json(&brok(dir.path(), &["status", "--json"])).get("shard_log").is_none());
+
+    assert!(brok(dir.path(), &["config", "set", "debug.shard_log", "true"]).status.success());
+    assert_eq!(json(&brok(dir.path(), &["status", "--json"]))["shard_log"], true);
+    install();
+    assert!(brok(dir.path(), &["shard", "remove", "notes-shard"]).status.success());
+    let text = std::fs::read_to_string(&log).unwrap();
+    let events: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(events.iter().map(|e| e["event"].as_str().unwrap()).collect::<Vec<_>>(), ["installed", "removed"]);
+    assert_eq!(events[0]["approval"], "--yes");
+    assert!(events[0]["permissions"].as_array().is_some_and(|p| !p.is_empty()));
+
+    assert!(brok(dir.path(), &["config", "set", "debug.shard_log", "false"]).status.success());
+    install();
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), text, "off again");
+}
