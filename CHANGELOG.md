@@ -21,6 +21,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 - `brok init --isolated` sets up an isolated workspace. An isolated workspace takes your default model only if you agree in a terminal, and the model chosen there with `brok setup llm` does not become your default ([#272](https://github.com/brokspace/brok/issues/272)).
 - Isolated workspaces: `brok isolate` (this machine) or `isolated: true` in `brok.yml` (everyone) stops global memories and the Obsidian vault from being read or written in a workspace, also by running agents. `brok status` and `brok doctor` show it. Others that link an isolated workspace, or have it as a member, get its code and shared memories, never its private ones, and adding a link or member to an isolated workspace asks first (`--yes`) ([#272](https://github.com/brokspace/brok/issues/272)).
 
+### Fixed
+
+- Files that hold credentials (`.env`, private keys and key stores, `.npmrc`, `.netrc`, credential and secrets files) are no longer indexed, so their content cannot reach search results, the model or coding agents. Content indexed by earlier versions is removed by the next indexing run.
+
 ## [0.14.1] - 2026-11-30
 
 ### Fixed

@@ -738,7 +738,8 @@ impl FileFilter {
     }
 
     fn allows(&self, rel: &str) -> bool {
-        self.include.is_match(rel) && !self.exclude.is_match(rel)
+        // Not configurable: a pattern must not be able to put a key in a prompt.
+        !brok_core::fsutil::is_credential_file(rel) && self.include.is_match(rel) && !self.exclude.is_match(rel)
     }
 }
 
