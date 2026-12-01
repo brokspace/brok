@@ -26,7 +26,9 @@ A member has a stable lowercase kebab-case **id**, a location (a local `path`, o
 
 ## Local-first storage and isolation
 
-- Each member keeps its own `.brokspace/` and index. A workspace search reads those indexes read only; it does not start, write or reindex them. Members without their own Brokspace are skipped with a note.
+- A member with its own `.brokspace/` keeps its own index, and a workspace search reads it read only: it does not start, write or reindex it. For a directory member without one, the coordinating workspace keeps the index (`brok workspace sync` refreshes it) and writes nothing in the directory. A member that cannot be searched yet is skipped with a note.
+- An [isolated workspace](memory.md#isolated-workspaces) keeps global memories and the Obsidian vault out, for work that must not mix with the rest.
+- Files that hold credentials are never indexed ([configuration](configuration.md#index)).
 - Git URL members live under the coordinating workspace's `.brokspace/members/<id>/`, never in your own checkouts.
 - Configuration is not merged across repositories: each workspace reads only its own `brok.yml`.
 - Nothing leaves your machine unless you configured an LLM or remote embeddings that do. `brok.yml` holds no secrets; providers use credential references (an environment variable name) only.
@@ -57,7 +59,7 @@ A source-control provider declares capabilities (`status`, `history`, `submodule
 
 ## Planned, not available
 
-For clarity, these are tracked but **not** in the product: engineering-context and agent-execution providers; non-Git source control; using relationships in retrieval; collaboration modes; the development lifecycle workflow (`/work`); `brok verify` validation profiles. Follow brokspace/brok#108 and the issues it links.
+For clarity, these are tracked but **not** in the product: engineering-context and agent-execution providers; non-Git source control; using relationships in retrieval; collaboration modes; the development lifecycle workflow (`/work`). Follow brokspace/brok#108 and the issues it links.
 
 ## Writing a provider
 
@@ -67,6 +69,6 @@ The source-control contract and the steps to add and test an adapter are in [arc
 
 | Symptom | Cause | What to do |
 |---|---|---|
-| A member is skipped in a workspace search | It has no `.brokspace` of its own, or its index cannot be read | `brok workspace status`; run `brok init` there and index it |
+| A member is skipped in a workspace search | It is not cloned or indexed yet, its directory is missing, or its index cannot be read | `brok workspace status`, then `brok workspace sync <id>`; for a member with its own Brokspace, `brok index` there |
 | A git URL member shows "not cloned" | Registered with `--no-fetch`, or the clone failed | `brok workspace sync <id>`; private repositories need SSH keys or a credential helper |
 | A provider operation reports `Unsupported` | The provider lacks that capability | Not an error in your setup; use another operation or provider |

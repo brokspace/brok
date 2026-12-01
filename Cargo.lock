@@ -775,6 +775,7 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sha2 0.11.2",
+ "sysinfo",
  "tempfile",
  "tokenizers",
  "tokio",
