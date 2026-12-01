@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-01
+
 ### Added
 
 - A guide to installing brok, the agent, the search model, a local model and the extension on a machine without internet access, with checksum and attestation checks ([#267](https://github.com/brokspace/brok/issues/267)).
