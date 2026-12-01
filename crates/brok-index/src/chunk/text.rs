@@ -40,6 +40,44 @@ pub(super) fn chunk_markdown(source: &str, options: ChunkOptions) -> Vec<Piece> 
     pieces
 }
 
+/// Named definitions as their own pieces (split when longer than
+/// `max_lines`), and everything between them as text blocks. `ranges` are
+/// `(start, end, kind, symbol, parent)`, in order and without overlap.
+pub(super) fn around(
+    source: &str,
+    ranges: Vec<(usize, usize, ChunkKind, String, Option<String>)>,
+    options: ChunkOptions,
+) -> Vec<Piece> {
+    // Brackets and commas left between two definitions are not worth a chunk.
+    let says_something = |text: &str| text.chars().any(char::is_alphanumeric);
+    let mut pieces = Vec::new();
+    let mut at = 0;
+    let gap = |pieces: &mut Vec<Piece>, from: usize, to: usize| {
+        if from < to && says_something(&source[from..to]) {
+            pieces.extend(blocks(source, from, to, options, ChunkKind::Block, None, None));
+        }
+    };
+    for (start, end, kind, symbol, parent) in ranges {
+        if start < at || end <= start {
+            continue;
+        }
+        gap(&mut pieces, at, start);
+        for (s, e) in split_lines(source, start, end, options.max_lines) {
+            pieces.push(Piece {
+                kind,
+                symbol: Some(symbol.clone()),
+                parent: parent.clone(),
+                signature: None,
+                start_byte: s,
+                end_byte: e,
+            });
+        }
+        at = end;
+    }
+    gap(&mut pieces, at, source.len());
+    pieces
+}
+
 /// Greedy blank-line block packing for arbitrary text.
 pub(super) fn chunk_blocks(source: &str, options: ChunkOptions) -> Vec<Piece> {
     blocks(source, 0, source.len(), options, ChunkKind::Block, None, None)
