@@ -231,3 +231,5 @@ implementation and review. Start with [CONTRIBUTING.md](CONTRIBUTING.md),
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at
 your option.
+
+The [VS Code extension](https://github.com/brokspace/vscode) is licensed under MIT only.
