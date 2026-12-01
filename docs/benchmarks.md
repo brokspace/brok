@@ -291,8 +291,10 @@ Search takes about 2.2 times as long. Update times follow the disk more than the
   equally fast, within a few milliseconds.
 - Above that, exact search grows with the index: at 400 000 chunks 3 to 5 times slower than LanceDB, and
   1.2 to 1.7 GB of memory against 60 to 125 MB. Without F16C, twice as slow again.
-- The larger difference is writing. The Arrow store rewrites its file at every commit, so saving one source
-  file costs 0.7 to 4 s at 100 000 chunks and 8 to 16 s at 400 000. LanceDB stays under 0.6 s.
+- The larger difference was writing. These runs are from before brokspace/brok#308: the Arrow store rewrote
+  its file at every commit, so saving one source file cost 0.7 to 4 s at 100 000 chunks and 8 to 16 s at
+  400 000, against under 0.6 s for LanceDB. It now writes a small segment: 15 ms at 100 000 chunks on a
+  Linux x86_64 development machine (i9-10900KF), with no growth on disk after updates.
 - Recall is exact for Arrow (99.8% to 100%, the rounding to `float16`). The LanceDB index returned 100% of
   the exact results up to 20 000 chunks, 83% to 85% at 100 000 and 46% to 48% at 400 000. **Do not take
   these two as what users get**: the vectors are synthetic, with thousands of near ties, and real

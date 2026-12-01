@@ -139,10 +139,12 @@ Both stores share one Arrow schema (`brok-index/src/schema.rs`): `id`, `path`,
   partition is searched by meaning once 95% of its chunks have a vector. The
   daemon holds the index only while saving, and takes over from a `brok index`
   that was writing when it started.
-- **Arrow IPC**: each commit writes a new immutable generation file and flips
-  `CURRENT`. Files are memory-mapped and decoded zero-copy; immutability is
-  what makes `mmap` sound and lets readers keep an old generation (Windows
-  cannot replace a mapped file). Vector search is exact (dot product over
+- **Arrow IPC**: a commit writes only what changed: the new rows in one
+  immutable segment file, and the rows that went away in a manifest, then
+  flips `CURRENT`. Small segments are merged now and then, and a segment that
+  is mostly removed rows is rewritten. Files are memory-mapped and decoded
+  zero-copy; immutability is what makes `mmap` sound and lets readers keep an
+  old generation (Windows cannot replace a mapped file). Vector search is exact (dot product over
   normalized vectors).
 
 ## Search

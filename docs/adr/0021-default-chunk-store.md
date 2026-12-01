@@ -30,7 +30,8 @@ every commit and scans it on one core.
 1. **The built-in store is the target default.** New indexes use it (`index.store: auto`), and the default
    build and release files drop LanceDB.
 2. **Not before its weak points are fixed**, in this order:
-   - writes proportional to what changed (brokspace/brok#308): one file at 100 000 chunks under 0.2 s;
+   - writes proportional to what changed (brokspace/brok#308, done in 0.18): one file at 100 000 chunks
+     under 0.2 s (measured 15 ms);
    - search on all cores with less memory (brokspace/brok#309): at 100 000 chunks, p50 at most 30 ms on the
      4 core benchmark runner and at most 200 MB;
    - then new indexes use it (brokspace/brok#259), and one release later LanceDB leaves the default build
