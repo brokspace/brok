@@ -278,34 +278,50 @@ impl Member {
         !self.is_git() && self.root.join(".brokspace").join("brok.yml").is_file()
     }
 
-    /// A `git` member as a [`Link`], which already knows how to clone, fetch
-    /// and open a detached workspace over a clone. `None` for a directory.
+    /// A member brok indexes itself, as a [`Link`], which already knows how
+    /// to clone, fetch and open a detached workspace: a `git` member, or a
+    /// directory without a Brokspace of its own. `None` for a directory that
+    /// has one, and for one inside the workspace, which is already part of
+    /// its own index.
     pub fn as_link(&self, workspace_root: &Path) -> Option<crate::links::Link> {
-        let git = self.config.git.clone()?;
-        let config =
-            crate::config::LinkConfig { git: Some(git), branch: self.config.branch.clone(), ..Default::default() };
-        Some(crate::links::Link {
+        use crate::links::{Link, LinkKind};
+        let (config, kind) = match &self.config.git {
+            Some(git) => {
+                let branch = self.config.branch.clone();
+                (crate::config::LinkConfig { git: Some(git.clone()), branch, ..Default::default() }, LinkKind::Git)
+            }
+            None if self.is_workspace() || self.root.starts_with(workspace_root) => return None,
+            None => (crate::config::LinkConfig::local(self.root.to_string_lossy()), LinkKind::Local),
+        };
+        Some(Link {
             name: self.id.clone(),
             config,
-            kind: crate::links::LinkKind::Git,
+            kind,
             root: self.root.clone(),
             dir: Self::managed_dir(workspace_root, &self.id),
         })
+    }
+
+    /// Whether the index brok keeps for this member (see [`Self::as_link`])
+    /// has been built.
+    pub fn is_indexed(&self, workspace_root: &Path) -> bool {
+        self.as_link(workspace_root).is_some_and(|link| link.state_dir().join("databases").is_dir())
     }
 
     /// What a shard is told about this member: `None` when its directory does
     /// not exist on this machine (moved, deleted, or a `git` member that is not
     /// cloned yet).
     pub fn info(&self, workspace: &Workspace) -> Option<brok_sdk::frame::MemberInfo> {
-        self.root
-            .is_dir()
-            .then(|| brok_sdk::frame::MemberInfo::new(&self.id, &self.root, self.searchable(workspace).is_some()))
+        // The index brok keeps for a directory without a Brokspace is not
+        // something a shard can open in the member: it is not announced.
+        let has_brokspace = self.is_workspace() || (self.is_git() && self.searchable(workspace).is_some());
+        self.root.is_dir().then(|| brok_sdk::frame::MemberInfo::new(&self.id, &self.root, has_brokspace))
     }
 
     /// The workspace to search for this member, read only: its own Brokspace
-    /// (a directory that has one), or the index brok keeps for a cloned `git`
-    /// member. `None` when there is nothing to search (a plain directory, or
-    /// a `git` member not cloned yet).
+    /// (a directory that has one), or the index brok keeps for it. `None` when
+    /// there is nothing to search (a missing directory, or a `git` member not
+    /// cloned yet).
     pub fn searchable(&self, workspace: &Workspace) -> Option<Result<Workspace>> {
         if let Some(link) = self.as_link(workspace.root()) {
             return link.exists().then(|| link.workspace(workspace.config()));
@@ -526,7 +542,13 @@ mod tests {
         };
         let api = member("api", "../api").info(&workspace).expect("exists");
         assert!(api.has_brokspace && api.id == "api");
+        // Shards are told what is in the member, not what brok keeps for it.
         assert!(!member("plain", "../plain").info(&workspace).expect("exists").has_brokspace);
+        let plain = member("plain", "../plain");
+        let link = plain.as_link(workspace.root()).expect("managed");
+        assert_eq!(link.dir, Member::managed_dir(workspace.root(), "plain"));
+        assert!(!plain.is_indexed(workspace.root()));
+        assert!(member("api", "../api").as_link(workspace.root()).is_none(), "its own index");
         assert!(member("gone", "../gone").info(&workspace).is_none());
 
         let git = MemberConfig { git: Some("https://example.com/a/b.git".to_owned()), ..Default::default() };

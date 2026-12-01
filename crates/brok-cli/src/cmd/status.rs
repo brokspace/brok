@@ -100,7 +100,11 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
                 }
                 _ if member.is_git() => "searchable (cloned by brok)".to_owned(),
                 _ if member.is_workspace() => "searchable (own brokspace)".to_owned(),
-                _ => style("no brokspace of its own").dim().to_string(),
+                _ if member.is_indexed(workspace.root()) => "searchable (indexed here)".to_owned(),
+                _ if member.as_link(workspace.root()).is_some() => {
+                    style("not indexed yet (brok workspace sync)").yellow().to_string()
+                }
+                _ => style("part of this workspace").dim().to_string(),
             };
             println!("  {:<16} {:<28} {state}", member.id, member.root.display());
         }
@@ -187,7 +191,14 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
     let memories = memory_counts(workspace);
     let members: Vec<Value> = brok_core::members::Member::all(workspace)
         .iter()
-        .map(|m| json!({ "id": m.id, "root": m.root, "state": m.state(), "has_brokspace": m.is_workspace(), "git": m.config.git }))
+        .map(|m| {
+            let mut member = json!({ "id": m.id, "root": m.root, "state": m.state(), "has_brokspace": m.is_workspace(), "git": m.config.git });
+            // For a member brok indexes itself: whether that index exists.
+            if m.as_link(workspace.root()).is_some() {
+                member["indexed"] = json!(m.is_indexed(workspace.root()));
+            }
+            member
+        })
         .collect();
     let isolated = Isolation::read(workspace.paths(), config).on();
     let mut status = json!({

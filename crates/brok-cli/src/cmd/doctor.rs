@@ -324,12 +324,16 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
             _ if member.is_workspace() => {
                 report.line(Status::Ok, "member", &format!("{}: searchable (own brokspace)", member.id), None);
             }
-            _ => report.line(
+            _ if member.is_indexed(workspace.root()) => {
+                report.line(Status::Ok, "member", &format!("{}: searchable (indexed here)", member.id), None);
+            }
+            _ if member.as_link(workspace.root()).is_some() => report.line(
                 Status::Warn,
                 "member",
-                &format!("{}: no Brokspace of its own, so `--scope workspace` skips it", member.id),
-                Some(&format!("brok -C {} init", member.root.display())),
+                &format!("{}: not indexed yet, so `--scope workspace` skips it", member.id),
+                Some(&format!("brok workspace sync {}", member.id)),
             ),
+            _ => report.line(Status::Ok, "member", &format!("{}: part of this workspace's own index", member.id), None),
         }
     }
 

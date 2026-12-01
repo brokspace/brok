@@ -109,7 +109,19 @@ brok search "invoice total"                      # this repository only (default
 brok search "invoice total" --scope workspace    # this repository and every member
 ```
 
-`--scope workspace` searches each member that has its own Brokspace (its own `.brokspace`, created with `brok init` there) through its existing index, read-only: a member is never indexed, written to or started by a search. Results name the member (`api:src/billing.rs`, and a `member` field in `--json`). Members without a Brokspace, or whose index cannot be read, are listed as skipped (`skipped_members` in `--json`) and the search continues.
+`--scope workspace` searches each member through an index, read-only: a search never indexes, writes to or
+starts a member. Results name the member (`api:src/billing.rs`, and a `member` field in `--json`).
+
+- A member with its own Brokspace (its own `.brokspace`, created with `brok init` there) is searched through
+  that index, which its own brok keeps up to date.
+- A directory without one, such as a folder of specifications or runbooks you must not write to, is indexed
+  by this workspace into `.brokspace/members/<id>/state/`. `brok workspace add` indexes it, and
+  `brok workspace sync` and `brok run` refresh it (changes are not watched). Nothing is written in the
+  directory; ignore rules apply. It uses this workspace's `index` and `embeddings` settings.
+- A directory inside the workspace is already part of its own index.
+
+Members that cannot be searched yet are listed as skipped (`skipped_members` in `--json`) and the search
+continues.
 
 A member that is [isolated](memory.md#isolated-workspaces) gives its code and shared memories, never its
 private ones, and does not pass on what it links. Your global memories and Obsidian vault come from this
@@ -130,4 +142,4 @@ A shard learns the members from `client.context().members` (id, directory, wheth
 
 ## Status
 
-`brok status` lists the members under "Meta Workspace members" (missing, with or without a Brokspace of its own), and `brok status --json` gains a `members` array with `id`, `root`, `state` and `has_brokspace`. The key is absent in a workspace without members, so the output of every other workspace is unchanged.
+`brok status` lists the members under "Meta Workspace members" and how each is searched, and `brok status --json` gains a `members` array with `id`, `root`, `state`, `has_brokspace` and, for a member brok indexes itself, `indexed`. The key is absent in a workspace without members, so the output of every other workspace is unchanged.

@@ -142,7 +142,8 @@ fn scoped_search_names_members_it_could_not_search() {
     let (web, plain) = (root.path().join("web"), root.path().join("plain"));
     workspace_with(&web, "ui.rs", "fn render_dashboard() {}\n");
     std::fs::create_dir_all(&plain).unwrap();
-    let add = brok(&web, &["workspace", "add", "../plain", "--json"]);
+    // Not indexed yet: the search says so instead of staying silent.
+    let add = brok(&web, &["workspace", "add", "../plain", "--no-fetch", "--json"]);
     assert!(add.status.success(), "add failed: {}", String::from_utf8_lossy(&add.stderr));
 
     let all = json(&brok(&web, &["search", "dashboard", "--scope", "workspace", "--json"]));
@@ -254,7 +255,7 @@ fn doctor_reports_the_source_control_provider_and_members() {
 
     assert!(brok(&web, &["workspace", "add", "../plain"]).status.success());
     let after = doctor(&web);
-    assert!(names(&after, "member")[0].contains("no Brokspace of its own"), "{after}");
+    assert!(names(&after, "member")[0].contains("indexed here"), "{after}");
 }
 
 fn git_repo_with(dir: &Path, file: &str, body: &str) {
@@ -923,4 +924,43 @@ fn the_shard_activity_log_is_off_until_enabled() {
     assert!(brok(dir.path(), &["config", "set", "debug.shard_log", "false"]).status.success());
     install();
     assert_eq!(std::fs::read_to_string(&log).unwrap(), text, "off again");
+}
+
+#[test]
+fn a_directory_member_without_a_brokspace_is_indexed_here_and_left_untouched() {
+    let root = tempfile::tempdir().unwrap();
+    let (web, specs) = (root.path().join("web"), root.path().join("specs"));
+    workspace_with(&web, "ui.rs", "fn render() {}\n");
+    std::fs::create_dir_all(&specs).unwrap();
+    std::fs::write(specs.join("billing.md"), "# Zebra billing\n\nThe zebra invoice contract.\n").unwrap();
+    std::fs::write(specs.join(".env"), "ZEBRA_SECRET=do-not-index-zebra\n").unwrap();
+    let before = snapshot(&specs);
+
+    assert!(brok(&web, &["workspace", "add", "../specs", "--no-fetch"]).status.success());
+    let waiting = brok(&web, &["search", "zebra", "--scope", "workspace"]);
+    assert!(String::from_utf8_lossy(&[waiting.stdout, waiting.stderr].concat()).contains("brok workspace sync specs"));
+    let status = json(&brok(&web, &["status", "--json"]));
+    assert_eq!(
+        (status["members"][0]["has_brokspace"].as_bool(), status["members"][0]["indexed"].as_bool()),
+        (Some(false), Some(false))
+    );
+
+    let synced = brok(&web, &["workspace", "sync"]);
+    assert!(synced.status.success(), "{}", String::from_utf8_lossy(&synced.stderr));
+    let found = String::from_utf8_lossy(&brok(&web, &["search", "zebra", "--scope", "workspace"]).stdout).into_owned();
+    assert!(found.contains("specs:billing.md"), "{found}");
+    assert!(!found.contains("do-not-index-zebra"), "{found}");
+    assert_eq!(json(&brok(&web, &["status", "--json"]))["members"][0]["indexed"], true);
+    assert_eq!(snapshot(&specs), before, "nothing written in the member");
+    assert!(web.join(".brokspace/members/specs/state").is_dir());
+
+    assert!(brok(&web, &["workspace", "remove", "specs"]).status.success());
+    assert!(!web.join(".brokspace/members/specs").exists());
+    assert_eq!(snapshot(&specs), before);
+    // Adding indexes at once.
+    assert!(brok(&web, &["workspace", "add", "../specs"]).status.success());
+    assert!(
+        String::from_utf8_lossy(&brok(&web, &["search", "zebra", "--scope", "workspace"]).stdout)
+            .contains("specs:billing.md")
+    );
 }
