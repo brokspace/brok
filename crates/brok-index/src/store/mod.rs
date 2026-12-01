@@ -164,3 +164,5 @@ pub(crate) fn sql_list(values: &[String]) -> String {
 
 #[cfg(test)]
 mod precision_benchmark;
+#[cfg(test)]
+mod store_benchmark;

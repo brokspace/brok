@@ -1,0 +1,161 @@
+name: Store benchmark
+
+# What dropping LanceDB would change (brokspace/brok#257, docs/benchmarks.md):
+# the chunk stores measured on each platform, and the release binary's size and
+# build time with and without LanceDB. On demand, and on a pull request that
+# changes the measurement itself. Not a required check.
+
+on:
+  pull_request:
+    paths:
+      - "crates/brok-index/src/store/store_benchmark.rs"
+      - ".github/workflows/store-benchmark.yml"
+  workflow_dispatch:
+    inputs:
+      sizes:
+        description: Sizes of the store benchmark, in chunks
+        default: "10000,20000,100000,400000"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  stores:
+    name: stores (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x86_64, os: ubuntu-latest }
+          - { platform: linux-aarch64, os: ubuntu-24.04-arm }
+          - { platform: macos-aarch64, os: macos-latest }
+          - { platform: windows-x86_64, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: brok
+      - uses: actions/checkout@v7
+        with:
+          repository: brokspace/brok-sdk
+          path: brok-sdk
+      - name: Use the brok-sdk checkout
+        shell: bash
+        run: |
+          mkdir -p .cargo
+          echo '[patch.crates-io]' > .cargo/config.toml
+          echo 'brok-sdk = { path = "brok-sdk" }' >> .cargo/config.toml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ github.token }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: brok
+          key: store-benchmark
+          save-if: false
+      - name: Measure
+        working-directory: brok
+        shell: bash
+        env:
+          BROK_BENCH_SIZES: ${{ inputs.sizes || '10000,20000,100000,400000' }}
+        run: |
+          cargo test --release --no-default-features --features lancedb -p brok-index store_benchmark \
+            -- --ignored --nocapture | tee "$RUNNER_TEMP/out.txt"
+          {
+            echo "## Chunk stores, ${{ matrix.platform }}"
+            echo
+            grep '^|' "$RUNNER_TEMP/out.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The release builds (release.yml), cold, with and without LanceDB.
+  builds:
+    name: build (${{ matrix.platform }}, ${{ matrix.set }})
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux-x86_64, linux-aarch64, macos-aarch64, macos-x86_64, windows-x86_64]
+        set: [with-lancedb, without-lancedb]
+        include:
+          - { platform: linux-x86_64, os: ubuntu-latest, container: "ubuntu:20.04", target: x86_64-unknown-linux-gnu }
+          - { platform: linux-aarch64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { platform: macos-aarch64, os: macos-latest, target: aarch64-apple-darwin }
+          - { platform: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin }
+          - { platform: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, ext: .exe }
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 90
+    steps:
+      - name: Install the build tools (Ubuntu 20.04 container)
+        if: matrix.container
+        shell: bash
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates cmake curl git gnupg libssl-dev perl pkg-config unzip
+          # As in release.yml: the toolchain PPA, with its key's fingerprint checked.
+          toolchain_key=C8EC952E2A0E1FBDC5090F6A2C277A0A352154E5
+          curl -fsSL --retry 8 --retry-delay 15 --retry-connrefused --max-time 60 \
+            "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$toolchain_key" -o /tmp/toolchain.asc
+          found="$(gpg --show-keys --with-colons /tmp/toolchain.asc | awk -F: '$1 == "fpr" { print $10 }')"
+          if [ "$found" != "$toolchain_key" ]; then
+            echo "::error::unexpected toolchain PPA key: $found"; exit 1
+          fi
+          gpg --dearmor < /tmp/toolchain.asc > /usr/share/keyrings/ubuntu-toolchain-r.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-toolchain-r.gpg] https://ppa.launchpadcontent.net/ubuntu-toolchain-r/test/ubuntu focal main" > /etc/apt/sources.list.d/ubuntu-toolchain-r.list
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc-13 g++-13
+      - uses: actions/checkout@v7
+        with:
+          path: brok
+      - uses: actions/checkout@v7
+        with:
+          repository: brokspace/brok-sdk
+          path: brok-sdk
+      - name: Use the brok-sdk checkout
+        shell: bash
+        run: |
+          mkdir -p .cargo
+          echo '[patch.crates-io]' > .cargo/config.toml
+          echo 'brok-sdk = { path = "brok-sdk" }' >> .cargo/config.toml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ github.token }}
+      - name: Link the clang runtime (macOS)
+        if: startsWith(matrix.os, 'macos')
+        run: echo "RUSTFLAGS=-C link-arg=$(clang --print-resource-dir)/lib/darwin/libclang_rt.osx.a" >> "$GITHUB_ENV"
+      - name: Build and measure
+        working-directory: brok
+        shell: bash
+        run: |
+          # ONNX Runtime ships no prebuilt binaries for Intel Macs.
+          onnx=",onnx"
+          if [ "${{ matrix.platform }}" = "macos-x86_64" ]; then onnx=""; fi
+          if [ "${{ matrix.set }}" = "with-lancedb" ]; then features="ast,lancedb$onnx"; else features="ast$onnx"; fi
+          cargo fetch --target ${{ matrix.target }}
+          start=$(date +%s)
+          if [ -n "${{ matrix.container }}" ]; then
+            scripts/build-linux-compat.sh --no-default-features --features "$features"
+          else
+            cargo build --release -p brok-cli --target ${{ matrix.target }} --no-default-features --features "$features"
+          fi
+          seconds=$(( $(date +%s) - start ))
+          bytes=$(wc -c < "target/${{ matrix.target }}/release/brok${{ matrix.ext }}" | tr -d ' ')
+          crates=$(cargo tree -p brok-cli --target ${{ matrix.target }} --no-default-features --features "$features" -e normal,build --prefix none | sed 's/ (\*)//' | sort -u | wc -l | tr -d ' ')
+          {
+            echo "| platform | features | build s | binary bytes | crates |"
+            echo "|---|---|---:|---:|---:|"
+            echo "| ${{ matrix.platform }} | $features | $seconds | $bytes | $crates |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

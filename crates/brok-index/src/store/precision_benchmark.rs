@@ -22,14 +22,14 @@ const DIMS: usize = 768;
 const K: usize = 32;
 const QUERIES: usize = 50;
 
-fn normalize(mut v: Vec<f32>) -> Vec<f32> {
+pub(super) fn normalize(mut v: Vec<f32>) -> Vec<f32> {
     let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-12);
     v.iter_mut().for_each(|x| *x /= norm);
     v
 }
 
 /// Deterministic noise in -1..1.
-fn noise(state: &mut u64) -> f32 {
+pub(super) fn noise(state: &mut u64) -> f32 {
     *state ^= *state << 13;
     *state ^= *state >> 7;
     *state ^= *state << 17;
@@ -42,7 +42,7 @@ fn synthetic(count: usize) -> Vec<Vec<f32>> {
     (0..count).map(|i| normalize(centres[i % 200].iter().map(|c| c + 0.8 * noise(&mut state)).collect())).collect()
 }
 
-fn size(dir: &Path) -> u64 {
+pub(super) fn size(dir: &Path) -> u64 {
     std::fs::read_dir(dir).into_iter().flatten().flatten().fold(0, |total, entry| {
         let metadata = entry.metadata().expect("metadata");
         total + if metadata.is_dir() { size(&entry.path()) } else { metadata.len() }
