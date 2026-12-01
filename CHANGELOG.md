@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Search finds endpoints and tables: OpenAPI and Swagger files are indexed one operation and one schema at a time, SQL files one `CREATE TABLE` or `CREATE VIEW` at a time. An existing index picks this up for a file when it changes, or at once with `brok index --rebuild` ([#265](https://github.com/brokspace/brok/issues/265)).
+### Fixed
+
+- Files that hold credentials (`.env`, private keys and key stores, `.npmrc`, `.netrc`, credential and secrets files) are no longer indexed, so their content cannot reach search results, the model or coding agents. Content indexed by earlier versions is removed by the next indexing run ([GHSA-mcpq-r36h-9ch9](https://github.com/brokspace/brok/security/advisories/GHSA-mcpq-r36h-9ch9)).
 
 ## [0.15.0] - 2026-12-01
 
@@ -20,10 +23,6 @@ adheres to [Semantic Versioning](https://semver.org/).
 - `brok status` and `brok doctor` of an isolated workspace list the links and members still searched from other folders, and `brok init` mentions `brok isolate` ([#272](https://github.com/brokspace/brok/issues/272)).
 - `brok init --isolated` sets up an isolated workspace. An isolated workspace takes your default model only if you agree in a terminal, and the model chosen there with `brok setup llm` does not become your default ([#272](https://github.com/brokspace/brok/issues/272)).
 - Isolated workspaces: `brok isolate` (this machine) or `isolated: true` in `brok.yml` (everyone) stops global memories and the Obsidian vault from being read or written in a workspace, also by running agents. `brok status` and `brok doctor` show it. Others that link an isolated workspace, or have it as a member, get its code and shared memories, never its private ones, and adding a link or member to an isolated workspace asks first (`--yes`) ([#272](https://github.com/brokspace/brok/issues/272)).
-
-### Fixed
-
-- Files that hold credentials (`.env`, private keys and key stores, `.npmrc`, `.netrc`, credential and secrets files) are no longer indexed, so their content cannot reach search results, the model or coding agents. Content indexed by earlier versions is removed by the next indexing run ([GHSA-mcpq-r36h-9ch9](https://github.com/brokspace/brok/security/advisories/GHSA-mcpq-r36h-9ch9)).
 
 ## [0.14.1] - 2026-11-30
 
