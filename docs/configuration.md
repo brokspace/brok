@@ -275,6 +275,10 @@ llm:
 | `providers.<name>.model` | Model name as the provider expects it. |
 | `providers.<name>.api_key_env` | **Name** of the environment variable holding the key. Keys never go in this file. |
 | `providers.<name>.temperature` / `max_tokens` | Optional sampling settings. |
+| `providers.<name>.max_input_tokens` | Estimated tokens a prompt for this model may use. The smaller of this and `shards.brok-agent.settings.context.max_input_tokens` applies. |
+| `fallback` | Provider **on this machine** that answers when another is out of quota or rate limited. Off unless set. See [Switching to a local model](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out). |
+
+A brok older than these two keys stops on them.
 
 ## `sync`
 

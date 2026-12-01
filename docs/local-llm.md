@@ -108,3 +108,32 @@ found in retrieved code are redacted before any prompt leaves your machine.
 - **Storage**: keep models on an SSD; loading from a spinning disk is painfully slow.
 - **Smaller is often better** for interactive use: a fast 7B beats a slow
   14B for everyday questions; switch per request with `-p`.
+
+## Switching to a local model when a hosted one runs out
+
+Name a model on this machine as the fallback (brok-agent 0.6 or newer):
+
+```sh
+brok setup llm                                     # set up both models first
+brok config set llm.fallback ollama
+brok config set llm.providers.ollama.max_input_tokens 6000   # optional
+brok restart
+```
+
+When another provider refuses a question with a quota or rate limit error (HTTP 429 or 402, or an "out of
+credit" message), the fallback answers it and brok says so:
+
+```text
+Answered by the fallback `ollama` (qwen2.5-coder:7b): `anthropic` is out of quota or rate limited
+```
+
+`--json` adds `"fallback_from": "anthropic"` to the `done` event.
+
+- It is off until you set it, and only a provider on a loopback address can be the fallback: brok never sends
+  your question to another hosted service on its own.
+- Other errors are reported as before, and an answer that already started is not restarted.
+- The prompt is rebuilt to fit the local model: `max_input_tokens` of the provider, or 6000 estimated tokens.
+  Match it to the context your model server actually uses.
+- It covers brok's own answers (`ask`, `chat`, `review`, `commit`, skills and the editor), not the models used
+  by coding agents or other tools.
+

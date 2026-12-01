@@ -85,7 +85,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             history: history.clone(),
         };
         println!();
-        match super::ask::stream(&client, &request).await {
+        match super::ask::stream(&client, &request, &workspace.config().llm).await {
             Ok(answer) => {
                 history.push(ChatTurn { role: ChatRole::User, content: line.to_owned() });
                 history.push(ChatTurn { role: ChatRole::Assistant, content: answer });

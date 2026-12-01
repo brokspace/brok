@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Switch to a local model when a hosted one runs out: set `llm.fallback` to a provider on this machine, and a question refused by a quota or rate limit is answered there, saying so. Needs brok-agent 0.6 or newer ([brok-agent#82](https://github.com/brokspace/brok-agent/issues/82)).
 - A Meta Workspace directory without a Brokspace of its own is indexed by the coordinating workspace and searched with `--scope workspace`; nothing is written in it. `brok workspace add`, `sync` and `brok run` keep the index ([#264](https://github.com/brokspace/brok/issues/264)).
 
 ### Fixed
