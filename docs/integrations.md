@@ -70,7 +70,7 @@ Editor extensions, scripts and CI read brok through
 
 | Command | Output |
 |---|---|
-| `brok status --json` | One document: `version`, `initialized`, `root`, `daemon.running`, `backends`, `embeddings`, `llm` (`provider`, `model`, `base_url`), `index[]` (`tier`, `path`, `files`, `chunks`, `backend`, `semantic`, `embedded`, `waiting`), `readiness` ([below](#readiness)), `shards[]` (`name`, `version`, `description`, `state`, `source`), `links[]` (as `brok link list --json`), `memory` (`enabled`, `sessions`, `global`, `counts.private`, `counts.shared`, `counts.global`). Outside a workspace: `{"version": ..., "initialized": false}`. |
+| `brok status --json` | One document: `version`, `initialized`, `root`, `daemon.running`, `backends`, `embeddings`, `llm` (`provider`, `model`, `base_url`), `index[]` (`tier`, `path`, `files`, `chunks`, `backend`, `semantic`, `embedded`, `waiting`), `readiness` ([below](#readiness)), `shards[]` (`name`, `version`, `description`, `state`, `source`), `links[]` (as `brok link list --json`), `memory` (`enabled`, `sessions`, `global`, `counts.private`, `counts.shared`, `counts.global`). Present only when they apply: `members[]` (`id`, `root`, `state`, `has_brokspace`, `git`, and `indexed` for a member brok indexes itself), `isolated`, `shard_log`, `llm.fallback`. Outside a workspace: `{"version": ..., "initialized": false}`. |
 | `brok search <query> --json` | One document: `hits[]` with `path`, `start_line`, `end_line`, `kind`, `symbol`, `score`, `content`, `partition` (`@<link>` for linked workspaces, `memory` for memories). |
 | `brok skill list --json` | One array: `name`, `description`, `user_invoked`, `source`, `bucket` per skill. |
 | `brok memory list --json` | One array of memories: `id`, `title`, `kind`, `scope`, `tags`, `created`, `updated`, `source`, `body`, `path`. `brok memory add/show ... --json` print one. |
@@ -80,6 +80,8 @@ Editor extensions, scripts and CI read brok through
 | `brok doctor --json` | One array of checks: `status` (`ok`, `warn`, `fail`), `name`, `detail`, `fix`. Exits 0 whatever the checks say. |
 | `brok stats --json` | One document: `days`, `events`, `search` (`latency` {`count`, `p50_ms`, `p95_ms`}, `empty`, `semantic`, `with_links`, `with_memories`), `answers` (`latency`, `first_token`, `failed`, `models`, `skills`), `index` (`latency`, `files_indexed`, `last`), `errors` (`count`, `commands`, `recent[]`). |
 | `brok bug --json --title ... [--what-happened ...] [--repo brok\|brok-agent] [--context ...]` | One document: `repo`, `url` (the prefilled issue form, to open in a browser), `file` (the saved report), `report` (Markdown, secrets masked). Opens nothing. |
+| `brok verify --json` | One document ([format](configuration.md#json-output)). |
+| `brok workspace export --format json` | The [handover document](meta-workspace.md#handing-a-workspace-over) as one document. |
 | `brok config get [key] --json` | The configuration (or one key) as JSON; change it with `brok config set <key> <value>`. |
 | `brok ask ... --json`, `brok review --json`, `brok skill run ... --json` | A stream, one JSON event per line (see below). |
 
@@ -120,6 +122,9 @@ Streaming events:
 {"type": "done", "provider": "ollama", "model": "qwen2.5-coder:7b",
  "sources": [{"path": "src/auth/auth.service.ts", "start_line": 42, "end_line": 77, "symbol": "refresh"}]}
 ```
+
+When the [fallback model](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out) answered
+instead of the provider that was asked, the `done` event also has `"fallback_from": "<provider>"`.
 
 A failure ends the stream with a non-zero exit code and the message on
 stderr. Follow-up questions pass the conversation so far:
