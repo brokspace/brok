@@ -14,7 +14,7 @@ unless you choose a hosted model.
 ```console
 $ brok init
 [1/6] Workspace        ✓ Created .brokspace
-[2/6] Agent            ✓ Installed brok-agent 0.1.0
+[2/6] Agent            ✓ Installed brok-agent 0.6.0
 [3/6] Semantic search  ✓ Embedding model ready
 [4/6] Local LLM        ✓ Found Ollama with 3 model(s): brok ask will use qwen2.5-coder:7b
 [5/6] Index            ✓ Indexed 1 284 files (9 912 chunks)
@@ -37,8 +37,16 @@ $ brok search "where do we validate jwt tokens"
   your workspaces) and found with your code.
 - **Linked workspaces.** Working on the `user` service? Link the `checkout`
   service it calls, on disk or as a git URL: answers know about both.
+- **A Meta Workspace for many repositories.** Register them as members, even
+  folders you must not write to, search across them and hand the whole setup
+  to the next engineer.
+- **Client work kept apart.** Isolate a workspace so nothing personal or from
+  another project reaches it. Files that hold credentials are never indexed.
 - **A local LLM in one step.** `brok setup llm` sizes a model to your machine
-  and wires up Ollama or LM Studio. Hosted models work too.
+  and wires up Ollama or LM Studio. Hosted models work too, and when one runs
+  out of quota the local one can answer instead.
+- **Checks you approve.** `brok verify` runs your project's own format, lint
+  and test commands, on everything or on what changed.
 - **Shards: build your own integrations.** Small event-driven programs that
   react to your workspace (a change, a question, a review) with only the
   permissions they declare. Scaffold one with `brok shard new`.
@@ -199,6 +207,7 @@ searches favour the code you are working in. Details in
 | [`brok-sdk`](https://github.com/brokspace/brok-sdk) | Protocol, `shard.json` schema and client library for shards |
 | [`brok-agent`](https://github.com/brokspace/brok-agent) | The default shard: change tracking, review, answers, skills |
 | [`vscode`](https://github.com/brokspace/vscode) | Brokspace for VS Code and compatible editors |
+| [`brok-fde`](https://github.com/brokspace/brok-fde) | Skills for Forward Deployed Engineers: discovery, contract drift, security review drafts |
 | [`brok-shard-template`](https://github.com/brokspace/brok-shard-template) | Template for your own shard |
 | [`example-nestjs`](https://github.com/brokspace/example-nestjs) | A NestJS project set up with Brokspace, to try it in minutes |
 
