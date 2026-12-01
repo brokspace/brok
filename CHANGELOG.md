@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-01
+
 ### Added
 
 - Search finds endpoints and tables: OpenAPI and Swagger files are indexed one operation and one schema at a time, SQL files one `CREATE TABLE` or `CREATE VIEW` at a time. An existing index picks this up for a file when it changes, or at once with `brok index --rebuild` ([#265](https://github.com/brokspace/brok/issues/265)).
