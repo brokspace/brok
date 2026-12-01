@@ -23,6 +23,9 @@ Add `-v` (or `-vv`) to any command for more detail on stderr, and `--json` to
 | Answers are slow to start | A large local model on the CPU | `brok stats` shows the time to the first words; pick a smaller model with `brok setup llm` |
 | Search misses recent edits | The background brok is stopped | `brok start` (it follows your edits); or `brok index` |
 | Search only matches words | Embeddings are off or the model is missing | `brok model download`, then `brok index` |
+| A `.env`, key or secrets file is not in the results | brok never indexes [files that hold credentials](configuration.md#index) | Nothing to do |
+| An API route or a table is not found as one result | The index was built before brok 0.16 | `brok index --rebuild` |
+| `provider returned HTTP 429`, or "out of credit" | The hosted model's quota or rate limit | Wait, use `-p <provider>`, or set a [local fallback](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out) |
 | Results from a linked workspace are missing | The link is not indexed | `brok link list`, then `brok link sync <name>` |
 | Memories are not found | Memory is off | `brok config get memory`; `brok config set memory.enabled true` |
 | A workspace search skips a member | It is not cloned or indexed yet, its directory is missing, or its index is unreadable | `brok workspace status`, then `brok workspace sync <id>` (for a member with a Brokspace of its own, `brok index` in it); see [Concepts](concepts.md#when-a-provider-or-member-is-unavailable) |

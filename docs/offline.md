@@ -22,9 +22,11 @@ mkdir -p bundle/bin bundle/models/nomic-embed-text-v1.5 && cd bundle
   gh release download --repo brokspace/$repo --pattern "$repo-linux-x86_64" --pattern "$repo-linux-x86_64.sha256"
 done)
 
-# Build provenance of brok, and what is needed to check it offline
-gh attestation download bin/brok-linux-x86_64 --repo brokspace/brok
-mv sha256:*.jsonl brok.attestation.jsonl
+# Build provenance of both programs, and what is needed to check it offline
+for repo in brok brok-agent; do
+  gh attestation download bin/$repo-linux-x86_64 --repo brokspace/$repo
+  mv sha256:*.jsonl $repo.attestation.jsonl
+done
 gh attestation trusted-root > trusted_root.jsonl
 cp "$(command -v gh)" bin/            # only if the offline machine has no gh (same platform)
 
@@ -52,16 +54,17 @@ cd bundle/bin
 for f in brok-linux-x86_64 brok-agent-linux-x86_64; do
   echo "$(cat $f.sha256)  $f" | sha256sum -c       # macOS: shasum -a 256 -c
 done
-gh attestation verify brok-linux-x86_64 --repo brokspace/brok \
-  --bundle ../brok.attestation.jsonl --custom-trusted-root ../trusted_root.jsonl && echo verified
+for repo in brok brok-agent; do
+  gh attestation verify $repo-linux-x86_64 --repo brokspace/$repo \
+    --bundle ../$repo.attestation.jsonl --custom-trusted-root ../trusted_root.jsonl && echo "$repo verified"
+done
 cd ..
 ```
 
 `gh` may print nothing when the output is not a terminal: the exit code says whether it verified.
 
-What can be checked today: `brok` has a checksum and a build attestation. `brok-agent` has a checksum, and
-attestations from its next release on. The extension file has neither: get it from the release page over
-HTTPS.
+What can be checked: `brok` and `brok-agent` (0.6.0 and newer) have a checksum and a build attestation.
+The extension file has neither: get it from the release page over HTTPS.
 
 Then install:
 
@@ -96,4 +99,5 @@ brok ask "what does this project do?"
 With brok 0.14.1, brok-agent 0.5.3 and extension 0.6.3 on 2026-12-01: checksums, the attestation (and that a
 changed file fails it), `brok init`, search, a question answered by a small Ollama model and `brok doctor`
 in a Linux container without a network (it had Ollama installed, and no Git, which `brok doctor` reports);
-the extension installed from its file with networking turned off.
+the extension installed from its file with networking turned off. The attestation of brok-agent 0.6.0 was
+checked with a downloaded bundle and trusted root.
