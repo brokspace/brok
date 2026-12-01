@@ -22,6 +22,24 @@ brok workspace status
 | `relate <from> <kind> <to>` / `unrelate` | Records or removes a typed relationship. |
 | `discover [dir]` | Lists repositories directly inside `dir` (default: the parent of the workspace) that are not members. |
 
+## Handing a workspace over
+
+```sh
+brok workspace export                          # Markdown on standard output
+brok workspace export -o HANDOVER.md           # --force to replace it
+brok workspace export --format json
+```
+
+The document lists the members and their relationships, the linked workspaces, the **shared** memories, the
+workspace's own skills and the installed shards with the permissions they declare. It works in a single
+repository too, and writes nothing in the workspace.
+
+- Your private memories need `--include-private`, global ones `--include-global`. Chat sessions and source
+  code are never included.
+- Secrets that brok recognizes are masked. The workspace's folder becomes `.`, a member's `<id>`, and home
+  folders `~`. Other paths written in a note stay as they are.
+- Read the document before you share it: masking cannot know every secret.
+
 ## Configuration
 
 ```yaml
@@ -92,6 +110,11 @@ brok search "invoice total" --scope workspace    # this repository and every mem
 ```
 
 `--scope workspace` searches each member that has its own Brokspace (its own `.brokspace`, created with `brok init` there) through its existing index, read-only: a member is never indexed, written to or started by a search. Results name the member (`api:src/billing.rs`, and a `member` field in `--json`). Members without a Brokspace, or whose index cannot be read, are listed as skipped (`skipped_members` in `--json`) and the search continues.
+
+A member that is [isolated](memory.md#isolated-workspaces) gives its code and shared memories, never its
+private ones, and does not pass on what it links. Your global memories and Obsidian vault come from this
+workspace's settings only, never through a member's. In an isolated coordinating workspace,
+`brok workspace add` asks before registering (`--yes` without a terminal).
 
 Searching members by meaning needs brok 0.13.2 or newer; with older versions, members can be ranked by keywords alone.
 

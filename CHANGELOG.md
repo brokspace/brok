@@ -6,9 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-01
+
 ### Added
 
-- Isolated workspaces: `brok isolate` (this machine) or `isolated: true` in `brok.yml` (everyone) stops global memories and the Obsidian vault from being read or written in a workspace, also by running agents. `brok status` and `brok doctor` show it. Linked workspaces and members are not covered yet ([#272](https://github.com/brokspace/brok/issues/272)).
+- A guide to installing brok, the agent, the search model, a local model and the extension on a machine without internet access, with checksum and attestation checks ([#267](https://github.com/brokspace/brok/issues/267)).
+- A shard activity log for debugging, off by default: `brok config set debug.shard_log true` records installs, starts, exits and granted permissions in `.brokspace/audit/` ([#263](https://github.com/brokspace/brok/issues/263)).
+- `brok workspace export` writes a handover document (Markdown or JSON) with the repositories, shared memories, skills and shards of a workspace: nothing personal unless asked for, secrets masked and this machine's paths rewritten ([#261](https://github.com/brokspace/brok/issues/261)).
+- `brok status` and `brok doctor` of an isolated workspace list the links and members still searched from other folders, and `brok init` mentions `brok isolate` ([#272](https://github.com/brokspace/brok/issues/272)).
+- `brok init --isolated` sets up an isolated workspace. An isolated workspace takes your default model only if you agree in a terminal, and the model chosen there with `brok setup llm` does not become your default ([#272](https://github.com/brokspace/brok/issues/272)).
+- Isolated workspaces: `brok isolate` (this machine) or `isolated: true` in `brok.yml` (everyone) stops global memories and the Obsidian vault from being read or written in a workspace, also by running agents. `brok status` and `brok doctor` show it. Others that link an isolated workspace, or have it as a member, get its code and shared memories, never its private ones, and adding a link or member to an isolated workspace asks first (`--yes`) ([#272](https://github.com/brokspace/brok/issues/272)).
 
 ## [0.14.1] - 2026-11-30
 

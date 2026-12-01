@@ -44,7 +44,7 @@ pub async fn search_members(workspace: &Workspace, text: &str, limit: usize) -> 
             // The workspace that searches decides about the user's own
             // memories: a member's settings must not bring them back.
             Ok(ws) => {
-                let ws = ws.without_user_memories();
+                let ws = ws.visited();
                 match Index::open(&ws, super::embedder_for_search(&ws), Access::ReadOnly).await {
                     Ok(index) => index.search(&SearchQuery { text: text.to_owned(), limit, focus: None }).await,
                     Err(e) => Err(e),

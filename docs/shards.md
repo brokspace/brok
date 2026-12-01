@@ -183,6 +183,27 @@ socket / named pipe and exchange length-prefixed JSON frames works. See
 [shards in Python, TypeScript and Java](shards-other-languages.md) for the
 protocol, working examples and packaging.
 
+## Activity log (debugging)
+
+When something goes wrong with a shard, turn on a record of what brok did with it. It is **off by
+default**:
+
+```sh
+brok config set debug.shard_log true     # then `brok restart` if brok is running
+brok status                              # says that it is on
+brok config set debug.shard_log false
+```
+
+While on, `.brokspace/audit/shards.jsonl` gets one JSON line per event: `installed` (version, source, how
+it was approved, the permissions shown), `install_failed`, `removed`, `started` (process id, the **names** of
+the environment variables passed, the topics it may use, whether it declared network access), `start_failed`,
+`exited`, `stopped`, `killed` and `gave_up`. No payloads, file contents or variable values, and nothing
+leaves your machine. The file rotates at 1 MB, three earlier ones are kept, and Git ignores the folder.
+
+It does **not** record which files a shard read or what it connected to: brok does not enforce those
+permissions ([ADR 0004](adr/0004-advisory-filesystem-and-network-sandbox.md)), so it cannot know. It is a
+debugging aid, not tamper-evident proof: anything running as you can change it.
+
 ## Security
 
 What the runtime **enforces**: topic ACLs, `source` stamping, reply routing,

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use brok_core::Workspace;
-use brok_core::isolation::Isolation;
+use brok_core::isolation::{Isolation, brought_in};
 use brok_index::{Access, Index, PartitionStatus};
 use brok_shard::{InstalledShard, Registry};
 use console::style;
@@ -111,6 +111,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let isolation = Isolation::read(workspace.paths(), config);
     if isolation.on() {
         println!("  isolated ({}): global memories and the Obsidian vault are off", isolation.reason());
+        let outside = brought_in(config);
+        if !outside.is_empty() {
+            println!("  still searched from other folders: {}", outside.join(", "));
+        }
     }
     if config.memory.enabled {
         let counts = memory_counts(&workspace);
@@ -127,6 +131,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
 
     println!();
     ui::header("Shards");
+    if config.debug.shard_log {
+        println!("  activity log on: .brokspace/audit/shards.jsonl");
+    }
     let shards = Registry::new(workspace.paths()).list()?;
     if shards.is_empty() {
         println!("  none installed");
@@ -213,6 +220,9 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
     // Present only in a Meta Workspace, so the output of every other workspace is unchanged.
     if !members.is_empty() {
         status["members"] = json!(members);
+    }
+    if config.debug.shard_log {
+        status["shard_log"] = json!(true);
     }
     // Likewise: present only when it applies.
     if isolated {

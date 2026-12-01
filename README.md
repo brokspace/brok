@@ -130,6 +130,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok commit [--yes \| --print]` | Commit message for the staged changes, then commit |
 | `brok start` / `stop` / `restart` / `logs -f` | The background daemon (bus, live indexing, agent) |
 | `brok isolate` | Keep this workspace apart: no global memories or Obsidian vault in it |
+| `brok workspace export` | A handover document: repositories, shared memories, skills and shards |
 | `brok verify` | Your project's checks from `brok.yml`, run after you approve them |
 | `brok status` / `brok doctor` | What is indexed and running / health check with fixes |
 | `brok stats [--days N]` | Local metrics: search and answer latency, indexing, recent errors |
@@ -156,6 +157,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | [Concepts](docs/concepts.md) | Meta Workspace vs monorepo, providers, local-first isolation, what is available and planned |
 | [Meta Workspace](docs/meta-workspace.md) | Coordinate several repositories: members, relationships, scoped search |
 | [Local LLM setup](docs/local-llm.md) | Ollama / LM Studio, which model fits your machine |
+| [Installing without internet](docs/offline.md) | Copy and check the files, then work with no network |
 | [Memory and linked workspaces](docs/memory.md) | What Brokspace remembers, and the workspaces yours depends on |
 | [Obsidian](docs/obsidian.md) | Use an Obsidian vault (local or cloud-synced) as memory and second brain |
 | [Integrations](docs/integrations.md) | Coding agents (MCP + skills), LLMs, storage |

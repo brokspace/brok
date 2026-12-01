@@ -49,6 +49,8 @@ brew install brokspace/brok/brok
 brew install brokspace/brok/brok-agent   # optional, the default agent
 ```
 
+**No internet access?** See [Installing without internet access](offline.md).
+
 **APT** (Debian and Ubuntu, `amd64` and `arm64`; on `arm64` glibc 2.39 or
 newer):
 

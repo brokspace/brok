@@ -69,7 +69,8 @@ older versions) keeps working.
 `brok setup llm` also stores your LLM choice in the user configuration
 (`~/.config/brokspace/config.yml`, `~/Library/Application Support/brokspace/`
 or `%APPDATA%\brokspace\`; override with `BROK_CONFIG_DIR`). `brok init`
-applies it to every new workspace, so you choose a model once per machine.
+applies it to every new workspace, so you choose a model once per machine. An
+[isolated workspace](memory.md#isolated-workspaces) neither takes it without your agreement nor changes it.
 
 ## `search`
 
@@ -280,6 +281,12 @@ Where the index is mirrored, configured with `brok setup sync`.
 `git-lfs` tracks `.brokspace/databases/**` with Git LFS and stops ignoring it,
 so the index travels with the repository. The object storage sync engine
 (`brok sync`) is on the roadmap: today `brok setup sync` records the target.
+
+## `debug`
+
+| Key | Description |
+|---|---|
+| `shard_log` | Default `false`. Record what brok does with shards in `.brokspace/audit/` ([Activity log](shards.md#activity-log-debugging)). A brok older than this key stops on it. |
 
 ## `shards`
 

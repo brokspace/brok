@@ -15,6 +15,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use brok_core::Workspace;
 use brok_core::init::{InitOptions, init_workspace};
+use brok_core::isolation::{self, Isolation};
 use brok_sdk::ShardManifest;
 use brok_shard::{Registry, SYSTEM_AGENT, ShardSource, find_executable};
 use dialoguer::Confirm;
@@ -32,6 +33,10 @@ pub struct Args {
     /// Reset `brok.yml` to the defaults.
     #[arg(long)]
     force: bool,
+    /// Keep this workspace apart (`brok isolate`): no global memories or
+    /// Obsidian vault, and your default model only if you agree.
+    #[arg(long)]
+    isolated: bool,
     /// Do not download the embedding model (text search only until `brok model download`).
     #[arg(long)]
     skip_model: bool,
@@ -64,12 +69,25 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         ui::success(&format!("Created {}", workspace.paths().brokspace.display()));
     }
 
+    // Before anything reads memories or chooses a model.
+    if args.isolated {
+        isolation::set_local(workspace.paths(), true)?;
+        ui::success("Isolated on this machine: no global memories or Obsidian vault here");
+    }
+
     section(2, "Agent");
     if args.no_agent {
         ui::step("Skipped");
     } else {
         match install_agent(&Registry::new(workspace.paths())).await {
-            Ok(version) => ui::success(&format!("Installed {SYSTEM_AGENT} {version}")),
+            Ok(version) => {
+                ui::success(&format!("Installed {SYSTEM_AGENT} {version}"));
+                brok_core::activity::ActivityLog::new(workspace.paths(), workspace.config()).record(
+                    "installed",
+                    SYSTEM_AGENT,
+                    serde_json::json!({ "version": version.to_string(), "approval": "comes with brok" }),
+                );
+            }
             Err(e) => {
                 ui::warn(&format!("{SYSTEM_AGENT} not installed: {e:#}"));
                 ui::hint("Put brok-agent next to brok (the installer does this) and run `brok init` again, or:");
@@ -85,7 +103,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let user_llm = brok_core::user::UserConfig::load().llm.filter(|_| !report.kept_config);
     if args.no_llm {
         ui::step("Skipped (run `brok setup llm` later)");
-    } else if let Some(llm) = user_llm {
+    } else if let Some(llm) = user_llm.filter(|llm| may_use_user_llm(&workspace, llm, ask)) {
         use_user_llm(&mut workspace, llm).await?;
     } else {
         let llm_args = llm::Args { yes: !ask, ..llm::Args::default() };
@@ -127,6 +145,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     ui::hint("brok review   /   brok commit      # AI review of your diff, commit message from staged changes");
     ui::hint("brok skill list                  # workflows: /ask-brok, /grill-me, /to-spec, tdd...");
     ui::hint("brok doctor                      # if anything looks off");
+    if !Isolation::read(workspace.paths(), workspace.config()).on() {
+        ui::hint("brok isolate                     # client work? keep your other memories out of it");
+    }
     Ok(())
 }
 
@@ -134,6 +155,26 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
 /// passed `--yes`.
 fn may_write_into_project(can_ask: bool, yes: bool) -> bool {
     can_ask || yes
+}
+
+/// Whether the user's default model may be applied here. An isolated
+/// workspace gets it only when the user, asked in a terminal, agrees: `--yes`
+/// is not that agreement.
+fn may_use_user_llm(workspace: &Workspace, llm: &brok_core::config::LlmConfig, ask: bool) -> bool {
+    if !Isolation::read(workspace.paths(), workspace.config()).on() {
+        return true;
+    }
+    let Some(provider) = llm.providers.get(&llm.default) else { return false };
+    ui::step(&format!(
+        "Your default model is {} via {} ({}). This workspace is isolated.",
+        provider.model, llm.default, provider.base_url
+    ));
+    let agreed =
+        ask && Confirm::new().with_prompt("Use it in this workspace?").default(false).interact().unwrap_or(false);
+    if !agreed {
+        ui::step("Not applied: choosing a model for this workspace only (`brok setup llm` changes it)");
+    }
+    agreed
 }
 
 /// Applies the LLM chosen earlier with `brok setup llm` (in any workspace).
