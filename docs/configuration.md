@@ -39,6 +39,12 @@ Each `links.<name>` entry:
 
 ## `index`
 
+Files that hold credentials are never indexed, whatever the patterns say: `.env` and `.env.*` (except
+`.env.example`, `.env.sample` and `.env.template`), private keys and key stores (`id_rsa*` and the like,
+`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.kdbx`, `*.asc`, `*.gpg`), `.npmrc`, `.netrc`,
+`.pypirc`, `.git-credentials`, `credentials`, `credentials.json` and `secrets.json`/`.yml`/`.yaml`. This goes by
+file name: a secret written inside another file is indexed with it.
+
 | Key | Default | Description |
 |---|---|---|
 | `include` | `["**/*"]` | Globs (relative to the workspace root) of files to index. |

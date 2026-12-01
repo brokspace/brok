@@ -2,11 +2,15 @@
 //!
 //! Chunking is never character based. Code in a supported language is cut
 //! along its syntax tree so that a function, method, class or impl block is
-//! one atomic chunk ([`ast`]). Markdown is cut along its headings and every
-//! other text file along blank-line separated blocks ([`text`]).
+//! one atomic chunk ([`ast`]). Markdown is cut along its headings, an OpenAPI
+//! specification into its operations and schemas ([`openapi`]), SQL into its
+//! table and view definitions ([`sql`]), and every other text file along
+//! blank-line separated blocks ([`text`]).
 
 #[cfg(feature = "ast")]
 mod ast;
+mod openapi;
+mod sql;
 mod text;
 
 use std::fmt;
@@ -210,6 +214,15 @@ fn pieces_for(language: Language, source: &str, options: ChunkOptions) -> Vec<Pi
     if let Some(ast_language) = language.ast
         && let Some(pieces) = ast::chunk(ast_language, source, options)
     {
+        return pieces;
+    }
+    let structured = match language.id {
+        "sql" => sql::chunk(source, options),
+        "yaml" => openapi::chunk(source, false, options),
+        "json" => openapi::chunk(source, true, options),
+        _ => None,
+    };
+    if let Some(pieces) = structured {
         return pieces;
     }
     if language.markdown { text::chunk_markdown(source, options) } else { text::chunk_blocks(source, options) }

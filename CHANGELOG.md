@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-01
+
+### Added
+
+- Search finds endpoints and tables: OpenAPI and Swagger files are indexed one operation and one schema at a time, SQL files one `CREATE TABLE` or `CREATE VIEW` at a time. An existing index picks this up for a file when it changes, or at once with `brok index --rebuild` ([#265](https://github.com/brokspace/brok/issues/265)).
+
+### Fixed
+
+- Files that hold credentials (`.env`, private keys and key stores, `.npmrc`, `.netrc`, credential and secrets files) are no longer indexed, so their content cannot reach search results, the model or coding agents. Content indexed by earlier versions is removed by the next indexing run ([GHSA-mcpq-r36h-9ch9](https://github.com/brokspace/brok/security/advisories/GHSA-mcpq-r36h-9ch9)).
+
 ## [0.15.0] - 2026-12-01
 
 ### Added

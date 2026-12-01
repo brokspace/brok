@@ -80,6 +80,35 @@ pub fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Whether the file at `path` is one that holds credentials, by its name:
+/// environment files, private keys, key stores and the credential files of
+/// common tools. Their content is never indexed, so it cannot reach a search
+/// result, a model or a coding agent, whatever `index.include` says.
+pub fn is_credential_file(path: &str) -> bool {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_ascii_lowercase();
+    // Placeholders, committed on purpose to show which variables exist.
+    if [".env.example", ".env.sample", ".env.template"].contains(&name.as_str()) {
+        return false;
+    }
+    let extension = name.rsplit_once('.').map(|(_, extension)| extension);
+    name == ".env"
+        || name.starts_with(".env.")
+        || matches!(extension, Some("pem" | "key" | "p12" | "pfx" | "jks" | "keystore" | "kdbx" | "asc" | "gpg"))
+        || ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].iter().any(|key| name.starts_with(key))
+        || [
+            ".npmrc",
+            ".netrc",
+            ".pypirc",
+            ".git-credentials",
+            "credentials",
+            "credentials.json",
+            "secrets.json",
+            "secrets.yml",
+            "secrets.yaml",
+        ]
+        .contains(&name.as_str())
+}
+
 /// Converts `path` (absolute or relative to `root`) into a workspace
 /// relative string with `/` separators. Returns `None` when the path lies
 /// outside the workspace.

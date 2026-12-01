@@ -104,7 +104,9 @@ Changing `CONTRACT_VERSION` needs a new ADR.
    (`PartitionMap::resolve`).
 3. **Skip unchanged files** cheaply: same size and mtime as in `files.json` →
    untouched; otherwise hash the content and compare.
-4. **Chunk** in parallel (rayon). The AST chunker emits one chunk per
+4. **Chunk** in parallel (rayon). OpenAPI and Swagger files become one chunk
+   per operation and schema, SQL files one per `CREATE TABLE` / `CREATE VIEW`
+   (as text when they cannot be parsed). The AST chunker emits one chunk per
    definition, attaches doc comments/attributes/decorators, splits large
    containers into a header plus members (`parent` = the container) and
    groups loose top-level code into `preamble` chunks.
