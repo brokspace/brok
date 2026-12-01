@@ -23,7 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- Files that hold credentials (`.env`, private keys and key stores, `.npmrc`, `.netrc`, credential and secrets files) are no longer indexed, so their content cannot reach search results, the model or coding agents. Content indexed by earlier versions is removed by the next indexing run.
+- Files that hold credentials (`.env`, private keys and key stores, `.npmrc`, `.netrc`, credential and secrets files) are no longer indexed, so their content cannot reach search results, the model or coding agents. Content indexed by earlier versions is removed by the next indexing run ([GHSA-mcpq-r36h-9ch9](https://github.com/brokspace/brok/security/advisories/GHSA-mcpq-r36h-9ch9)).
 
 ## [0.14.1] - 2026-11-30
 
