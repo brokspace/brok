@@ -3,9 +3,11 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use brok_core::activity::ActivityLog;
 use brok_sdk::ShardManifest;
 use brok_shard::{AutoApprove, Consent, InstallMethod, InstallOptions, InstallSource, Registry};
 use console::style;
+use serde_json::json;
 
 use crate::ui;
 
@@ -79,6 +81,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
     }
     let workspace = super::workspace(cwd)?;
     let registry = Registry::new(workspace.paths());
+    let activity = ActivityLog::new(workspace.paths(), workspace.config());
     match command {
         Command::Install { source, tag, yes, force } => {
             let consent: &dyn Consent = if yes {
@@ -89,10 +92,22 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 bail!("not a terminal: pass --yes to approve the shard's capabilities");
             };
             let source = InstallSource::parse(&source, tag);
+            let approval = if yes { "--yes" } else { "asked" };
             let outcome =
                 brok_shard::install(&registry, source, InstallOptions { force }, consent, &|line| ui::step(line))
-                    .await?;
+                    .await
+                    .inspect_err(|e| activity.record("install_failed", "", json!({ "error": format!("{e:#}") })))?;
             let manifest = &outcome.shard.manifest;
+            activity.record(
+                "installed",
+                &manifest.name,
+                json!({
+                    "version": manifest.version.to_string(),
+                    "source": outcome.shard.lock.as_ref().map(|l| l.source.to_string()),
+                    "approval": approval,
+                    "permissions": manifest.capability_report(),
+                }),
+            );
             let how = match outcome.method {
                 InstallMethod::Release => "verified release",
                 InstallMethod::Build => "built from source",
@@ -149,6 +164,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         Command::New { .. } => unreachable!("handled above"),
         Command::Remove { name } => {
             if registry.remove(&name)? {
+                activity.record("removed", &name, json!({}));
                 ui::success(&format!("Removed {name}"));
             } else {
                 bail!("shard `{name}` is not installed");

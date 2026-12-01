@@ -282,6 +282,12 @@ Where the index is mirrored, configured with `brok setup sync`.
 so the index travels with the repository. The object storage sync engine
 (`brok sync`) is on the roadmap: today `brok setup sync` records the target.
 
+## `debug`
+
+| Key | Description |
+|---|---|
+| `shard_log` | Default `false`. Record what brok does with shards in `.brokspace/audit/` ([Activity log](shards.md#activity-log-debugging)). A brok older than this key stops on it. |
+
 ## `shards`
 
 ```yaml

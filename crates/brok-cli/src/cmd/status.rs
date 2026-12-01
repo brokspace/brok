@@ -131,6 +131,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
 
     println!();
     ui::header("Shards");
+    if config.debug.shard_log {
+        println!("  activity log on: .brokspace/audit/shards.jsonl");
+    }
     let shards = Registry::new(workspace.paths()).list()?;
     if shards.is_empty() {
         println!("  none installed");
@@ -217,6 +220,9 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
     // Present only in a Meta Workspace, so the output of every other workspace is unchanged.
     if !members.is_empty() {
         status["members"] = json!(members);
+    }
+    if config.debug.shard_log {
+        status["shard_log"] = json!(true);
     }
     // Likewise: present only when it applies.
     if isolated {

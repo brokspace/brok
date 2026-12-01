@@ -81,7 +81,14 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let mut started = Vec::new();
     if !args.no_shards {
         match super::init::refresh_agent(&Registry::new(&paths)).await {
-            Ok(Some(version)) => tracing::info!(%version, "updated brok-agent from the one next to brok"),
+            Ok(Some(version)) => {
+                tracing::info!(%version, "updated brok-agent from the one next to brok");
+                brok_core::activity::ActivityLog::new(&paths, workspace.config()).record(
+                    "installed",
+                    SYSTEM_AGENT,
+                    serde_json::json!({ "version": version.to_string(), "approval": "comes with brok" }),
+                );
+            }
             Ok(None) => {}
             Err(e) => tracing::warn!(error = %format!("{e:#}"), "cannot update brok-agent"),
         }
@@ -99,7 +106,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             let context = ShardContext { settings: workspace.config().shard_settings(&name), ..base_context.clone() };
             let token = bus.authenticator().issue(Grant::for_shard(&shard.manifest, context));
             let env = SandboxEnv::new(&shard.manifest, workspace.root(), &endpoint, token.expose());
-            let spec = LaunchSpec { shard, env, cwd: workspace.root().to_path_buf(), log_dir: paths.logs.clone() };
+            let activity = brok_core::activity::ActivityLog::new(&paths, workspace.config());
+            let cwd = workspace.root().to_path_buf();
+            let spec = LaunchSpec { shard, env, cwd, log_dir: paths.logs.clone(), activity };
             shards.spawn(supervise(spec, shard_shutdown.clone()));
             started.push(name);
         }
