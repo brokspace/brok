@@ -80,7 +80,14 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         ui::step("Skipped");
     } else {
         match install_agent(&Registry::new(workspace.paths())).await {
-            Ok(version) => ui::success(&format!("Installed {SYSTEM_AGENT} {version}")),
+            Ok(version) => {
+                ui::success(&format!("Installed {SYSTEM_AGENT} {version}"));
+                brok_core::activity::ActivityLog::new(workspace.paths(), workspace.config()).record(
+                    "installed",
+                    SYSTEM_AGENT,
+                    serde_json::json!({ "version": version.to_string(), "approval": "comes with brok" }),
+                );
+            }
             Err(e) => {
                 ui::warn(&format!("{SYSTEM_AGENT} not installed: {e:#}"));
                 ui::hint("Put brok-agent next to brok (the installer does this) and run `brok init` again, or:");

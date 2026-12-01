@@ -40,6 +40,9 @@ pub struct BrokConfig {
     /// The project's checks, as profiles of commands. Absent without checks.
     #[serde(skip_serializing_if = "ValidationConfig::is_empty")]
     pub validation: ValidationConfig,
+    /// Debugging aids, all off by default. Absent when none is on.
+    #[serde(skip_serializing_if = "DebugConfig::is_default")]
+    pub debug: DebugConfig,
     /// LLM routing (OpenAI-compatible providers).
     pub llm: LlmConfig,
     /// Index mirroring.
@@ -60,10 +63,26 @@ impl Default for BrokConfig {
             memory: MemoryConfig::default(),
             metrics: MetricsConfig::default(),
             validation: ValidationConfig::default(),
+            debug: DebugConfig::default(),
             llm: LlmConfig::default(),
             sync: SyncConfig::default(),
             shards: BTreeMap::new(),
         }
+    }
+}
+
+/// `debug:` section.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DebugConfig {
+    /// Write what brok does with shards to `.brokspace/audit/shards.jsonl`
+    /// (see [`crate::activity`]).
+    pub shard_log: bool,
+}
+
+impl DebugConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 }
 

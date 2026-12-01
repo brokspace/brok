@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+use brok_core::activity::ActivityLog;
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
@@ -34,6 +36,21 @@ pub struct LaunchSpec {
     pub cwd: PathBuf,
     /// Directory for log files.
     pub log_dir: PathBuf,
+    /// The shard activity log (off unless `debug.shard_log`).
+    pub activity: ActivityLog,
+}
+
+/// What a started shard was given: names only, never values.
+fn started(spec: &LaunchSpec, pid: Option<u32>) -> Value {
+    let manifest = &spec.shard.manifest;
+    json!({
+        "pid": pid,
+        "version": manifest.version.to_string(),
+        "env": spec.env.names().collect::<Vec<_>>(),
+        "subscribes_to": manifest.subscribes_to.iter().map(|t| t.as_str()).collect::<Vec<_>>(),
+        "publishes_to": manifest.publishes_to.iter().map(|t| t.as_str()).collect::<Vec<_>>(),
+        "network_declared": manifest.permissions.network,
+    })
 }
 
 /// Supervises one shard until `shutdown` is cancelled.
@@ -60,10 +77,12 @@ pub async fn supervise(spec: LaunchSpec, shutdown: CancellationToken) {
             Ok(child) => child,
             Err(e) => {
                 tracing::error!(shard = %name, error = %e, path = %executable.display(), "cannot start shard");
+                spec.activity.record("start_failed", &name, json!({ "error": e.to_string() }));
                 return;
             }
         };
         tracing::info!(shard = %name, pid = child.id().unwrap_or_default(), "shard started");
+        spec.activity.record("started", &name, started(&spec, child.id()));
 
         let log_path = spec.log_dir.join(format!("{name}.log"));
         if let Some(stdout) = child.stdout.take() {
@@ -77,15 +96,23 @@ pub async fn supervise(spec: LaunchSpec, shutdown: CancellationToken) {
             status = child.wait() => status,
             () = shutdown.cancelled() => {
                 match tokio::time::timeout(GRACE_PERIOD, child.wait()).await {
-                    Ok(_) => tracing::info!(shard = %name, "shard stopped"),
+                    Ok(_) => {
+                        tracing::info!(shard = %name, "shard stopped");
+                        spec.activity.record("stopped", &name, json!({}));
+                    }
                     Err(_) => {
                         tracing::warn!(shard = %name, "shard did not exit in time; killing it");
+                        spec.activity.record("killed", &name, json!({ "reason": "did not stop in time" }));
                         let _ = child.kill().await;
                     }
                 }
                 return;
             }
         };
+
+        if let Ok(status) = &status {
+            spec.activity.record("exited", &name, json!({ "code": status.code(), "success": status.success() }));
+        }
 
         match status {
             Ok(status) if status.success() => {
@@ -103,6 +130,7 @@ pub async fn supervise(spec: LaunchSpec, shutdown: CancellationToken) {
         }
         if crashes.len() >= MAX_CRASHES {
             tracing::error!(shard = %name, "shard keeps crashing; giving up (see .brokspace/logs/{name}.log)");
+            spec.activity.record("gave_up", &name, json!({ "crashes": crashes.len() }));
             return;
         }
         let backoff = Duration::from_secs(1 << (crashes.len() - 1)).min(MAX_BACKOFF);
