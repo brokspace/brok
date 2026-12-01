@@ -25,3 +25,4 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0018](0018-text-first-indexing.md) | Index text first, then add vectors in saved batches | Accepted |
 | [0019](0019-validation-profiles-and-approval.md) | `brok verify`: validation profiles run only after approval | Accepted |
 | [0020](0020-isolated-workspaces.md) | Isolated workspaces keep one client's data in that client's workspace | Accepted |
+| [0021](0021-default-chunk-store.md) | The built-in store becomes the default, once writes and search are fixed | Accepted |
