@@ -408,6 +408,10 @@ pub struct LlmConfig {
     pub default: String,
     /// Providers keyed by name.
     pub providers: BTreeMap<String, LlmProvider>,
+    /// Provider on this machine that answers when another one is out of quota
+    /// or rate limited. Unset: no switching.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<String>,
 }
 
 impl Default for LlmConfig {
@@ -418,8 +422,9 @@ impl Default for LlmConfig {
             api_key_env: None,
             temperature: None,
             max_tokens: None,
+            max_input_tokens: None,
         };
-        Self { default: "ollama".into(), providers: BTreeMap::from([("ollama".into(), ollama)]) }
+        Self { default: "ollama".into(), providers: BTreeMap::from([("ollama".into(), ollama)]), fallback: None }
     }
 }
 
@@ -440,6 +445,20 @@ pub struct LlmProvider {
     /// Completion token limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u32>,
+    /// Estimated tokens a prompt for this model may use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_input_tokens: Option<usize>,
+}
+
+impl LlmProvider {
+    /// Whether the model server is on this machine (a loopback address). The
+    /// URL is read the way the request will be sent.
+    pub fn runs_here(&self) -> bool {
+        url::Url::parse(&self.base_url).ok().is_some_and(|url| {
+            let host = url.host_str().unwrap_or_default().trim_start_matches('[').trim_end_matches(']');
+            host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        })
+    }
 }
 
 /// `sync:` section.
@@ -570,6 +589,19 @@ impl BrokConfig {
         }
         if !self.llm.providers.is_empty() && !self.llm.providers.contains_key(&self.llm.default) {
             errors.push(format!("llm.default `{}` is not listed in llm.providers", self.llm.default));
+        }
+        if let Some(fallback) = &self.llm.fallback {
+            match self.llm.providers.get(fallback) {
+                None => errors.push(format!("llm.fallback `{fallback}` is not listed in llm.providers")),
+                Some(provider) if !provider.runs_here() => errors.push(format!(
+                    "llm.fallback `{fallback}` must run on this machine (a localhost address): brok does not send a \
+                     question to another hosted provider on its own"
+                )),
+                Some(_) => {}
+            }
+        }
+        if self.llm.providers.values().any(|p| p.max_input_tokens == Some(0)) {
+            errors.push("llm.providers.<name>.max_input_tokens must be greater than zero".into());
         }
         if ![64, 128, 256, 512, 768].contains(&self.embeddings.dimensions) {
             errors.push("embeddings.dimensions must be one of 64, 128, 256, 512, 768".into());
@@ -1326,5 +1358,29 @@ mod tests {
         config.sync.backend = SyncBackend::GitLfs;
         config.save(&path).unwrap();
         assert_eq!(BrokConfig::load(&path).unwrap(), config);
+    }
+
+    #[test]
+    fn the_fallback_model_must_run_on_this_machine() {
+        let with = |url: &str, fallback: &str| {
+            BrokConfig::from_yaml(&format!(
+                "llm:\n  default: hosted\n  fallback: {fallback}\n  providers:\n    hosted: {{ base_url: 'https://api.example.com/v1', model: m }}\n    other: {{ base_url: '{url}', model: m }}\n"
+            ))
+        };
+        for here in ["http://localhost:11434/v1", "http://127.0.0.1:1/v1", "http://[::1]:1/v1"] {
+            assert!(with(here, "other").is_ok(), "{here}");
+        }
+        for elsewhere in [
+            "https://llm.example.com/v1",
+            "http://10.0.0.2/v1",
+            "http://127.0.0.1@example.com/v1",
+            "http://localhost.example.com/v1",
+        ] {
+            let error = with(elsewhere, "other").unwrap_err().to_string();
+            assert!(error.contains("must run on this machine"), "{elsewhere}: {error}");
+        }
+        assert!(with("http://localhost/v1", "missing").unwrap_err().to_string().contains("not listed"));
+        let default = serde_yaml_ng::to_string(&BrokConfig::default()).unwrap();
+        assert!(!default.contains("fallback") && !default.contains("max_input_tokens"), "{default}");
     }
 }

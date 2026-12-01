@@ -54,7 +54,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             "disabled (BM25 only)".into()
         }
     );
-    println!("  llm:         {}", config.llm.default);
+    match &config.llm.fallback {
+        Some(fallback) => println!("  llm:         {} (falls back to {fallback})", config.llm.default),
+        None => println!("  llm:         {}", config.llm.default),
+    }
     println!("  sync:        {:?}", config.sync.backend);
 
     println!();
@@ -234,6 +237,9 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
     }
     if config.debug.shard_log {
         status["shard_log"] = json!(true);
+    }
+    if let Some(fallback) = &config.llm.fallback {
+        status["llm"]["fallback"] = json!(fallback);
     }
     // Likewise: present only when it applies.
     if isolated {
