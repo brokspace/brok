@@ -35,7 +35,8 @@ jobs:
       matrix:
         include:
           - { platform: linux-x86_64, os: ubuntu-latest }
-          - { platform: linux-aarch64, os: ubuntu-24.04-arm }
+          # No Linux aarch64 run: GitHub shut that runner down during the
+          # LanceDB build, twice. The builds below do cover it.
           - { platform: macos-aarch64, os: macos-latest }
           - { platform: windows-x86_64, os: windows-latest }
     runs-on: ${{ matrix.os }}
