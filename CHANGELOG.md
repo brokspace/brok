@@ -10,6 +10,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 - A skill shard for Forward Deployed Engineers, [brok-fde](https://github.com/brokspace/brok-fde): `/client-discovery`, `/contract-drift` and `/infosec-readiness` with cited evidence ([#262](https://github.com/brokspace/brok/issues/262)).
 
+### Changed
+
+- Search by meaning in the built-in (Arrow) store uses all cores: on a 20 thread machine, 6 ms instead of 74 ms at 100 000 chunks ([#309](https://github.com/brokspace/brok/issues/309)).
+
 ## [0.17.0] - 2026-12-01
 
 ### Added
