@@ -466,7 +466,9 @@ fn write_ipc(path: &Path, schema: &arrow_schema::Schema, batches: &[RecordBatch]
     let file = File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
     let mut writer = FileWriter::try_new(BufWriter::new(file), schema)?;
     for batch in batches {
-        writer.write(batch)?;
+        for start in (0..batch.num_rows()).step_by(WRITE_BATCH_ROWS) {
+            writer.write(&batch.slice(start, WRITE_BATCH_ROWS.min(batch.num_rows() - start)))?;
+        }
     }
     writer.finish()?;
     let file = writer.into_inner()?.into_inner().map_err(|e| e.into_error())?;
@@ -507,14 +509,44 @@ fn read_live(dir: &Path, mut read: impl FnMut(&Path, u64) -> Result<Vec<Segment>
 }
 
 /// Maps an IPC file and decodes its batches without copying.
+/// The mapping of a segment, shared with the buffers decoded from it.
+struct Mapped(Arc<memmap2::Mmap>);
+
+impl AsRef<[u8]> for Mapped {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// Lets the process forget the pages of `range` of a mapped file. They stay in
+/// the system's cache and are read again if needed, but no longer count as
+/// memory of this process: decoding checks a whole batch, text included,
+/// while a search only reads the vectors.
+#[cfg(target_os = "linux")]
+fn release_pages(mmap: &memmap2::Mmap, range: std::ops::Range<usize>) {
+    const PAGE: usize = 4096;
+    let start = range.start.div_ceil(PAGE) * PAGE;
+    let end = range.end / PAGE * PAGE;
+    if end > start {
+        // SAFETY: the mapping is read-only over a file that is never modified
+        // (see `read_ipc`), so dropping its pages loses nothing: they are read
+        // from the file again.
+        #[allow(unsafe_code)]
+        let _ = unsafe { mmap.unchecked_advise_range(memmap2::UncheckedAdvice::DontNeed, start, end - start) };
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn release_pages(_: &memmap2::Mmap, _: std::ops::Range<usize>) {}
+
 fn read_ipc(path: &Path) -> Result<Vec<RecordBatch>> {
     let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    // SAFETY: generation files are written once, renamed into place and
+    // SAFETY: segment files are written once, renamed into place and
     // never modified afterwards (see module docs), so the mapping cannot
     // change underneath us.
     #[allow(unsafe_code)]
-    let mmap = unsafe { memmap2::Mmap::map(&file) }.with_context(|| format!("mapping {}", path.display()))?;
-    let buffer = Buffer::from(bytes::Bytes::from_owner(mmap));
+    let mmap = Arc::new(unsafe { memmap2::Mmap::map(&file) }.with_context(|| format!("mapping {}", path.display()))?);
+    let buffer = Buffer::from(bytes::Bytes::from_owner(Mapped(Arc::clone(&mmap))));
 
     ensure!(buffer.len() >= 10, "{} is not an Arrow IPC file", path.display());
     let trailer_start = buffer.len() - 10;
@@ -530,15 +562,18 @@ fn read_ipc(path: &Path) -> Result<Vec<RecordBatch>> {
     }
     let mut batches = Vec::new();
     for block in footer.recordBatches().iter().flatten() {
-        let len = block.bodyLength() as usize + block.metaDataLength() as usize;
-        if let Some(batch) =
-            decoder.read_record_batch(block, &buffer.slice_with_length(block.offset() as usize, len))?
-        {
+        let (start, len) = (block.offset() as usize, block.bodyLength() as usize + block.metaDataLength() as usize);
+        if let Some(batch) = decoder.read_record_batch(block, &buffer.slice_with_length(start, len))? {
             batches.push(batch);
         }
+        release_pages(&mmap, start..start + len);
     }
     Ok(batches)
 }
+
+/// Rows of one record batch in a written segment: the unit a file is checked
+/// and forgotten by when it is opened.
+const WRITE_BATCH_ROWS: usize = 8192;
 
 #[cfg(test)]
 mod tests {

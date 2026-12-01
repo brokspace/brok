@@ -295,6 +295,11 @@ Search takes about 2.2 times as long. Update times follow the disk more than the
   its file at every commit, so saving one source file cost 0.7 to 4 s at 100 000 chunks and 8 to 16 s at
   400 000, against under 0.6 s for LanceDB. It now writes a small segment: 15 ms at 100 000 chunks on a
   Linux x86_64 development machine (i9-10900KF), with no growth on disk after updates.
+- The memory of a search was mostly what decoding read: the whole file, text included, counted as the
+  process's memory (249 MB at 100 000 chunks, of which the vectors are 154 MB). The store now hands the
+  pages back to the system after checking each batch (Linux), and search peaks at 124 MB on the same
+  machine, the write at 168 MB instead of 320 MB. The pages stay in the system cache, so nothing is read
+  from disk again.
 - Recall is exact for Arrow (99.8% to 100%, the rounding to `float16`). The LanceDB index returned 100% of
   the exact results up to 20 000 chunks, 83% to 85% at 100 000 and 46% to 48% at 400 000. **Do not take
   these two as what users get**: the vectors are synthetic, with thousands of near ties, and real
