@@ -101,12 +101,14 @@ impl PartitionIndex {
         writable: bool,
     ) -> Result<Self> {
         let dir = partition.database_dir(paths);
+        let stored: Option<Manifest> =
+            std::fs::read(dir.join(MANIFEST_FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let requested = backend;
+        let mut backend = backend_for(backend, stored.as_ref(), writable)?;
         let backend_name = match resolve_backend(backend)? {
             StoreBackend::Lancedb => "lancedb",
             _ => "arrow",
         };
-        let stored: Option<Manifest> =
-            std::fs::read(dir.join(MANIFEST_FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
         let expected = Manifest::empty(backend_name, embedding.clone());
 
         let manifest = match stored {
@@ -122,7 +124,11 @@ impl PartitionIndex {
             Some(_) if writable => {
                 tracing::info!(partition = %partition.id, "index settings changed; rebuilding the partition");
                 wipe(&dir)?;
-                expected
+                // A new index: with `auto`, the built-in store.
+                if requested == StoreBackend::Auto {
+                    backend = StoreBackend::Auto;
+                }
+                Manifest::empty(if requested == StoreBackend::Auto { "arrow" } else { backend_name }, embedding.clone())
             }
             // Read-only: keep whatever is there and search what is compatible.
             Some(m) => m,
@@ -201,6 +207,27 @@ impl PartitionIndex {
     }
 }
 
+/// The store of a partition: what the settings ask for, and with `auto` what
+/// the index was made with, so an index made with LanceDB keeps working
+/// (ADR 0021). A build without LanceDB does not touch such an index when it
+/// would write to it; `brok index --rebuild` converts it.
+fn backend_for(requested: StoreBackend, stored: Option<&Manifest>, writable: bool) -> Result<StoreBackend> {
+    if requested != StoreBackend::Auto || stored.is_none_or(|m| m.backend != "lancedb") {
+        return Ok(requested);
+    }
+    if cfg!(feature = "lancedb") {
+        return Ok(StoreBackend::Lancedb);
+    }
+    if writable {
+        anyhow::bail!(
+            "this index was made with LanceDB, which this brok was built without: nothing was changed. \
+             Run `brok index --rebuild` to convert it to the built-in store (embeds everything again), \
+             or use a build with LanceDB (`cargo install brok-cli --features lancedb`)"
+        );
+    }
+    Ok(requested)
+}
+
 fn wipe(dir: &Path) -> Result<()> {
     if dir.exists() {
         std::fs::remove_dir_all(dir).with_context(|| format!("removing {}", dir.display()))?;
@@ -256,5 +283,92 @@ mod tests {
         assert_eq!(version(), 4);
         let reopened = open().await.unwrap();
         assert_eq!((reopened.files().len(), reopened.store.format()), (1, VectorFormat::default()));
+    }
+
+    fn workspace_with_partition() -> (tempfile::TempDir, Workspace, Partition) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".brokspace")).unwrap();
+        std::fs::write(dir.path().join(".brokspace/brok.yml"), "version: 1\n").unwrap();
+        let workspace = Workspace::open(dir.path()).unwrap();
+        let partition = PartitionMap::discover(dir.path(), false).root().clone();
+        (dir, workspace, partition)
+    }
+
+    #[tokio::test]
+    async fn auto_makes_a_new_index_with_the_built_in_store() {
+        let (_dir, workspace, partition) = workspace_with_partition();
+        let index = PartitionIndex::open(workspace.paths(), partition, StoreBackend::Auto, None, true).await.unwrap();
+        assert_eq!(index.store.backend_name(), "arrow");
+    }
+
+    #[tokio::test]
+    async fn auto_keeps_the_built_in_index_of_the_previous_release() {
+        let (_dir, workspace, partition) = workspace_with_partition();
+        let embedding = Some(EmbeddingInfo { model: "test".into(), dims: 2 });
+        // What brok 0.17 wrote: version 3, one `chunks-N.arrow`, no segment manifest.
+        let mut old =
+            PartitionIndex::open(workspace.paths(), partition.clone(), StoreBackend::Arrow, embedding.clone(), true)
+                .await
+                .unwrap();
+        old.store.append(&[sample("a1", "a.rs")], Some(&[vec![1.0, 0.0]])).await.unwrap();
+        old.record("a.rs".into(), FileRecord { hash: "h".into(), size: 1, modified: 1, chunks: 1, pending: false });
+        old.save().await.unwrap();
+        let dir = partition.database_dir(workspace.paths());
+        let generation = std::fs::read_to_string(dir.join("CURRENT")).unwrap();
+        let generation = generation.trim().parse::<u64>().unwrap();
+        let segment = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .find(|name| name.starts_with("seg-"))
+            .unwrap();
+        std::fs::rename(dir.join(segment), dir.join(format!("chunks-{generation:08}.arrow"))).unwrap();
+        std::fs::remove_file(dir.join(format!("manifest-{generation:08}.json"))).unwrap();
+        let manifest =
+            std::fs::read_to_string(dir.join(MANIFEST_FILE)).unwrap().replace("\"version\": 4", "\"version\": 3");
+        std::fs::write(dir.join(MANIFEST_FILE), manifest).unwrap();
+        drop(old);
+
+        let kept =
+            PartitionIndex::open(workspace.paths(), partition, StoreBackend::Auto, embedding, true).await.unwrap();
+        assert_eq!((kept.files().len(), kept.store.count().await.unwrap()), (1, 1), "not rebuilt");
+    }
+
+    /// What brok 0.17 and earlier wrote with LanceDB: only the manifest matters here.
+    fn lancedb_manifest(workspace: &Workspace, partition: &Partition) -> PathBuf {
+        let dir = partition.database_dir(workspace.paths());
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = Manifest::empty("lancedb", None);
+        std::fs::write(dir.join(MANIFEST_FILE), serde_json::to_vec(&manifest).unwrap()).unwrap();
+        dir
+    }
+
+    #[cfg(not(feature = "lancedb"))]
+    #[tokio::test]
+    async fn a_build_without_lancedb_leaves_a_lancedb_index_alone() {
+        let (_dir, workspace, partition) = workspace_with_partition();
+        let dir = lancedb_manifest(&workspace, &partition);
+        std::fs::create_dir_all(dir.join("chunks.lance")).unwrap();
+        std::fs::write(dir.join("chunks.lance/data"), b"rows").unwrap();
+
+        let written = PartitionIndex::open(workspace.paths(), partition.clone(), StoreBackend::Auto, None, true).await;
+        let message = format!("{:#}", written.err().expect("refused"));
+        assert!(message.contains("brok index --rebuild"), "{message}");
+        assert!(dir.join("chunks.lance/data").exists(), "nothing deleted");
+
+        // Reading is still possible (text search), and changes nothing.
+        PartitionIndex::open(workspace.paths(), partition, StoreBackend::Auto, None, false).await.unwrap();
+        assert!(dir.join("chunks.lance/data").exists());
+    }
+
+    #[cfg(feature = "lancedb")]
+    #[tokio::test]
+    async fn auto_keeps_a_lancedb_index_and_rebuild_converts_it() {
+        let (_dir, workspace, partition) = workspace_with_partition();
+        lancedb_manifest(&workspace, &partition);
+        let mut index =
+            PartitionIndex::open(workspace.paths(), partition, StoreBackend::Auto, None, true).await.unwrap();
+        assert_eq!(index.store.backend_name(), "lancedb");
+        index.reset(StoreBackend::Auto).await.unwrap();
+        assert_eq!(index.store.backend_name(), "arrow");
     }
 }
