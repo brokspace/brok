@@ -26,6 +26,7 @@ use arrow_ipc::convert::fb_to_schema;
 use arrow_ipc::reader::{FileDecoder, read_footer_length};
 use arrow_ipc::root_as_footer;
 use arrow_ipc::writer::FileWriter;
+use rayon::prelude::*;
 
 use crate::chunk::Chunk;
 use crate::schema::{ChunkColumns, VectorFormat, chunk_schema, schema_dims, schema_format, to_record_batch};
@@ -35,6 +36,24 @@ pub(crate) const CURRENT: &str = "CURRENT";
 const MAX_BATCHES: usize = 8;
 /// Generations a reader tries before giving up on a very busy writer.
 const READ_ATTEMPTS: usize = 100;
+
+/// Rows compared as one piece of work.
+const SCAN_PIECE: usize = 2048;
+
+/// A row's similarity to the query, and where it is: batch and row.
+type Scored = (f32, usize, usize);
+
+fn by_rank(a: &Scored, b: &Scored) -> std::cmp::Ordering {
+    b.0.total_cmp(&a.0).then_with(|| (a.1, a.2).cmp(&(b.1, b.2)))
+}
+
+/// Drops all but the `k` best rows, in no particular order.
+fn keep_best(rows: &mut Vec<Scored>, k: usize) {
+    if rows.len() > k {
+        rows.select_nth_unstable_by(k, by_rank);
+        rows.truncate(k);
+    }
+}
 
 /// See the module documentation.
 pub struct ArrowStore {
@@ -144,27 +163,39 @@ impl ArrowStore {
         Ok(chunks)
     }
 
+    /// The `k` rows most similar to `query`, best first. Every row is
+    /// compared, in pieces spread over the cores; equal scores keep the order
+    /// of the rows, so the result does not depend on the threads.
     pub(crate) fn vector_search(&self, query: &[f32], k: usize) -> Vec<(String, f32)> {
-        let mut scored: Vec<(f32, usize, usize)> = Vec::new();
-        for (b, batch) in self.batches.iter().enumerate() {
-            let Ok(columns) = ChunkColumns::new(batch) else { continue };
-            for row in 0..columns.len() {
-                if let Some(similarity) = columns.similarity(row, query) {
-                    scored.push((similarity, b, row));
-                }
-            }
-        }
-        if scored.len() > k {
-            scored.select_nth_unstable_by(k, |a, b| b.0.total_cmp(&a.0));
-            scored.truncate(k);
-        }
-        scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-        scored
-            .into_iter()
-            .filter_map(|(score, b, row)| {
-                ChunkColumns::new(&self.batches[b]).ok().map(|columns| (columns.id(row).to_owned(), score))
-            })
-            .collect()
+        let batches: Vec<ChunkColumns<'_>> =
+            self.batches.iter().filter_map(|batch| ChunkColumns::new(batch).ok()).collect();
+        let pieces: Vec<(usize, usize)> = batches
+            .iter()
+            .enumerate()
+            .flat_map(|(b, columns)| (0..columns.len()).step_by(SCAN_PIECE).map(move |start| (b, start)))
+            .collect();
+        let scan = |(b, start): (usize, usize)| {
+            let columns = &batches[b];
+            let end = columns.len().min(start + SCAN_PIECE);
+            let mut best: Vec<Scored> = (start..end)
+                .filter_map(|row| columns.similarity(row, query).map(|similarity| (similarity, b, row)))
+                .collect();
+            keep_best(&mut best, k);
+            best
+        };
+        let merge = |mut all: Vec<Scored>, more: Vec<Scored>| {
+            all.extend(more);
+            keep_best(&mut all, k);
+            all
+        };
+        // A single piece is not worth handing to another thread.
+        let mut best = if pieces.len() > 1 {
+            pieces.into_par_iter().map(scan).reduce(Vec::new, merge)
+        } else {
+            pieces.into_iter().map(scan).fold(Vec::new(), merge)
+        };
+        best.sort_unstable_by(by_rank);
+        best.into_iter().map(|(score, b, row)| (batches[b].id(row).to_owned(), score)).collect()
     }
 
     fn rebuild_id_map(&mut self) -> Result<()> {
@@ -307,6 +338,31 @@ mod tests {
         });
         assert!(broken.is_err());
         assert_eq!(reads, 1);
+    }
+
+    #[test]
+    fn a_search_over_many_pieces_and_batches_ranks_like_a_single_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ArrowStore::open(dir.path(), Some(2)).unwrap();
+        // Three batches of more than one piece each; many equal scores.
+        let count = SCAN_PIECE * 3 + 100;
+        // Five angles, far enough apart to stay different in half precision.
+        let angle = |i: usize| (i * 7 % 5) as f32 * 0.2;
+        for batch in 0..3 {
+            let rows: Vec<usize> = (0..count).map(|i| batch * count + i).collect();
+            let chunks: Vec<_> = rows.iter().map(|i| sample(&format!("c{i}"), "a.rs")).collect();
+            let vectors: Vec<_> = rows.iter().map(|&i| vec![angle(i).cos(), angle(i).sin()]).collect();
+            store.append(&chunks, Some(&vectors)).unwrap();
+        }
+        store.commit().unwrap();
+        let found: Vec<String> = store.vector_search(&[1.0, 0.0], 40).into_iter().map(|hit| hit.0).collect();
+        // The closest rows are those with the smallest angle, earlier ones first.
+        let mut expected: Vec<usize> = (0..count * 3).collect();
+        expected.sort_by_key(|&i| (i * 7 % 5, i));
+        let expected: Vec<String> = expected.into_iter().take(40).map(|i| format!("c{i}")).collect();
+        assert_eq!(found, expected);
+        assert!(store.vector_search(&[1.0, 0.0], 0).is_empty());
+        assert_eq!(store.vector_search(&[1.0, 0.0], count * 4).len(), count * 3);
     }
 
     #[test]
