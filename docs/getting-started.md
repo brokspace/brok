@@ -129,6 +129,9 @@ Prefer a graphical app? [LM Studio](https://lmstudio.ai) works too: download a
 model, open **Developer / Local Server** and press **Start Server**. More in
 [local-llm.md](local-llm.md).
 
+Using a hosted model too? brok can [switch to your local one](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out)
+when the hosted one is out of quota or rate limited.
+
 ---
 
 ## 3. Set up your first workspace
@@ -196,6 +199,9 @@ switches are picked up within seconds.
 | Use a different model for one question | `brok ask -p anthropic "..."` |
 | Show whole results, or JSON for scripts | `brok search "..." --full` / `--json` |
 | Rebuild the index from scratch | `brok index --rebuild` |
+| Search several repositories together | [Meta Workspace](meta-workspace.md): `brok workspace add <path or git URL>` |
+| Keep a client's work apart from the rest | [`brok isolate`](memory.md#isolated-workspaces) |
+| Hand a workspace over to someone | [`brok workspace export`](meta-workspace.md#handing-a-workspace-over) |
 | Tab completion | `brok completions bash >> ~/.bashrc` (also zsh, fish, powershell) |
 
 **About AI reviews.** With a local 7b model, `brok review` is a quick first
@@ -348,6 +354,8 @@ Start with `brok doctor`: it checks everything and prints the fix.
 | Search misses recent code | `brok status`; if the daemon is stopped, `brok start` catches up |
 | `another brok process is writing the index` | `brok` is running in the background and already indexes for you; skip `brok index`, or `brok stop` first |
 | Results come back as text only | The search model is missing: `brok model download` |
+| A `.env`, key or secrets file is not found | On purpose: files that hold credentials are [never indexed](configuration.md#index) |
+| `provider returned HTTP 429` or "out of credit" | Wait, pick another model (`-p`), or set a [local fallback](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out) |
 | Agent does not show the brok tools | `brok` must be on `PATH`; run `brok setup agents` and restart the agent |
 | Odd behavior after an upgrade | `brok restart`; if it persists, `brok index --rebuild` |
 | Windows: errors about long paths | Enable long paths (`brok doctor` shows the command) or use a shorter folder |
@@ -372,6 +380,11 @@ that restart). `brok doctor` tells you when a new version is out.
 
 Then run `brok skill export` in your workspaces so your coding agents get
 the updated built-in skills.
+
+**Coming from brok 0.15.0 or older?** Run `brok index --rebuild` in each workspace: those versions could
+index files that hold credentials, and a rebuild removes their content from disk
+([advisory](https://github.com/brokspace/brok/security/advisories/GHSA-mcpq-r36h-9ch9)). Change any
+credential that may have reached a hosted model.
 
 Installed another way? Upgrade the same way:
 
