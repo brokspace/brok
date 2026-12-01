@@ -24,7 +24,7 @@ pub enum Command {
     List(JsonArgs),
     /// Show each member's state: repository, changes, whether it has its own Brokspace.
     Status(JsonArgs),
-    /// Clone or pull the git members and index them.
+    /// Clone or pull the git members, and index them and the directories without a Brokspace.
     Sync(SyncArgs),
     /// Unregister a member (a directory is never touched; the clone and index of a git member are removed).
     Remove(RemoveArgs),
@@ -47,7 +47,7 @@ pub struct AddArgs {
     /// Branch of a git URL (the remote's default when absent).
     #[arg(long)]
     branch: Option<String>,
-    /// For a git URL: only write brok.yml; clone and index later with `brok workspace sync`.
+    /// Only write brok.yml; clone and index later with `brok workspace sync`.
     #[arg(long)]
     no_fetch: bool,
     /// Member id (default: the directory name, as lowercase kebab-case).
@@ -169,7 +169,8 @@ async fn add(workspace: &mut Workspace, args: AddArgs) -> Result<()> {
         workspace.save_config(config)?;
     }
     let mut synced = None;
-    if is_git && changed && !args.no_fetch {
+    let managed = Member::all(workspace).iter().any(|m| m.id == id && m.as_link(workspace.root()).is_some());
+    if managed && changed && !args.no_fetch {
         // Clone and index now, like `brok link add`; a failure leaves the registration in place.
         let results = sync_members(workspace, std::slice::from_ref(&id), !args.json).await?;
         synced = results.into_iter().next();
@@ -178,8 +179,8 @@ async fn add(workspace: &mut Workspace, args: AddArgs) -> Result<()> {
         println!("{}", json!({ "id": id, "added": changed, "sync": synced }));
     } else if changed {
         ui::success(&format!("Registered `{id}`"));
-        if is_git && args.no_fetch {
-            ui::hint(&format!("brok workspace sync {id}   (clone and index it)"));
+        if managed && args.no_fetch {
+            ui::hint(&format!("brok workspace sync {id}   (index it)"));
         }
     } else {
         ui::step(&format!("`{id}` is already a member"));
@@ -187,21 +188,30 @@ async fn add(workspace: &mut Workspace, args: AddArgs) -> Result<()> {
     Ok(())
 }
 
-/// Clones or pulls the `git` members (all, or the ids given) and indexes
-/// them. Directories are left alone: they have their own Brokspace or none.
-async fn sync_members(workspace: &Workspace, ids: &[String], verbose: bool) -> Result<Vec<serde_json::Value>> {
+/// Clones or pulls the `git` members and indexes them and the directories
+/// without a Brokspace of their own (all, or the ids given). Nothing is
+/// written in a member: clones and indexes are in `.brokspace/members/<id>/`.
+pub(crate) async fn sync_members(
+    workspace: &Workspace,
+    ids: &[String],
+    verbose: bool,
+) -> Result<Vec<serde_json::Value>> {
     let all = Member::all(workspace);
     for id in ids {
         match all.iter().find(|m| &m.id == id) {
             None => bail!("no member `{id}` (see `brok workspace list`)"),
-            Some(m) if !m.is_git() => {
-                bail!("`{id}` is a directory: only git members are cloned (see `brok workspace add <git-url>`)")
+            Some(m) if m.is_workspace() => {
+                bail!("`{id}` has a Brokspace of its own: run `brok index` in {}", m.root.display())
+            }
+            Some(m) if m.as_link(workspace.root()).is_none() => {
+                bail!("`{id}` is inside this workspace: `brok index` already covers it")
             }
             Some(_) => {}
         }
     }
     let mut results = Vec::new();
-    for member in all.iter().filter(|m| m.is_git() && (ids.is_empty() || ids.contains(&m.id))) {
+    // A directory that is gone is reported when asked for, not on every sync.
+    for member in all.iter().filter(|m| ids.contains(&m.id) || (ids.is_empty() && (m.is_git() || m.root.is_dir()))) {
         let Some(link) = member.as_link(workspace.root()) else { continue };
         let value = match super::link::sync_one(workspace, &link, verbose).await {
             Ok(mut value) => {
@@ -225,7 +235,7 @@ async fn sync(workspace: &Workspace, args: &SyncArgs) -> Result<()> {
     if args.json {
         println!("{}", serde_json::to_string_pretty(&results)?);
     } else if results.is_empty() {
-        ui::step("no git members to sync (`brok workspace add <git-url>`)");
+        ui::step("no members for brok to index: those with a Brokspace of their own are indexed by it");
     }
     if results.iter().any(|r| r.get("error").is_some()) {
         bail!("some members could not be synced");
@@ -240,18 +250,20 @@ fn remove(workspace: &mut Workspace, args: &RemoveArgs) -> Result<()> {
     };
     config.workspace.relationships.retain(|r| r.from != args.id && r.to != args.id);
     workspace.save_config(config)?;
-    // Only what brok made for a git member: `.brokspace/members/<id>/`. A directory member is never touched.
-    if removed.git.is_some() {
-        let dir = Member::managed_dir(workspace.root(), &args.id);
-        if dir.is_dir() {
-            std::fs::remove_dir_all(&dir).map_err(|e| anyhow::anyhow!("cannot remove {}: {e}", dir.display()))?;
-        }
+    // Only what brok made, `.brokspace/members/<id>/`. A member's own directory is never touched.
+    let dir = Member::managed_dir(workspace.root(), &args.id);
+    let had_state = dir.is_dir();
+    if had_state {
+        std::fs::remove_dir_all(&dir).map_err(|e| anyhow::anyhow!("cannot remove {}: {e}", dir.display()))?;
     }
     if args.json {
         println!("{}", json!({ "removed": args.id }));
     } else {
-        let note =
-            if removed.git.is_some() { "its clone and index were removed" } else { "its directory was not touched" };
+        let note = match (removed.git.is_some(), had_state) {
+            (true, _) => "its clone and index were removed",
+            (false, true) => "the index brok kept for it was removed; its directory was not touched",
+            (false, false) => "its directory was not touched",
+        };
         ui::success(&format!("Unregistered `{}` ({note})", args.id));
     }
     Ok(())

@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A Meta Workspace directory without a Brokspace of its own is indexed by the coordinating workspace and searched with `--scope workspace`; nothing is written in it. `brok workspace add`, `sync` and `brok run` keep the index ([#264](https://github.com/brokspace/brok/issues/264)).
+
 ## [0.16.0] - 2026-12-01
 
 ### Added

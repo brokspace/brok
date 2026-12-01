@@ -32,14 +32,19 @@ pub async fn search_members(workspace: &Workspace, text: &str, limit: usize) -> 
         let opened = match member.searchable(workspace) {
             Some(opened) => opened,
             None => {
-                skipped.push(if member.is_git() {
-                    format!("{}: not cloned yet (run `brok workspace sync {}`)", member.id, member.id)
-                } else {
-                    format!("{}: no Brokspace of its own (run `brok init` there)", member.id)
-                });
+                // A directory inside this workspace was searched as part of it.
+                if member.is_git() {
+                    skipped.push(format!("{}: not cloned yet (run `brok workspace sync {}`)", member.id, member.id));
+                } else if !member.root.is_dir() {
+                    skipped.push(format!("{}: {} does not exist", member.id, member.root.display()));
+                }
                 continue;
             }
         };
+        if member.as_link(workspace.root()).is_some() && !member.is_indexed(workspace.root()) {
+            skipped.push(format!("{}: not indexed yet (run `brok workspace sync {}`)", member.id, member.id));
+            continue;
+        }
         let results = match opened {
             // The workspace that searches decides about the user's own
             // memories: a member's settings must not bring them back.
