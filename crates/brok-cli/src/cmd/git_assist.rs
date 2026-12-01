@@ -5,6 +5,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use brok_core::Workspace;
+use brok_core::fsutil::is_credential_file;
 use brok_sdk::payload::{AskRequest, SkillInvocation};
 use brok_skills::Catalog;
 use dialoguer::Select;
@@ -51,9 +52,15 @@ pub struct CommitArgs {
 pub async fn review(cwd: &Path, args: ReviewArgs) -> Result<()> {
     let workspace = super::workspace(cwd)?;
     let (diff_args, what) = review_target(cwd, args.base.as_deref(), args.staged)?;
+    let (diff_args, left_out) = without_credentials(cwd, diff_args)?;
+    report_left_out(&left_out);
     let diff = git(cwd, &diff_args)?;
     if diff.trim().is_empty() {
-        let message = format!("Nothing to review: {what} are empty.");
+        let message = if left_out.is_empty() {
+            format!("Nothing to review: {what} are empty.")
+        } else {
+            format!("Nothing to review: {what} are only in files that hold credentials, which are not sent.")
+        };
         if args.json {
             println!("{}", serde_json::json!({ "type": "chunk", "text": message }));
             println!("{}", serde_json::json!({ "type": "done", "sources": [] }));
@@ -107,11 +114,18 @@ fn review_target(cwd: &Path, base: Option<&str>, staged: bool) -> Result<(Vec<St
 
 pub async fn commit(cwd: &Path, args: CommitArgs) -> Result<()> {
     let workspace = super::workspace(cwd)?;
-    let diff = git(cwd, &["diff".into(), "--cached".into()])?;
+    let (diff_args, left_out) = without_credentials(cwd, vec!["diff".into(), "--cached".into()])?;
+    report_left_out(&left_out);
+    let diff = git(cwd, &diff_args)?;
     if diff.trim().is_empty() {
-        bail!("nothing is staged: `git add <files>` (or `git add -A`) first");
+        if left_out.is_empty() {
+            bail!("nothing is staged: `git add <files>` (or `git add -A`) first");
+        }
+        bail!("only files that hold credentials are staged, and they are not sent: write this message yourself");
     }
-    let stat = git(cwd, &["diff".into(), "--cached".into(), "--stat".into()])?;
+    let mut stat_args = diff_args.clone();
+    stat_args.insert(1, "--stat".into());
+    let stat = git(cwd, &stat_args)?;
     let (stat, _) = truncate(&stat, MAX_STAT_CHARS);
     let (diff, _) = truncate(&diff, PROMPT_BUDGET - stat.len() - 200);
     let prompt = format!("Write the commit message for this staged change.\n\n{stat}\n\n```diff\n{diff}\n```");
@@ -166,6 +180,29 @@ pub async fn commit(cwd: &Path, args: CommitArgs) -> Result<()> {
         bail!("git commit failed");
     }
     Ok(())
+}
+
+/// `diff_args` limited so that no file holding credentials
+/// ([`is_credential_file`]) reaches the model, and the files left out.
+fn without_credentials(cwd: &Path, mut diff_args: Vec<String>) -> Result<(Vec<String>, Vec<String>)> {
+    // Without rename detection both names of a renamed file are listed.
+    let mut list = diff_args.clone();
+    list.splice(1..1, ["--no-renames".into(), "--name-only".into(), "-z".into()]);
+    let left_out: Vec<String> =
+        git(cwd, &list)?.split('\0').filter(|path| is_credential_file(path)).map(str::to_owned).collect();
+    if !left_out.is_empty() {
+        diff_args.insert(1, "--no-renames".into());
+        diff_args.extend(["--".into(), ":(top)".into()]);
+        diff_args.extend(left_out.iter().map(|path| format!(":(top,exclude,literal){path}")));
+    }
+    Ok((diff_args, left_out))
+}
+
+/// On stderr, so that `--json` and `--print` output stay as they are.
+fn report_left_out(files: &[String]) {
+    if !files.is_empty() {
+        eprintln!("Not sent to the model, because it holds credentials: {}", files.join(", "));
+    }
 }
 
 /// The diff first and the instruction last: small local models follow the
@@ -253,6 +290,36 @@ mod tests {
         assert_eq!(review_target(dir.path(), None, false).unwrap().1, "the uncommitted changes");
         assert_eq!(review_target(dir.path(), None, true).unwrap().1, "the staged changes");
         assert_eq!(review_target(dir.path(), Some("HEAD"), false).unwrap().1, "this branch against HEAD");
+    }
+
+    #[test]
+    fn credential_files_stay_out_of_the_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| brok_core::git::run(dir.path(), args).unwrap();
+        run(&["init", "-q"]);
+        std::fs::create_dir_all(dir.path().join("app/config")).unwrap();
+        std::fs::write(dir.path().join(".env"), "TOKEN=zebra-root\n").unwrap();
+        std::fs::write(dir.path().join("app/config/secrets.yml"), "token: zebra-nested\n").unwrap();
+        std::fs::write(dir.path().join("app/main.rs"), "fn main() {}\n").unwrap();
+        run(&["add", "-A"]);
+        let staged = || vec!["diff".to_owned(), "--cached".to_owned()];
+        // Also from a subdirectory: the whole change is still described.
+        for from in [dir.path().to_path_buf(), dir.path().join("app/config")] {
+            let (args, left_out) = without_credentials(&from, staged()).unwrap();
+            assert_eq!(left_out, [".env", "app/config/secrets.yml"]);
+            let diff = git(&from, &args).unwrap();
+            assert!(diff.contains("+fn main() {}") && !diff.contains("zebra"), "{diff}");
+            let mut stat = args.clone();
+            stat.insert(1, "--stat".into());
+            assert!(!git(&from, &stat).unwrap().contains(".env"));
+        }
+        run(&["reset", "-q", "app/main.rs"]);
+        let (args, _) = without_credentials(dir.path(), staged()).unwrap();
+        assert_eq!(git(dir.path(), &args).unwrap(), "");
+        // Nothing to leave out: the command is the plain one.
+        run(&["reset", "-q"]);
+        run(&["add", "app/main.rs"]);
+        assert_eq!(without_credentials(dir.path(), staged()).unwrap(), (staged(), Vec::new()));
     }
 
     #[test]
