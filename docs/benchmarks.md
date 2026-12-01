@@ -200,3 +200,106 @@ little (99.3% instead of 98.9% at 100 000), and re-ranking thirty times the resu
 BROK_BENCH_VECTORS=vectors.f32 cargo test --release -p brok-index measure_index -- --ignored --nocapture
 ```
 
+## Chunk stores, with and without LanceDB
+
+Measured on 2026-12-01 for brokspace/brok#257, with the **Store benchmark** workflow
+(`.github/workflows/store-benchmark.yml`) on GitHub-hosted runners, one run each. Times on shared runners
+vary; read ratios, not milliseconds.
+
+### Release binary
+
+The release builds, cold (downloads excluded), with and without the `lancedb` feature. Intel Mac builds have
+no ONNX Runtime either way.
+
+| platform | binary, with | binary, without | build, with | build, without | crates, with / without |
+|---|---:|---:|---:|---:|---:|
+| Linux x86_64 | 205 MB | 52 MB | 22.6 min | 4.3 min | 759 / 356 |
+| Linux aarch64 | 178 MB | 44 MB | 17.9 min | 2.3 min | 757 / 353 |
+| macOS arm64 | 166 MB | 37 MB | 28.8 min | 1.9 min | 765 / 354 |
+| macOS x86_64 | 161 MB | 18 MB | 40.2 min | 2.2 min | 732 / 300 |
+| Windows x86_64 | 235 MB | 46 MB | 43.7 min | 5.4 min | 770 / 363 |
+
+### The two stores
+
+`store_benchmark` (below): `float16` vectors of 768 dimensions and about 1.2 KB of text per chunk. The Arrow
+store compares the query with every vector (exact); LanceDB uses its IVF-PQ index, re-ranked, as brok does.
+
+- **write**: storing every chunk, committing every 20 480. Embedding, the same for both and far slower, is
+  not included.
+- **update**: replacing the 8 chunks of one file and committing, as after a save (median of 5).
+- **open** and **search**: a new process opens the store and runs 50 queries for 32 results. Memory is the
+  highest of that process.
+- **disk**: after the first write. For LanceDB it includes replaced data that brok removes later.
+
+Linux x86_64 (`ubuntu-latest`):
+
+| chunks | store | write s | update ms | disk MB | open ms | p50 ms | p95 ms | search memory MB |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 10 000 | Arrow | 0.2 | 147 | 28 | 3.4 | 4.3 | 4.5 | 51 |
+| 10 000 | LanceDB | 6.1 | 18 | 38 | 1.1 | 9.7 | 12.1 | 94 |
+| 20 000 | Arrow | 0.4 | 351 | 57 | 6.9 | 8.9 | 9.3 | 81 |
+| 20 000 | LanceDB | 11.1 | 23 | 77 | 1.1 | 10.3 | 10.7 | 91 |
+| 100 000 | Arrow | 7.9 | 1947 | 284 | 39.5 | 44.0 | 45.0 | 319 |
+| 100 000 | LanceDB | 20.9 | 68 | 544 | 1.3 | 19.9 | 24.0 | 97 |
+| 400 000 | Arrow | 84.8 | 7834 | 1137 | 191.8 | 176.2 | 180.3 | 1219 |
+| 400 000 | LanceDB | 102.6 | 248 | 3783 | 1.6 | 65.9 | 76.6 | 124 |
+
+macOS arm64 (`macos-latest`):
+
+| chunks | store | write s | update ms | disk MB | open ms | p50 ms | p95 ms | search memory MB |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 10 000 | Arrow | 0.1 | 58 | 28 | 3.0 | 3.9 | 5.3 | 46 |
+| 10 000 | LanceDB | 4.1 | 14 | 38 | 4.9 | 5.6 | 7.6 | 52 |
+| 20 000 | Arrow | 0.2 | 168 | 57 | 9.5 | 7.6 | 13.1 | 76 |
+| 20 000 | LanceDB | 7.3 | 18 | 77 | 2.6 | 5.5 | 8.4 | 52 |
+| 100 000 | Arrow | 2.2 | 743 | 284 | 31.6 | 56.8 | 96.4 | 314 |
+| 100 000 | LanceDB | 22.2 | 45 | 663 | 1.8 | 13.6 | 18.1 | 57 |
+| 400 000 | Arrow | 124.5 | 12630 | 1137 | 441.8 | 186.6 | 258.1 | 1679 |
+| 400 000 | LanceDB | 115.0 | 183 | 4466 | 6.7 | 39.3 | 53.0 | 77 |
+
+Windows x86_64 (`windows-latest`):
+
+| chunks | store | write s | update ms | disk MB | open ms | p50 ms | p95 ms | search memory MB |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 10 000 | Arrow | 0.3 | 284 | 28 | 9.0 | 7.8 | 10.0 | 40 |
+| 10 000 | LanceDB | 7.8 | 43 | 38 | 4.2 | 14.7 | 16.8 | 33 |
+| 20 000 | Arrow | 0.7 | 704 | 57 | 14.7 | 16.4 | 17.2 | 70 |
+| 20 000 | LanceDB | 13.1 | 53 | 77 | 3.3 | 16.1 | 19.4 | 34 |
+| 100 000 | Arrow | 12.1 | 3982 | 284 | 71.6 | 81.6 | 87.8 | 304 |
+| 100 000 | LanceDB | 30.5 | 157 | 508 | 4.7 | 26.0 | 30.8 | 39 |
+| 400 000 | Arrow | 171.2 | 16363 | 1137 | 303.4 | 311.4 | 318.6 | 1182 |
+| 400 000 | LanceDB | 206.7 | 554 | 6515 | 4.8 | 59.6 | 73.3 | 57 |
+
+### Without F16C
+
+The Arrow store converts `float16` with the CPU's F16C instructions where there are any. One Linux x86_64
+machine (i9-10900KF), with them and with their detection turned off in the `half` crate:
+
+| chunks | p50 ms with | p50 ms without | update ms with | update ms without |
+|---:|---:|---:|---:|---:|
+| 10 000 | 7.2 | 16.4 | 104 | 169 |
+| 20 000 | 14.9 | 32.7 | 192 | 510 |
+| 100 000 | 74.3 | 161.4 | 1385 | 2332 |
+| 400 000 | 297.8 | 645.2 | 7092 | 3957 |
+
+Search takes about 2.2 times as long. Update times follow the disk more than the CPU, as the last row shows.
+
+### Reading it
+
+- Without LanceDB the binary is about a quarter of the size or less, and builds 5 to 18 times faster.
+- Up to 20 000 chunks (about 3 000 source files, going by the index measured in ADR 0017) the two search
+  equally fast, within a few milliseconds.
+- Above that, exact search grows with the index: at 400 000 chunks 3 to 5 times slower than LanceDB, and
+  1.2 to 1.7 GB of memory against 60 to 125 MB. Without F16C, twice as slow again.
+- The larger difference is writing. The Arrow store rewrites its file at every commit, so saving one source
+  file costs 0.7 to 4 s at 100 000 chunks and 8 to 16 s at 400 000. LanceDB stays under 0.6 s.
+- Recall is exact for Arrow (99.8% to 100%, the rounding to `float16`). The LanceDB index returned 100% of
+  the exact results up to 20 000 chunks, 83% to 85% at 100 000 and 46% to 48% at 400 000. **Do not take
+  these two as what users get**: the vectors are synthetic, with thousands of near ties, and real
+  embeddings gave 99% at both sizes ([Vector index](#vector-index)). That test built the index once over all
+  the data, while here, as in brok, it is built at the first commit that has 10 000 vectors and not rebuilt
+  as the table grows. Whether that matters with real embeddings is not measured.
+
+```sh
+cargo test --release -p brok-index store_benchmark -- --ignored --nocapture   # BROK_BENCH_SIZES=10000,100000
+```

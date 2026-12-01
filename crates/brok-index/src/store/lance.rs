@@ -115,7 +115,7 @@ impl LanceStore {
     }
 
     /// Whether the vectors have an index that [`Self::nearest`] queries use.
-    async fn has_usable_index(&self) -> Result<bool> {
+    pub(super) async fn has_usable_index(&self) -> Result<bool> {
         for index in self.table.list_indices().await? {
             if index.columns.iter().any(|c| c == VECTOR_COLUMN) {
                 let stats = self.table.index_stats(&index.name).await?;
