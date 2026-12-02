@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `goldfish-review` skill: reviews a design document against the live code from a clean session with none of the drafting conversation, so what it assumes without saying shows up as questions. The idea is credited to Google's Elephant and Goldfish Model in `skills/CREDITS.md`; the text is our own.
+- `brok skill import <folder or git URL>` copies skills into `.brokspace/skills/`: it lists what it finds, runs nothing, refuses links and oversized skills, replaces an existing skill only with `--force`, and records where each came from ([#333](https://github.com/brokspace/brok/pull/333)).
 - `brok workspace sync --rebuild` and `brok link sync --rebuild` build the indexes brok keeps for members and links again.
 
 ### Fixed
