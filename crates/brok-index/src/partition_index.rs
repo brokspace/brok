@@ -228,6 +228,26 @@ fn backend_for(requested: StoreBackend, stored: Option<&Manifest>, writable: boo
     Ok(requested)
 }
 
+/// Whether any partition under `databases` was made with LanceDB and this
+/// build has no LanceDB: it cannot be searched or updated until it is
+/// rebuilt (ADR 0021). Opened read only it looks like an empty index, so
+/// whoever shows or searches an index asks here.
+pub fn needs_conversion(databases: &Path) -> bool {
+    if cfg!(feature = "lancedb") {
+        return false;
+    }
+    let mut dirs = vec![databases.join("cold")];
+    if let Ok(entries) = std::fs::read_dir(databases.join("hot")) {
+        dirs.extend(entries.filter_map(std::result::Result::ok).map(|e| e.path()));
+    }
+    dirs.iter().any(|dir| {
+        std::fs::read(dir.join(MANIFEST_FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Manifest>(&bytes).ok())
+            .is_some_and(|manifest| manifest.backend == "lancedb")
+    })
+}
+
 fn wipe(dir: &Path) -> Result<()> {
     if dir.exists() {
         std::fs::remove_dir_all(dir).with_context(|| format!("removing {}", dir.display()))?;
@@ -355,7 +375,9 @@ mod tests {
         assert!(message.contains("brok index --rebuild"), "{message}");
         assert!(dir.join("chunks.lance/data").exists(), "nothing deleted");
 
-        // Reading is still possible (text search), and changes nothing.
+        assert!(needs_conversion(&workspace.paths().databases));
+
+        // Opening it to read works (it has nothing to give), and changes nothing.
         PartitionIndex::open(workspace.paths(), partition, StoreBackend::Auto, None, false).await.unwrap();
         assert!(dir.join("chunks.lance/data").exists());
     }

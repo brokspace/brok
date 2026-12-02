@@ -1128,3 +1128,35 @@ fn skills_are_imported_from_a_folder_only_when_chosen_and_never_over_an_existing
     assert!(brok(ws.path(), &["skill", "import", from, "--skill", "alpha", "--force", "--yes"]).status.success());
     assert!(!imported.join("mine.md").exists());
 }
+
+/// Brok 0.17 and earlier made indexes with LanceDB; a build without it must
+/// say so, and convert the ones it keeps for members (brokspace/brok#335).
+#[cfg(not(feature = "lancedb"))]
+#[test]
+fn a_member_index_made_with_lancedb_is_reported_and_converted() {
+    let dir = tempfile::tempdir().unwrap();
+    let (web, plain) = (dir.path().join("web"), dir.path().join("plain"));
+    workspace_with(&web, "home.rs", "pub fn home() {}\n");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("billing.rs"), "pub fn invoice_total() -> u32 { 0 }\n").unwrap();
+    assert!(brok(&web, &["workspace", "add", "../plain"]).status.success());
+
+    let manifest = state(&web).join("members/plain/state/databases/cold/files.json");
+    let mut value: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    value["backend"] = "lancedb".into();
+    std::fs::write(&manifest, serde_json::to_vec(&value).unwrap()).unwrap();
+
+    let search = || json(&brok(&web, &["search", "invoice", "total", "--scope", "workspace", "--json"]));
+    let skipped = search()["skipped_members"][0].as_str().unwrap().to_owned();
+    assert!(skipped.contains("brok workspace sync --rebuild plain"), "{skipped}");
+    let doctor = brok(&web, &["doctor"]);
+    assert!(String::from_utf8_lossy(&doctor.stdout).contains("brok workspace sync --rebuild plain"));
+
+    let sync = brok(&web, &["workspace", "sync"]);
+    assert!(!sync.status.success());
+    assert!(String::from_utf8_lossy(&sync.stderr).contains("brok workspace sync --rebuild plain"));
+
+    let rebuilt = brok(&web, &["workspace", "sync", "--rebuild"]);
+    assert!(rebuilt.status.success(), "{}", String::from_utf8_lossy(&rebuilt.stderr));
+    assert_eq!(search()["hits"][0]["member"], "plain");
+}

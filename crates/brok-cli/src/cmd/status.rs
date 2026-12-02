@@ -69,7 +69,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     if partitions.iter().any(|p| p.backend == "arrow" && p.chunks > brok_index::EXACT_SEARCH_CHUNKS) {
         println!("  {}", LARGE_HINT);
     }
-    if partitions.iter().any(|p| p.backend == "lancedb") {
+    if brok_index::needs_conversion(&workspace.paths().databases) {
+        println!("  {} (run `brok index --rebuild`)", style(super::scope::UNREADABLE).yellow());
+    } else if partitions.iter().any(|p| p.backend == "lancedb") {
         println!("  {}", CONVERT_HINT);
     }
     for p in partitions {
@@ -106,6 +108,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
                 brok_core::members::MemberState::Missing => style("missing").red().to_string(),
                 brok_core::members::MemberState::NotCloned => {
                     style("not cloned (brok workspace sync)").yellow().to_string()
+                }
+                _ if super::scope::member_needs_conversion(&workspace, member) => {
+                    style(super::scope::conversion_hint(&workspace, member)).yellow().to_string()
                 }
                 _ if member.is_git() => "searchable (cloned by brok)".to_owned(),
                 _ if member.is_workspace() => "searchable (own brokspace)".to_owned(),

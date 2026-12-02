@@ -31,6 +31,7 @@ pub use embed::{EmbedKind, Embedder, ModelFiles, load_embedder};
 pub use index::{Access, EXACT_SEARCH_CHUNKS, Index, IndexReport, PartitionStatus, Progress, VectorBatch, VectorJob};
 pub use links::LinkStatus;
 pub use memory::search_memories;
+pub use partition_index::needs_conversion;
 pub use search::SearchQuery;
 
 /// Names of the optional backends compiled into this build.
