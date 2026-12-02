@@ -17,11 +17,12 @@ use crate::store::arrow::{CURRENT, file_generation, live_files};
 /// A temporary file younger than this may still be being written.
 const TEMPORARY_AGE: Duration = Duration::from_secs(60 * 60);
 
-/// Folders directly under `.brokspace/` and the category they count as.
+/// Folders directly under the state directory and the category they count as.
 /// Anything else there is `other`.
-const CATEGORIES: [(&str, &str); 8] = [
+const CATEGORIES: [(&str, &str); 9] = [
     ("databases", "index"),
     ("links", "linked workspaces"),
+    ("members", "member clones"),
     ("cache", "model cache"),
     ("memory", "private memory"),
     ("logs", "logs"),
@@ -170,15 +171,22 @@ pub fn report(workspace: &Workspace) -> StorageReport {
 fn measure(workspace: &Workspace, now: SystemTime) -> StorageReport {
     let root = workspace.root();
     let paths = workspace.paths();
-    let state = files_below(&paths.brokspace);
+    // The machine-local state, and what the project's `.brokspace/` still holds
+    // (its configuration, and folders git keeps on purpose).
+    let mut bases = vec![paths.state.clone()];
+    if !paths.state_in_project() {
+        bases.push(paths.brokspace.clone());
+    }
+    let state: Vec<(PathBuf, Entry)> =
+        bases.iter().flat_map(|base| files_below(base).into_iter().map(|e| (base.clone(), e))).collect();
 
     let mut categories: BTreeMap<(&str, PathBuf), (u64, u64)> = BTreeMap::new();
-    for entry in &state {
+    for (base, entry) in &state {
         let first = entry.path.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned());
         let known = CATEGORIES.iter().find(|(folder, _)| first.as_deref() == Some(*folder));
         let key = match known {
-            Some((folder, name)) => (*name, paths.brokspace.join(folder)),
-            None => ("other", paths.brokspace.clone()),
+            Some((folder, name)) => (*name, base.join(folder)),
+            None => ("other", base.clone()),
         };
         let usage = categories.entry(key).or_default();
         usage.0 += entry.bytes;
@@ -250,8 +258,8 @@ fn measure(workspace: &Workspace, now: SystemTime) -> StorageReport {
     }
 
     let mut live_generations: BTreeMap<PathBuf, Option<(u64, HashSet<String>)>> = BTreeMap::new();
-    for entry in &state {
-        let path = paths.brokspace.join(&entry.path);
+    for (base, entry) in &state {
+        let path = base.join(&entry.path);
         // Shards own their folders, and an orphan is already counted whole.
         if entry.path.starts_with("shards")
             || entry.path.starts_with("shards-data")
@@ -264,7 +272,7 @@ fn measure(workspace: &Workspace, now: SystemTime) -> StorageReport {
         let reason = if name.ends_with(".tmp") {
             old.then_some("temporary file left behind")
         } else if let Some(generation) = file_generation(name) {
-            let dir = path.parent().unwrap_or(&paths.brokspace).to_path_buf();
+            let dir = path.parent().unwrap_or(base).to_path_buf();
             let live = live_generations.entry(dir.clone()).or_insert_with(|| {
                 let current = fs::read_to_string(dir.join(CURRENT)).ok()?.trim().parse().ok()?;
                 Some((current, live_files(&dir)?))
@@ -285,7 +293,7 @@ fn measure(workspace: &Workspace, now: SystemTime) -> StorageReport {
     let shared_models = ModelFiles::locate(&paths.models, &workspace.config().embeddings)
         .ok()
         .and_then(|files| files.dir.parent().map(Path::to_path_buf))
-        .filter(|dir| !dir.starts_with(&paths.brokspace))
+        .filter(|dir| !dir.starts_with(&paths.state) && !dir.starts_with(&paths.brokspace))
         .map(|path| SharedModels { bytes: files_below(&path).iter().map(|f| f.bytes).sum(), path })
         .filter(|models| models.bytes > 0);
 
@@ -313,6 +321,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), ".brokspace/brok.yml", 0);
         fs::write(dir.path().join(".brokspace/brok.yml"), "version: 1\n").unwrap();
+        // State already in the project: the layout of brok 0.18, which keeps working.
+        fs::create_dir_all(dir.path().join(".brokspace/databases")).unwrap();
         let workspace = Workspace::open(dir.path()).unwrap();
         (dir, workspace)
     }
@@ -356,6 +366,27 @@ mod tests {
         let half = manifest.replacen('{', r#"{"version":2,"#, 1);
         fs::write(root.join(".brokspace/databases/cold/files.json"), half).unwrap();
         assert_eq!(super::report(&workspace).partitions[0].vector_bytes_estimate, Some(3 * 768 * 2));
+    }
+
+    #[test]
+    fn counts_the_state_under_the_brokspace_home_and_the_project_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".brokspace")).unwrap();
+        fs::write(dir.path().join(".brokspace/brok.yml"), "version: 1\n").unwrap();
+        let workspace = Workspace::open(dir.path()).unwrap();
+        let paths = workspace.paths();
+        assert!(!paths.state_in_project(), "a new workspace keeps its state under the home");
+        write(&paths.state, "databases/cold/bm25.bin", 100);
+        write(&paths.state, "memory/a.md", 20);
+        write(dir.path(), ".brokspace/skills/s/SKILL.md", 5);
+
+        let report = report(&workspace);
+        let of = |name: &str| report.categories.iter().find(|c| c.name == name).map(|c| (c.bytes, c.path.clone()));
+        assert_eq!(of("index").map(|i| i.0), Some(100));
+        assert_eq!(of("private memory").map(|i| i.0), Some(20));
+        assert!(of("index").unwrap().1.contains("databases"));
+        assert!(report.categories.iter().any(|c| c.name == "other" && c.bytes >= 5), "the project's own files count");
+        assert!(report.leftovers.is_empty(), "{:?}", report.leftovers);
     }
 
     #[test]

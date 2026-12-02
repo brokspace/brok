@@ -61,6 +61,8 @@ try:
     check(run("init")[0].returncode == 0, "setup finishes without a terminal")
     outside = sorted(p.name for p in project.iterdir() if p.name not in (".git", ".brokspace", "src"))
     check(not outside, f"nothing written into the project outside .brokspace/ (found: {outside})")
+    kept = sorted(p.name for p in (project / ".brokspace").iterdir())
+    check(not {"databases", "memory", "logs", "run"} & set(kept), f".brokspace/ holds only configuration (found: {kept})")
 
     found, _ = run("search", "--json", "compute invoice total")
     hits = json.loads(found.stdout)["hits"] if found.returncode == 0 else []

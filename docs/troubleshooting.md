@@ -34,7 +34,7 @@ Add `-v` (or `-vv`) to any command for more detail on stderr, and `--json` to
 ## Metrics
 
 brok records how long searches, answers and indexing take, and which
-commands failed, in `.brokspace/metrics/` (one JSON line per event, one file
+commands failed, in `metrics/` of the workspace state (`brok status` or `brok doctor` shows where; one JSON line per event, one file
 per month). They stay on your machine: nothing is sent anywhere.
 
 ```sh
@@ -97,7 +97,28 @@ Editors call `brok bug --json` (with `--title`, `--what-happened`,
 Security issues never go in a public issue: see the repository's security
 policy.
 
-## `.brokspace/` takes too much space
+## Where did the index, memory and logs of `.brokspace/` go?
+
+From brok 0.19 the project's `.brokspace/` keeps only its configuration (`brok.yml`, `skills/`, `local.yml`, `.gitignore`
+and an `id`). What brok generates on your machine is in `~/.brokspace/workspaces/<id>/` (`$BROKSPACE_HOME` changes the
+folder; the `id` file in the project says which one). `brok doctor` prints it, `brok logs` and `brok storage` show paths
+in it.
+
+A workspace of an older brok moves there by itself the first time a command runs, if no brok is running in it. If one
+is, the command says so and the workspace keeps working where it is: `brok stop`, then any command (or `brok migrate`;
+`brok migrate --dry-run` shows what moves). Things to know:
+
+- **Nothing is deleted before it is copied whole**, and a move that was interrupted is finished by the next command.
+- **Git keeps its folders**: a folder git tracks (a team that commits `shards/`), one your `.gitignore` opts in with
+  `!/memory/`, and the index when you chose Git LFS (`brok setup sync`) stay in `.brokspace/`.
+- **Mixed versions**: a brok older than 0.19 on a migrated project starts an empty state in `.brokspace/`. Update
+  everyone who uses the workspace; `BROKSPACE_NO_MIGRATE=1` keeps a workspace where it is meanwhile.
+- **A project you deleted** leaves its folder in `~/.brokspace/workspaces/`; it holds a `workspace.json` that names the
+  project, so you know what to remove.
+- **A read only home** (some containers and CI) cannot hold the state: point `BROKSPACE_HOME` at a writable folder, or
+  brok keeps the state in the project as before.
+
+## A workspace takes too much space
 
 Run `brok storage` (or `brok storage --json`). It shows the size of each kind of data and of each
 partition's index, the embedding models shared by your workspaces, and what looks left over:

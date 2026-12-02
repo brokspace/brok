@@ -34,7 +34,7 @@ Each `links.<name>` entry:
 | Key | Default | Description |
 |---|---|---|
 | `path` | | A directory, absolute or relative to this workspace's root. Set `path` or `git`. |
-| `git` | | A git URL, cloned into `.brokspace/links/<name>/src/` by `brok link sync`. |
+| `git` | | A git URL, cloned into `links/<name>/src/` of the workspace state by `brok link sync`. |
 | `branch` | remote default | Branch of a `git` link. |
 | `description` | | What it is and how this workspace uses it; searched, so the LLM learns about the dependency. |
 | `memory` | `true` | Also search its memories. |
@@ -71,7 +71,7 @@ to these files out of what the model sees, and say so. After upgrading from brok
 Model files are downloaded once per user and shared by every workspace:
 `~/.cache/brokspace/models` (Linux), `~/Library/Caches/brokspace/models`
 (macOS), `%LOCALAPPDATA%\brokspace\models` (Windows). Set `BROK_MODELS_DIR`
-to use another directory. A copy inside `.brokspace/cache/models/` (from
+to use another directory. A copy inside `cache/models/` of the workspace state (from
 older versions) keeps working.
 
 ## User defaults
@@ -110,7 +110,7 @@ See [memory.md](memory.md) for where memories live and how they are captured.
 
 | Key | Default | Description |
 |---|---|---|
-| `enabled` | `true` | Record timings and counts of searches, answers, indexing and errors in `.brokspace/metrics/`. They never leave the machine; `brok stats` shows them. |
+| `enabled` | `true` | Record timings and counts of searches, answers, indexing and errors in `metrics/` of the workspace state. They never leave the machine; `brok stats` shows them. |
 | `retention_days` | `90` | Older months are deleted when brok starts (1 to 3650). |
 
 See [troubleshooting.md](troubleshooting.md#metrics) for what is recorded.
@@ -312,14 +312,14 @@ Where the index is mirrored, configured with `brok setup sync`.
 | `remote.access_key_env` / `secret_key_env` | Names of the variables holding the credentials (default `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`). |
 
 `git-lfs` tracks `.brokspace/databases/**` with Git LFS and stops ignoring it,
-so the index travels with the repository. The object storage sync engine
+so the index travels with the repository (it stays in `.brokspace/databases/` of the project, the one folder of state that does). The object storage sync engine
 (`brok sync`) is on the roadmap: today `brok setup sync` records the target.
 
 ## `debug`
 
 | Key | Description |
 |---|---|
-| `shard_log` | Default `false`. Record what brok does with shards in `.brokspace/audit/` ([Activity log](shards.md#activity-log-debugging)). A brok older than this key stops on it. |
+| `shard_log` | Default `false`. Record what brok does with shards in `audit/` of the workspace state ([Activity log](shards.md#activity-log-debugging)). A brok older than this key stops on it. |
 
 ## `shards`
 

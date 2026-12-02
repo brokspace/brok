@@ -31,7 +31,7 @@ const socket = net.createConnection(process.env.BROK_ENDPOINT!);
 /** Ids of the searches waiting for a reply. */
 const searches = new Set<string>();
 
-// stdout and stderr both end up in .brokspace/logs/<name>.log.
+// stdout and stderr both end up in logs/<name>.log in the workspace state.
 const log = (message: string): void => console.error(message);
 
 /** Frames are JSON preceded by their length, four bytes big endian. */

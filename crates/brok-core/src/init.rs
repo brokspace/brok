@@ -27,10 +27,14 @@ databases/
 /shards-data/
 /reports/
 /local.yml
+/id
 ";
 
 /// Folders of `.brokspace/` holding personal or private data.
 pub const PRIVATE_DIRS: [&str; 6] = ["memory", "metrics", "members", "links", "shards-data", "reports"];
+
+/// Files of `.brokspace/` that belong to this clone only.
+pub const PRIVATE_FILES: [&str; 1] = [crate::state::ID_FILE];
 
 const PRIVATE_HEADER: &str = "\
 # Personal or private to this machine: never commit these (added by brok). To
@@ -52,7 +56,9 @@ pub fn protect_private_files(state: &Path) -> Result<Vec<String>> {
         // Without the file even the session token could be committed.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             write_atomic(&path, GITIGNORE.as_bytes())?;
-            return Ok(PRIVATE_DIRS.map(|dir| format!("/{dir}/")).to_vec());
+            let mut added = PRIVATE_DIRS.map(|dir| format!("/{dir}/")).to_vec();
+            added.extend(PRIVATE_FILES.map(|file| format!("/{file}")));
+            return Ok(added);
         }
         Err(e) => return Err(CoreError::io(&path, e)),
     };
@@ -68,8 +74,9 @@ pub fn protect_private_files(state: &Path) -> Result<Vec<String>> {
                 || rule.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/') && line.starts_with('!'))
         })
     };
-    let missing: Vec<String> =
+    let mut missing: Vec<String> =
         PRIVATE_DIRS.iter().filter(|dir| !mentioned(dir)).map(|dir| format!("/{dir}/")).collect();
+    missing.extend(PRIVATE_FILES.iter().filter(|file| !mentioned(file)).map(|file| format!("/{file}")));
     if missing.is_empty() {
         return Ok(missing);
     }
@@ -106,14 +113,8 @@ pub fn init_workspace(root: &Path, options: InitOptions) -> Result<InitReport> {
     let paths = WorkspacePaths::new(dunce_canonicalize(root)?);
     let mut created = Vec::new();
 
-    for dir in paths.scaffold_dirs() {
-        if !dir.exists() {
-            std::fs::create_dir_all(dir).map_err(|e| CoreError::io(dir, e))?;
-            created.push(dir.to_path_buf());
-        }
-    }
-
     let config_exists = paths.config_file.is_file();
+    std::fs::create_dir_all(&paths.brokspace).map_err(|e| CoreError::io(&paths.brokspace, e))?;
     if !config_exists || options.force {
         write_atomic(&paths.config_file, DEFAULT_TEMPLATE.as_bytes())?;
         created.push(paths.config_file.clone());
@@ -124,6 +125,20 @@ pub fn init_workspace(root: &Path, options: InitOptions) -> Result<InitReport> {
     protect_private_files(&paths.brokspace)?;
     if !existed {
         created.push(gitignore);
+    }
+
+    // A project without state gets its place under the Brokspace home (one that
+    // still has state of the previous layout keeps it until `brok migrate`).
+    let paths = if crate::state::adopt(&paths.root, &paths.brokspace).is_some() {
+        WorkspacePaths::new(&paths.root)
+    } else {
+        paths
+    };
+    for dir in paths.scaffold_dirs() {
+        if !dir.exists() {
+            std::fs::create_dir_all(dir).map_err(|e| CoreError::io(dir, e))?;
+            created.push(dir.to_path_buf());
+        }
     }
 
     Ok(InitReport { workspace: Workspace::open(&paths.root)?, created, kept_config: config_exists && !options.force })
@@ -200,7 +215,7 @@ mod tests {
         assert!(would_commit(dir.path()).iter().any(|f| f.contains("memory/")), "the problem");
 
         let added = protect_private_files(&state).unwrap();
-        assert_eq!(added.len(), PRIVATE_DIRS.len());
+        assert_eq!(added.len(), PRIVATE_DIRS.len() + PRIVATE_FILES.len());
         assert_eq!(would_commit(dir.path()), [".brokspace/.gitignore", ".brokspace/brok.yml"]);
         let text = std::fs::read_to_string(state.join(".gitignore")).unwrap();
         assert!(text.starts_with("cache/\nrun/\n# memory/ stays\nmy-notes.txt\n"), "{text}");
@@ -214,7 +229,7 @@ mod tests {
         init_workspace(dir.path(), InitOptions::default()).unwrap();
         let state = dir.path().join(".brokspace");
         std::fs::write(state.join(".gitignore"), "!memory/\n/metrics\n**/links/**\n!shards-data/team/\n").unwrap();
-        assert_eq!(protect_private_files(&state).unwrap(), ["/members/", "/reports/"]);
+        assert_eq!(protect_private_files(&state).unwrap(), ["/members/", "/reports/", "/id"]);
 
         std::fs::write(state.join(".gitignore"), "*\n").unwrap();
         assert!(protect_private_files(&state).unwrap().is_empty(), "everything is ignored already");

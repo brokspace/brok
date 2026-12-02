@@ -24,7 +24,7 @@ pub enum Command {
     Add(AddArgs),
     /// List linked workspaces and whether they are indexed.
     List(JsonArgs),
-    /// Unlink a workspace (its clone and index in .brokspace/links/ are deleted).
+    /// Unlink a workspace (its clone and index in the workspace state are deleted).
     Remove(RemoveArgs),
     /// Clone or pull git links and index the links brok manages.
     Sync(SyncArgs),

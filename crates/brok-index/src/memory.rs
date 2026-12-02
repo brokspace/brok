@@ -112,7 +112,7 @@ impl Sources {
                 add(link.root.join(brok_core::workspace::SHARED_MEMORY_DIR), Scope::Shared, ".brokspace-memory");
                 // Never the private memories of a workspace that is isolated.
                 if link.index() == brok_core::links::LinkIndex::Own && !brok_core::isolation::of_directory(&link.root) {
-                    add(link.root.join(".brokspace").join("memory"), Scope::Private, ".brokspace/memory");
+                    add(brok_core::WorkspacePaths::new(&link.root).memory, Scope::Private, ".brokspace/memory");
                 }
             }
             if let Some(description) = link.config.description.as_deref().filter(|d| !d.trim().is_empty()) {

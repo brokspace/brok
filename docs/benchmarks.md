@@ -57,8 +57,8 @@ small vocabulary (realistic term overlap for BM25).
 ### Metrics
 
 Per scenario: wall time, CPU time (user + system), peak resident memory, disk
-bytes read and written, `git` processes started, size of `.brokspace/databases`
-and of all of `.brokspace`. Idle scenarios also record the steady-state memory,
+bytes read and written, `git` processes started, size of the index (`databases/`)
+and of all of the workspace state. Idle scenarios also record the steady-state memory,
 as opposed to the startup peak.
 
 How the numbers are obtained, and what they mean:

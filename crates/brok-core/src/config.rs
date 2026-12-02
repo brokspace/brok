@@ -75,7 +75,7 @@ impl Default for BrokConfig {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DebugConfig {
-    /// Write what brok does with shards to `.brokspace/audit/shards.jsonl`
+    /// Write what brok does with shards to `audit/shards.jsonl` in the workspace state (`brok status` shows where)
     /// (see [`crate::activity`]).
     pub shard_log: bool,
 }
@@ -118,7 +118,7 @@ pub struct LinkConfig {
     /// Directory of the workspace, absolute or relative to this workspace's root.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// Git URL, cloned into `.brokspace/links/<name>/src`.
+    /// Git URL, cloned into `links/<name>/src` of the workspace state (`~/.brokspace/workspaces/<id>/`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub git: Option<String>,
     /// Branch of `git` (the remote's default branch when absent).
@@ -155,7 +155,7 @@ impl LinkConfig {
     }
 }
 
-/// `metrics:` section. Metrics stay on this machine, in `.brokspace/metrics/`.
+/// `metrics:` section. Metrics stay on this machine, in the workspace state (`metrics/`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MetricsConfig {

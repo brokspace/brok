@@ -129,7 +129,7 @@ pub async fn supervise(spec: LaunchSpec, shutdown: CancellationToken) {
             crashes.pop_front();
         }
         if crashes.len() >= MAX_CRASHES {
-            tracing::error!(shard = %name, "shard keeps crashing; giving up (see .brokspace/logs/{name}.log)");
+            tracing::error!(shard = %name, "shard keeps crashing; giving up (see the shard log: `brok logs`, or <state>/logs/{name}.log)");
             spec.activity.record("gave_up", &name, json!({ "crashes": crashes.len() }));
             return;
         }

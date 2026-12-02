@@ -1,0 +1,554 @@
+//! Where a workspace keeps its machine-local state.
+//!
+//! A project's `.brokspace/` holds only what describes the project: `brok.yml`,
+//! `skills/`, `local.yml` and a small `id` file. Everything brok generates on
+//! this machine (indexes, caches, memories, metrics, logs, runtime files,
+//! installed shards, clones of linked workspaces and members) lives under the
+//! user's Brokspace home, next to the state of every other project:
+//!
+//! ```text
+//! ~/.brokspace/                     (`$BROKSPACE_HOME` overrides it)
+//! └── workspaces/
+//!     └── <id>/                     the id is in <project>/.brokspace/id
+//!         ├── workspace.json        which project this is (written last)
+//!         ├── cache/  databases/  logs/  memory/  metrics/  run/
+//!         └── shards/  links/  members/  audit/
+//! ```
+//!
+//! Nothing changes for a workspace until it is migrated: while its state is
+//! still in the project, brok keeps using it there (the previous layout), so an
+//! update never loses or hides data. [`migrate`] moves it, and
+//! [`adopt`] gives a project without state its place straight away.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{CoreError, Result};
+use crate::fsutil::write_atomic;
+
+/// Overrides the Brokspace home directory (default `~/.brokspace`).
+pub const HOME_ENV: &str = "BROKSPACE_HOME";
+/// Set to anything to leave state where it is (no automatic migration).
+pub const NO_MIGRATE_ENV: &str = "BROKSPACE_NO_MIGRATE";
+/// File of the project's `.brokspace/` holding the workspace id.
+pub const ID_FILE: &str = "id";
+/// Marker inside a workspace's state directory; written once the state is there.
+pub const REGISTRY_FILE: &str = "workspace.json";
+
+/// Folders of the project's `.brokspace/` that are machine-local state.
+pub const MOVED: [&str; 10] =
+    ["cache", "databases", "logs", "memory", "metrics", "run", "shards", "links", "members", "audit"];
+
+const LOCK_FILE: &str = ".migrating";
+
+/// The Brokspace home: `$BROKSPACE_HOME`, else `~/.brokspace`.
+pub fn home() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(dir) = tests::HOME_OF_THIS_TEST.with(|home| home.borrow().clone()) {
+        return Some(dir);
+    }
+    match std::env::var_os(HOME_ENV) {
+        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
+        _ => dirs::home_dir().map(|home| home.join(".brokspace")),
+    }
+}
+
+/// Directory holding one folder per workspace.
+pub fn workspaces_dir() -> Option<PathBuf> {
+    home().map(|home| home.join("workspaces"))
+}
+
+/// What `workspace.json` records about a workspace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Registration {
+    /// The workspace id.
+    pub id: String,
+    /// Absolute root of the project this state belongs to.
+    pub root: PathBuf,
+    /// Seconds since the epoch when the state directory was created.
+    pub created: u64,
+    /// Folders that stay in the project because git tracks them (a team
+    /// committed its shards, say). Recorded when the state was migrated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned: Vec<String>,
+}
+
+/// Where a migrated workspace keeps its state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Located {
+    /// `~/.brokspace/workspaces/<id>/`
+    pub dir: PathBuf,
+    /// Folders that stay in the project.
+    pub pinned: Vec<String>,
+}
+
+/// A new workspace id: a lowercase letter followed by 23 base-36 characters
+/// (the shape of a cuid2: random, not guessable, safe in a file name).
+pub fn new_id() -> String {
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes).expect("the OS random number generator is unavailable");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    // The clock only varies the stream; the randomness is what makes it unique.
+    let mut id = String::with_capacity(24);
+    let letters = b"abcdefghijklmnopqrstuvwxyz";
+    let digits = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    id.push(letters[usize::from(bytes[0] ^ (now as u8)) % letters.len()] as char);
+    for byte in &bytes[1..] {
+        id.push(digits[usize::from(*byte) % digits.len()] as char);
+    }
+    id
+}
+
+/// Whether `id` is a value brok wrote: letters and digits, so it can never
+/// leave the workspaces directory.
+fn valid_id(id: &str) -> bool {
+    (8..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+/// The workspace id recorded in `<project>/.brokspace/id`.
+pub fn read_id(project: &Path) -> Option<String> {
+    let id = std::fs::read_to_string(project.join(ID_FILE)).ok()?.trim().to_owned();
+    valid_id(&id).then_some(id)
+}
+
+fn read_registration(dir: &Path) -> Option<Registration> {
+    serde_json::from_slice(&std::fs::read(dir.join(REGISTRY_FILE)).ok()?).ok()
+}
+
+fn write_registration(dir: &Path, registration: &Registration) -> Result<()> {
+    let json = serde_json::to_vec_pretty(registration).map_err(|e| CoreError::Config(e.to_string()))?;
+    write_atomic(&dir.join(REGISTRY_FILE), &json)
+}
+
+/// Whether the project keeps `name` in git on purpose: a `.gitignore` rule that
+/// opts the folder in (`!/memory/`), or, for the index, a `.gitignore` that
+/// no longer ignores `databases/` (what `brok setup sync` with Git LFS does).
+/// Such a folder stays in the project, where git sees it.
+pub fn pinned(project: &Path, name: &str) -> bool {
+    let Ok(text) = std::fs::read_to_string(project.join(".gitignore")) else { return false };
+    let rules: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    let opted_in = rules.iter().any(|rule| {
+        let rule = rule.strip_prefix('!').map(|r| r.trim_start_matches("**/").trim_start_matches('/'));
+        rule.is_some_and(|r| r.trim_end_matches("**").trim_end_matches('/') == name)
+    });
+    if opted_in {
+        return true;
+    }
+    name == "databases"
+        && !rules.is_empty()
+        && !rules.iter().any(|rule| matches!(*rule, "databases/" | "/databases/" | "/databases" | "databases" | "*"))
+        && project.join("databases").is_dir()
+}
+
+/// The folders of `project` that still hold state to move, in [`MOVED`] order.
+pub fn legacy_entries(project: &Path) -> Vec<&'static str> {
+    MOVED.into_iter().filter(|name| project.join(name).exists() && !pinned(project, name)).collect()
+}
+
+/// The state directory of the workspace at `root`, when its state has been
+/// moved there (or was created there). `None` means the project's own
+/// `.brokspace/` is still the home of its state.
+pub fn locate(root: &Path, project: &Path) -> Option<Located> {
+    let id = read_id(project)?;
+    let dir = workspaces_dir()?.join(&id);
+    let registration = read_registration(&dir)?;
+    (registration.id == id && same_path(&registration.root, root))
+        .then_some(Located { dir, pinned: registration.pinned })
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b || (std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok())).is_some_and(|(a, b)| a == b)
+}
+
+/// What [`prepare`] found out about a project's identity.
+struct Identity {
+    id: String,
+    dir: PathBuf,
+}
+
+/// Reads or creates the id of the project and picks the state directory for
+/// it. A copied project (same id, other root that still exists) gets an id of
+/// its own; a moved one (old root gone) keeps its state and records the new
+/// root.
+fn prepare(root: &Path, project: &Path) -> Result<Identity> {
+    let workspaces = workspaces_dir().ok_or_else(|| CoreError::Config("cannot locate the home directory".into()))?;
+    let mut id = read_id(project);
+    if let Some(known) = &id
+        && let Some(registration) = read_registration(&workspaces.join(known))
+        && !same_path(&registration.root, root)
+        && registration.root.join(crate::workspace::BROKSPACE_DIR).join(ID_FILE).is_file()
+    {
+        id = None;
+    }
+    let id = match id {
+        Some(id) => id,
+        None => {
+            let id = new_id();
+            write_atomic(&project.join(ID_FILE), format!("{id}\n").as_bytes())?;
+            // The id belongs to this clone: keep it out of git, even in older workspaces.
+            let _ = crate::init::protect_private_files(project);
+            id
+        }
+    };
+    Ok(Identity { dir: workspaces.join(&id), id })
+}
+
+fn register(root: &Path, identity: &Identity, pinned: Vec<String>) -> Result<()> {
+    std::fs::create_dir_all(&identity.dir).map_err(|e| CoreError::io(&identity.dir, e))?;
+    let created = read_registration(&identity.dir).map_or_else(
+        || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+        |r| r.created,
+    );
+    write_registration(
+        &identity.dir,
+        &Registration { id: identity.id.clone(), root: root.to_path_buf(), created, pinned },
+    )
+}
+
+/// Gives a project that has no state yet its place under the home. Does
+/// nothing (returns `None`) when the project still holds state of the previous
+/// layout (that needs [`migrate`]), when there is no home directory, or when
+/// the files cannot be written; brok then keeps using the project's
+/// `.brokspace/`.
+pub fn adopt(root: &Path, project: &Path) -> Option<PathBuf> {
+    if let Some(located) = locate(root, project) {
+        return Some(located.dir);
+    }
+    if !project.is_dir() || !legacy_entries(project).is_empty() {
+        return None;
+    }
+    let identity = prepare(root, project).ok()?;
+    register(root, &identity, Vec::new()).ok()?;
+    Some(identity.dir)
+}
+
+/// What [`migrate`] did, or would do.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Migration {
+    /// The new state directory.
+    pub dir: PathBuf,
+    /// Folders moved.
+    pub moved: Vec<String>,
+    /// Folders left in the project on purpose: git keeps them.
+    pub kept: Vec<String>,
+}
+
+/// Moves the state of the workspace at `root` from `<project>` to the home.
+///
+/// Safe to repeat and to interrupt: each folder is moved whole (a rename, or a
+/// copy to a temporary name that is renamed when complete and only then
+/// removed from the project), and `workspace.json`, which makes brok use the
+/// new place, is written last. Until then brok keeps reading the project.
+/// With `dry_run` nothing is changed.
+pub fn migrate(root: &Path, project: &Path, dry_run: bool) -> Result<Migration> {
+    // What git tracks stays: a team that committed its shards or memories shares them that way.
+    let tracked = |name: &str| {
+        crate::git::run(root, &["ls-files", "--", &format!("{}/{name}", crate::workspace::BROKSPACE_DIR)])
+            .is_ok_and(|files| !files.trim().is_empty())
+    };
+    let mut entries = legacy_entries(project);
+    let mut kept: Vec<String> =
+        MOVED.into_iter().filter(|n| project.join(n).exists() && pinned(project, n)).map(str::to_owned).collect();
+    entries.retain(|name| {
+        let stays = tracked(name);
+        if stays {
+            kept.push((*name).to_owned());
+        }
+        !stays
+    });
+    if dry_run {
+        let id = read_id(project);
+        let dir = workspaces_dir().zip(id).map(|(w, id)| w.join(id)).unwrap_or_default();
+        return Ok(Migration { dir, moved: entries.iter().map(|s| (*s).to_owned()).collect(), kept });
+    }
+    let identity = prepare(root, project)?;
+    std::fs::create_dir_all(&identity.dir).map_err(|e| CoreError::io(&identity.dir, e))?;
+    let _lock = Lock::take(&identity.dir)?;
+    let mut moved = Vec::new();
+    for name in entries {
+        let source = project.join(name);
+        let target = identity.dir.join(name);
+        if name == "run" {
+            // Sockets, tokens and pid files of a daemon that is not running.
+            remove_path(&source)?;
+            continue;
+        }
+        if target.exists() {
+            // A previous run finished this folder and was interrupted before
+            // removing the original: the copy is complete, so this is a leftover.
+            remove_path(&source)?;
+        } else {
+            move_dir(&source, &target)?;
+        }
+        moved.push(name.to_owned());
+    }
+    register(root, &identity, kept.clone())?;
+    Ok(Migration { dir: identity.dir, moved, kept })
+}
+
+/// Held while a migration runs, so two commands never move the same folders.
+struct Lock(PathBuf);
+
+impl Lock {
+    fn take(dir: &Path) -> Result<Self> {
+        let path = dir.join(LOCK_FILE);
+        for _ in 0..2 {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => return Ok(Self(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = std::fs::metadata(&path)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_none_or(|age| age > std::time::Duration::from_secs(600));
+                    if !stale {
+                        return Err(CoreError::Config("another brok is moving this workspace's state".into()));
+                    }
+                    let _ = std::fs::remove_file(&path);
+                }
+                Err(e) => return Err(CoreError::io(&path, e)),
+            }
+        }
+        Err(CoreError::Config("cannot lock the workspace state for migration".into()))
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn remove_path(path: &Path) -> Result<()> {
+    let result = match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
+        Ok(_) => std::fs::remove_file(path),
+        Err(_) => Ok(()),
+    };
+    result.map_err(|e| CoreError::io(path, e))
+}
+
+/// Moves a folder (and its contents) to `target`: a rename when both are on one disk, else a copy that only
+/// becomes `target` once complete.
+pub fn move_dir(source: &Path, target: &Path) -> Result<()> {
+    if std::fs::rename(source, target).is_ok() {
+        return Ok(());
+    }
+    let partial = target.with_extension("migrating");
+    remove_path(&partial)?;
+    copy_tree(source, &partial)?;
+    std::fs::rename(&partial, target).map_err(|e| CoreError::io(target, e))?;
+    remove_path(source)
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to).map_err(|e| CoreError::io(to, e))?;
+    for entry in std::fs::read_dir(from).map_err(|e| CoreError::io(from, e))? {
+        let entry = entry.map_err(|e| CoreError::io(from, e))?;
+        let (source, target) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type().map_err(|e| CoreError::io(&source, e))?;
+        if kind.is_dir() {
+            copy_tree(&source, &target)?;
+        } else if kind.is_symlink() {
+            copy_link(&source, &target)?;
+        } else {
+            std::fs::copy(&source, &target).map_err(|e| CoreError::io(&source, e))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn copy_link(source: &Path, target: &Path) -> Result<()> {
+    let destination = std::fs::read_link(source).map_err(|e| CoreError::io(source, e))?;
+    std::os::unix::fs::symlink(destination, target).map_err(|e| CoreError::io(target, e))
+}
+
+#[cfg(not(unix))]
+fn copy_link(source: &Path, target: &Path) -> Result<()> {
+    std::fs::copy(source, target).map(|_| ()).map_err(|e| CoreError::io(source, e))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    thread_local! {
+        /// Each test runs on its own thread and has a home of its own.
+        pub(super) static HOME_OF_THIS_TEST: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    struct Home {
+        dir: tempfile::TempDir,
+    }
+
+    fn home() -> Home {
+        let dir = tempfile::tempdir().unwrap();
+        HOME_OF_THIS_TEST.with(|home| *home.borrow_mut() = Some(dir.path().to_path_buf()));
+        Home { dir }
+    }
+
+    fn project(root: &Path) -> PathBuf {
+        let project = root.join(".brokspace");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("brok.yml"), "version: 1\n").unwrap();
+        project
+    }
+
+    #[test]
+    fn ids_are_cuid_shaped_and_unique() {
+        let (a, b) = (new_id(), new_id());
+        assert_eq!(a.len(), 24);
+        assert!(a.as_bytes()[0].is_ascii_lowercase());
+        assert!(valid_id(&a) && a != b);
+    }
+
+    #[test]
+    fn a_project_without_state_is_adopted() {
+        let home = home();
+        let root = tempfile::tempdir().unwrap();
+        let project = project(root.path());
+        assert_eq!(locate(root.path(), &project), None);
+        let dir = adopt(root.path(), &project).unwrap();
+        assert!(dir.starts_with(home.dir.path().join("workspaces")));
+        assert_eq!(read_id(&project).unwrap(), dir.file_name().unwrap().to_string_lossy());
+        assert_eq!(locate(root.path(), &project).map(|l| l.dir), Some(dir));
+    }
+
+    #[test]
+    fn a_project_with_state_is_left_alone_until_migrated() {
+        let _home = home();
+        let root = tempfile::tempdir().unwrap();
+        let project = project(root.path());
+        std::fs::create_dir_all(project.join("databases/cold")).unwrap();
+        std::fs::write(project.join("databases/cold/a"), "index").unwrap();
+        assert_eq!(adopt(root.path(), &project), None);
+        assert_eq!(locate(root.path(), &project), None);
+        assert!(project.join("databases/cold/a").is_file());
+    }
+
+    #[test]
+    fn migrating_moves_state_and_keeps_the_project_clean() {
+        let _home = home();
+        let root = tempfile::tempdir().unwrap();
+        let project = project(root.path());
+        for (dir, file) in [("databases", "x"), ("memory", "m.md"), ("shards", "shards.lock"), ("run", "brok.pid")] {
+            std::fs::create_dir_all(project.join(dir)).unwrap();
+            std::fs::write(project.join(dir).join(file), dir).unwrap();
+        }
+        std::fs::create_dir_all(project.join("skills/a")).unwrap();
+
+        let dry = migrate(root.path(), &project, true).unwrap();
+        assert_eq!(dry.moved, ["databases", "memory", "run", "shards"]);
+        assert!(project.join("databases/x").exists(), "a dry run changes nothing");
+
+        let report = migrate(root.path(), &project, false).unwrap();
+        assert_eq!(report.moved, ["databases", "memory", "shards"], "the run folder is discarded, not moved");
+        assert_eq!(std::fs::read_to_string(report.dir.join("memory/m.md")).unwrap(), "memory");
+        assert_eq!(std::fs::read_to_string(report.dir.join("databases/x")).unwrap(), "databases");
+        assert!(!report.dir.join("run").exists() && !project.join("run").exists());
+        for gone in ["databases", "memory", "shards"] {
+            assert!(!project.join(gone).exists(), "{gone} is still in the project");
+        }
+        assert!(project.join("skills/a").is_dir() && project.join("brok.yml").is_file());
+        assert_eq!(locate(root.path(), &project).map(|l| l.dir), Some(report.dir.clone()));
+        assert!(migrate(root.path(), &project, false).unwrap().moved.is_empty(), "repeating does nothing");
+    }
+
+    #[test]
+    fn an_interrupted_migration_loses_nothing() {
+        let _home = home();
+        let root = tempfile::tempdir().unwrap();
+        let project = project(root.path());
+        std::fs::create_dir_all(project.join("memory")).unwrap();
+        std::fs::write(project.join("memory/a.md"), "a").unwrap();
+        // A previous run copied the folder, then stopped before removing the original.
+        let id = new_id();
+        std::fs::write(project.join(ID_FILE), &id).unwrap();
+        let target = workspaces_dir().unwrap().join(&id).join("memory");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("a.md"), "a").unwrap();
+        assert_eq!(locate(root.path(), &project), None, "not registered yet: still the project's");
+
+        let report = migrate(root.path(), &project, false).unwrap();
+        assert_eq!(report.moved, ["memory"]);
+        assert!(!project.join("memory").exists());
+        assert_eq!(std::fs::read_to_string(report.dir.join("memory/a.md")).unwrap(), "a");
+    }
+
+    #[test]
+    fn folders_git_keeps_on_purpose_stay() {
+        let _home = home();
+        let root = tempfile::tempdir().unwrap();
+        let project = project(root.path());
+        std::fs::write(project.join(".gitignore"), "cache/\n/metrics/\n!/memory/\n").unwrap();
+        for dir in ["memory", "databases", "metrics"] {
+            std::fs::create_dir_all(project.join(dir)).unwrap();
+        }
+        // `databases/` is not ignored any more: versioned with Git LFS.
+        assert!(pinned(&project, "memory") && pinned(&project, "databases") && !pinned(&project, "metrics"));
+        let report = migrate(root.path(), &project, false).unwrap();
+        assert_eq!(report.moved, ["metrics"]);
+        assert_eq!(report.kept, ["databases", "memory"]);
+        assert!(project.join("memory").is_dir() && project.join("databases").is_dir());
+    }
+
+    #[test]
+    fn folders_a_team_committed_stay_where_git_has_them() {
+        let _home = home();
+        let root = tempfile::tempdir().unwrap();
+        crate::git::run(root.path(), &["init", "-q"]).unwrap();
+        let project = project(root.path());
+        for dir in ["shards", "memory"] {
+            std::fs::create_dir_all(project.join(dir)).unwrap();
+            std::fs::write(project.join(dir).join("file"), dir).unwrap();
+        }
+        crate::git::run(root.path(), &["add", "-f", ".brokspace/shards"]).unwrap();
+
+        let report = migrate(root.path(), &project, false).unwrap();
+        assert_eq!(
+            (report.moved.as_slice(), report.kept.as_slice()),
+            (&["memory".to_owned()][..], &["shards".to_owned()][..])
+        );
+        assert!(project.join("shards/file").is_file() && !project.join("memory").exists());
+        let located = locate(root.path(), &project).unwrap();
+        assert_eq!(located.pinned, ["shards"]);
+        // The paths follow: shards in the project, memory in the home.
+        let paths = crate::workspace::WorkspacePaths::new(root.path());
+        assert_eq!(paths.shards, project.join("shards"));
+        assert!(paths.memory.starts_with(&located.dir));
+    }
+
+    #[test]
+    fn a_copied_project_gets_its_own_state() {
+        let _home = home();
+        let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let one = project(first.path());
+        let a = adopt(first.path(), &one).unwrap();
+        let two = project(second.path());
+        std::fs::copy(one.join(ID_FILE), two.join(ID_FILE)).unwrap();
+        let b = adopt(second.path(), &two).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(locate(first.path(), &one).map(|l| l.dir), Some(a));
+    }
+
+    #[test]
+    fn a_moved_project_keeps_its_state() {
+        let _home = home();
+        let parent = tempfile::tempdir().unwrap();
+        let old = parent.path().join("old");
+        std::fs::create_dir_all(&old).unwrap();
+        let project_old = project(&old);
+        let dir = adopt(&old, &project_old).unwrap();
+        std::fs::write(dir.join("marker"), "x").unwrap();
+        let new = parent.path().join("new");
+        std::fs::rename(&old, &new).unwrap();
+        let moved = migrate(&new, &new.join(".brokspace"), false).unwrap();
+        assert_eq!(moved.dir, dir);
+        assert_eq!(locate(&new, &new.join(".brokspace")).map(|l| l.dir), Some(dir.clone()));
+        assert!(dir.join("marker").is_file());
+    }
+}

@@ -731,6 +731,7 @@ version = "0.18.0"
 dependencies = [
  "brok-sdk",
  "dirs 7.0.0",
+ "getrandom 0.4.3",
  "globset",
  "hex",
  "process-wrap",
