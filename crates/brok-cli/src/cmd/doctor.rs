@@ -176,6 +176,23 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
     let config = workspace.config();
     report.line(Status::Ok, "workspace", &workspace.root().display().to_string(), None);
 
+    let paths = workspace.paths();
+    if paths.state_in_project() {
+        let pending = brok_core::state::legacy_entries(&paths.brokspace);
+        if pending.is_empty() {
+            report.line(Status::Ok, "state", &format!("{} (in the project)", paths.state.display()), None);
+        } else {
+            report.line(
+                Status::Warn,
+                "state",
+                &format!("{} is kept in .brokspace/ (the layout before brok 0.19)", pending.join(", ")),
+                Some("brok stop (if it runs), then `brok migrate`: moves it to ~/.brokspace/workspaces"),
+            );
+        }
+    } else {
+        report.line(Status::Ok, "state", &paths.state.display().to_string(), None);
+    }
+
     let isolation = Isolation::read(workspace.paths(), config);
     if let Some(problem) = &isolation.problem {
         report.line(
@@ -193,8 +210,8 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
         report.line(Status::Ok, "isolation", &detail, None);
     }
 
-    // Index files sit ~110 characters below the workspace root.
-    let deepest = workspace.root().as_os_str().len() + 110;
+    // Index files sit ~90 characters below the folder holding `databases/`.
+    let deepest = paths.databases.as_os_str().len() + 90;
     if cfg!(windows) && deepest > 255 && !windows_long_paths_enabled() {
         report.line(
             Status::Warn,

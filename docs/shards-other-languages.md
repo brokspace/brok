@@ -38,7 +38,7 @@ brok bus emit file:changed '{"changed":["notes.py"]}'
 ```
 
 With `brok-agent` installed, saving a file sends `file:changed` by itself. The shard's output is in
-`.brokspace/logs/<name>.log`.
+`logs/<name>.log` in the workspace state.
 
 ## The protocol
 

@@ -67,6 +67,8 @@ impl Measured {
 pub struct Sandbox {
     /// Replaces the user configuration directory.
     pub config_dir: PathBuf,
+    /// Replaces the Brokspace home, where each workspace keeps its state.
+    pub home_dir: PathBuf,
     /// Embedding model cache (shared, so a pre-downloaded model is reused).
     pub models_dir: PathBuf,
     /// Directory holding the `git` shim, when it is supported.
@@ -80,15 +82,18 @@ impl Sandbox {
     pub fn create(base: &Path, models_dir: PathBuf) -> Result<Self> {
         let config_dir = base.join("config");
         std::fs::create_dir_all(&config_dir)?;
+        let home_dir = base.join("home");
+        std::fs::create_dir_all(&home_dir)?;
         let git_log = base.join("git-calls.log");
         std::fs::write(&git_log, b"")?;
         let shim_dir = install_git_shim(&base.join("shim"), &git_log)?;
-        Ok(Self { config_dir, models_dir, shim_dir, git_log })
+        Ok(Self { config_dir, home_dir, models_dir, shim_dir, git_log })
     }
 
     /// Applies the environment to a command.
     pub fn apply(&self, cmd: &mut Command) {
         cmd.env("BROK_CONFIG_DIR", &self.config_dir).env("BROK_MODELS_DIR", &self.models_dir);
+        cmd.env("BROKSPACE_HOME", &self.home_dir);
         cmd.env("NO_COLOR", "1").env("RUST_LOG", "warn");
         if let Some(shim) = &self.shim_dir {
             let mut paths = vec![shim.clone()];
@@ -97,6 +102,17 @@ impl Sandbox {
                 cmd.env("PATH", joined);
             }
         }
+    }
+
+    /// Where `ws` keeps its machine-local state: its folder under the sandbox
+    /// home, else (a workspace not migrated) the project's own `.brokspace/`.
+    pub fn state_dir(&self, ws: &Path) -> PathBuf {
+        let project = ws.join(".brokspace");
+        std::fs::read_to_string(project.join("id"))
+            .ok()
+            .map(|id| self.home_dir.join("workspaces").join(id.trim()))
+            .filter(|dir| dir.join("workspace.json").is_file())
+            .unwrap_or(project)
     }
 
     /// `git` processes started so far, or `None` where the shim is unsupported.

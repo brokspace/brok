@@ -14,6 +14,7 @@ pub mod isolate;
 pub mod link;
 pub mod mcp;
 pub mod memory;
+pub mod migrate;
 pub mod model;
 pub mod outside;
 pub mod run;

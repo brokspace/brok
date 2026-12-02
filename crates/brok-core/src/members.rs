@@ -245,9 +245,9 @@ impl Member {
         }
     }
 
-    /// `.brokspace/members/<id>/`: the clone and index brok keeps for a `git` member.
+    /// `<state>/members/<id>/`: the clone and index brok keeps for a `git` member.
     pub fn managed_dir(workspace_root: &Path, id: &str) -> PathBuf {
-        workspace_root.join(crate::workspace::BROKSPACE_DIR).join("members").join(id)
+        crate::workspace::WorkspacePaths::new(workspace_root).members.join(id)
     }
 
     /// Whether brok clones this member (a `git` source) instead of reading a directory.

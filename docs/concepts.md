@@ -20,7 +20,7 @@ Boundaries: members are never merged into one repository, never indexed into one
 
 ## Repositories and identity
 
-A member has a stable lowercase kebab-case **id**, a location (a local `path`, or a `git` URL that brok clones read only into `.brokspace/members/<id>/`) and an optional description. Ids are not reused: results, relationships and shard messages refer to them. **Available.**
+A member has a stable lowercase kebab-case **id**, a location (a local `path`, or a `git` URL that brok clones read only into `members/<id>/` of the workspace state under `~/.brokspace/workspaces/`) and an optional description. Ids are not reused: results, relationships and shard messages refer to them. **Available.**
 
 **Relationships** are typed edges between members (`consumes_api`, `uses_library`, `depends_on` and the others in [Meta Workspace](meta-workspace.md#configuration)). Today they are recorded, validated and listed. Using them to steer search or agent work is **planned**.
 
@@ -29,7 +29,7 @@ A member has a stable lowercase kebab-case **id**, a location (a local `path`, o
 - A member with its own `.brokspace/` keeps its own index, and a workspace search reads it read only: it does not start, write or reindex it. For a directory member without one, the coordinating workspace keeps the index (`brok workspace sync` refreshes it) and writes nothing in the directory. A member that cannot be searched yet is skipped with a note.
 - An [isolated workspace](memory.md#isolated-workspaces) keeps global memories and the Obsidian vault out, for work that must not mix with the rest.
 - Files that hold credentials are never indexed ([configuration](configuration.md#index)).
-- Git URL members live under the coordinating workspace's `.brokspace/members/<id>/`, never in your own checkouts.
+- Git URL members live under the coordinating workspace's state (`members/<id>/`), never in your own checkouts.
 - Configuration is not merged across repositories: each workspace reads only its own `brok.yml`.
 - Nothing leaves your machine unless you configured an LLM or remote embeddings that do. `brok.yml` holds no secrets; providers use credential references (an environment variable name) only.
 - Shards run under brok's permission model and event bus ([architecture](architecture.md#event-bus)); the sandbox is advisory, as described there.

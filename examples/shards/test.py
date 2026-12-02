@@ -21,7 +21,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="brok-examples-") as temp:
         temp = Path(temp)
         workspace = temp / "workspace"
-        env = dict(os.environ, BROK_CONFIG_DIR=str(temp / "config"), BROK_MODELS_DIR=str(temp / "models"))
+        env = dict(os.environ, BROK_CONFIG_DIR=str(temp / "config"), BROK_MODELS_DIR=str(temp / "models"),
+                   BROKSPACE_HOME=str(temp / "home"))
 
         def run(*args):
             done = subprocess.run([brok, *args], cwd=workspace, env=env, capture_output=True, text=True, timeout=180)
@@ -44,7 +45,9 @@ def main():
         run("start")
         tail = None
         try:
-            logs = workspace / ".brokspace" / "logs"
+            # The workspace state (logs, indexes) is under the Brokspace home, keyed by the id in the project.
+            workspace_id = (workspace / ".brokspace" / "id").read_text().strip()
+            logs = temp / "home" / "workspaces" / workspace_id / "logs"
             wait(lambda: all("ready" in read(logs / f"{n}.log") for n in names), "the shards to be ready", logs)
             with open(tail_file, "w") as out:
                 tail = subprocess.Popen([brok, "bus", "tail", "*"], cwd=workspace, env=env, stdout=out)

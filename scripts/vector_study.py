@@ -2,16 +2,17 @@
 
     pip install numpy pyarrow onnxruntime tokenizers
     brok config set index.store arrow && brok index --rebuild
-    python3 scripts/vector_study.py <workspace> <model folder>
+    python3 scripts/vector_study.py <workspace state folder> <model folder>
 
-The model folder is the one `brok model status` shows. Read only. See
+The state folder is `~/.brokspace/workspaces/<id>` (`brok doctor` prints it; `.brokspace` of
+the project before brok 0.19). The model folder is the one `brok model status` shows. Read only. See
 docs/adr/0017-compact-vector-storage.md.
 """
 import glob, os, re, sys
 import numpy as np, pyarrow as pa, onnxruntime as ort
 from tokenizers import Tokenizer
 workspace, M = sys.argv[1], os.path.join(sys.argv[2], '')
-t = pa.ipc.open_file(sorted(glob.glob(workspace + '/.brokspace/databases/cold/*.arrow'))[-1]).read_all().combine_chunks()
+t = pa.ipc.open_file(sorted(glob.glob(workspace + '/databases/cold/*.arrow'))[-1]).read_all().combine_chunks()
 D = np.asarray(t.column('vector').chunk(0).flatten(), dtype=np.float32).reshape(t.num_rows, 768)
 paths = t.column('path').to_pylist()
 rows = {c: t.column(c).to_pylist() for c in ('parent', 'symbol', 'content')}

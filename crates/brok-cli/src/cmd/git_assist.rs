@@ -80,6 +80,7 @@ pub async fn review(cwd: &Path, args: ReviewArgs) -> Result<()> {
         context_chunks: Some(4),
         skill: Some(skill),
         history: Vec::new(),
+        workflow: None,
     };
     ask::answer(&client, &request, Output::text_or_json(args.json), &workspace.config().llm).await.map(drop)
 }
@@ -138,6 +139,7 @@ pub async fn commit(cwd: &Path, args: CommitArgs) -> Result<()> {
         context_chunks: Some(0),
         skill: Some(skill),
         history: Vec::new(),
+        workflow: None,
     };
     let spinner = ui::spinner("Writing the commit message");
     let answer = ask::answer(&client, &request, Output::Silent, &workspace.config().llm).await;

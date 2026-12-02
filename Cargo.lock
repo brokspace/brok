@@ -666,7 +666,7 @@ dependencies = [
 
 [[package]]
 name = "brok-bench"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "brok-bus"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "brok-sdk",
  "futures",
@@ -695,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "brok-cli"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "anyhow",
  "brok-bus",
@@ -727,10 +727,11 @@ dependencies = [
 
 [[package]]
 name = "brok-core"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "brok-sdk",
  "dirs 7.0.0",
+ "getrandom 0.4.3",
  "globset",
  "hex",
  "process-wrap",
@@ -747,7 +748,7 @@ dependencies = [
 
 [[package]]
 name = "brok-index"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "anyhow",
  "arrow-array",
@@ -792,9 +793,9 @@ dependencies = [
 
 [[package]]
 name = "brok-sdk"
-version = "0.3.2"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b9647d512beac8f3bf06d4d61439738906373ea6829dccbab7ee91fc59b234cf"
+checksum = "23cf5ced5c50568fbd9af80895f0383da5f5cab3c6fa548e9e8d9035e49a7775"
 dependencies = [
  "bytes",
  "futures-util",
@@ -810,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "brok-shard"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "anyhow",
  "brok-core",
@@ -831,7 +832,7 @@ dependencies = [
 
 [[package]]
 name = "brok-skills"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "anyhow",
  "brok-core",

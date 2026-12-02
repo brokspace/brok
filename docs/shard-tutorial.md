@@ -289,7 +289,7 @@ brok shard install ../license-header --force   # --force: same version, new buil
 brok restart
 ```
 
-The shard's log is `.brokspace/logs/license-header.log`. For verbose logs, `brok stop` and then `brok run -v` in the foreground.
+The shard's log is `logs/license-header.log` in the workspace state (`~/.brokspace/workspaces/<id>/`). For verbose logs, `brok stop` and then `brok run -v` in the foreground.
 
 | You see | Why and what to do |
 |---|---|

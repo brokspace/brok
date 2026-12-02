@@ -75,7 +75,7 @@ impl Default for BrokConfig {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DebugConfig {
-    /// Write what brok does with shards to `.brokspace/audit/shards.jsonl`
+    /// Write what brok does with shards to `audit/shards.jsonl` in the workspace state (`brok status` shows where)
     /// (see [`crate::activity`]).
     pub shard_log: bool,
 }
@@ -118,7 +118,7 @@ pub struct LinkConfig {
     /// Directory of the workspace, absolute or relative to this workspace's root.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// Git URL, cloned into `.brokspace/links/<name>/src`.
+    /// Git URL, cloned into `links/<name>/src` of the workspace state (`~/.brokspace/workspaces/<id>/`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub git: Option<String>,
     /// Branch of `git` (the remote's default branch when absent).
@@ -155,7 +155,7 @@ impl LinkConfig {
     }
 }
 
-/// `metrics:` section. Metrics stay on this machine, in `.brokspace/metrics/`.
+/// `metrics:` section. Metrics stay on this machine, in the workspace state (`metrics/`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MetricsConfig {
@@ -412,7 +412,14 @@ pub struct LlmConfig {
     /// or rate limited. Unset: no switching.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fallback: Option<String>,
+    /// Roles a model workflow can ask for, each naming a provider of
+    /// `providers` (ADR 0022). A role that is not set uses `default`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub roles: BTreeMap<String, String>,
 }
+
+/// The roles `llm.roles` accepts.
+pub const LLM_ROLES: [&str; 4] = ["primary", "planner", "reviewer", "synthesizer"];
 
 impl Default for LlmConfig {
     fn default() -> Self {
@@ -424,7 +431,12 @@ impl Default for LlmConfig {
             max_tokens: None,
             max_input_tokens: None,
         };
-        Self { default: "ollama".into(), providers: BTreeMap::from([("ollama".into(), ollama)]), fallback: None }
+        Self {
+            default: "ollama".into(),
+            providers: BTreeMap::from([("ollama".into(), ollama)]),
+            fallback: None,
+            roles: BTreeMap::new(),
+        }
     }
 }
 
@@ -598,6 +610,13 @@ impl BrokConfig {
                      question to another hosted provider on its own"
                 )),
                 Some(_) => {}
+            }
+        }
+        for (role, provider) in &self.llm.roles {
+            if !LLM_ROLES.contains(&role.as_str()) {
+                errors.push(format!("llm.roles.{role} is not a role (use one of: {})", LLM_ROLES.join(", ")));
+            } else if !self.llm.providers.contains_key(provider) {
+                errors.push(format!("llm.roles.{role} `{provider}` is not listed in llm.providers"));
             }
         }
         if self.llm.providers.values().any(|p| p.max_input_tokens == Some(0)) {
@@ -1382,5 +1401,28 @@ mod tests {
         assert!(with("http://localhost/v1", "missing").unwrap_err().to_string().contains("not listed"));
         let default = serde_yaml_ng::to_string(&BrokConfig::default()).unwrap();
         assert!(!default.contains("fallback") && !default.contains("max_input_tokens"), "{default}");
+    }
+
+    #[test]
+    fn roles_name_existing_providers_and_old_files_are_unchanged() {
+        let yaml = |roles: &str| {
+            format!(
+                "llm:\n  default: ollama\n  providers:\n    ollama: {{ base_url: 'http://localhost:11434/v1', model: m }}\n    hosted: {{ base_url: 'https://llm.example.com/v1', model: h, api_key_env: HOSTED_KEY }}\n{roles}"
+            )
+        };
+        let old = BrokConfig::from_yaml(&yaml("")).unwrap();
+        assert!(old.llm.roles.is_empty());
+        assert!(!serde_yaml_ng::to_string(&old).unwrap().contains("roles"), "nothing written when unused");
+
+        let ok = BrokConfig::from_yaml(&yaml("  roles:\n    planner: hosted\n    reviewer: ollama\n")).unwrap();
+        assert_eq!(ok.llm.roles.get("planner").map(String::as_str), Some("hosted"));
+        let text = serde_yaml_ng::to_string(&ok).unwrap();
+        assert!(text.contains("HOSTED_KEY") && !text.contains("sk-"), "keys stay in the environment");
+        assert_eq!(BrokConfig::from_yaml(&text).unwrap(), ok);
+
+        let missing = BrokConfig::from_yaml(&yaml("  roles:\n    planner: nowhere\n")).unwrap_err().to_string();
+        assert!(missing.contains("llm.roles.planner `nowhere` is not listed in llm.providers"), "{missing}");
+        let unknown = BrokConfig::from_yaml(&yaml("  roles:\n    boss: ollama\n")).unwrap_err().to_string();
+        assert!(unknown.contains("not a role") && unknown.contains("reviewer"), "{unknown}");
     }
 }

@@ -102,6 +102,17 @@ no benefit, the code is removed, not kept.
    rule did not select; `llm.fallback` still applies per step and still only to a loopback provider.
    Per-run limits have defaults and cannot be raised above a hard cap.
 
+## Addendum, 2026-12-02: surfaces
+
+- `brok ask --workflow single|review|panel` (clap lists the valid names), `AskRequest.workflow` and
+  `AskDone.steps` shipped in brok-sdk 0.4.0. `--json` and the terminal show the steps.
+- **MCP is deferred.** `brok mcp` exposes search and memory only: a coding agent that calls it has a model of
+  its own, and an `ask` tool would make Brokspace's configured models, with their keys and tokens, answer
+  on every tool call of another program. That deserves its own issue and a decision about who pays and
+  what is allowed; it is not needed for the workflows.
+- **Routing explanations**: the agent logs why a provider was chosen (`routing.rs` reasons). Returning the
+  reasons to the CLI (`--explain`) needs one more additive field on `RunStep`; it waits for someone to ask.
+
 ## Flow
 
 ```text

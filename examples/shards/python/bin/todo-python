@@ -21,7 +21,7 @@ MAX_FILE_BYTES = 256 * 1024
 
 
 def log(message):
-    """stdout and stderr both end up in .brokspace/logs/<name>.log."""
+    """stdout and stderr both end up in logs/<name>.log in the workspace state."""
     print(message, file=sys.stderr, flush=True)
 
 

@@ -326,7 +326,7 @@ pub async fn stop(workspace: &Workspace) -> Result<bool> {
 }
 
 /// Whether a process with this id is still running (a zombie counts as gone).
-fn process_alive(pid: u32) -> bool {
+pub(crate) fn process_alive(pid: u32) -> bool {
     let pid = sysinfo::Pid::from_u32(pid);
     let mut system = sysinfo::System::new();
     system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);

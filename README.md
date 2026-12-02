@@ -189,7 +189,7 @@ your workspaces, so `brok init` in the next project takes seconds.
    │  hot/cold partitions    review · RAG · skills     declared topics)    │
    └──────┬──────────────────────────┬───────────────────────────────────────┘
           ▼                          ▼
-   .brokspace/databases       Ollama / LM Studio / hosted LLM
+   ~/.brokspace (index)       Ollama / LM Studio / hosted LLM
 ```
 
 Code is chunked along its syntax tree, embedded locally
