@@ -1,7 +1,7 @@
 //! What a workspace costs on disk, and which of it is left over. Read only:
 //! it opens no index and takes no lock, and it deletes nothing.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::embed::ModelFiles;
 use crate::partition_index::{BM25_FILE, MANIFEST_FILE};
 use crate::schema::Precision;
-use crate::store::arrow::CURRENT;
+use crate::store::arrow::{CURRENT, file_generation, live_files};
 
 /// A temporary file younger than this may still be being written.
 const TEMPORARY_AGE: Duration = Duration::from_secs(60 * 60);
@@ -249,7 +249,7 @@ fn measure(workspace: &Workspace, now: SystemTime) -> StorageReport {
         });
     }
 
-    let mut live_generations: BTreeMap<PathBuf, Option<u64>> = BTreeMap::new();
+    let mut live_generations: BTreeMap<PathBuf, Option<(u64, HashSet<String>)>> = BTreeMap::new();
     for entry in &state {
         let path = paths.brokspace.join(&entry.path);
         // Shards own their folders, and an orphan is already counted whole.
@@ -263,15 +263,16 @@ fn measure(workspace: &Workspace, now: SystemTime) -> StorageReport {
         let old = entry.modified.and_then(|m| now.duration_since(m).ok()).is_some_and(|age| age >= TEMPORARY_AGE);
         let reason = if name.ends_with(".tmp") {
             old.then_some("temporary file left behind")
-        } else if let Some(generation) =
-            name.strip_prefix("chunks-").and_then(|n| n.strip_suffix(".arrow")).and_then(|n| n.parse::<u64>().ok())
-        {
+        } else if let Some(generation) = file_generation(name) {
             let dir = path.parent().unwrap_or(&paths.brokspace).to_path_buf();
-            let live = *live_generations
-                .entry(dir)
-                .or_insert_with_key(|dir| fs::read_to_string(dir.join(CURRENT)).ok()?.trim().parse().ok());
+            let live = live_generations.entry(dir.clone()).or_insert_with(|| {
+                let current = fs::read_to_string(dir.join(CURRENT)).ok()?.trim().parse().ok()?;
+                Some((current, live_files(&dir)?))
+            });
             // A newer generation than the live one is being published.
-            live.is_some_and(|live| generation < live).then_some("replaced chunk store generation")
+            live.as_ref()
+                .is_some_and(|(current, files): &(u64, _)| generation < *current && !files.contains(name))
+                .then_some("replaced chunk store file")
         } else {
             None
         };

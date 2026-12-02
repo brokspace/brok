@@ -66,6 +66,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     if partitions.is_empty() {
         println!("  not indexed yet (run `brok index`)");
     }
+    if partitions.iter().any(|p| p.backend == "lancedb") {
+        println!("  {}", CONVERT_HINT);
+    }
     for p in partitions {
         println!(
             "  {:<5} {:<28} {:>6} files {:>7} chunks  {} {}",
@@ -260,6 +263,10 @@ async fn partitions(workspace: &Workspace) -> Result<Vec<PartitionStatus>> {
     let index = Index::open(workspace, None, Access::ReadOnly).await?;
     index.status().await
 }
+
+/// Said where an index made with LanceDB is shown (ADR 0021).
+pub(crate) const CONVERT_HINT: &str =
+    "made with LanceDB, still read as it is; `brok index --rebuild` converts it to the built-in store (embeds again)";
 
 /// How the partition is searched, and how far its embedding has got.
 fn search_mode(p: &PartitionStatus) -> String {

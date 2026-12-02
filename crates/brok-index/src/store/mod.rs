@@ -1,9 +1,10 @@
 //! Chunk storage backends.
 //!
+//! - [`arrow`]: immutable, memory-mapped Arrow IPC segments with exact
+//!   (flat) vector search; zero native dependencies. What `auto` picks for a
+//!   new index (ADR 0021).
 //! - [`lance`] (feature `lancedb`): LanceDB tables with ANN vector indexes;
-//!   the default, scales to very large workspaces.
-//! - [`arrow`]: immutable, memory-mapped Arrow IPC generations with exact
-//!   (flat) vector search; zero native dependencies.
+//!   kept for the indexes made with it and for who asks for it.
 //!
 //! Both share the schema in [`crate::schema`]. Writes are staged with
 //! [`ChunkStore::delete_paths`] / [`ChunkStore::append`] and published by
@@ -30,10 +31,11 @@ pub enum ChunkStore {
     Lance(lance::LanceStore),
 }
 
-/// Resolves `auto` to a concrete backend available in this build.
+/// Resolves `auto` to the backend of a new index (the built-in one) and checks
+/// that the build has the one asked for. An existing index keeps its own: see
+/// `PartitionIndex::open`.
 pub fn resolve_backend(requested: StoreBackend) -> Result<StoreBackend> {
     match requested {
-        StoreBackend::Auto if cfg!(feature = "lancedb") => Ok(StoreBackend::Lancedb),
         StoreBackend::Auto | StoreBackend::Arrow => Ok(StoreBackend::Arrow),
         StoreBackend::Lancedb if cfg!(feature = "lancedb") => Ok(StoreBackend::Lancedb),
         StoreBackend::Lancedb => {

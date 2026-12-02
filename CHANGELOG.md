@@ -6,12 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-02
+
 ### Added
 
+- [ADR 0022](docs/adr/0022-orchestration-boundary.md): where model orchestration lives (a module of brok-agent, off by default), who owns its settings and what is left out ([#164](https://github.com/brokspace/brok/issues/164)).
 - A skill shard for Forward Deployed Engineers, [brok-fde](https://github.com/brokspace/brok-fde): `/client-discovery`, `/contract-drift` and `/infosec-readiness` with cited evidence ([#262](https://github.com/brokspace/brok/issues/262)).
 
 ### Changed
 
+- `index.store: auto` makes new indexes with the built-in (Arrow) store; an index made with LanceDB keeps its store, and `brok status` and `brok doctor` say how to convert it (`brok index --rebuild`). A build without LanceDB no longer deletes such an index when it indexes: it stops and says what to do ([#259](https://github.com/brokspace/brok/issues/259), [ADR 0021](docs/adr/0021-default-chunk-store.md)).
+- Searching and writing the built-in (Arrow) store use about half the memory on Linux: 124 MB instead of 249 MB to search 100 000 chunks, because pages that were only read to check the file are handed back ([#309](https://github.com/brokspace/brok/issues/309)).
+- The built-in (Arrow) store writes only what changed: saving one file at 100 000 chunks takes 15 ms instead of 0.7 to 4 s, and the index no longer grows with updates. Small pieces are merged, and removed content leaves the disk when its piece is rewritten (at once with `brok index --rebuild`). An index made by an earlier brok is read as it is and converted by its next save, without embedding again; a brok 0.17 or older meeting a converted index rebuilds it, so set `index.store: arrow` and keep one version per workspace ([#308](https://github.com/brokspace/brok/issues/308)).
 - Search by meaning in the built-in (Arrow) store uses all cores: on a 20 thread machine, 6 ms instead of 74 ms at 100 000 chunks ([#309](https://github.com/brokspace/brok/issues/309)).
 
 ## [0.17.0] - 2026-12-01
