@@ -66,6 +66,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     if partitions.is_empty() {
         println!("  not indexed yet (run `brok index`)");
     }
+    if partitions.iter().any(|p| p.backend == "arrow" && p.chunks > brok_index::EXACT_SEARCH_CHUNKS) {
+        println!("  {}", LARGE_HINT);
+    }
     if partitions.iter().any(|p| p.backend == "lancedb") {
         println!("  {}", CONVERT_HINT);
     }
@@ -267,6 +270,9 @@ async fn partitions(workspace: &Workspace) -> Result<Vec<PartitionStatus>> {
 /// Said where an index made with LanceDB is shown (ADR 0021).
 pub(crate) const CONVERT_HINT: &str =
     "made with LanceDB, still read as it is; `brok index --rebuild` converts it to the built-in store (embeds again)";
+
+/// Said when the built-in store holds more than its exact search is meant for (ADR 0021).
+pub(crate) const LARGE_HINT: &str = "over 100 000 chunks in the built-in store: search compares every vector, so it slows down and uses more memory as it grows; a build with LanceDB (`cargo install brok-cli --features lancedb`, `index.store: lancedb`) searches large indexes faster";
 
 /// How the partition is searched, and how far its embedding has got.
 fn search_mode(p: &PartitionStatus) -> String {

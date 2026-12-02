@@ -193,8 +193,8 @@ your workspaces, so `brok init` in the next project takes seconds.
 ```
 
 Code is chunked along its syntax tree, embedded locally
-(`nomic-embed-text-v1.5` on ONNX Runtime) and stored in LanceDB or
-memory-mapped Arrow files next to a BM25 index; search fuses both rankings.
+(`nomic-embed-text-v1.5` on ONNX Runtime) and stored in memory-mapped Arrow files
+(LanceDB for older indexes, in a build that has it) next to a BM25 index; search fuses both rankings.
 Each git submodule is its own small *hot* database, so changes stay cheap and
 searches favour the code you are working in. Details in
 [docs/architecture.md](docs/architecture.md).
