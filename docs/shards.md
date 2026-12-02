@@ -46,7 +46,7 @@ Installing:
    - a release asset for this platform, verified against its SHA-256;
    - the manifest's `build.command`, run in the repository;
    - an `entrypoint` already present in the repository;
-5. moves it into `.brokspace/shards/<name>/` and records the source, commit and
+5. moves it into `shards/<name>/` of the workspace state (`~/.brokspace/workspaces/<id>/`) and records the source, commit and
    binary hash in `shards.lock`.
 
 Disable a shard without removing it in `brok.yml`:
@@ -135,7 +135,7 @@ listed in [architecture.md](architecture.md#well-known-topics).
 | `BROK_NETWORK` | `1` or `0` |
 
 - stdout and stderr are captured line by line, prefixed with the shard name in
-  the `brok run` output and appended to `.brokspace/logs/<name>.log`. Log to
+  the `brok run` output and appended to `logs/<name>.log` in the workspace state. Log to
   stderr.
 - On `system:shutdown` (delivered without subscribing), exit within 3 seconds.
 - A non-zero exit is a crash: the shard is restarted with backoff.
@@ -195,7 +195,7 @@ brok status                              # says that it is on
 brok config set debug.shard_log false
 ```
 
-While on, `.brokspace/audit/shards.jsonl` gets one JSON line per event: `installed` (version, source, how
+While on, `audit/shards.jsonl` in the workspace state gets one JSON line per event: `installed` (version, source, how
 it was approved, the permissions shown), `install_failed`, `removed`, `started` (process id, the **names** of
 the environment variables passed, the topics it may use, whether it declared network access), `start_failed`,
 `exited`, `stopped`, `killed` and `gave_up`. No payloads, file contents or variable values, and nothing

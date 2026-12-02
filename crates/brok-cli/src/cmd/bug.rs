@@ -184,11 +184,7 @@ pub async fn report(cwd: &Path, context: Option<&str>) -> String {
         let log = std::fs::read_to_string(daemon::log_file(workspace)).unwrap_or_default();
         let lines: Vec<&str> = log.lines().collect();
         if !lines.is_empty() {
-            let _ = write!(
-                out,
-                "\n## Log (last {} lines of .brokspace/logs/brok.log)\n\n```text\n",
-                LOG_LINES.min(lines.len())
-            );
+            let _ = write!(out, "\n## Log (last {} lines of the brok log)\n\n```text\n", LOG_LINES.min(lines.len()));
             for line in &lines[lines.len().saturating_sub(LOG_LINES)..] {
                 out.push_str(line);
                 out.push('\n');

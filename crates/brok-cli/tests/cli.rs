@@ -6,12 +6,30 @@ use std::process::Command;
 
 use serde_json::Value;
 
+/// The Brokspace home every test brok uses (`.cargo/config.toml` points it into
+/// `target/`), so the machine-local state of the test workspaces never reaches
+/// the user's own. The test process itself uses the same one.
+fn home() -> &'static Path {
+    static HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        std::env::var_os("BROKSPACE_HOME").map_or_else(|| tempfile::tempdir().unwrap().keep(), std::path::PathBuf::from)
+    })
+}
+
+/// Where brok keeps the machine-local state (index, members, logs) of the
+/// workspace at `root`: its folder under the Brokspace home.
+fn state(root: &Path) -> std::path::PathBuf {
+    let id = std::fs::read_to_string(root.join(".brokspace/id")).expect("the workspace has an id");
+    home().join("workspaces").join(id.trim())
+}
+
 fn brok(dir: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_brok"))
         .args(args)
         .current_dir(dir)
         // Keep the test away from the user's models and defaults.
         .env("BROK_MODELS_DIR", dir.join(".models"))
+        .env("BROKSPACE_HOME", home())
         .env("BROK_CONFIG_DIR", dir.join(".config"))
         .env("NO_COLOR", "1")
         .output()
@@ -96,7 +114,7 @@ fn text_only_search_does_not_ask_to_enable_what_is_enabled() {
 fn status_reports_an_index_it_cannot_read() {
     let dir = tempfile::tempdir().unwrap();
     workspace_with(dir.path(), "main.rs", "fn main() {}\n");
-    damage(&dir.path().join(".brokspace/databases/cold"));
+    damage(&state(dir.path()).join("databases/cold"));
     let status = json(&brok(dir.path(), &["status", "--json"]));
     assert_eq!(status["readiness"]["text_search"]["state"], "unreadable", "{status}");
     assert_eq!(status["readiness"]["next_action"]["command"], "brok index --rebuild");
@@ -165,6 +183,7 @@ fn a_closed_pipe_ends_quietly() {
         .args(["search", "widget", "gadget", "--full", "-n", "50"])
         .current_dir(dir.path())
         .env("BROK_MODELS_DIR", dir.path().join(".models"))
+        .env("BROKSPACE_HOME", home())
         .env("BROK_CONFIG_DIR", dir.path().join(".config"))
         .env("NO_COLOR", "1")
         .stdout(Stdio::piped())
@@ -214,6 +233,7 @@ fn mcp_search_reaches_members_when_the_agent_asks() {
             .arg("mcp")
             .current_dir(&web)
             .env("BROK_MODELS_DIR", web.join(".models"))
+            .env("BROKSPACE_HOME", home())
             .env("BROK_CONFIG_DIR", web.join(".config"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -289,7 +309,7 @@ fn a_git_url_member_is_cloned_indexed_searched_and_removed() {
     let added = json(&brok(&web, &["workspace", "add", &url, "--id", "api", "--json"]));
     assert_eq!(added["added"], true);
     assert!(added["sync"]["error"].is_null(), "{added}");
-    assert!(web.join(".brokspace/members/api/src/billing.rs").is_file());
+    assert!(state(&web).join("members/api/src/billing.rs").is_file());
     // The URL is what brok.yml records, never a path to the clone.
     let yml = std::fs::read_to_string(web.join(".brokspace/brok.yml")).unwrap();
     assert!(yml.contains("git:") && yml.contains("remote-api"), "{yml}");
@@ -312,7 +332,7 @@ fn a_git_url_member_is_cloned_indexed_searched_and_removed() {
 
     // Removing deletes what brok made, and nothing else.
     assert!(brok(&web, &["workspace", "remove", "api"]).status.success());
-    assert!(!web.join(".brokspace/members/api").exists());
+    assert!(!state(&web).join("members/api").exists());
     assert!(remote.join("billing.rs").is_file());
 }
 
@@ -370,6 +390,7 @@ fn the_index_service_widens_a_search_to_the_members() {
             .args(["run", "--no-shards"])
             .current_dir(&web)
             .env("BROK_MODELS_DIR", web.join(".models"))
+            .env("BROKSPACE_HOME", home())
             .env("BROK_CONFIG_DIR", web.join(".config"))
             .env("NO_COLOR", "1")
             .stdout(Stdio::null())
@@ -439,7 +460,7 @@ fn a_search_right_after_start_is_answered() {
 fn rebuild_repairs_an_index_that_cannot_be_read() {
     let dir = tempfile::tempdir().unwrap();
     workspace_with(dir.path(), "billing.rs", "fn compute_invoice_total() { /* invoice total */ }\n");
-    damage(&dir.path().join(".brokspace/databases/cold"));
+    damage(&state(dir.path()).join("databases/cold"));
     assert!(!brok(dir.path(), &["search", "--json", "invoice total"]).status.success(), "damaged");
 
     let rebuilt = brok(dir.path(), &["index", "--rebuild"]);
@@ -515,7 +536,7 @@ fn the_daemon_takes_over_when_another_writer_finishes() {
     let dir = tempfile::tempdir().unwrap();
     workspace_with(dir.path(), "billing.rs", "fn compute_invoice_total() {}\n");
     // Another process is writing the index, as `brok index` does.
-    let lock = std::fs::OpenOptions::new().write(true).open(dir.path().join(".brokspace/databases/.lock")).unwrap();
+    let lock = std::fs::OpenOptions::new().write(true).open(state(dir.path()).join("databases/.lock")).unwrap();
     lock.try_lock().unwrap();
     let _stop = Stop(dir.path());
     assert!(brok(dir.path(), &["start"]).status.success());
@@ -655,6 +676,7 @@ fn members_do_not_bring_back_memories_the_searching_workspace_turned_off() {
             .args(args)
             .current_dir(dir)
             .env("BROK_MODELS_DIR", root.path().join(".models"))
+            .env("BROKSPACE_HOME", home())
             .env("BROK_CONFIG_DIR", &config)
             .env("NO_COLOR", "1")
             .output()
@@ -765,6 +787,7 @@ fn an_isolated_workspace_does_not_take_or_give_the_default_model() {
             .args(extra)
             .current_dir(&dir)
             .env("BROK_MODELS_DIR", root.path().join(".models"))
+            .env("BROKSPACE_HOME", home())
             .env("BROK_CONFIG_DIR", &config)
             .env("NO_COLOR", "1")
             .output()
@@ -901,7 +924,7 @@ fn the_shard_activity_log_is_off_until_enabled() {
     .unwrap();
     std::fs::write(shard.join("skills/note/SKILL.md"), "---\nname: note\ndescription: Notes\n---\nWrite.\n").unwrap();
     let source = shard.to_string_lossy().into_owned();
-    let log = dir.path().join(".brokspace/audit/shards.jsonl");
+    let log = state(dir.path()).join("audit/shards.jsonl");
     let install = || {
         let output = brok(dir.path(), &["shard", "install", "--yes", "--force", &source]);
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -952,10 +975,10 @@ fn a_directory_member_without_a_brokspace_is_indexed_here_and_left_untouched() {
     assert!(!found.contains("do-not-index-zebra"), "{found}");
     assert_eq!(json(&brok(&web, &["status", "--json"]))["members"][0]["indexed"], true);
     assert_eq!(snapshot(&specs), before, "nothing written in the member");
-    assert!(web.join(".brokspace/members/specs/state").is_dir());
+    assert!(state(&web).join("members/specs/state").is_dir());
 
     assert!(brok(&web, &["workspace", "remove", "specs"]).status.success());
-    assert!(!web.join(".brokspace/members/specs").exists());
+    assert!(!state(&web).join("members/specs").exists());
     assert_eq!(snapshot(&specs), before);
     // Adding indexes at once.
     assert!(brok(&web, &["workspace", "add", "../specs"]).status.success());
@@ -963,4 +986,90 @@ fn a_directory_member_without_a_brokspace_is_indexed_here_and_left_untouched() {
         String::from_utf8_lossy(&brok(&web, &["search", "zebra", "--scope", "workspace"]).stdout)
             .contains("specs:billing.md")
     );
+}
+
+/// Turns a workspace into one made by brok 0.18: its state back in `.brokspace/`,
+/// no id, and nothing under the Brokspace home.
+fn make_legacy(dir: &Path) {
+    let state = state(dir);
+    for entry in std::fs::read_dir(&state).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() != "workspace.json" {
+            std::fs::rename(entry.path(), dir.join(".brokspace").join(entry.file_name())).unwrap();
+        }
+    }
+    std::fs::remove_dir_all(&state).unwrap();
+    std::fs::remove_file(dir.join(".brokspace/id")).unwrap();
+}
+
+fn hits(dir: &Path) -> Vec<String> {
+    let found = json(&brok(dir, &["search", "--json", "invoice total"]));
+    found["hits"].as_array().unwrap().iter().map(|h| h["path"].as_str().unwrap().to_owned()).collect()
+}
+
+#[test]
+fn a_new_workspace_keeps_only_its_configuration_in_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with(dir.path(), "billing.rs", "fn compute_invoice_total() { /* invoice total */ }\n");
+    assert_eq!(hits(dir.path()), ["billing.rs"]);
+
+    let mut kept: Vec<String> = std::fs::read_dir(dir.path().join(".brokspace"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    kept.sort();
+    assert_eq!(kept, [".gitignore", "brok.yml", "id"]);
+    let state = state(dir.path());
+    assert!(state.join("databases/cold").is_dir() && state.join("workspace.json").is_file());
+    let ignore = std::fs::read_to_string(dir.path().join(".brokspace/.gitignore")).unwrap();
+    assert!(ignore.lines().any(|l| l == "/id"), "{ignore}");
+}
+
+#[test]
+fn an_older_workspace_moves_by_itself_and_keeps_working() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with(dir.path(), "billing.rs", "fn compute_invoice_total() { /* invoice total */ }\n");
+    assert!(brok(dir.path(), &["memory", "add", "kept-note", "--body", "an older memory"]).status.success());
+    make_legacy(dir.path());
+    assert!(dir.path().join(".brokspace/databases/cold").is_dir());
+
+    // The next command moves the state, and answers as before.
+    let search = brok(dir.path(), &["search", "--json", "invoice total"]);
+    assert!(String::from_utf8_lossy(&search.stderr).contains("moved the workspace state"), "{search:?}");
+    let found: Value = serde_json::from_slice(&search.stdout).unwrap();
+    assert_eq!(found["hits"][0]["path"], "billing.rs");
+    for gone in ["databases", "memory", "logs", "shards", "cache"] {
+        assert!(!dir.path().join(".brokspace").join(gone).exists(), "{gone} stayed in the project");
+    }
+    assert!(state(dir.path()).join("databases/cold").is_dir());
+    assert!(String::from_utf8_lossy(&brok(dir.path(), &["memory", "list"]).stdout).contains("kept-note"));
+    // Once, quietly.
+    assert!(!String::from_utf8_lossy(&brok(dir.path(), &["status"]).stderr).contains("moved the workspace state"));
+    assert!(String::from_utf8_lossy(&brok(dir.path(), &["migrate"]).stdout).contains("Already migrated"));
+}
+
+#[test]
+fn an_older_workspace_can_stay_where_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with(dir.path(), "billing.rs", "fn compute_invoice_total() { /* invoice total */ }\n");
+    make_legacy(dir.path());
+
+    let search = Command::new(env!("CARGO_BIN_EXE_brok"))
+        .args(["search", "--json", "invoice total"])
+        .current_dir(dir.path())
+        .env("BROK_MODELS_DIR", dir.path().join(".models"))
+        .env("BROK_CONFIG_DIR", dir.path().join(".config"))
+        .env("BROKSPACE_HOME", home())
+        .env("BROKSPACE_NO_MIGRATE", "1")
+        .output()
+        .unwrap();
+    assert!(search.status.success(), "{}", String::from_utf8_lossy(&search.stderr));
+    assert!(dir.path().join(".brokspace/databases/cold").is_dir(), "nothing moved");
+    assert!(!dir.path().join(".brokspace/id").exists());
+
+    let plan = brok(dir.path(), &["migrate", "--dry-run"]);
+    assert!(String::from_utf8_lossy(&plan.stdout).contains("Would move"), "{plan:?}");
+    assert!(dir.path().join(".brokspace/databases/cold").is_dir(), "a dry run moves nothing");
+    assert!(brok(dir.path(), &["migrate"]).status.success());
+    assert_eq!(hits(dir.path()), ["billing.rs"]);
 }

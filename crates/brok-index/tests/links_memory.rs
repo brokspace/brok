@@ -102,7 +102,7 @@ async fn searches_linked_workspaces_and_memories() {
     let results = index.search(&query("profile cache")).await.unwrap();
     let memory = results.hits.iter().find(|h| h.kind == "memory").expect("the decision");
     assert_eq!(memory.partition, "memory");
-    assert!(memory.path.starts_with(".brokspace/memory/"), "{}", memory.path);
+    assert!(memory.path.contains("memory/"), "{}", memory.path);
     assert!(memory.content.contains("Redis"));
 
     // A new memory shows up without reopening anything.
@@ -164,9 +164,11 @@ async fn a_linked_workspace_that_isolates_stops_giving_private_memories() {
     let checkout = tmp.path().join("checkout");
     std::fs::create_dir_all(&checkout).unwrap();
     let checkout = init_workspace(&checkout, InitOptions::default()).unwrap().workspace;
-    for (dir, title) in [(".brokspace/memory", "zebra private"), (".brokspace-memory", "zebra shared")] {
-        std::fs::create_dir_all(checkout.root().join(dir)).unwrap();
-        std::fs::write(checkout.root().join(dir).join("note.md"), format!("# {title}\n\nzebra note\n")).unwrap();
+    for (dir, title) in
+        [(checkout.paths().memory.clone(), "zebra private"), (checkout.paths().shared_memory.clone(), "zebra shared")]
+    {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("note.md"), format!("# {title}\n\nzebra note\n")).unwrap();
     }
     let index = Index::open(&user, None, Access::ReadOnly).await.unwrap();
     let titles = || async {

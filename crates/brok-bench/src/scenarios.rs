@@ -104,9 +104,11 @@ fn fill(s: &mut Scenario, m: &Measured) {
     s.io_write_bytes = Some(m.write_bytes);
 }
 
-fn disk(s: &mut Scenario, ws: &Path) {
-    s.index_bytes = Some(dir_size(&ws.join(".brokspace").join("databases")));
-    s.workspace_state_bytes = Some(dir_size(&ws.join(".brokspace")));
+fn disk(s: &mut Scenario, sandbox: &Sandbox, ws: &Path) {
+    let state = sandbox.state_dir(ws);
+    let project = ws.join(".brokspace");
+    s.index_bytes = Some(dir_size(&state.join("databases")));
+    s.workspace_state_bytes = Some(dir_size(&state) + if state == project { 0 } else { dir_size(&project) });
 }
 
 fn one_shot(ctx: &Ctx<'_>, name: &str, ws: &Path, args: &[&str]) -> Result<Scenario> {
@@ -117,7 +119,7 @@ fn one_shot(ctx: &Ctx<'_>, name: &str, ws: &Path, args: &[&str]) -> Result<Scena
         s.reason = Some(format!("`brok {}` exited with an error", args.join(" ")));
     }
     fill(&mut s, &m);
-    disk(&mut s, ws);
+    disk(&mut s, &ctx.sandbox, ws);
     s.git_subprocesses = ctx.sandbox.git_calls().zip(before).map(|(a, b)| a - b);
     Ok(s)
 }
@@ -278,7 +280,7 @@ fn idle_daemon(ctx: &Ctx<'_>, ws: &Path) -> Result<Scenario> {
         s.reason = Some("`brok run` exited by itself during the idle window".into());
     }
     fill(&mut s, &m);
-    disk(&mut s, ws);
+    disk(&mut s, &ctx.sandbox, ws);
     s.git_subprocesses = ctx.sandbox.git_calls().zip(at_start).map(|(a, b)| a - b);
     s.extra.insert("window_secs".into(), ctx.opts.idle_secs as f64);
     // `peak_rss_bytes` includes the startup scan; this is what it settles at.

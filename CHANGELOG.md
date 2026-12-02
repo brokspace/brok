@@ -8,12 +8,15 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The project's `.brokspace/` now holds only what describes the project (`brok.yml`, `skills/`, `local.yml`, `.gitignore`, an `id`). The indexes, caches, memories, metrics, logs, runtime files, installed shards and clones of linked workspaces and members live in `~/.brokspace/workspaces/<id>/` (`$BROKSPACE_HOME` changes it), one folder per project, found by the cuid in `.brokspace/id`. A workspace made by an older brok moves by itself the first time a command runs and no brok is running in it (`brok migrate [--dry-run]` does it on request, `BROKSPACE_NO_MIGRATE=1` turns it off); until then it keeps working where it is. What git tracks, a `!/memory/` rule opts in and the Git LFS index stay in the project. `brok doctor` shows where the state is ([ADR 0023](docs/adr/0023-workspace-state-in-the-user-home.md)).
+
 - `brok ask --workflow single|review|panel`: answer with several models when brok-agent 0.7 has orchestration turned on; the steps are printed, and `--json` lists them in the `done` event. Built on brok-sdk 0.4, which also lets `file:changed` name a Meta Workspace member ([#166](https://github.com/brokspace/brok/issues/166)).
 - [ADR 0022](docs/adr/0022-orchestration-boundary.md): where model orchestration lives (a module of brok-agent, off by default), who owns its settings and what is left out ([#164](https://github.com/brokspace/brok/issues/164)).
 - `llm.roles`: names the provider of a role (`primary`, `planner`, `reviewer`, `synthesizer`) for the model workflows that follow, checked against `llm.providers`; nothing changes until they land ([#165](https://github.com/brokspace/brok/issues/165)).
 
 ### Changed
 
+- The socket, token and pid file of the daemon are in the workspace state (`<state>/run/`); `brok logs`, `brok status`, `brok storage` and `brok doctor` print the real locations. A program that built the path `.brokspace/run/brok.sock` itself should use `BROK_ENDPOINT`, which shards already receive. The benchmark harness runs against a home of its own.
 - LanceDB is no longer in the default build or the release files: the binary is a quarter of the size and builds several times faster, and building needs no `protoc`. An index made with LanceDB is not touched; `brok index --rebuild` converts it. Who needs LanceDB builds it: `cargo install brok-cli --features lancedb` ([#260](https://github.com/brokspace/brok/issues/260), [ADR 0021](docs/adr/0021-default-chunk-store.md)).
 
 ## [0.18.0] - 2026-12-02

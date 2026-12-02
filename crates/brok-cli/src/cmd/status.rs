@@ -145,7 +145,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     println!();
     ui::header("Shards");
     if config.debug.shard_log {
-        println!("  activity log on: .brokspace/audit/shards.jsonl");
+        println!(
+            "  activity log on: {}",
+            brok_core::activity::log_dir(workspace.paths()).join("shards.jsonl").display()
+        );
     }
     let shards = Registry::new(workspace.paths()).list()?;
     if shards.is_empty() {

@@ -1,0 +1,3 @@
+[env]
+# Tests and `cargo run` keep Brokspace state in target/, never in the real home.
+BROKSPACE_HOME = { value = "target/brokspace-home", relative = true }

@@ -26,7 +26,7 @@ Kinds: `note` (default), `decision`, `fact`, `session` and `handoff`.
 
 | Scope | Folder | Who sees it |
 |---|---|---|
-| `private` (default) | `.brokspace/memory/` | You, in this workspace. Ignored by git ([private files](troubleshooting.md#private-files-were-committed)). |
+| `private` (default) | `memory/` of the workspace state (`~/.brokspace/workspaces/<id>/`) | You, in this workspace. Ignored by git ([private files](troubleshooting.md#private-files-were-committed)). |
 | `shared` | `.brokspace-memory/` at the workspace root | Everyone who clones the repository: commit the folder. |
 | `global` | `memory/` in your user configuration directory | You, in every workspace (personal preferences). |
 | `obsidian` | `<vault>/Brokspace/` in your Obsidian vault (optional) | You, in Obsidian and in every workspace that points at the vault. See [obsidian.md](obsidian.md). |
@@ -137,11 +137,11 @@ What brok does with each kind:
 | Link | Index | Updates |
 |---|---|---|
 | `path` to a Brokspace workspace | Its own index and memories, read only | Its own `brok run` (or `brok link sync`). |
-| `path` to any other directory | Indexed by this workspace in `.brokspace/links/<name>/state/` | Every `brok start`, and `brok link sync`. |
-| `git` URL | Cloned (shallow) into `.brokspace/links/<name>/src/` and indexed there | `brok link sync` (fetch, then incremental index). |
+| `path` to any other directory | Indexed by this workspace in `links/<name>/state/` of its state | Every `brok start`, and `brok link sync`. |
+| `git` URL | Cloned (shallow) into `links/<name>/src/` of its state and indexed there | `brok link sync` (fetch, then incremental index). |
 
 Search results from a linked workspace keep paths you can open from your
-workspace (`../checkout/src/orders.ts`, `.brokspace/links/payments/src/...`)
+workspace (`../checkout/src/orders.ts`, `links/payments/src/...` in its state)
 and are labeled with the link (`@checkout`). They are weighted by
 `search.link_weight` (0.8), so your own code wins ties. A link's
 description is searchable too: questions about the dependency find what it

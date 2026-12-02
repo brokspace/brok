@@ -27,7 +27,7 @@ pub struct ActivityLog {
 
 /// The folder of the log, `.brokspace/audit/`.
 pub fn log_dir(paths: &WorkspacePaths) -> PathBuf {
-    paths.brokspace.join("audit")
+    paths.audit.clone()
 }
 
 impl ActivityLog {

@@ -27,3 +27,4 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0020](0020-isolated-workspaces.md) | Isolated workspaces keep one client's data in that client's workspace | Accepted |
 | [0021](0021-default-chunk-store.md) | The built-in store becomes the default, once writes and search are fixed | Accepted |
 | [0022](0022-orchestration-boundary.md) | Model orchestration lives in brok-agent, bounded and off by default | Accepted |
+| [0023](0023-workspace-state-in-the-user-home.md) | Machine-local workspace state lives in the user home, not in the project | Accepted |

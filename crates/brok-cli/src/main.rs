@@ -82,6 +82,8 @@ enum Command {
     Workspace(cmd::workspace::Command),
     /// Local metrics: how searches, answers and indexing perform, and what failed.
     Stats(cmd::stats::Args),
+    /// Move this workspace's machine-local state (index, memory, logs, ...) out of the project into ~/.brokspace.
+    Migrate(cmd::migrate::Args),
     /// Disk used by this workspace, per kind of data, and what is left over (read only).
     Storage(cmd::storage::Args),
     /// Report a bug: gathers diagnostics (secrets masked), lets you review them, opens a prefilled issue.
@@ -165,6 +167,10 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(dir) => dir,
         None => std::env::current_dir()?,
     };
+    // A workspace of an older brok moves its state out of the project before anything uses it.
+    if !matches!(cli.command, Command::Migrate(_) | Command::Completions { .. }) {
+        cmd::migrate::auto(&cwd);
+    }
     metrics::init(&cwd);
     let done = match cli.command {
         // Its exit code says how the checks went.
@@ -189,6 +195,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Link(command) => cmd::link::run(&cwd, command).await,
         Command::Workspace(command) => cmd::workspace::run(&cwd, command).await,
         Command::Stats(args) => cmd::stats::run(&cwd, args).await,
+        Command::Migrate(args) => cmd::migrate::run(&cwd, args).await,
         Command::Storage(args) => cmd::storage::run(&cwd, args).await,
         Command::Bug(args) => cmd::bug::run(&cwd, args).await,
         Command::Doctor(args) => cmd::doctor::run(&cwd, args).await,
@@ -234,6 +241,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Link(_) => "link",
         Command::Workspace(_) => "workspace",
         Command::Stats(_) => "stats",
+        Command::Migrate(_) => "migrate",
         Command::Storage(_) => "storage",
         Command::Bug(_) => "bug",
         Command::Doctor(_) => "doctor",

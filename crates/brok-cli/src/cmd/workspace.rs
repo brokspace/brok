@@ -190,7 +190,7 @@ async fn add(workspace: &mut Workspace, args: AddArgs) -> Result<()> {
 
 /// Clones or pulls the `git` members and indexes them and the directories
 /// without a Brokspace of their own (all, or the ids given). Nothing is
-/// written in a member: clones and indexes are in `.brokspace/members/<id>/`.
+/// written in a member: clones and indexes are in `members/<id>/` of the workspace state.
 pub(crate) async fn sync_members(
     workspace: &Workspace,
     ids: &[String],
@@ -250,7 +250,7 @@ fn remove(workspace: &mut Workspace, args: &RemoveArgs) -> Result<()> {
     };
     config.workspace.relationships.retain(|r| r.from != args.id && r.to != args.id);
     workspace.save_config(config)?;
-    // Only what brok made, `.brokspace/members/<id>/`. A member's own directory is never touched.
+    // Only what brok made, `members/<id>/` of the workspace state. A member's own directory is never touched.
     let dir = Member::managed_dir(workspace.root(), &args.id);
     let had_state = dir.is_dir();
     if had_state {
