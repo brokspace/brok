@@ -24,4 +24,5 @@ Daily code work. Promoted: embedded in the `brok` binary and exported by
 - **[pr](pr/SKILL.md)**: The shape of a pull request description: summary, evidence, risk.
 - **[domain-modeling](domain-modeling/SKILL.md)**: Sharpen the shared language in `GLOSSARY.md` and record hard decisions as ADRs.
 - **[write-shard](write-shard/SKILL.md)**: Build a Brokspace shard with `brok-sdk`: events, least-privilege manifest, testing, release.
+- **[goldfish-review](goldfish-review/SKILL.md)**: Review a design document against the live code from a clean session, so what it assumes without saying shows up as questions.
 - **[write-skill](write-skill/SKILL.md)**: Author a good skill, choose its invocation, test it and share it as a skill shard.
