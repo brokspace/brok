@@ -305,7 +305,13 @@ impl Member {
     /// Whether the index brok keeps for this member (see [`Self::as_link`])
     /// has been built.
     pub fn is_indexed(&self, workspace_root: &Path) -> bool {
-        self.as_link(workspace_root).is_some_and(|link| link.state_dir().join("databases").is_dir())
+        self.managed_databases(workspace_root).is_some_and(|databases| databases.is_dir())
+    }
+
+    /// Where the index brok keeps for this member is, `None` when brok does
+    /// not index it (it has a Brokspace of its own, or is inside this one).
+    pub fn managed_databases(&self, workspace_root: &Path) -> Option<PathBuf> {
+        self.as_link(workspace_root).map(|link| link.state_dir().join("databases"))
     }
 
     /// What a shard is told about this member: `None` when its directory does

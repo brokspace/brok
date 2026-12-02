@@ -223,7 +223,7 @@ fn catch_up_links(workspace: &Workspace) {
     }
     let workspace = workspace.clone();
     tokio::spawn(async move {
-        match super::link::sync(&workspace, &managed, false).await {
+        match super::link::sync(&workspace, &managed, false, false).await {
             Ok(results) => {
                 for result in results {
                     match result["error"].as_str() {
@@ -252,7 +252,7 @@ fn catch_up_members(workspace: &Workspace) {
     }
     let workspace = workspace.clone();
     tokio::spawn(async move {
-        match super::workspace::sync_members(&workspace, &managed, false).await {
+        match super::workspace::sync_members(&workspace, &managed, false, false).await {
             Ok(results) => {
                 for result in results {
                     if let Some(error) = result["error"].as_str() {

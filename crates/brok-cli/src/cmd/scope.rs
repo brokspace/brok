@@ -23,6 +23,31 @@ pub struct Found {
     pub rank: f32,
 }
 
+/// What to say about a member whose index needs converting, and how.
+pub fn conversion_hint(workspace: &Workspace, member: &Member) -> String {
+    let fix = if member.as_link(workspace.root()).is_some() {
+        format!("run `brok workspace sync --rebuild {}`", member.id)
+    } else {
+        format!("run `brok index --rebuild` in {}", member.root.display())
+    };
+    format!("{UNREADABLE} ({fix})")
+}
+
+/// Why an index made with LanceDB is not searched by a build without it.
+pub const UNREADABLE: &str = "index made with LanceDB, which this brok cannot read";
+
+/// Whether `member` has an index this build cannot read: the one brok keeps
+/// for it, or its own.
+pub fn member_needs_conversion(workspace: &Workspace, member: &Member) -> bool {
+    match member.managed_databases(workspace.root()) {
+        Some(databases) => brok_index::needs_conversion(&databases),
+        None => {
+            member.is_workspace()
+                && matches!(member.searchable(workspace), Some(Ok(ws)) if brok_index::needs_conversion(&ws.paths().databases))
+        }
+    }
+}
+
 /// Searches the members of `workspace` that have their own index, read-only.
 /// Returns the hits and a note for each member that was skipped.
 pub async fn search_members(workspace: &Workspace, text: &str, limit: usize) -> (Vec<Found>, Vec<String>) {
@@ -43,6 +68,12 @@ pub async fn search_members(workspace: &Workspace, text: &str, limit: usize) -> 
         };
         if member.as_link(workspace.root()).is_some() && !member.is_indexed(workspace.root()) {
             skipped.push(format!("{}: not indexed yet (run `brok workspace sync {}`)", member.id, member.id));
+            continue;
+        }
+        if let Ok(ws) = &opened
+            && brok_index::needs_conversion(&ws.paths().databases)
+        {
+            skipped.push(format!("{}: {}", member.id, conversion_hint(workspace, &member)));
             continue;
         }
         let results = match opened {
