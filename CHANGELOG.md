@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- [ADR 0022](docs/adr/0022-orchestration-boundary.md): where model orchestration lives (a module of brok-agent, off by default), who owns its settings and what is left out ([#164](https://github.com/brokspace/brok/issues/164)).
 - A skill shard for Forward Deployed Engineers, [brok-fde](https://github.com/brokspace/brok-fde): `/client-discovery`, `/contract-drift` and `/infosec-readiness` with cited evidence ([#262](https://github.com/brokspace/brok/issues/262)).
 
 ### Changed
