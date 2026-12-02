@@ -97,6 +97,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                     instructions: skill.instructions_with_references()?,
                 }),
                 history: Vec::new(),
+                workflow: None,
             };
             let output = super::ask::Output::text_or_json(json);
             super::ask::answer(&client, &request, output, &workspace.config().llm).await.map(drop)

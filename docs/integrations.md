@@ -124,7 +124,8 @@ Streaming events:
 ```
 
 When the [fallback model](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out) answered
-instead of the provider that was asked, the `done` event also has `"fallback_from": "<provider>"`.
+instead of the provider that was asked, the `done` event also has `"fallback_from": "<provider>"`. When a [workflow](local-llm.md#several-models-for-one-answer) answered, it also has
+`"steps": [{"role": "reviewer", "provider": "ollama", "model": "qwen2.5-coder:7b", "ok": true}]`: names only.
 
 A failure ends the stream with a non-zero exit code and the message on
 stderr. Follow-up questions pass the conversation so far:

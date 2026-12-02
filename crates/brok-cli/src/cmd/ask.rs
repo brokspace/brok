@@ -29,6 +29,11 @@ pub struct Args {
     /// `[{"role": "user" | "assistant", "content": "..."}]`.
     #[arg(long, value_name = "FILE")]
     history: Option<std::path::PathBuf>,
+    /// How to answer: `single` (the default), `review` (a second model checks a
+    /// draft) or `panel` (several models answer, one merges). Needs
+    /// `orchestration.enabled` in the agent settings.
+    #[arg(short, long, value_parser = ["single", "review", "panel"])]
+    workflow: Option<String>,
     /// Stream JSON events, one per line, instead of text (for editors and scripts).
     #[arg(long)]
     json: bool,
@@ -57,6 +62,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         context_chunks: args.context,
         skill: None,
         history,
+        workflow: args.workflow,
     };
     answer(&client, &request, Output::text_or_json(args.json), &workspace.config().llm).await.map(drop)
 }
@@ -68,7 +74,7 @@ pub enum Output {
     Terminal,
     /// JSON events on stdout, one per line: `{"type":"chunk","text":...}`
     /// while the answer streams, then `{"type":"done","provider":...,
-    /// "model":...,"sources":[...]}`. Failures exit non-zero, message on stderr.
+    /// "model":...,"sources":[...]}` (and `"steps"` when a workflow answered). Failures exit non-zero, message on stderr.
     Json,
     /// Only collected.
     Silent,
@@ -111,6 +117,7 @@ pub async fn answer(client: &BrokClient, request: &AskRequest, output: Output, l
         json!({
             "ok": result.is_ok(), "skill": request.skill.as_ref().map(|s| s.name.as_str()),
             "provider": provider, "model": model, "first_token_ms": first_token_ms, "turns": request.history.len(),
+            "workflow": request.workflow, "steps": result.as_ref().map_or(0, |(_, done)| done.steps.len()),
         }),
     );
     result.map(|(text, _)| text)
@@ -161,13 +168,19 @@ async fn receive(
                 ));
             }
             match output {
-                Output::Terminal => print_sources(&done),
+                Output::Terminal => {
+                    print_sources(&done);
+                    print_steps(&done);
+                }
                 Output::Json => {
                     let mut event = json!({
                         "type": "done", "provider": done.provider, "model": done.model, "sources": done.sources,
                     });
                     if let Some(asked) = replaced {
                         event["fallback_from"] = json!(asked);
+                    }
+                    if !done.steps.is_empty() {
+                        event["steps"] = json!(done.steps);
                     }
                     writeln!(stdout, "{event}")?;
                     stdout.flush()?;
@@ -185,6 +198,18 @@ async fn receive(
 /// instead. `fallback` is `(asked, fallback)`.
 fn replaced_provider<'a>(fallback: Option<(&'a str, &str)>, answered: &str) -> Option<&'a str> {
     fallback.filter(|(asked, fallback)| *fallback == answered && *asked != answered).map(|(asked, _)| asked)
+}
+
+/// The model calls of a workflow, on stderr like the sources.
+fn print_steps(done: &AskDone) {
+    if done.steps.is_empty() {
+        return;
+    }
+    eprintln!("\n{}", style("Workflow:").dim());
+    for step in &done.steps {
+        let note = if step.ok { "" } else { " (failed)" };
+        eprintln!("  {}", style(format!("{}: {} ({}){note}", step.role, step.provider, step.model)).dim());
+    }
 }
 
 fn print_sources(done: &AskDone) {

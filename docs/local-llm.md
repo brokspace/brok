@@ -109,6 +109,32 @@ found in retrieved code are redacted before any prompt leaves your machine.
 - **Smaller is often better** for interactive use: a fast 7B beats a slow
   14B for everyday questions; switch per request with `-p`.
 
+## Several models for one answer
+
+Optional and off by default (brok-agent 0.7 or newer). Name the models for the roles, turn orchestration on,
+and pick a workflow per question:
+
+```sh
+brok config set llm.roles.reviewer ollama           # a role is an alias for a provider
+brok config set llm.roles.primary hosted
+brok config set shards.brok-agent.settings.orchestration.enabled true
+brok restart
+
+brok ask --workflow review "why is the build slow?"  # hosted drafts, ollama checks it and writes the answer
+brok ask --workflow panel  "how should we split this module?"
+```
+
+`review`: the `primary` model drafts, the `reviewer` model checks the draft against the same code and writes the
+final answer. `panel`: the `primary`, `planner` and `reviewer` models (different providers) answer at once and
+the `synthesizer` model merges them, saying where they disagree. Each step is a call to a model you
+configured, so a workflow costs several answers: `orchestration.max_model_calls` (default 4) refuses one that
+would cost more. A role that is not set uses `llm.default`. The agent settings, including rules and roles that
+may only run on this machine, are in the [brok-agent README](https://github.com/brokspace/brok-agent#configuration).
+
+`brok ask` prints the steps on stderr, and `--json` adds `"steps": [{"role", "provider", "model", "ok"}]` to the
+`done` event (no text). If the review step fails you get the draft, marked as not reviewed. Why the agent picked
+a provider is in its log (`brok logs`).
+
 ## Switching to a local model when a hosted one runs out
 
 Name a model on this machine as the fallback (brok-agent 0.6 or newer):

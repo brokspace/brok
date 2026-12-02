@@ -83,6 +83,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             context_chunks: None,
             skill: skill.clone(),
             history: history.clone(),
+            workflow: None,
         };
         println!();
         match super::ask::stream(&client, &request, &workspace.config().llm).await {
