@@ -31,7 +31,8 @@ Brokspace is a polyrepo. `brok-sdk` is consumed from crates.io; for local develo
 ```sh
 ./scripts/bootstrap.sh            # Windows: .\scripts\bootstrap.ps1 (clones siblings, writes ../.cargo/config.toml)
 cargo test --no-default-features  # pure-Rust build: text chunking, Arrow store, BM25. Always works.
-cargo test                        # default features: tree-sitter, LanceDB, ONNX Runtime (needs a C compiler + protoc)
+cargo test                        # default features: tree-sitter, ONNX Runtime (needs a C compiler)
+cargo test --features lancedb     # also the LanceDB store (needs protoc)
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 ```

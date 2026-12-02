@@ -16,7 +16,7 @@ name = "brok"
 path = "src/main.rs"
 
 [features]
-default = ["ast", "lancedb", "onnx"]
+default = ["ast", "onnx"]
 ast = ["brok-index/ast"]
 lancedb = ["brok-index/lancedb"]
 onnx = ["brok-index/onnx"]

@@ -214,6 +214,14 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
             let chunks: usize = parts.iter().map(|p| p.chunks).sum();
             let mode = if parts.iter().any(|p| p.semantic) { "hybrid" } else { "text only" };
             let waiting: usize = parts.iter().map(|p| p.waiting).sum();
+            if parts.iter().any(|p| p.backend == "arrow" && p.chunks > brok_index::EXACT_SEARCH_CHUNKS) {
+                report.line(
+                    Status::Warn,
+                    "store",
+                    "over 100 000 chunks in the built-in store: search compares every vector and slows down as it grows",
+                    Some("exclude what is not source (index.exclude), or build brok with LanceDB: cargo install brok-cli --features lancedb"),
+                );
+            }
             if parts.iter().any(|p| p.backend == "lancedb") {
                 report.line(
                     Status::Ok,
