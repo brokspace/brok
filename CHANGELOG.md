@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-02
+
 ### Added
 
 - `goldfish-review` skill: reviews a design document against the live code from a clean session with none of the drafting conversation, so what it assumes without saying shows up as questions. The idea is credited to Google's Elephant and Goldfish Model in `skills/CREDITS.md`; the text is our own.
