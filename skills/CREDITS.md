@@ -33,3 +33,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## goldfish-review
+
+The idea of reviewing a design document from a clean session that has none of
+the drafting conversation comes from Google's
+[Elephant and Goldfish Model](https://github.com/google/elephant-goldfish-model)
+(Apache-2.0). `goldfish-review` is our own short text for Brokspace; no text or
+files from that project are included.

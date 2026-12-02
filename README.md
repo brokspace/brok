@@ -18,7 +18,7 @@ $ brok init
 [3/6] Semantic search  ✓ Embedding model ready
 [4/6] Local LLM        ✓ Found Ollama with 3 model(s): brok ask will use qwen2.5-coder:7b
 [5/6] Index            ✓ Indexed 1 284 files (9 912 chunks)
-[6/6] Coding agents    ✓ Claude Code: MCP server registered in .mcp.json, 20 skills in .claude/skills
+[6/6] Coding agents    ✓ Claude Code: MCP server registered in .mcp.json, 21 skills in .claude/skills
 
 $ brok search "where do we validate jwt tokens"
 0.97 services/auth/src/jwt.rs:42-77 function validate_token
