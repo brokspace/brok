@@ -21,7 +21,11 @@ use anyhow::{Context, Result, bail};
 use brok_core::Workspace;
 use include_dir::{Dir, include_dir};
 
+pub mod import;
 pub use skill::{SKILL_FILE, Skill, SkillSource, is_valid_name};
+
+/// Written next to a skill that `brok skill import` copied, saying where it came from.
+pub const SOURCE_MARKER: &str = ".brokspace-source";
 
 /// File dropped in exported skill folders so brok only ever replaces its
 /// own, and never indexes them.

@@ -286,7 +286,7 @@ fn plan<'m>(manifest: &'m ShardManifest, src: &Path) -> Plan<'m> {
 }
 
 /// Only remote transports that authenticate the server, plus local paths.
-fn validate_git_url(url: &str) -> Result<()> {
+pub fn validate_git_url(url: &str) -> Result<()> {
     ensure!(!url.starts_with('-'), "invalid repository URL `{url}`");
     let allowed = ["https://", "ssh://", "git@", "file://"];
     ensure!(
