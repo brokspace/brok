@@ -299,7 +299,8 @@ Search takes about 2.2 times as long. Update times follow the disk more than the
   process's memory (249 MB at 100 000 chunks, of which the vectors are 154 MB). The store now hands the
   pages back to the system after checking each batch (Linux), and search peaks at 124 MB on the same
   machine, the write at 168 MB instead of 320 MB. The pages stay in the system cache, so nothing is read
-  from disk again.
+  from disk again. On the 4 core `ubuntu-latest` runner of the Store benchmark (2026-12-02), 100 000 chunks:
+  search p50 27 ms, p95 28 ms, peak 197 MB; one file replaced in 17 ms; write peak 221 MB.
 - Recall is exact for Arrow (99.8% to 100%, the rounding to `float16`). The LanceDB index returned 100% of
   the exact results up to 20 000 chunks, 83% to 85% at 100 000 and 46% to 48% at 400 000. **Do not take
   these two as what users get**: the vectors are synthetic, with thousands of near ties, and real

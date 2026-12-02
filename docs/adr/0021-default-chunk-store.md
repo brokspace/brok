@@ -33,8 +33,8 @@ every commit and scans it on one core.
    - writes proportional to what changed (brokspace/brok#308, done in 0.18): one file at 100 000 chunks
      under 0.2 s (measured 15 ms);
    - search on all cores with less memory (brokspace/brok#309): at 100 000 chunks, p50 at most 30 ms on the
-     4 core benchmark runner and at most 200 MB (measured 124 MB; the runner check is pending);
-   - then new indexes use it (brokspace/brok#259, done once the runner check of the line above passed), and one release later LanceDB leaves the default build
+     4 core benchmark runner and at most 200 MB (measured on the runner: 27 ms and 197 MB, brokspace/brok#309);
+   - then new indexes use it (brokspace/brok#259, done), and one release later LanceDB leaves the default build
      (brokspace/brok#260).
 
    If a target cannot be met, this decision is looked at again before the default changes.
