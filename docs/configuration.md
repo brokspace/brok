@@ -10,8 +10,10 @@ Changes take effect on the next command (or after restarting `brok run`).
 `brok config get [key]`, `brok config set <key> <value>` and `brok config
 unset <key>` read and change the file from scripts and editors, with the
 same validation.
-Changing `embeddings.model`, `embeddings.dimensions` or `index.store`
-triggers a rebuild of the affected partitions on the next `brok index`.
+Changing `embeddings.model`, `embeddings.dimensions` or setting `index.store` to a store other than the
+index has triggers a rebuild of the affected partitions on the next `brok index`. With `auto`, an index made
+with LanceDB is left alone: `brok status` and `brok doctor` say so, and `brok index --rebuild` converts it to
+the built-in store (embedding everything again).
 
 ## `isolated`
 
@@ -53,7 +55,7 @@ to these files out of what the model sees, and say so. After upgrading from brok
 | `exclude` | `.git`, `.brokspace`, `target`, `node_modules`, `dist`, `build`, lock files (`*.lock`, `pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`, `go.sum`), `*.min.js` | Globs to skip. `.gitignore` files are always honored on top of this. |
 | `max_file_kb` | `512` | Larger files are skipped. Binary files (NUL bytes) and non UTF-8 files are always skipped. |
 | `max_chunk_lines` | `120` | A syntactic unit longer than this is split: containers into members, other nodes at line boundaries. |
-| `store` | `auto` | `auto` (LanceDB when compiled in), `lancedb` or `arrow` (memory-mapped Arrow IPC, exact vector search). |
+| `store` | `auto` | `auto` (a new index uses the built-in store, `arrow`; an index made with LanceDB keeps it while this build has it), `lancedb` (needs a build with LanceDB: `cargo install brok-cli --features lancedb`) or `arrow` (memory-mapped Arrow IPC, exact vector search, up to about 100 000 chunks). |
 
 ## `embeddings`
 

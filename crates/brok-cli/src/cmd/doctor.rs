@@ -214,6 +214,14 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
             let chunks: usize = parts.iter().map(|p| p.chunks).sum();
             let mode = if parts.iter().any(|p| p.semantic) { "hybrid" } else { "text only" };
             let waiting: usize = parts.iter().map(|p| p.waiting).sum();
+            if parts.iter().any(|p| p.backend == "lancedb") {
+                report.line(
+                    Status::Ok,
+                    "store",
+                    "LanceDB (made by an earlier brok), still read as it is",
+                    Some("brok index --rebuild   converts it to the built-in store and embeds again"),
+                );
+            }
             if waiting > 0 {
                 report.line(
                     Status::Warn,
