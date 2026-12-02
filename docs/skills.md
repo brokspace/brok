@@ -72,6 +72,24 @@ the same name, so you can tailor any built-in to your team. Keep skills
 short and explicit: small local models follow them too. The built-in
 `write-skill` skill walks your agent through it.
 
+## Importing skills from a repository or folder
+
+```sh
+brok skill import https://github.com/someone/skills          # lists what it finds, asks which to import
+brok skill import ../team-skills --skill release-notes --yes
+brok skill import <source> --all --force                     # replace skills that already exist
+brok skill import <source> --json                            # what was found, as JSON; imports nothing
+```
+
+It looks (up to six folders deep, also in `.claude/skills` and `.agents/skills`) for folders with a valid
+`SKILL.md` (the name matches the folder), shows each one with its description, files and size, and copies the ones you
+choose into `.brokspace/skills/<name>/`, with a `.brokspace-source` file saying where they came from.
+
+- Imported skills are instructions for your coding agent: brok runs nothing from them. Read them first.
+- A skill with a link, or over 200 files or 2 MB, is refused. A skill that exists is never replaced without `--force`.
+- Sources are folders and `https://`, `ssh://` or `git@` URLs (a shallow clone in a temporary folder).
+- A repository that is a skill shard is better installed with `brok shard install`, which keeps it up to date.
+
 ## Sharing skills: skill shards
 
 A **skill shard** is a shard with no process, just skills. Publish it as a

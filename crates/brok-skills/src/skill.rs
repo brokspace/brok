@@ -184,7 +184,7 @@ fn collect_embedded(dir: &Dir<'_>, root: &Path, out: &mut Vec<(String, Vec<u8>)>
 fn collect_disk(dir: &Path, root: &Path, out: &mut Vec<(String, Vec<u8>)>) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
-        if path.file_name().and_then(|n| n.to_str()) == Some(crate::MANAGED_MARKER) {
+        if matches!(path.file_name().and_then(|n| n.to_str()), Some(crate::MANAGED_MARKER | crate::SOURCE_MARKER)) {
             continue;
         }
         if path.is_dir() {

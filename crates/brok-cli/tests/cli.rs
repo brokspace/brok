@@ -1074,3 +1074,57 @@ fn an_older_workspace_can_stay_where_it_is() {
     assert!(brok(dir.path(), &["migrate"]).status.success());
     assert_eq!(hits(dir.path()), ["billing.rs"]);
 }
+
+fn skill_folder(root: &Path, location: &str, name: &str) {
+    let dir = root.join(location);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("SKILL.md"),
+        format!("---\nname: {name}\ndescription: Does {name}.\n---\n\nBody of {name}.\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn skills_are_imported_from_a_folder_only_when_chosen_and_never_over_an_existing_one() {
+    let source = tempfile::tempdir().unwrap();
+    skill_folder(source.path(), "skills/alpha", "alpha");
+    skill_folder(source.path(), ".claude/skills/beta", "beta");
+    let ws = tempfile::tempdir().unwrap();
+    assert!(
+        brok(ws.path(), &["init", "--yes", "--skip-model", "--no-agent", "--no-llm", "--no-integrations"])
+            .status
+            .success()
+    );
+    let from = source.path().to_str().unwrap();
+
+    // Listing writes nothing.
+    let listing = json(&brok(ws.path(), &["skill", "import", from, "--json"]));
+    assert_eq!(listing["skills"].as_array().unwrap().len(), 2);
+    assert!(!ws.path().join(".brokspace/skills/alpha").exists());
+
+    // Not interactive and nothing chosen: it says what to do.
+    let unchosen = brok(ws.path(), &["skill", "import", from]);
+    assert!(!unchosen.status.success());
+    assert!(String::from_utf8_lossy(&unchosen.stderr).contains("--skill"), "{unchosen:?}");
+
+    // A name that is not there, and then the real one.
+    assert!(!brok(ws.path(), &["skill", "import", from, "--skill", "nope", "--yes"]).status.success());
+    let done = brok(ws.path(), &["skill", "import", from, "--skill", "alpha", "--yes"]);
+    assert!(done.status.success(), "{done:?}");
+    let imported = ws.path().join(".brokspace/skills/alpha");
+    assert!(imported.join("SKILL.md").is_file());
+    assert!(std::fs::read_to_string(imported.join(".brokspace-source")).unwrap().contains(from));
+    assert!(!ws.path().join(".brokspace/skills/beta").exists());
+    let shown = String::from_utf8(brok(ws.path(), &["skill", "list"]).stdout).unwrap();
+    assert!(shown.contains("alpha") && shown.contains("workspace"), "{shown}");
+
+    // Local edits survive a second import; --force replaces.
+    std::fs::write(imported.join("mine.md"), "x").unwrap();
+    let again = brok(ws.path(), &["skill", "import", from, "--all", "--yes"]);
+    assert!(String::from_utf8_lossy(&again.stderr).contains("--force"), "{again:?}");
+    assert!(imported.join("mine.md").is_file());
+    assert!(ws.path().join(".brokspace/skills/beta/SKILL.md").is_file(), "the others are still imported");
+    assert!(brok(ws.path(), &["skill", "import", from, "--skill", "alpha", "--force", "--yes"]).status.success());
+    assert!(!imported.join("mine.md").exists());
+}
