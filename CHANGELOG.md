@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `brok ask --workflow single|review|panel`: answer with several models when brok-agent 0.7 has orchestration turned on; the steps are printed, and `--json` lists them in the `done` event. Built on brok-sdk 0.4, which also lets `file:changed` name a Meta Workspace member ([#166](https://github.com/brokspace/brok/issues/166)).
 - [ADR 0022](docs/adr/0022-orchestration-boundary.md): where model orchestration lives (a module of brok-agent, off by default), who owns its settings and what is left out ([#164](https://github.com/brokspace/brok/issues/164)).
 - `llm.roles`: names the provider of a role (`primary`, `planner`, `reviewer`, `synthesizer`) for the model workflows that follow, checked against `llm.providers`; nothing changes until they land ([#165](https://github.com/brokspace/brok/issues/165)).
 
