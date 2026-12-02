@@ -111,6 +111,10 @@ impl From<&IndexReport> for IndexUpdated {
     }
 }
 
+/// Chunks up to which the built-in store's exact search is the design
+/// (ADR 0021): about 15 000 source files.
+pub const EXACT_SEARCH_CHUNKS: usize = 100_000;
+
 /// Per-partition summary for `brok status`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PartitionStatus {

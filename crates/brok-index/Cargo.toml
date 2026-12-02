@@ -9,7 +9,7 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
-default = ["ast", "lancedb", "onnx"]
+default = ["ast", "onnx"]
 # Syntax-aware chunking with tree-sitter (needs a C compiler).
 ast = [
   "dep:tree-sitter",

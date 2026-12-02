@@ -111,6 +111,16 @@ The command only reads. Check a path before removing it, with brok stopped. To r
 scratch, use `brok index --rebuild`. Old versions kept inside a LanceDB store are not reported as
 left over.
 
+### An index made with LanceDB
+
+Releases before 0.18 made new indexes with LanceDB, and 0.18 and later builds do not include it. A brok
+without LanceDB that meets such an index says so and changes nothing; `brok search` still finds by words.
+To use it as it is, install a build that has it: `cargo install brok-cli --features lancedb` (needs `protoc`
+and a C++ toolchain; set `index.store: lancedb` to also make new indexes with it). To convert it, run
+`brok index --rebuild`: the index is made again in the built-in store, which embeds every file again (minutes
+to hours, depending on the size and the model). The built-in store searches exactly up to about 100 000
+chunks (15 000 source files); `brok status` says when an index is larger.
+
 Indexes created by brok 0.10 or earlier keep `float32` vectors, which take twice the space of the
 `float16` ones new indexes use. `brok index --rebuild` converts the index; it embeds every file again.
 
