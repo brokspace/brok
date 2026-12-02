@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-02
+
 ### Added
 
 - A skill shard for Forward Deployed Engineers, [brok-fde](https://github.com/brokspace/brok-fde): `/client-discovery`, `/contract-drift` and `/infosec-readiness` with cited evidence ([#262](https://github.com/brokspace/brok/issues/262)).
