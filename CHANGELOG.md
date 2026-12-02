@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-02
+
 ### Added
 
 - The project's `.brokspace/` now holds only what describes the project (`brok.yml`, `skills/`, `local.yml`, `.gitignore`, an `id`). The indexes, caches, memories, metrics, logs, runtime files, installed shards and clones of linked workspaces and members live in `~/.brokspace/workspaces/<id>/` (`$BROKSPACE_HOME` changes it), one folder per project, found by the cuid in `.brokspace/id`. A workspace made by an older brok moves by itself the first time a command runs and no brok is running in it (`brok migrate [--dry-run]` does it on request, `BROKSPACE_NO_MIGRATE=1` turns it off); until then it keeps working where it is. What git tracks, a `!/memory/` rule opts in and the Git LFS index stay in the project. `brok doctor` shows where the state is ([ADR 0023](docs/adr/0023-workspace-state-in-the-user-home.md)).
