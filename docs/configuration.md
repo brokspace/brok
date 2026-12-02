@@ -280,7 +280,26 @@ llm:
 | `providers.<name>.max_input_tokens` | Estimated tokens a prompt for this model may use. The smaller of this and `shards.brok-agent.settings.context.max_input_tokens` applies. |
 | `fallback` | Provider **on this machine** that answers when another is out of quota or rate limited. Off unless set. See [Switching to a local model](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out). |
 
-A brok older than these two keys stops on them.
+| `roles.<role>` | Names the provider a model workflow uses for a role: `primary`, `planner`, `reviewer` or `synthesizer` ([ADR 0022](adr/0022-orchestration-boundary.md)). A role is only an alias for an entry of `providers`; one that is not set uses `default`. Nothing reads roles until the workflows of brok-agent land, and `brok config set llm.roles.reviewer ollama` checks the name and the provider. |
+
+A local-only setup, and one that adds a hosted model for the roles that need it (the key stays in the environment):
+
+```yaml
+llm:                                   # everything on this machine
+  default: ollama
+  providers:
+    ollama: { base_url: http://localhost:11434/v1, model: qwen2.5-coder:7b }
+  roles: { reviewer: ollama }
+
+llm:                                   # a hosted model for planning and synthesis only
+  default: ollama
+  providers:
+    ollama: { base_url: http://localhost:11434/v1, model: qwen2.5-coder:7b }
+    hosted: { base_url: https://llm.example.com/v1, model: example-model, api_key_env: HOSTED_LLM_KEY }
+  roles: { planner: hosted, reviewer: ollama, synthesizer: hosted }
+```
+
+A brok older than the `fallback`, `max_input_tokens` and `roles` keys stops on them.
 
 ## `sync`
 
