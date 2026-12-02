@@ -1,0 +1,5 @@
+interface:
+  display_name: "Goldfish Review"
+  short_description: "Review a document against the code with no prior context"
+policy:
+  allow_implicit_invocation: false

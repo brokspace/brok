@@ -41,6 +41,7 @@ Each step is optional; enter wherever the work already is.
 | "What needs my attention on the tracker?" | `/triage` |
 | "This bug makes no sense" | the `diagnosing-bugs` skill |
 | "Review my changes" | the `code-review` skill |
+| "Does this spec still match the code?" / "Would a newcomer follow this design?" | `/goldfish-review` |
 | "Write the PR description" | the `pr` skill |
 | "Where is X handled in this codebase?" | the `brok-context` skill, or `brok search "X"` |
 | "I need to stop and continue later" | `/handoff` |

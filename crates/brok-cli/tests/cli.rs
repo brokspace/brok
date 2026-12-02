@@ -1074,3 +1074,89 @@ fn an_older_workspace_can_stay_where_it_is() {
     assert!(brok(dir.path(), &["migrate"]).status.success());
     assert_eq!(hits(dir.path()), ["billing.rs"]);
 }
+
+fn skill_folder(root: &Path, location: &str, name: &str) {
+    let dir = root.join(location);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("SKILL.md"),
+        format!("---\nname: {name}\ndescription: Does {name}.\n---\n\nBody of {name}.\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn skills_are_imported_from_a_folder_only_when_chosen_and_never_over_an_existing_one() {
+    let source = tempfile::tempdir().unwrap();
+    skill_folder(source.path(), "skills/alpha", "alpha");
+    skill_folder(source.path(), ".claude/skills/beta", "beta");
+    let ws = tempfile::tempdir().unwrap();
+    assert!(
+        brok(ws.path(), &["init", "--yes", "--skip-model", "--no-agent", "--no-llm", "--no-integrations"])
+            .status
+            .success()
+    );
+    let from = source.path().to_str().unwrap();
+
+    // Listing writes nothing.
+    let listing = json(&brok(ws.path(), &["skill", "import", from, "--json"]));
+    assert_eq!(listing["skills"].as_array().unwrap().len(), 2);
+    assert!(!ws.path().join(".brokspace/skills/alpha").exists());
+
+    // Not interactive and nothing chosen: it says what to do.
+    let unchosen = brok(ws.path(), &["skill", "import", from]);
+    assert!(!unchosen.status.success());
+    assert!(String::from_utf8_lossy(&unchosen.stderr).contains("--skill"), "{unchosen:?}");
+
+    // A name that is not there, and then the real one.
+    assert!(!brok(ws.path(), &["skill", "import", from, "--skill", "nope", "--yes"]).status.success());
+    let done = brok(ws.path(), &["skill", "import", from, "--skill", "alpha", "--yes"]);
+    assert!(done.status.success(), "{done:?}");
+    let imported = ws.path().join(".brokspace/skills/alpha");
+    assert!(imported.join("SKILL.md").is_file());
+    assert!(std::fs::read_to_string(imported.join(".brokspace-source")).unwrap().contains(from));
+    assert!(!ws.path().join(".brokspace/skills/beta").exists());
+    let shown = String::from_utf8(brok(ws.path(), &["skill", "list"]).stdout).unwrap();
+    assert!(shown.contains("alpha") && shown.contains("workspace"), "{shown}");
+
+    // Local edits survive a second import; --force replaces.
+    std::fs::write(imported.join("mine.md"), "x").unwrap();
+    let again = brok(ws.path(), &["skill", "import", from, "--all", "--yes"]);
+    assert!(String::from_utf8_lossy(&again.stderr).contains("--force"), "{again:?}");
+    assert!(imported.join("mine.md").is_file());
+    assert!(ws.path().join(".brokspace/skills/beta/SKILL.md").is_file(), "the others are still imported");
+    assert!(brok(ws.path(), &["skill", "import", from, "--skill", "alpha", "--force", "--yes"]).status.success());
+    assert!(!imported.join("mine.md").exists());
+}
+
+/// Brok 0.17 and earlier made indexes with LanceDB; a build without it must
+/// say so, and convert the ones it keeps for members (brokspace/brok#335).
+#[cfg(not(feature = "lancedb"))]
+#[test]
+fn a_member_index_made_with_lancedb_is_reported_and_converted() {
+    let dir = tempfile::tempdir().unwrap();
+    let (web, plain) = (dir.path().join("web"), dir.path().join("plain"));
+    workspace_with(&web, "home.rs", "pub fn home() {}\n");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("billing.rs"), "pub fn invoice_total() -> u32 { 0 }\n").unwrap();
+    assert!(brok(&web, &["workspace", "add", "../plain"]).status.success());
+
+    let manifest = state(&web).join("members/plain/state/databases/cold/files.json");
+    let mut value: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    value["backend"] = "lancedb".into();
+    std::fs::write(&manifest, serde_json::to_vec(&value).unwrap()).unwrap();
+
+    let search = || json(&brok(&web, &["search", "invoice", "total", "--scope", "workspace", "--json"]));
+    let skipped = search()["skipped_members"][0].as_str().unwrap().to_owned();
+    assert!(skipped.contains("brok workspace sync --rebuild plain"), "{skipped}");
+    let doctor = brok(&web, &["doctor"]);
+    assert!(String::from_utf8_lossy(&doctor.stdout).contains("brok workspace sync --rebuild plain"));
+
+    let sync = brok(&web, &["workspace", "sync"]);
+    assert!(!sync.status.success());
+    assert!(String::from_utf8_lossy(&sync.stderr).contains("brok workspace sync --rebuild plain"));
+
+    let rebuilt = brok(&web, &["workspace", "sync", "--rebuild"]);
+    assert!(rebuilt.status.success(), "{}", String::from_utf8_lossy(&rebuilt.stderr));
+    assert_eq!(search()["hits"][0]["member"], "plain");
+}

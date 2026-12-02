@@ -226,6 +226,12 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
         Err(e) => Err(e),
     };
     match index_status {
+        _ if brok_index::needs_conversion(&workspace.paths().databases) => report.line(
+            Status::Warn,
+            "index",
+            super::scope::UNREADABLE,
+            Some("brok index --rebuild   converts it to the built-in store and embeds again"),
+        ),
         Ok(parts) if parts.iter().any(|p| p.chunks > 0) => {
             let files: usize = parts.iter().map(|p| p.files).sum();
             let chunks: usize = parts.iter().map(|p| p.chunks).sum();
@@ -358,6 +364,12 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
                 "member",
                 &format!("{}: not cloned yet, so `--scope workspace` skips it", member.id),
                 Some(&format!("brok workspace sync {}", member.id)),
+            ),
+            _ if super::scope::member_needs_conversion(workspace, &member) => report.line(
+                Status::Warn,
+                "member",
+                &format!("{}: {}", member.id, super::scope::conversion_hint(workspace, &member)),
+                None,
             ),
             _ if member.is_git() => {
                 report.line(Status::Ok, "member", &format!("{}: searchable (cloned by brok)", member.id), None)

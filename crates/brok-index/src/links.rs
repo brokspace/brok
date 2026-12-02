@@ -88,6 +88,14 @@ impl LinkedIndex {
             self.close(Some(hint));
             return;
         };
+        if self.link.index() == LinkIndex::Managed && crate::needs_conversion(&workspace.paths().databases) {
+            let hint = format!(
+                "index made with LanceDB, which this brok cannot read (run `brok link sync --rebuild {}`)",
+                self.link.name
+            );
+            self.close(Some(hint));
+            return;
+        }
         if self.index.is_some() && self.stamp == Some(stamp) {
             return;
         }

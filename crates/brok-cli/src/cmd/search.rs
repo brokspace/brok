@@ -80,7 +80,11 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     for note in &notes {
         ui::warn(&format!("member skipped, {note}"));
     }
-    if results.hits.is_empty() {
+    let unreadable = brok_index::needs_conversion(&workspace.paths().databases);
+    if unreadable {
+        ui::warn(&format!("{} (run `brok index --rebuild`)", super::scope::UNREADABLE));
+    }
+    if results.hits.is_empty() && !unreadable {
         ui::warn("no results (did you run `brok index`?)");
         return Ok(());
     }

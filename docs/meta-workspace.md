@@ -68,7 +68,7 @@ workspace:
 brok workspace add https://github.com/acme/payment-api.git            # clone, index, register
 brok workspace add git@github.com:acme/payment-api.git --branch main --id payments
 brok workspace add <url> --no-fetch                                    # register now, clone later
-brok workspace sync [id...]                                            # pull and re-index
+brok workspace sync [id...] [--rebuild]                                # pull and re-index
 ```
 
 ```yaml
