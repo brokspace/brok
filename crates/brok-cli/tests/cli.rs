@@ -995,7 +995,8 @@ fn make_legacy(dir: &Path) {
     for entry in std::fs::read_dir(&state).unwrap() {
         let entry = entry.unwrap();
         if entry.file_name() != "workspace.json" {
-            std::fs::rename(entry.path(), dir.join(".brokspace").join(entry.file_name())).unwrap();
+            // The home can be on another drive than the temporary project.
+            brok_core::state::move_dir(&entry.path(), &dir.join(".brokspace").join(entry.file_name())).unwrap();
         }
     }
     std::fs::remove_dir_all(&state).unwrap();
