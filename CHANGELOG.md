@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The workflow documentation covers the experimental local classifier of brok-agent, its limits, and what happens when a question is cancelled ([#167](https://github.com/brokspace/brok/issues/167)).
 - The documentation of model workflows has a local-only quick start, how to add a hosted model, the limits and what is not there ([#167](https://github.com/brokspace/brok/issues/167)).
 
 ## [0.20.0] - 2026-12-02
