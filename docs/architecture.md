@@ -233,6 +233,12 @@ between the two commits; root, submodules and nested repositories alike.
 Crashing shards restart with exponential backoff (1 s … 30 s); five crashes
 within a minute and the supervisor gives up.
 
+## Model workflows
+
+The optional `review` and `panel` workflows live in brok-agent (`src/orchestrate/`), not in this repository
+([ADR 0022](adr/0022-orchestration-boundary.md)). brok owns `llm.providers` and `llm.roles`, and `brok ask
+--workflow` only puts the name in the request; the agent routes, limits and runs the steps. Off by default.
+
 ## Memory profile
 
 - Text-only search (embeddings disabled or model missing): BM25 postings in
