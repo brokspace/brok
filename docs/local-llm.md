@@ -135,6 +135,52 @@ may only run on this machine, are in the [brok-agent README](https://github.com/
 `done` event (no text). If the review step fails you get the draft, marked as not reviewed. Why the agent picked
 a provider is in its log (`brok logs`).
 
+### Only local models
+
+The quick start needs two models on this machine and no key. With Ollama:
+
+```yaml
+# .brokspace/brok.yml
+llm:
+  default: drafter
+  providers:
+    drafter: { base_url: http://localhost:11434/v1, model: qwen2.5-coder:7b }
+    checker: { base_url: http://localhost:11434/v1, model: llama3.1:8b }
+  roles:
+    reviewer: checker
+shards:
+  brok-agent:
+    settings:
+      orchestration:
+        enabled: true
+        local_only_roles: [primary, reviewer]   # never served by a hosted provider
+```
+
+### Adding a hosted model
+
+Any OpenAI-compatible endpoint works. The key stays in your environment; the file holds only the name of the
+variable, and the values below are placeholders:
+
+```yaml
+llm:
+  providers:
+    hosted: { base_url: https://llm.example.com/v1, model: example-model, api_key_env: HOSTED_LLM_KEY }
+  roles:
+    primary: hosted
+```
+
+A hosted provider receives, for every step it serves, the question and the retrieved code, with secrets detected in
+the code
+redacted. It is only used when you name it as a provider or role.
+
+### Limits and what is not there
+
+- A step that exceeds `orchestration.timeout_seconds` (default 120) fails: a draft that fails ends the run, a
+  panel member that fails is left out, and a failed review gives you the draft marked as not reviewed.
+- A panel asks at most `orchestration.max_parallel` models at once (default 2) and needs two different providers.
+- There is no `auto` workflow, no tool or shell execution by models, no workflow language, no APIs other than
+  OpenAI-compatible ones, and no local decision model.
+
 ## Switching to a local model when a hosted one runs out
 
 Name a model on this machine as the fallback (brok-agent 0.6 or newer):
