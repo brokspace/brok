@@ -113,6 +113,15 @@ no benefit, the code is removed, not kept.
 - **Routing explanations**: the agent logs why a provider was chosen (`routing.rs` reasons). Returning the
   reasons to the CLI (`--explain`) needs one more additive field on `RunStep`; it waits for someone to ask.
 
+## Addendum, 2026-12-03: classifier runtime and model
+
+Chosen by the maintainer for brokspace/brok-agent#92: `intfloat/multilingual-e5-small` (MIT) on ONNX Runtime,
+compared with example sentences per category, so nothing is trained. In brok-agent it is behind the cargo feature
+`onnx`, off by default, with `ort` and `tokenizers` at brok's versions; released agent binaries do not include it,
+and model files are fetched by hand and checksum verified. A pure-Rust inference was not measured. Measurements and
+limits are in brok-agent's `docs/task-classifier.md`: it adds about 430 MB of memory (int8) and abstains on most
+requests. The `brok model` download command and shipping it in releases wait for brokspace/brok-agent#93.
+
 ## Flow
 
 ```text
