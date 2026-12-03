@@ -238,6 +238,8 @@ within a minute and the supervisor gives up.
 The optional `review` and `panel` workflows live in brok-agent (`src/orchestrate/`), not in this repository
 ([ADR 0022](adr/0022-orchestration-boundary.md)). brok owns `llm.providers` and `llm.roles`, and `brok ask
 --workflow` only puts the name in the request; the agent routes, limits and runs the steps. Off by default.
+The experimental [local classifier](local-llm.md#the-experimental-local-classifier) is also the agent's, behind a
+build feature. The MCP server has no tool that asks a model, so workflows are reached through `brok ask`.
 
 ## Memory profile
 

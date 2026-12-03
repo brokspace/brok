@@ -178,8 +178,28 @@ redacted. It is only used when you name it as a provider or role.
 - A step that exceeds `orchestration.timeout_seconds` (default 120) fails: a draft that fails ends the run, a
   panel member that fails is left out, and a failed review gives you the draft marked as not reviewed.
 - A panel asks at most `orchestration.max_parallel` models at once (default 2) and needs two different providers.
-- There is no `auto` workflow, no tool or shell execution by models, no workflow language, no APIs other than
-  OpenAI-compatible ones, and no local decision model.
+- There is no `auto` workflow, no tool or shell execution by models, no workflow language and no APIs other than
+  OpenAI-compatible ones. Nothing is trained.
+- Closing the `brok ask` that is waiting stops the calls still running.
+
+### The experimental local classifier
+
+brok-agent 0.8 has an optional model that guesses the kind of question and may pick one of your roles. It is off
+by default and **not in the released binaries**: you build the agent with `--features onnx`.
+
+| | |
+|---|---|
+| Model and license | [`intfloat/multilingual-e5-small`](https://huggingface.co/intfloat/multilingual-e5-small), MIT |
+| Install and update | Download the files of the pinned revision by hand; they are checksum verified. Only a new agent version changes the revision |
+| Offline | It never downloads anything and runs on your CPU |
+| Resources (default int8) | 135 MB on disk, about 430 MB of memory, a few milliseconds per question |
+| When it does not help | Unsure, missing, damaged or slow: the question is routed as without it |
+| What it never overrides | `--provider`, your rules and `local_only_roles` |
+| Tokens and cost | No saving is claimed: it makes the same calls with the same prompts, to a model that may cost more |
+
+It abstains on most questions, and whether its choices give better answers is not measured. Setup, checksums and
+results: [the classifier](https://github.com/brokspace/brok-agent/blob/main/docs/task-classifier.md) and
+[its evaluation](https://github.com/brokspace/brok-agent/blob/main/docs/task-classifier-evaluation.md).
 
 ## Switching to a local model when a hosted one runs out
 
