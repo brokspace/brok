@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-04
+
 ### Security
 
 - A repository's `brok.yml` could name a model server and folders outside the project, and brok would read them and send what it found, with your global memories, to that server. A server now gets nothing unless it is on your machine, belongs to a company that issues keys, is in your own defaults or you approved it, and links, members and Obsidian vaults outside the project are not read until approved with `brok trust` (GHSA-xhhx-ccjw-888m).
