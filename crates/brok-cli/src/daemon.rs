@@ -202,6 +202,8 @@ pub async fn start(workspace: &Workspace) -> Result<u32> {
     if is_running(workspace).await {
         bail!("brok is already running for {}", workspace.root().display());
     }
+    crate::cmd::init::restore_agent(workspace).await;
+    crate::cmd::trust::warn_pending(workspace);
     let log_path = log_file(workspace);
     std::fs::create_dir_all(&workspace.paths().logs)?;
     let log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path)?;

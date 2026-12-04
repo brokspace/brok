@@ -109,6 +109,13 @@ impl SandboxEnv {
         Self { vars }
     }
 
+    /// Removes variables the shard asked for and must not get.
+    pub fn withhold<'a>(&mut self, names: impl IntoIterator<Item = &'a str>) {
+        for withheld in names {
+            self.vars.retain(|(name, _)| !name.to_str().is_some_and(|name| name.eq_ignore_ascii_case(withheld)));
+        }
+    }
+
     /// Applies the environment to a command (clearing everything else).
     pub fn apply(&self, command: &mut tokio::process::Command) {
         command.env_clear().envs(self.vars.iter().map(|(k, v)| (k, v)));

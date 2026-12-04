@@ -97,6 +97,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 brok_shard::install(&registry, source, InstallOptions { force }, consent, &|line| ui::step(line))
                     .await
                     .inspect_err(|e| activity.record("install_failed", "", json!({ "error": format!("{e:#}") })))?;
+            super::trust::approve_shard(workspace.root(), &outcome.shard)?;
             let manifest = &outcome.shard.manifest;
             activity.record(
                 "installed",

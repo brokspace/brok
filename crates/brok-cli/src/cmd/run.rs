@@ -59,7 +59,11 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
 
     // Control: `brok stop` and `brok start` readiness checks.
     let stop_requested = CancellationToken::new();
+    // An agent waiting for approval is not started, so nothing waits for it.
+    super::init::restore_agent(&workspace).await;
+    let agent_waits = super::trust::Pending::of(&workspace)?.shards.iter().any(|s| s.manifest.name == SYSTEM_AGENT);
     let expect_agent = !args.no_shards
+        && !agent_waits
         && workspace.config().shard_enabled(SYSTEM_AGENT)
         && Registry::new(&paths).get(SYSTEM_AGENT).ok().flatten().is_some_and(|s| s.is_runnable());
     let index_unavailable = Arc::new(AtomicBool::new(false));
@@ -81,7 +85,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let mut shards = JoinSet::new();
     let mut started = Vec::new();
     if !args.no_shards {
-        match super::init::refresh_agent(&Registry::new(&paths)).await {
+        match super::init::refresh_agent(&workspace).await {
             Ok(Some(version)) => {
                 tracing::info!(%version, "updated brok-agent from the one next to brok");
                 brok_core::activity::ActivityLog::new(&paths, workspace.config()).record(
@@ -92,6 +96,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             }
             Ok(None) => {}
             Err(e) => tracing::warn!(error = %format!("{e:#}"), "cannot update brok-agent"),
+        }
+        let pending = super::trust::Pending::of(&workspace)?;
+        for line in pending.lines() {
+            ui::warn(&line);
         }
         for shard in Registry::new(&paths).list()? {
             let name = shard.manifest.name.clone();
@@ -104,9 +112,13 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
                 ui::warn(&format!("{name}: executable missing at {}", executable.display()));
                 continue;
             }
+            if pending.shards.iter().any(|waiting| waiting.dir == shard.dir) {
+                continue;
+            }
             let context = ShardContext { settings: workspace.config().shard_settings(&name), ..base_context.clone() };
             let token = bus.authenticator().issue(Grant::for_shard(&shard.manifest, context));
-            let env = SandboxEnv::new(&shard.manifest, workspace.root(), &endpoint, token.expose());
+            let mut env = SandboxEnv::new(&shard.manifest, workspace.root(), &endpoint, token.expose());
+            env.withhold(pending.keys.iter().map(|used| used.variable.as_str()));
             let activity = brok_core::activity::ActivityLog::new(&paths, workspace.config());
             let cwd = workspace.root().to_path_buf();
             let spec = LaunchSpec { shard, env, cwd, log_dir: paths.logs.clone(), activity };

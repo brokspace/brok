@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- A shard found in a repository's `.brokspace/shards/` ran without asking. brok now starts a shard only after you installed or approved it on this machine; the new `brok trust` lists what is waiting and approves it ([GHSA-6crj-4458-245v](https://github.com/brokspace/brok/security/advisories/GHSA-6crj-4458-245v)).
+- A repository's `brok.yml` could send an API key of yours to a server it chose. A key is now withheld unless the server is on your machine, is the issuer of that key, is in your own defaults, or you approved it with `brok trust` ([GHSA-w6vq-3cfg-w797](https://github.com/brokspace/brok/security/advisories/GHSA-w6vq-3cfg-w797)).
+
+**After upgrading:** shards you installed before are not started until you run `brok trust` once in each workspace, and the same applies to a key sent to your own gateway or proxy. brok-agent itself needs nothing.
+
 ### Fixed
 
 - `brok link sync` and `brok workspace sync` could discard uncommitted changes in a repository of yours: when brok's clone of a Git link or member was damaged (an interrupted clone or delete) and sat inside another repository, such as a home folder kept in Git, or when Git variables such as `GIT_DIR` were set, as in a Git hook. Git commands on a clone now act on that clone only, and a damaged one is cloned again.

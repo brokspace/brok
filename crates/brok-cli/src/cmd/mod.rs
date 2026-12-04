@@ -27,6 +27,7 @@ pub mod skill;
 pub mod stats;
 pub mod status;
 pub mod storage;
+pub mod trust;
 pub mod upgrade;
 pub mod verify;
 pub mod workspace;

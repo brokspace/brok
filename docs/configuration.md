@@ -282,6 +282,14 @@ llm:
 
 | `roles.<role>` | Names the provider a model workflow uses for a role: `primary`, `planner`, `reviewer` or `synthesizer` ([ADR 0022](adr/0022-orchestration-boundary.md)). A role is only an alias for an entry of `providers`; one that is not set uses `default`. brok-agent 0.7 or newer reads roles when its orchestration is on ([several models for one answer](local-llm.md#several-models-for-one-answer)); `brok config set llm.roles.reviewer ollama` checks the name and the provider. |
 
+### Where your keys may go
+
+`brok.yml` can come with a repository, so a key is not handed to shards just because the file names it.
+It is without asking when the server is on this machine (`localhost`, `127.0.0.1`, `[::1]`), when it is the
+company that issued the key over HTTPS (for example `ANTHROPIC_API_KEY` to `api.anthropic.com`), or when
+the same server and variable are in your own defaults (`brok setup llm`). Otherwise brok withholds the
+variable and says so; `brok trust` shows where it would go and lets you approve it for this workspace.
+
 A local-only setup, and one that adds a hosted model for the roles that need it (the key stays in the environment):
 
 ```yaml
