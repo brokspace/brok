@@ -30,7 +30,13 @@ fn user_workspace(dir: &std::path::Path) -> Workspace {
         "export function createUser(name: string) { return db.users.insert({ name }); }\n",
     )
     .unwrap();
-    Workspace::open(ws.root()).unwrap()
+    // As the user would with `brok trust`: the link is outside the project.
+    let trust = brok_core::trust::Trust::at(ws.root().join("trust.json"));
+    let checkout = ws.root().join("../checkout");
+    std::fs::create_dir_all(&checkout).unwrap();
+    let checkout = brok_core::links::absolute(ws.root(), "../checkout");
+    trust.allow_folder(ws.root(), &checkout.to_string_lossy()).unwrap();
+    Workspace::open(ws.root()).unwrap().trusting(trust)
 }
 
 fn query(text: &str) -> SearchQuery {
@@ -144,6 +150,8 @@ async fn isolation_reaches_an_index_that_is_already_open() {
     config.workspace.links.clear();
     config.memory.obsidian.vault = Some("../vault".into());
     user.save_config(config).unwrap();
+    let vault = brok_core::links::absolute(user.root(), "../vault");
+    user.paths().trust.as_ref().unwrap().allow_folder(user.root(), &vault.to_string_lossy()).unwrap();
 
     let index = Index::open(&user, None, Access::ReadOnly).await.unwrap();
     let found = || async {

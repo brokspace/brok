@@ -314,6 +314,12 @@ impl MemoryDirs {
     /// `save`, optionally keeping the creation and update times of a copied memory.
     fn write(&self, scope: Scope, new: NewMemory, stamps: Option<(String, String)>) -> Result<Memory> {
         let dir = self.dir(scope)?;
+        if leaves_project(dir, dir, scope) {
+            return Err(CoreError::Config(format!(
+                "{} is a link to a folder outside the project: nothing is read from or written to it",
+                dir.display()
+            )));
+        }
         // Before anything private is written: workspaces from older versions
         // did not keep it out of git.
         if scope == Scope::Private
@@ -441,7 +447,7 @@ pub fn obsidian_dir(paths: &WorkspacePaths, config: &BrokConfig) -> Option<PathB
     if obsidian.read_only || !obsidian.folder_is_valid() || Isolation::read(paths, config).on() {
         return None;
     }
-    let vault = crate::links::absolute(&paths.root, vault);
+    let vault = approved_vault(paths, vault)?;
     let folder: PathBuf = obsidian.folder.trim().split(['/', '\\']).collect();
     vault.is_dir().then(|| vault.join(folder))
 }
@@ -454,8 +460,14 @@ pub fn obsidian_vault(paths: &WorkspacePaths, config: &BrokConfig) -> Option<Pat
         return None;
     }
     let vault = obsidian.vault.as_deref().map(str::trim).filter(|v| !v.is_empty())?;
-    let vault = crate::links::absolute(&paths.root, vault);
+    let vault = approved_vault(paths, vault)?;
     vault.is_dir().then_some(vault)
+}
+
+/// The vault folder, when brok may read it.
+fn approved_vault(paths: &WorkspacePaths, vault: &str) -> Option<PathBuf> {
+    let vault = crate::links::absolute(&paths.root, vault);
+    paths.may_read(&vault.to_string_lossy()).then_some(vault)
 }
 
 /// A note anywhere in a vault, read only. Its id is its path in the vault
@@ -518,6 +530,7 @@ pub fn load_dir(dir: &Path, scope: Scope) -> Vec<Memory> {
         .filter_map(std::result::Result::ok)
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "md") && path.is_file())
+        .filter(|path| !leaves_project(dir, path, scope))
         .filter_map(|path| read(&path, scope))
         .collect();
     memories.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.id.cmp(&b.id)));
@@ -565,9 +578,23 @@ pub fn read(path: &Path, scope: Scope) -> Option<Memory> {
     })
 }
 
+/// Whether `path` of a project's memory folder `dir` is somewhere else: a
+/// repository can commit a symbolic link, and reading through it would take
+/// files of the user's that are not the project's. The user's own folders
+/// (global, Obsidian) may be links.
+fn leaves_project(dir: &Path, path: &Path, scope: Scope) -> bool {
+    if !matches!(scope, Scope::Private | Scope::Shared) {
+        return false;
+    }
+    let Some(Ok(base)) = dir.parent().map(crate::workspace::dunce_canonicalize) else { return false };
+    crate::workspace::dunce_canonicalize(path).is_ok_and(|path| !path.starts_with(base))
+}
+
 /// The memory with `id` in `dir`: by file name, and in a vault also by the id property.
 fn find_in(dir: &Path, scope: Scope, id: &str) -> Option<Memory> {
-    read(&dir.join(format!("{id}.md")), scope)
+    Some(dir.join(format!("{id}.md")))
+        .filter(|path| !leaves_project(dir, path, scope))
+        .and_then(|path| read(&path, scope))
         .filter(|m| m.id == id)
         .or_else(|| (scope == Scope::Obsidian).then(|| load_dir(dir, scope).into_iter().find(|m| m.id == id)).flatten())
 }
@@ -781,6 +808,22 @@ mod tests {
 
     fn note(title: &str, body: &str) -> NewMemory {
         NewMemory { title: title.into(), body: body.into(), ..NewMemory::default() }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_project_is_not_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (project, outside) = (tmp.path().join("project"), tmp.path().join("outside"));
+        std::fs::create_dir_all(project.join("shared")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("diary.md"), "# diary\n").unwrap();
+        std::os::unix::fs::symlink(outside.join("diary.md"), project.join("shared/file.md")).unwrap();
+        std::os::unix::fs::symlink(&outside, project.join("folder")).unwrap();
+        for dir in [project.join("shared"), project.join("folder")] {
+            assert!(load_dir(&dir, Scope::Shared).is_empty(), "{}", dir.display());
+        }
+        assert_eq!(load_dir(&project.join("folder"), Scope::Global).len(), 1, "the user's own may be a link");
     }
 
     #[test]

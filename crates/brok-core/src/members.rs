@@ -212,6 +212,8 @@ pub enum MemberState {
     Missing,
     /// A `git` member that has not been cloned yet (`brok workspace sync`).
     NotCloned,
+    /// Outside the project and not approved on this machine (`brok trust`).
+    NotApproved,
 }
 
 /// A member resolved against the workspace that declares it.
@@ -225,6 +227,9 @@ pub struct Member {
     pub root: PathBuf,
     /// As configured.
     pub config: MemberConfig,
+    /// What the member would read and the user has not agreed to. Set by
+    /// [`Member::all`]: nothing of it is read.
+    pub blocked: Option<String>,
 }
 
 impl Member {
@@ -242,6 +247,7 @@ impl Member {
             name: config.name.clone().unwrap_or_else(|| id.to_owned()),
             root,
             config: config.clone(),
+            blocked: None,
         }
     }
 
@@ -257,12 +263,26 @@ impl Member {
 
     /// Every member of `workspace`, sorted by id.
     pub fn all(workspace: &Workspace) -> Vec<Self> {
-        workspace.config().workspace.members.iter().map(|(id, c)| Self::resolve(workspace.root(), id, c)).collect()
+        let members = workspace.config().workspace.members.iter();
+        members
+            .map(|(id, config)| {
+                let mut member = Self::resolve(workspace.root(), id, config);
+                member.blocked = match &config.git {
+                    Some(url) => Some(url.clone()).filter(|url| !workspace.paths().may_clone(url)),
+                    None => {
+                        Some(member.root.to_string_lossy().into_owned()).filter(|dir| !workspace.paths().may_read(dir))
+                    }
+                };
+                member
+            })
+            .collect()
     }
 
     /// Whether the member is a repository, a plain folder or missing.
     pub fn state(&self) -> MemberState {
-        if !self.root.is_dir() {
+        if self.blocked.is_some() {
+            MemberState::NotApproved
+        } else if !self.root.is_dir() {
             if self.is_git() { MemberState::NotCloned } else { MemberState::Missing }
         } else if default_source_control().is_repository(&self.root) {
             MemberState::Repository
@@ -299,6 +319,7 @@ impl Member {
             kind,
             root: self.root.clone(),
             dir: Self::managed_dir(workspace_root, &self.id),
+            blocked: self.blocked.clone(),
         })
     }
 
@@ -321,7 +342,8 @@ impl Member {
         // The index brok keeps for a directory without a Brokspace is not
         // something a shard can open in the member: it is not announced.
         let has_brokspace = self.is_workspace() || (self.is_git() && self.searchable(workspace).is_some());
-        self.root.is_dir().then(|| brok_sdk::frame::MemberInfo::new(&self.id, &self.root, has_brokspace))
+        (self.blocked.is_none() && self.root.is_dir())
+            .then(|| brok_sdk::frame::MemberInfo::new(&self.id, &self.root, has_brokspace))
     }
 
     /// The workspace to search for this member, read only: its own Brokspace
@@ -329,6 +351,9 @@ impl Member {
     /// there is nothing to search (a missing directory, or a `git` member not
     /// cloned yet).
     pub fn searchable(&self, workspace: &Workspace) -> Option<Result<Workspace>> {
+        if self.blocked.is_some() {
+            return None;
+        }
         if let Some(link) = self.as_link(workspace.root()) {
             return link.exists().then(|| link.workspace(workspace.config()));
         }

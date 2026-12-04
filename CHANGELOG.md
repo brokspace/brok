@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- A repository's `brok.yml` could name a model server and folders outside the project, and brok would read them and send what it found, with your global memories, to that server. A server now gets nothing unless it is on your machine, belongs to a company that issues keys, is in your own defaults or you approved it, and links, members and Obsidian vaults outside the project are not read until approved with `brok trust` (GHSA-xhhx-ccjw-888m).
+- A symbolic link committed as `.brokspace-memory/` (or a file in it) let brok read Markdown files outside the project as shared memories. Memory folders of a project are no longer followed outside it (GHSA-xhhx-ccjw-888m).
+- A `branch` or git URL starting with `-` in `brok.yml` was read by git as an option and could run a command at `brok link sync` or `brok workspace sync`. Such values are refused (GHSA-crh5-9c2g-gpmx).
+
+**After upgrading:** run `brok trust` once in workspaces that use links, members or an Obsidian vault outside the project folder, or a model server elsewhere on your network.
+
 ## [0.20.1] - 2026-12-04
 
 ### Security

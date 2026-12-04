@@ -150,6 +150,9 @@ when the link is a Brokspace workspace on your machine that is not
 [isolated](#isolated-workspaces)) are searched unless `memory: false`.
 
 Links do not chain: the links of a linked workspace are not followed.
+
+A link outside the project that you did not add yourself (it came with a cloned `brok.yml`, or you edited
+the file) is read only after `brok trust`. See [Where your keys, questions and files may go](configuration.md#where-your-keys-questions-and-files-may-go).
 `brok link add` restarts the background brok when it runs, so searches see
 the new link at once.
 

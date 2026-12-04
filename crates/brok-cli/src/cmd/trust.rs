@@ -3,9 +3,11 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use brok_core::Workspace;
+use brok_core::config::LlmConfig;
+use brok_core::members::Member;
 use brok_core::trust::{KeyUse, Trust};
 use brok_core::user::UserConfig;
+use brok_core::{Link, Workspace};
 use brok_shard::{InstalledShard, Registry};
 use console::style;
 
@@ -26,6 +28,10 @@ pub struct Pending {
     pub shards: Vec<InstalledShard>,
     /// Keys that shards do not receive.
     pub keys: Vec<KeyUse>,
+    /// Model servers that get nothing.
+    pub servers: Vec<String>,
+    /// Folders outside the project that are not read, with what asks for them.
+    pub folders: Vec<(String, String)>,
 }
 
 impl Pending {
@@ -45,12 +51,12 @@ impl Pending {
             Some(trust) => trust.pending_keys(workspace.root(), llm, UserConfig::load().llm.as_ref()),
             None => Trust::at(Path::new("")).pending_keys(workspace.root(), llm, None),
         };
-        Ok(Self { shards, keys })
+        Ok(Self { shards, keys, servers: pending_servers(workspace), folders: pending_folders(workspace) })
     }
 
     /// Whether there is nothing to agree to.
     pub fn is_empty(&self) -> bool {
-        self.shards.is_empty() && self.keys.is_empty()
+        self.shards.is_empty() && self.keys.is_empty() && self.servers.is_empty() && self.folders.is_empty()
     }
 
     /// One line per thing waiting.
@@ -64,8 +70,48 @@ impl Pending {
                 used.variable, used.base_url
             )
         });
-        shards.chain(keys).collect()
+        let servers = self
+            .servers
+            .iter()
+            .map(|url| format!("the model server {url} is not used: you have not approved it on this machine"));
+        let folders = self
+            .folders
+            .iter()
+            .map(|(asked, source)| format!("{asked} is not read: you have not approved {source} on this machine"));
+        shards.chain(keys).chain(servers).chain(folders).collect()
     }
+}
+
+fn pending_servers(workspace: &Workspace) -> Vec<String> {
+    let trust = Trust::user().unwrap_or_else(|| Trust::at(Path::new("")));
+    trust.pending_servers(workspace.root(), &workspace.config().llm, UserConfig::load().llm.as_ref())
+}
+
+fn pending_folders(workspace: &Workspace) -> Vec<(String, String)> {
+    let links = Link::all(workspace).into_iter().filter_map(|l| Some((format!("link `{}`", l.name), l.blocked?)));
+    let members = Member::all(workspace).into_iter().filter_map(|m| Some((format!("member `{}`", m.id), m.blocked?)));
+    let obsidian = &workspace.config().memory.obsidian;
+    let vault = obsidian.vault.as_deref().map(str::trim).filter(|v| !v.is_empty()).and_then(|vault| {
+        let source = brok_core::links::absolute(workspace.root(), vault).to_string_lossy().into_owned();
+        (!workspace.paths().may_read(&source)).then(|| ("the Obsidian vault".to_owned(), source))
+    });
+    links.chain(members).chain(vault).collect()
+}
+
+/// `llm` as shards receive it: without the providers whose server the user has
+/// not agreed to.
+pub fn approved_llm(workspace: &Workspace) -> LlmConfig {
+    let pending = pending_servers(workspace);
+    let mut llm = workspace.config().llm.clone();
+    llm.providers.retain(|_, provider| !pending.contains(&provider.base_url));
+    llm
+}
+
+/// Records a folder or local repository the user just added themselves.
+pub fn approve_folder(workspace: &Workspace, source: &str) -> Result<()> {
+    let trust = Trust::user().context("no configuration directory to record the approval in")?;
+    trust.allow_folder(workspace.root(), source)?;
+    Ok(())
 }
 
 /// Says what is waiting for approval, if anything.
@@ -110,6 +156,12 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
     for used in &pending.keys {
         println!("\n  send your {} to {}", style(&used.variable).cyan().bold(), style(&used.base_url).bold());
     }
+    for url in &pending.servers {
+        println!("\n  send your questions, with what brok read, to {}", style(url).bold());
+    }
+    for (asked, source) in &pending.folders {
+        println!("\n  read {} ({asked})", style(source).bold());
+    }
     println!("\nA shard is a program that runs as you. Approve only what you trust.");
     if !args.yes {
         if !ui::interactive() {
@@ -125,6 +177,12 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
     }
     for used in &pending.keys {
         trust.allow_key(workspace.root(), used)?;
+    }
+    for url in &pending.servers {
+        trust.allow_server(workspace.root(), url)?;
+    }
+    for (_, source) in &pending.folders {
+        trust.allow_folder(workspace.root(), source)?;
     }
     ui::success("Approved. Run `brok restart` to apply it.");
     Ok(())
