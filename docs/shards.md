@@ -16,6 +16,8 @@ repository is the quickest starting point.
 | [brok-agent](https://github.com/brokspace/brok-agent) | The default system shard: tracks changes, reviews them and answers `brok ask`. |
 | [brok-obsidian](https://github.com/brokspace/brok-obsidian) | Mirrors a remote Obsidian vault into a read-only copy you can search (not released yet). |
 | [brok-fde](https://github.com/brokspace/brok-fde) | A skill shard for Forward Deployed Engineers: client discovery, contract drift and security review drafts. Install: `brok shard install https://github.com/brokspace/brok-fde` |
+| [brok-dock](https://github.com/brokspace/brok-dock) | A skill shard that maps, and starts, the local infrastructure of your repositories with dock-local. Install: `brok shard install https://github.com/brokspace/brok-dock` |
+| [brok-api-watch](https://github.com/brokspace/brok-api-watch) | Warns which Meta Workspace members an API change may affect (brok 0.19 or newer). |
 | [brok-shard-template](https://github.com/brokspace/brok-shard-template) | The example to copy: reports `TODO`, `FIXME` and `HACK` markers. |
 
 ## Lifecycle

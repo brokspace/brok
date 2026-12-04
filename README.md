@@ -14,7 +14,7 @@ unless you choose a hosted model.
 ```console
 $ brok init
 [1/6] Workspace        ✓ Created .brokspace
-[2/6] Agent            ✓ Installed brok-agent 0.6.0
+[2/6] Agent            ✓ Installed brok-agent 0.8.0
 [3/6] Semantic search  ✓ Embedding model ready
 [4/6] Local LLM        ✓ Found Ollama with 3 model(s): brok ask will use qwen2.5-coder:7b
 [5/6] Index            ✓ Indexed 1 284 files (9 912 chunks)
@@ -140,6 +140,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok isolate` | Keep this workspace apart: no global memories or Obsidian vault in it |
 | `brok workspace export` | A handover document: repositories, shared memories, skills and shards |
 | `brok verify` | Your project's checks from `brok.yml`, run after you approve them |
+| `brok trust` | Approve what a repository asks of your machine: shards to run, keys and questions to send, folders to read |
 | `brok status` / `brok doctor` | What is indexed and running / health check with fixes |
 | `brok stats [--days N]` | Local metrics: search and answer latency, indexing, recent errors |
 | `brok storage [--json]` | Disk used per kind of data and partition, and what is left over (read only) |
@@ -208,6 +209,9 @@ searches favour the code you are working in. Details in
 | [`brok-agent`](https://github.com/brokspace/brok-agent) | The default shard: change tracking, review, answers, skills |
 | [`vscode`](https://github.com/brokspace/vscode) | Brokspace for VS Code and compatible editors |
 | [`brok-fde`](https://github.com/brokspace/brok-fde) | Skills for Forward Deployed Engineers: discovery, contract drift, security review drafts |
+| [`brok-dock`](https://github.com/brokspace/brok-dock) | Skills that map and start the local infrastructure of your repositories |
+| [`brok-api-watch`](https://github.com/brokspace/brok-api-watch) | Warns which Meta Workspace members an API change may affect |
+| [`brok-obsidian`](https://github.com/brokspace/brok-obsidian) | Mirrors a remote Obsidian vault into a read-only copy (not released yet) |
 | [`brok-shard-template`](https://github.com/brokspace/brok-shard-template) | Template for your own shard |
 | [`example-nestjs`](https://github.com/brokspace/example-nestjs) | A NestJS project set up with Brokspace, to try it in minutes |
 
@@ -217,7 +221,11 @@ The bus is local-only and token-authenticated; every shard is limited to the
 event topics its manifest declares, starts with a scrubbed environment, and
 its requested permissions are shown before install. File system and network
 permissions are not yet enforced by the OS (on the roadmap), so install
-shards you trust. See [SECURITY.md](SECURITY.md).
+shards you trust.
+
+A cloned repository brings its own `.brokspace/`. Its shards do not run, its servers get no key or question,
+and folders outside it are not read until you approve them with
+[`brok trust`](docs/configuration.md#where-your-keys-questions-and-files-may-go). See [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
