@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-04
+
 ### Security
 
 - A shard found in a repository's `.brokspace/shards/` ran without asking. brok now starts a shard only after you installed or approved it on this machine; the new `brok trust` lists what is waiting and approves it ([GHSA-6crj-4458-245v](https://github.com/brokspace/brok/security/advisories/GHSA-6crj-4458-245v)).
