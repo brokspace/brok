@@ -212,6 +212,11 @@ mod tests {
         config.memory.obsidian.vault = Some("../vault".into());
         config.memory.obsidian.search = crate::config::ObsidianSearch::Vault;
         ws.save_config(config).unwrap();
+        let trust = crate::trust::Trust::at(dir.path().join("trust.json"));
+        let ws = ws.trusting(trust.clone());
+        assert_eq!(obsidian_vault(ws.paths(), ws.config()), None, "outside the project and not approved");
+        let vault = crate::links::absolute(ws.root(), "../vault");
+        trust.allow_folder(ws.root(), &vault.to_string_lossy()).unwrap();
         assert!(obsidian_dir(ws.paths(), ws.config()).is_some());
         assert!(obsidian_vault(ws.paths(), ws.config()).is_some());
 

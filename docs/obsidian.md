@@ -61,6 +61,9 @@ What brok does and does not do with the vault:
 `folder` must be a relative path inside the vault (`Brokspace`,
 `Work/Brokspace`): no `..`, no absolute path, no hidden folder.
 
+A vault outside the project folder is read and written only after you approve it once with `brok trust`
+in that workspace.
+
 ## Readable names, links and export
 
 ```yaml

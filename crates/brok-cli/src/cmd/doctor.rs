@@ -359,6 +359,8 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
 
     for member in brok_core::members::Member::all(workspace) {
         match member.state() {
+            // Said with the rest of what waits for `brok trust`.
+            brok_core::members::MemberState::NotApproved => {}
             brok_core::members::MemberState::Missing => report.line(
                 Status::Warn,
                 "member",

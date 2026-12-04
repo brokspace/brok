@@ -48,7 +48,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let base_context = ShardContext {
         workspace_root: workspace.root().to_path_buf(),
         settings: serde_json::Value::Null,
-        llm: serde_json::to_value(&workspace.config().llm)?,
+        llm: serde_json::to_value(super::trust::approved_llm(&workspace))?,
         members: brok_core::members::Member::all(&workspace).iter().filter_map(|m| m.info(&workspace)).collect(),
     };
 
@@ -227,7 +227,11 @@ async fn start_control_service(bus: &Bus, stop: CancellationToken, startup: Star
 fn catch_up_links(workspace: &Workspace) {
     let managed: Vec<String> = brok_core::Link::all(workspace)
         .into_iter()
-        .filter(|l| l.kind == brok_core::links::LinkKind::Local && l.index() == brok_core::links::LinkIndex::Managed)
+        .filter(|l| {
+            l.blocked.is_none()
+                && l.kind == brok_core::links::LinkKind::Local
+                && l.index() == brok_core::links::LinkIndex::Managed
+        })
         .map(|l| l.name)
         .collect();
     if managed.is_empty() {
@@ -256,7 +260,7 @@ fn catch_up_links(workspace: &Workspace) {
 fn catch_up_members(workspace: &Workspace) {
     let managed: Vec<String> = brok_core::members::Member::all(workspace)
         .into_iter()
-        .filter(|m| !m.is_git() && m.root.is_dir() && m.as_link(workspace.root()).is_some())
+        .filter(|m| m.blocked.is_none() && !m.is_git() && m.root.is_dir() && m.as_link(workspace.root()).is_some())
         .map(|m| m.id)
         .collect();
     if managed.is_empty() {
