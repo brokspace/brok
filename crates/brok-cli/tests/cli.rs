@@ -337,6 +337,30 @@ fn a_git_url_member_is_cloned_indexed_searched_and_removed() {
 }
 
 #[test]
+fn syncing_from_a_git_hook_leaves_the_hook_repository_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let (web, remote, hooked) = (root.path().join("web"), root.path().join("remote-api"), root.path().join("hooked"));
+    workspace_with(&web, "ui.rs", "fn render_dashboard() {}\n");
+    git_repo_with(&remote, "billing.rs", "fn compute_invoice_total() {}\n");
+    git_repo_with(&hooked, "notes.txt", "committed\n");
+    let url = format!("file://{}", remote.display());
+    assert!(brok(&web, &["workspace", "add", &url, "--id", "api"]).status.success());
+    std::fs::write(hooked.join("notes.txt"), "not committed\n").unwrap();
+
+    // What Git sets for a hook of another repository.
+    let synced = Command::new(env!("CARGO_BIN_EXE_brok"))
+        .args(["workspace", "sync"])
+        .current_dir(&web)
+        .env("BROKSPACE_HOME", home())
+        .env("GIT_DIR", hooked.join(".git"))
+        .env("GIT_WORK_TREE", &hooked)
+        .output()
+        .unwrap();
+    assert!(synced.status.success(), "{}", String::from_utf8_lossy(&synced.stderr));
+    assert_eq!(std::fs::read_to_string(hooked.join("notes.txt")).unwrap(), "not committed\n");
+}
+
+#[test]
 fn a_git_member_with_credentials_or_a_bad_branch_is_refused_without_writing() {
     let root = tempfile::tempdir().unwrap();
     let web = root.path().join("web");

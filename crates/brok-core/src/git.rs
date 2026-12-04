@@ -31,6 +31,46 @@ pub(crate) fn run_raw(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// Variables that point Git at a repository other than the one asked for. Git
+/// sets them for its hooks, so brok can inherit them.
+const REPOSITORY_VARIABLES: [&str; 6] =
+    ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"];
+
+/// Runs git on the clone brok made at `root` and on nothing else: with the
+/// repository named, Git does not look for an enclosing one. Commands that
+/// change files must go through this.
+pub(crate) fn run_in_clone(root: &Path, args: &[&str]) -> Result<String> {
+    let mut all = vec!["--git-dir=.git", "--work-tree=."];
+    all.extend(args);
+    own_repository(root, &all)
+}
+
+/// Runs `git clone` (the arguments) inside `dir`, unaffected by the caller's
+/// repository variables.
+pub(crate) fn clone_into(dir: &Path, args: &[&str]) -> Result<String> {
+    own_repository(dir, args)
+}
+
+fn own_repository(dir: &Path, args: &[&str]) -> Result<String> {
+    let mut command = Command::new("git");
+    for name in REPOSITORY_VARIABLES {
+        command.env_remove(name);
+    }
+    let output = command
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .map_err(|e| CoreError::Git { args: args.join(" "), message: format!("cannot run git: {e}") })?;
+    if !output.status.success() {
+        return Err(CoreError::Git {
+            args: args.join(" "),
+            message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim_end().to_owned())
+}
+
 /// Whether `dir` is inside a git work tree.
 pub fn is_repository(dir: &Path) -> bool {
     run(dir, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|out| out == "true")
