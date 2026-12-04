@@ -183,6 +183,11 @@ brok review                                   # AI review of your uncommitted ch
 git add -p && brok commit                     # commit message written from the staged diff
 ```
 
+**A repository that already has `.brokspace/`** (you cloned it) may ask to run a shard, to send a key or your
+questions to a server, or to read folders outside itself. None of that happens until you approve it: brok says
+what is waiting, and `brok trust` lists it and asks. See
+[Where your keys, questions and files may go](configuration.md#where-your-keys-questions-and-files-may-go).
+
 The first `ask`, `chat`, `review` or `commit` starts brok in the background.
 From then on the index follows you: saved files, commits, pulls and branch
 switches are picked up within seconds.
@@ -191,6 +196,7 @@ switches are picked up within seconds.
 |---|---|
 | Start / stop the background service | `brok start` / `brok stop` |
 | Restart it after editing `brok.yml` | `brok restart` |
+| Approve what a repository asks of your machine | `brok trust`, then `brok restart` |
 | See what it is doing | `brok logs -f` |
 | See what is indexed | `brok status` |
 | Review only staged changes, or a branch | `brok review --staged` / `brok review --base main` |
@@ -357,6 +363,7 @@ Start with `brok doctor`: it checks everything and prints the fix.
 | A `.env`, key or secrets file is not found | On purpose: files that hold credentials are [never indexed](configuration.md#index) |
 | `provider returned HTTP 429` or "out of credit" | Wait, pick another model (`-p`), or set a [local fallback](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out) |
 | Agent does not show the brok tools | `brok` must be on `PATH`; run `brok setup agents` and restart the agent |
+| `... is not started`, `not used`, `withheld` or `not read: you have not approved` | `brok trust` shows what is waiting; approve what you recognise, then `brok restart` |
 | Odd behavior after an upgrade | `brok restart`; if it persists, `brok index --rebuild` |
 | Windows: errors about long paths | Enable long paths (`brok doctor` shows the command) or use a shorter folder |
 
@@ -407,6 +414,8 @@ brok stop                    # in each workspace where it runs
 
 Then delete:
 
+- `~/.brokspace` (the indexes, memories and logs of your workspaces: **memories not shared through git are
+  lost**);
 - the `.brokspace/` folder of each workspace (plus `.agents/skills`,
   `.claude/skills` and the MCP files if you no longer want them);
 - the shared model cache: `~/.cache/brokspace` (Linux),

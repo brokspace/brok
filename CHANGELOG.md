@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Documentation
+
+- The README and guides cover `brok trust`, what a cloned repository must be approved for, where uninstalling leaves data, and the `brok-dock`, `brok-api-watch` and `brok-obsidian` shards.
+
 ## [0.20.2] - 2026-12-04
 
 ### Security

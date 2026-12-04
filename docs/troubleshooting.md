@@ -30,6 +30,7 @@ Add `-v` (or `-vv`) to any command for more detail on stderr, and `--json` to
 | Memories are not found | Memory is off | `brok config get memory`; `brok config set memory.enabled true` |
 | A workspace search skips a member | It is not cloned or indexed yet, its directory is missing, or its index is unreadable | `brok workspace status`, then `brok workspace sync <id>` (for a member with a Brokspace of its own, `brok index` in it); see [Concepts](concepts.md#when-a-provider-or-member-is-unavailable) |
 | "index made with LanceDB, which this brok cannot read" | Made by brok 0.17 or earlier | `brok index --rebuild`; for what brok indexes itself, `brok workspace sync --rebuild` (members) or `brok link sync --rebuild` (links) |
+| `... is not started`, `not used`, `withheld` or `not read: you have not approved` | The workspace asks for something you have not agreed to on this machine. Since brok 0.20.1 and 0.20.2 this includes setups you made yourself | [`brok trust`](configuration.md#where-your-keys-questions-and-files-may-go) lists it and asks; then `brok restart` |
 | "another brok process is writing the index" | `brok run` is indexing | Wait, or `brok stop` before `brok index --rebuild` |
 
 ## Metrics
