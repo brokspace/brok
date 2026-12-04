@@ -61,7 +61,12 @@ Brok talks to source control through the `SourceControl` trait in `brok-core` (`
 
 A provider declares a contract version and its capabilities (`status`, `history`, `submodules`, and later `diff`, `watch`, `worktrees`). Only `is_repository` and `nested_repositories` are required; any other operation on a provider that lacks the capability returns `ProviderError::Unsupported`, never an empty success. Revisions are opaque strings. Provider settings may hold credential references, never secret values.
 
-Link management (`brok link`, which clones and fetches), git URL members and `brok setup lfs` remain Git-specific on purpose.
+These call Git directly and are Git-specific on purpose:
+
+- clones of Git links and members (`brok link`, `brok workspace add <url>`), and `brok setup lfs`;
+- `brok review` and `brok commit`, which need diffs and make commits: the contract has no `diff` operation, and changing a repository is not part of it;
+- installing shards and importing skills from a Git URL;
+- change tracking in `brok-agent`, which would need the contract in `brok-sdk` ([ADR 0015](adr/0015-provider-registry-and-source-control-contract.md)).
 
 ### Adding a provider
 
