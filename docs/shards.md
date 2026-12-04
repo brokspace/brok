@@ -207,6 +207,17 @@ debugging aid, not tamper-evident proof: anything running as you can change it.
 
 ## Security
 
+### Approval on each machine
+
+brok starts a shard only after you installed or approved it **on this machine**. A repository can carry
+shards in `.brokspace/shards/`, and cloning one must not be enough to run its programs. `brok shard install`
+records the approval; for a shard that came with the files, `brok start` says it is not started and
+`brok trust` shows what it asks for and lets you approve it. The approval is kept in your configuration
+directory with a hash of the shard's folder, so a changed shard asks again. The brok-agent that ships with
+brok needs no approval: brok installs its own copy over any other.
+
+In CI, for a repository you control: `brok trust --yes`.
+
 What the runtime **enforces**: topic ACLs, `source` stamping, reply routing,
 the scrubbed environment, the working directory.
 

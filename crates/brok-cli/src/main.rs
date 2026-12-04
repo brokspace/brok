@@ -48,6 +48,8 @@ enum Command {
     Chat(cmd::chat::Args),
     /// AI code review of your changes (uncommitted, staged or a branch).
     Review(cmd::git_assist::ReviewArgs),
+    /// Approve what this repository's files ask of your machine: shards to run, keys to send.
+    Trust(cmd::trust::Args),
     /// Run the project's checks from brok.yml, after you approve them.
     Verify(cmd::verify::Args),
     /// Write a commit message for the staged changes, then commit.
@@ -191,6 +193,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Setup(args) => cmd::setup::run(&cwd, args).await,
         Command::Config(command) => cmd::config::run(&cwd, command).await,
         Command::Isolate(args) => cmd::isolate::run(&cwd, &args),
+        Command::Trust(args) => cmd::trust::run(&cwd, &args),
         Command::Memory(command) => cmd::memory::run(&cwd, command).await,
         Command::Link(command) => cmd::link::run(&cwd, command).await,
         Command::Workspace(command) => cmd::workspace::run(&cwd, command).await,
@@ -228,6 +231,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Review(_) => "review",
         Command::Commit(_) => "commit",
         Command::Verify(_) => "verify",
+        Command::Trust(_) => "trust",
         Command::Start => "start",
         Command::Stop => "stop",
         Command::Restart => "restart",

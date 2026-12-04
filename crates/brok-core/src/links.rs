@@ -115,10 +115,13 @@ impl Link {
     pub fn fetch(&self) -> Result<Option<String>> {
         let Some(url) = self.config.git.as_deref().filter(|_| self.kind == LinkKind::Git) else { return Ok(None) };
         std::fs::create_dir_all(&self.dir).map_err(|e| CoreError::io(&self.dir, e))?;
-        if self.root.join(".git").exists() {
+        // Only a clone that is a repository by itself is updated in place. One
+        // left damaged by an interrupted clone or delete is made again: Git
+        // would otherwise act on whatever repository encloses it.
+        if crate::git::run_in_clone(&self.root, &["rev-parse", "--git-dir"]).is_ok() {
             let branch = self.config.branch.as_deref().unwrap_or("HEAD");
-            crate::git::run(&self.root, &["fetch", "--quiet", "--depth", "1", "origin", branch])?;
-            crate::git::run(&self.root, &["reset", "--quiet", "--hard", "FETCH_HEAD"])?;
+            crate::git::run_in_clone(&self.root, &["fetch", "--quiet", "--depth", "1", "origin", branch])?;
+            crate::git::run_in_clone(&self.root, &["reset", "--quiet", "--hard", "FETCH_HEAD"])?;
         } else {
             let _ = std::fs::remove_dir_all(&self.root); // a clone that failed half way
             let mut args = vec!["clone", "--quiet", "--depth", "1", "--no-tags"];
@@ -126,9 +129,9 @@ impl Link {
                 args.extend(["--branch", branch]);
             }
             args.extend([url, "src"]);
-            crate::git::run(&self.dir, &args)?;
+            crate::git::clone_into(&self.dir, &args)?;
         }
-        crate::git::run(&self.root, &["rev-parse", "--short", "HEAD"]).map(Some)
+        crate::git::run_in_clone(&self.root, &["rev-parse", "--short", "HEAD"]).map(Some)
     }
 
     /// `path` as it is best shown from `from` (the declaring workspace's
@@ -207,6 +210,44 @@ mod tests {
         assert_eq!(git.kind, LinkKind::Git);
         assert!(!git.exists());
         assert!(git.workspace(ws.config()).unwrap_err().to_string().contains("brok link sync payments"));
+    }
+
+    #[test]
+    fn syncing_a_damaged_clone_leaves_the_enclosing_repository_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let git = |dir: &Path, args: &[&str]| {
+            let mut all = vec!["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false"];
+            all.extend(args);
+            crate::git::run(dir, &all).unwrap()
+        };
+        let commit = |dir: &Path, file: &str| {
+            std::fs::create_dir_all(dir).unwrap();
+            git(dir, &["init", "-q"]);
+            std::fs::write(dir.join(file), "committed\n").unwrap();
+            git(dir, &["add", "."]);
+            git(dir, &["commit", "-q", "-m", file]);
+        };
+        let (upstream, outer) = (tmp.path().join("upstream"), tmp.path().join("outer"));
+        commit(&upstream, "lib.txt");
+        commit(&outer, "notes.txt");
+        // `outer` has a remote of its own, as a home folder kept in Git does.
+        git(&outer, &["remote", "add", "origin", upstream.to_str().unwrap()]);
+        std::fs::write(outer.join("notes.txt"), "not committed\n").unwrap();
+
+        let dir = outer.join("clones/lib");
+        let link = Link {
+            name: "lib".into(),
+            kind: LinkKind::Git,
+            config: LinkConfig { git: Some(upstream.to_string_lossy().into_owned()), ..Default::default() },
+            root: dir.join("src"),
+            dir,
+        };
+        // What an interrupted clone or delete can leave behind.
+        std::fs::create_dir_all(link.root.join(".git")).unwrap();
+
+        link.fetch().unwrap();
+        assert_eq!(std::fs::read_to_string(outer.join("notes.txt")).unwrap(), "not committed\n");
+        assert!(link.root.join("lib.txt").is_file(), "the clone is made again");
     }
 
     #[test]

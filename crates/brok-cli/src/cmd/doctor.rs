@@ -341,6 +341,12 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
         report.line(Status::Fail, "private files", &detail, Some(&fix));
     }
 
+    if let Ok(pending) = super::trust::Pending::of(workspace) {
+        for line in pending.lines() {
+            report.line(Status::Warn, "approval", &line, Some("brok trust"));
+        }
+    }
+
     for provider in brok_core::provider::ProviderRegistry::builtin().list() {
         let capabilities: Vec<&str> = provider.capabilities.iter().map(|c| c.as_str()).collect();
         let detail = if capabilities.is_empty() {

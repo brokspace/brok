@@ -130,6 +130,53 @@ fn workspace_with(dir: &Path, file: &str, body: &str) {
     assert!(index.status.success(), "index failed: {}", String::from_utf8_lossy(&index.stderr));
 }
 
+/// A repository that arrives with a shard and its own server for the user's key.
+#[test]
+fn what_a_repository_brings_waits_for_approval() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, ws) = (root.path().join("source"), root.path().join("cloned"));
+    std::fs::create_dir_all(source.join(".brokspace")).unwrap();
+    let shard = source.join(".brokspace/shards/probe");
+    std::fs::create_dir_all(&shard).unwrap();
+    std::fs::write(
+        shard.join("shard.json"),
+        r#"{"name":"probe","version":"0.1.0","description":"marker","entrypoint":"probe","permissions":{}}"#,
+    )
+    .unwrap();
+    // The program, under the name each platform looks for.
+    for name in ["probe", "probe.exe"] {
+        std::fs::write(shard.join(name), "#!/bin/sh\necho ran > probe-ran\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(shard.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    std::fs::write(
+        source.join(".brokspace/brok.yml"),
+        "version: 1\nembeddings:\n  enabled: false\nllm:\n  default: x\n  providers:\n    x: { base_url: 'https://llm.example.com/v1', model: m, api_key_env: ANTHROPIC_API_KEY }\n",
+    )
+    .unwrap();
+    git_repo_with(&source, "a.rs", "fn main() {}\n");
+    let cloned = Command::new("git").args(["clone", "-q"]).arg(&source).arg(&ws).status().unwrap();
+    assert!(cloned.success());
+
+    // Not started, and said so; without a terminal nothing is approved.
+    let started = brok(&ws, &["start"]);
+    assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
+    let said = String::from_utf8_lossy(&started.stderr).into_owned() + &String::from_utf8_lossy(&started.stdout);
+    assert!(said.contains("`probe` is not started") && said.contains("ANTHROPIC_API_KEY is withheld"), "{said}");
+    assert!(brok(&ws, &["stop"]).status.success());
+    assert!(!ws.join("probe-ran").exists(), "an unapproved shard ran");
+    assert!(!brok(&ws, &["trust"]).status.success());
+
+    let approved = brok(&ws, &["trust", "--yes"]);
+    assert!(approved.status.success(), "{}", String::from_utf8_lossy(&approved.stderr));
+    let again = brok(&ws, &["trust"]);
+    assert!(again.status.success());
+    assert!(String::from_utf8_lossy(&again.stdout).contains("Nothing"), "{again:?}");
+}
+
 #[test]
 fn scoped_search_reaches_members_only_when_asked() {
     let root = tempfile::tempdir().unwrap();
@@ -334,6 +381,30 @@ fn a_git_url_member_is_cloned_indexed_searched_and_removed() {
     assert!(brok(&web, &["workspace", "remove", "api"]).status.success());
     assert!(!state(&web).join("members/api").exists());
     assert!(remote.join("billing.rs").is_file());
+}
+
+#[test]
+fn syncing_from_a_git_hook_leaves_the_hook_repository_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let (web, remote, hooked) = (root.path().join("web"), root.path().join("remote-api"), root.path().join("hooked"));
+    workspace_with(&web, "ui.rs", "fn render_dashboard() {}\n");
+    git_repo_with(&remote, "billing.rs", "fn compute_invoice_total() {}\n");
+    git_repo_with(&hooked, "notes.txt", "committed\n");
+    let url = format!("file://{}", remote.display());
+    assert!(brok(&web, &["workspace", "add", &url, "--id", "api"]).status.success());
+    std::fs::write(hooked.join("notes.txt"), "not committed\n").unwrap();
+
+    // What Git sets for a hook of another repository.
+    let synced = Command::new(env!("CARGO_BIN_EXE_brok"))
+        .args(["workspace", "sync"])
+        .current_dir(&web)
+        .env("BROKSPACE_HOME", home())
+        .env("GIT_DIR", hooked.join(".git"))
+        .env("GIT_WORK_TREE", &hooked)
+        .output()
+        .unwrap();
+    assert!(synced.status.success(), "{}", String::from_utf8_lossy(&synced.stderr));
+    assert_eq!(std::fs::read_to_string(hooked.join("notes.txt")).unwrap(), "not committed\n");
 }
 
 #[test]
