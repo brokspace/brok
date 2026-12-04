@@ -37,3 +37,8 @@ A Meta Workspace is **a workspace whose `brok.yml` lists member repositories**, 
 - `brok.yml` gains `workspace.members` and `workspace.relationships`, with the `version` rule applying: an older brok that meets them fails with its usual unknown-field error rather than ignoring them. Document this and gate the new keys behind the release that knows them ([0012](0012-shard-manifest-and-lockfile-compatibility.md) applies the same reasoning to shards).
 - Tests required by #108: one repository, many, nested, mixed; idempotent re-registration; interrupted write; and regression runs of the existing single-repository commands.
 - The agent (brokspace/brok-agent#22) watches the repositories of a workspace; reaching it needs only the member list through the existing shard context, so no SDK change is needed to start.
+
+## Addendum (2026-12-04): what shipped differs in two places
+
+- **Configuration is not layered** (replaces decision 7). Each workspace reads only its own `brok.yml`; a member with its own Brokspace keeps its own settings when it is searched, and the user configuration only seeds a new workspace. Layering would let one repository change how another is read, which [ADR 0020](0020-isolated-workspaces.md) works against. [Meta Workspace](../meta-workspace.md#configuration) describes the behaviour.
+- **Members declare no capabilities** (decision 1). Nothing reads them yet.
