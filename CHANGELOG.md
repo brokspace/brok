@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `brok link sync` and `brok workspace sync` could discard uncommitted changes in a repository of yours: when brok's clone of a Git link or member was damaged (an interrupted clone or delete) and sat inside another repository, such as a home folder kept in Git, or when Git variables such as `GIT_DIR` were set, as in a Git hook. Git commands on a clone now act on that clone only, and a damaged one is cloned again.
+
 ### Changed
 
 - The workflow documentation covers the experimental local classifier of brok-agent, its limits, and what happens when a question is cancelled ([#167](https://github.com/brokspace/brok/issues/167)).
