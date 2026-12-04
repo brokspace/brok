@@ -105,6 +105,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         ui::header("Meta Workspace members");
         for member in &members {
             let state = match member.state() {
+                brok_core::members::MemberState::NotApproved => style("not approved (brok trust)").yellow().to_string(),
                 brok_core::members::MemberState::Missing => style("missing").red().to_string(),
                 brok_core::members::MemberState::NotCloned => {
                     style("not cloned (brok workspace sync)").yellow().to_string()

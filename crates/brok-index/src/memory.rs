@@ -100,7 +100,7 @@ impl Sources {
         // Nor what it links: that is not its own to give.
         let links = if shielded { &[] } else { links };
         for (link, prefix) in links {
-            if link.config.memory {
+            if link.config.memory && link.blocked.is_none() {
                 let mut add = |dir: PathBuf, scope: Scope, rel: &str| {
                     folders.push(Folder {
                         dir,

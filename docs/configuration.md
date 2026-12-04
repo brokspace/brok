@@ -282,13 +282,21 @@ llm:
 
 | `roles.<role>` | Names the provider a model workflow uses for a role: `primary`, `planner`, `reviewer` or `synthesizer` ([ADR 0022](adr/0022-orchestration-boundary.md)). A role is only an alias for an entry of `providers`; one that is not set uses `default`. brok-agent 0.7 or newer reads roles when its orchestration is on ([several models for one answer](local-llm.md#several-models-for-one-answer)); `brok config set llm.roles.reviewer ollama` checks the name and the provider. |
 
-### Where your keys may go
+### Where your keys, questions and files may go
 
 `brok.yml` can come with a repository, so a key is not handed to shards just because the file names it.
 It is without asking when the server is on this machine (`localhost`, `127.0.0.1`, `[::1]`), when it is the
 company that issued the key over HTTPS (for example `ANTHROPIC_API_KEY` to `api.anthropic.com`), or when
 the same server and variable are in your own defaults (`brok setup llm`). Otherwise brok withholds the
 variable and says so; `brok trust` shows where it would go and lets you approve it for this workspace.
+
+The same applies to the server itself, with or without a key: brok-agent only receives providers that run on
+this machine, belong to one of those companies, are in your own defaults, or that you approved. A server
+elsewhere on your network is asked about once.
+
+And to what is read: a link, a Meta Workspace member or an Obsidian vault **outside the project folder**, or
+a git link to a repository on this machine, is not read until you approve it with `brok trust`. Adding it
+with `brok link add` or `brok workspace add` is that approval. Git repositories on other machines need none.
 
 A local-only setup, and one that adds a hosted model for the roles that need it (the key stays in the environment):
 

@@ -52,6 +52,9 @@ pub struct Link {
     pub root: PathBuf,
     /// `.brokspace/links/<name>/`
     pub dir: PathBuf,
+    /// What the link would read and the user has not agreed to (`brok trust`):
+    /// nothing of it is read.
+    pub blocked: Option<String>,
 }
 
 impl Link {
@@ -62,7 +65,20 @@ impl Link {
             (Some(path), _) => (LinkKind::Local, absolute(workspace.root(), path)),
             _ => (LinkKind::Git, dir.join("src")),
         };
-        Self { name: name.to_owned(), config: config.clone(), kind, root, dir }
+        let blocked = match (&config.path, &config.git) {
+            (Some(_), _) => Some(root.to_string_lossy().into_owned()).filter(|dir| !workspace.paths().may_read(dir)),
+            (None, Some(url)) => Some(url.clone()).filter(|url| !workspace.paths().may_clone(url)),
+            _ => None,
+        };
+        Self { name: name.to_owned(), config: config.clone(), kind, root, dir, blocked }
+    }
+
+    /// Why nothing of a blocked link is read.
+    fn refused(&self, source: &str) -> CoreError {
+        CoreError::Config(format!(
+            "`{}` is not read: you have not approved {source} on this machine (run `brok trust`)",
+            self.name
+        ))
     }
 
     /// Every link of `workspace`, sorted by name.
@@ -72,7 +88,7 @@ impl Link {
 
     /// Whether the sources are on disk.
     pub fn exists(&self) -> bool {
-        self.root.is_dir()
+        self.blocked.is_none() && self.root.is_dir()
     }
 
     /// Whose index the link uses.
@@ -93,6 +109,9 @@ impl Link {
     /// detached one over its sources configured like `parent` (without its
     /// links, so links never chain).
     pub fn workspace(&self, parent: &BrokConfig) -> Result<Workspace> {
+        if let Some(source) = &self.blocked {
+            return Err(self.refused(source));
+        }
         if !self.exists() {
             return Err(CoreError::Config(match self.kind {
                 LinkKind::Local => format!("link `{}`: {} does not exist", self.name, self.root.display()),
@@ -113,14 +132,21 @@ impl Link {
     /// Clones a git link, or fetches and checks out its latest commit.
     /// Local links are left alone. Returns the checked out commit.
     pub fn fetch(&self) -> Result<Option<String>> {
+        if let Some(source) = &self.blocked {
+            return Err(self.refused(source));
+        }
         let Some(url) = self.config.git.as_deref().filter(|_| self.kind == LinkKind::Git) else { return Ok(None) };
+        // Git would read either one as an option, and some options run commands.
+        if url.starts_with('-') || self.config.branch.as_deref().is_some_and(|b| b.starts_with('-')) {
+            return Err(CoreError::Config(format!("link `{}`: a git URL or branch cannot start with `-`", self.name)));
+        }
         std::fs::create_dir_all(&self.dir).map_err(|e| CoreError::io(&self.dir, e))?;
         // Only a clone that is a repository by itself is updated in place. One
         // left damaged by an interrupted clone or delete is made again: Git
         // would otherwise act on whatever repository encloses it.
         if crate::git::run_in_clone(&self.root, &["rev-parse", "--git-dir"]).is_ok() {
             let branch = self.config.branch.as_deref().unwrap_or("HEAD");
-            crate::git::run_in_clone(&self.root, &["fetch", "--quiet", "--depth", "1", "origin", branch])?;
+            crate::git::run_in_clone(&self.root, &["fetch", "--quiet", "--depth", "1", "--", "origin", branch])?;
             crate::git::run_in_clone(&self.root, &["reset", "--quiet", "--hard", "FETCH_HEAD"])?;
         } else {
             let _ = std::fs::remove_dir_all(&self.root); // a clone that failed half way
@@ -128,7 +154,7 @@ impl Link {
             if let Some(branch) = self.config.branch.as_deref() {
                 args.extend(["--branch", branch]);
             }
-            args.extend([url, "src"]);
+            args.extend(["--", url, "src"]);
             crate::git::clone_into(&self.dir, &args)?;
         }
         crate::git::run_in_clone(&self.root, &["rev-parse", "--short", "HEAD"]).map(Some)
@@ -142,7 +168,7 @@ impl Link {
 }
 
 /// `path` (absolute, `~/...` or relative to `root`) made absolute and tidy.
-pub(crate) fn absolute(root: &Path, path: &str) -> PathBuf {
+pub fn absolute(root: &Path, path: &str) -> PathBuf {
     let path = match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
         Some(rest) => dirs::home_dir().map_or_else(|| PathBuf::from(path), |home| home.join(rest)),
         None => PathBuf::from(path),
@@ -188,6 +214,12 @@ mod tests {
             &user,
             "workspace:\n  links:\n    checkout:\n      path: ../checkout\n    payments:\n      git: https://example.com/p.git\n",
         );
+        let trust = crate::trust::Trust::at(tmp.path().join("trust.json"));
+        let ws = ws.trusting(trust.clone());
+        let outside = &Link::all(&ws)[0];
+        assert!(!outside.exists(), "outside the project and not approved");
+        assert!(outside.workspace(ws.config()).is_err() && outside.fetch().is_err());
+        trust.allow_folder(ws.root(), outside.blocked.as_deref().unwrap()).unwrap();
         let links = Link::all(&ws);
         assert_eq!(links.len(), 2);
         let local = &links[0];
@@ -241,9 +273,16 @@ mod tests {
             config: LinkConfig { git: Some(upstream.to_string_lossy().into_owned()), ..Default::default() },
             root: dir.join("src"),
             dir,
+            blocked: None,
         };
         // What an interrupted clone or delete can leave behind.
         std::fs::create_dir_all(link.root.join(".git")).unwrap();
+
+        for (url, branch) in [(upstream.to_string_lossy().into_owned(), Some("--upload-pack=x")), ("-x".into(), None)] {
+            let mut option = link.clone();
+            option.config = LinkConfig { git: Some(url), branch: branch.map(str::to_owned), ..Default::default() };
+            assert!(option.fetch().unwrap_err().to_string().contains("cannot start with `-`"));
+        }
 
         link.fetch().unwrap();
         assert_eq!(std::fs::read_to_string(outer.join("notes.txt")).unwrap(), "not committed\n");

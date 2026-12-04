@@ -8,6 +8,7 @@ use crate::config::BrokConfig;
 use crate::error::{CoreError, Result};
 use crate::isolation::Isolation;
 use crate::state;
+use crate::trust::Trust;
 
 /// Name of the per-workspace state directory.
 pub const BROKSPACE_DIR: &str = ".brokspace";
@@ -70,6 +71,8 @@ pub struct WorkspacePaths {
     pub audit: PathBuf,
     /// `.brokspace-memory/` at the workspace root.
     pub shared_memory: PathBuf,
+    /// The user's record of what this workspace may read outside its root.
+    pub trust: Option<Trust>,
 }
 
 impl WorkspacePaths {
@@ -125,7 +128,27 @@ impl WorkspacePaths {
             state: brokspace.clone(),
             brokspace,
             root,
+            trust: Trust::user(),
         }
+    }
+
+    /// Whether brok may clone `url`: a repository on another machine, or a
+    /// local one the user agreed to. A path that looks inside the project may
+    /// lead anywhere through a symbolic link, so it is asked about too.
+    pub fn may_clone(&self, url: &str) -> bool {
+        crate::trust::is_remote_git(url) || self.trust.as_ref().is_some_and(|trust| trust.folder(&self.root, url))
+    }
+
+    /// Whether brok may read the folder `source`: inside the project, or one
+    /// the user agreed to.
+    pub fn may_read(&self, source: &str) -> bool {
+        let inside = |dir: &Path| {
+            let root = dunce_canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+            dir.is_absolute()
+                && !dir.components().any(|c| c == std::path::Component::ParentDir)
+                && dir.starts_with(root)
+        };
+        inside(Path::new(source)) || self.trust.as_ref().is_some_and(|trust| trust.folder(&self.root, source))
     }
 
     /// Whether the machine-local state is still inside the project's `.brokspace/`.
@@ -217,6 +240,14 @@ impl Workspace {
     pub fn detached(root: &Path, state: &Path, config: BrokConfig) -> Result<Self> {
         let paths = WorkspacePaths::with_state(dunce_canonicalize(root)?, state);
         Ok(Self { paths, config, visited: false })
+    }
+
+    /// Uses `trust` as the record of what the user agreed to, instead of the
+    /// one in their configuration directory.
+    #[must_use]
+    pub fn trusting(mut self, trust: Trust) -> Self {
+        self.paths.trust = Some(trust);
+        self
     }
 
     /// Workspace root.

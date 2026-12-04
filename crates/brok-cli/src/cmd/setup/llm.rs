@@ -182,7 +182,7 @@ fn save(workspace: &mut Workspace, provider: &str, base_url: Option<&str>, model
         entry.model = model.to_owned();
     }
     config.llm.default = provider.to_owned();
-    let llm = config.llm.clone();
+    let mut llm = config.llm.clone();
     workspace.save_config(config)?;
 
     // An isolated workspace's model is its own: it must not become the default
@@ -191,6 +191,15 @@ fn save(workspace: &mut Workspace, provider: &str, base_url: Option<&str>, model
         ui::hint("this workspace is isolated: the choice stays here and is not your default for new workspaces");
         return Ok(());
     }
+
+    // A server found on this machine needs no approval; one that only the
+    // repository names must not become the user's own by choosing a model.
+    let approved = crate::cmd::trust::approved_llm(workspace);
+    if !approved.providers.contains_key(provider) {
+        crate::cmd::trust::warn_pending(workspace);
+        return Ok(());
+    }
+    llm.providers = approved.providers;
 
     // Remember the choice for every future `brok init`.
     let mut user = brok_core::user::UserConfig::load();

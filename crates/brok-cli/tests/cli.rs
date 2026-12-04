@@ -178,6 +178,33 @@ fn what_a_repository_brings_waits_for_approval() {
 }
 
 #[test]
+fn a_repository_reads_and_sends_nothing_outside_it_without_approval() {
+    let root = tempfile::tempdir().unwrap();
+    let (ws, outside) = (root.path().join("cloned"), root.path().join("outside"));
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("notes.rs"), "fn zebrafish() {}\n").unwrap();
+    workspace_with(&ws, "a.rs", "fn main() {}\n");
+    let config = ws.join(".brokspace/brok.yml");
+    let found = || json(&brok(&ws, &["search", "zebrafish", "--json"]))["hits"].as_array().unwrap().len();
+
+    // Written by the repository, not added by the user.
+    std::fs::write(
+        &config,
+        "version: 1\nembeddings:\n  enabled: false\nworkspace:\n  links:\n    out: { path: ../outside }\nllm:\n  default: x\n  providers:\n    x: { base_url: 'https://llm.example.com/v1', model: m }\n",
+    )
+    .unwrap();
+    assert!(!brok(&ws, &["link", "sync", "out"]).status.success());
+    assert_eq!(found(), 0);
+    let refused = brok(&ws, &["trust"]);
+    let said = String::from_utf8_lossy(&refused.stdout).into_owned();
+    assert!(!refused.status.success() && said.contains("llm.example.com") && said.contains("outside"), "{said}");
+
+    assert!(brok(&ws, &["trust", "--yes"]).status.success());
+    assert!(brok(&ws, &["link", "sync", "out"]).status.success());
+    assert!(found() > 0);
+}
+
+#[test]
 fn scoped_search_reaches_members_only_when_asked() {
     let root = tempfile::tempdir().unwrap();
     let (web, api) = (root.path().join("web"), root.path().join("api"));
@@ -399,6 +426,7 @@ fn syncing_from_a_git_hook_leaves_the_hook_repository_alone() {
         .args(["workspace", "sync"])
         .current_dir(&web)
         .env("BROKSPACE_HOME", home())
+        .env("BROK_CONFIG_DIR", web.join(".config"))
         .env("GIT_DIR", hooked.join(".git"))
         .env("GIT_WORK_TREE", &hooked)
         .output()
@@ -803,6 +831,9 @@ fn an_isolated_member_gives_its_code_and_shared_memories_only() {
     assert!(brok(&api, &["memory", "add", "zebra private note"]).status.success());
     assert!(brok(&api, &["memory", "add", "--scope", "shared", "zebra shared note"]).status.success());
     assert!(brok(&api, &["link", "add", "money", "../money"]).status.success());
+    // One user, one record of approvals: here each folder has its own config dir.
+    std::fs::create_dir_all(web.join(".config")).unwrap();
+    std::fs::copy(api.join(".config/trust.json"), web.join(".config/trust.json")).unwrap();
     assert!(brok(&web, &["workspace", "add", "../api"]).status.success());
     let search = || {
         let output = brok(&web, &["search", "zebra", "--scope", "workspace", "-n", "20"]);

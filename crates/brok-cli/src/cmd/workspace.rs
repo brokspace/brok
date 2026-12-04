@@ -170,6 +170,10 @@ async fn add(workspace: &mut Workspace, args: AddArgs) -> Result<()> {
         super::outside::confirm(workspace, &args.target, args.yes, args.json)?;
         config.validate()?;
         workspace.save_config(config)?;
+        // Adding it is the user's own approval to read it.
+        if let Some(source) = Member::all(workspace).into_iter().find(|m| m.id == id).and_then(|m| m.blocked) {
+            super::trust::approve_folder(workspace, &source)?;
+        }
     }
     let mut synced = None;
     let managed = Member::all(workspace).iter().any(|m| m.id == id && m.as_link(workspace.root()).is_some());
@@ -369,6 +373,7 @@ fn status(workspace: &Workspace, json: bool) -> Result<()> {
             MemberState::Directory => style("directory").yellow(),
             MemberState::Missing => style("missing").red(),
             MemberState::NotCloned => style("not cloned").yellow(),
+            MemberState::NotApproved => style("not approved").yellow(),
         };
         let detail = match (changes, head) {
             (Some(n), Some(h)) => format!("{h}, {n} uncommitted change(s)"),

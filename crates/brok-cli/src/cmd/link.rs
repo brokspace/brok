@@ -136,6 +136,10 @@ async fn add(workspace: &mut Workspace, args: AddArgs) -> Result<()> {
     let mut config = workspace.config().clone();
     config.workspace.links.insert(args.name.clone(), link);
     workspace.save_config(config)?;
+    // Adding it is the user's own approval to read it.
+    if let Some(source) = Link::all(workspace).into_iter().find(|l| l.name == args.name).and_then(|l| l.blocked) {
+        super::trust::approve_folder(workspace, &source)?;
+    }
     if !args.json {
         ui::success(&format!("Linked `{}` ({})", args.name, args.target));
     }
