@@ -58,6 +58,8 @@ rayon = "1.11"
 memmap2 = "0.9"
 libc = "0.2"
 tempfile = "3.20"
+# Only to generate the published JSON Schemas in tests.
+schemars = "1.2"
 dirs = "7"
 clap_complete = "4.5"
 sysinfo = { version = "0.38", default-features = false, features = ["system"] }

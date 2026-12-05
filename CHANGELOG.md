@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The review report contract, version 1: findings with a rule id, severity, confidence, whether a rule observed it or a model proposed it, and a location checked against the reviewed diff. Documented in `docs/pr-intelligence/report.md` with a JSON Schema; `brok review --report` will write it (#169).
+
 ### Documentation
 
 - ADR 0024 and `docs/pr-intelligence/discovery.md`: where pull-request review belongs, what it reuses, and its trust boundaries (#168).
