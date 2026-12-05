@@ -19,6 +19,8 @@ pub enum AstLanguage {
     Go,
     /// Java
     Java,
+    /// C#
+    CSharp,
 }
 
 /// What we know about a file's language.
@@ -61,7 +63,7 @@ impl Language {
             "md" | "mdx" | "markdown" => Self { id: "markdown", ast: None, markdown: true },
             "c" | "h" => Self::text("c"),
             "cc" | "cpp" | "cxx" | "hpp" | "hh" => Self::text("cpp"),
-            "cs" => Self::text("csharp"),
+            "cs" => Self::ast("csharp", AstLanguage::CSharp),
             "kt" | "kts" => Self::text("kotlin"),
             "swift" => Self::text("swift"),
             "scala" => Self::text("scala"),
@@ -93,6 +95,7 @@ mod tests {
     fn detects_common_languages() {
         assert_eq!(Language::detect(Path::new("src/main.rs")).ast, Some(AstLanguage::Rust));
         assert_eq!(Language::detect(Path::new("a/b.TSX")).ast, Some(AstLanguage::Tsx));
+        assert_eq!(Language::detect(Path::new("src/Program.cs")).ast, Some(AstLanguage::CSharp));
         assert!(Language::detect(Path::new("README.md")).markdown);
         assert_eq!(Language::detect(Path::new("Dockerfile")).id, "dockerfile");
         assert_eq!(Language::detect(Path::new("notes")).id, "text");

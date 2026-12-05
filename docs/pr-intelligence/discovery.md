@@ -35,7 +35,7 @@ search only), Windows x86_64.
 | Workspace skill override | `brok_skills::Catalog::load`, `workspace_skills_dir` | Must come from the base, not the head (ADR 0024, point 6) |
 | `brok verify` | `crates/brok-core/src/verify/` (`report.rs` has `schema_version`), ADR 0019 | Opt-in analyzer (`--verify`); its report style is the model for the review report |
 | Chunk metadata | `crates/brok-index/src/schema.rs`: path, lines, `symbol`, `parent`, `signature` | Changed-symbol summary; context by symbol name |
-| Syntax-aware chunking | `crates/brok-index/src/chunk/ast.rs`, `language.rs` | Rust, Python, JavaScript, TypeScript, Go, Java; other languages are plain text |
+| Syntax-aware chunking | `crates/brok-index/src/chunk/ast.rs`, `language.rs` | Rust, Python, JavaScript, TypeScript, Go, Java, C#; other languages are plain text |
 | Search | `brok search --json`, `SearchRequest` over the bus | Context retrieval (#170) |
 | Model calls | brok-agent `src/ask.rs`, `src/llm.rs`, `src/orchestrate/` (ADR 0022) | Optional model step through `agent:ask` (#172) |
 | Pre-indexation review | brok-agent `src/review.rs`, `ReviewResult` in brok-sdk | Different purpose (a verdict per file before indexing); not reused |
