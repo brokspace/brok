@@ -1,0 +1,39 @@
+{
+ "id": "unsupported-languages",
+ "description": "SQL and Terraform: no symbols, no test hint, nothing to report.",
+ "languages": [
+  "sql",
+  "terraform"
+ ],
+ "tags": [
+  "languages",
+  "guard"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "db/migrations/0041_orders.sql": [
+   "CREATE TABLE orders (id INT);"
+  ],
+  "infra/main.tf": [
+   "resource \"null_resource\" \"a\" {}"
+  ]
+ },
+ "head": {
+  "db/migrations/0042_orders_index.sql": [
+   "CREATE INDEX orders_id ON orders (id);"
+  ],
+  "infra/main.tf": [
+   "resource \"null_resource\" \"a\" {}",
+   "resource \"null_resource\" \"b\" {}"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "symbols": {
+   "db/migrations/0042_orders_index.sql": [],
+   "infra/main.tf": []
+  }
+ }
+}

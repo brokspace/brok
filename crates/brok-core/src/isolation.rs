@@ -7,11 +7,15 @@
 //! the repository. The stricter of the two wins. Both are read each time,
 //! so turning it on reaches processes that are already running, and anything
 //! that cannot be read counts as isolated.
+//!
+//! The local file also keeps this machine's collaboration mode
+//! ([`crate::collaboration`]); each setting leaves the other alone.
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
+use crate::collaboration::Collaboration;
 use crate::config::BrokConfig;
 use crate::error::{CoreError, Result};
 use crate::workspace::WorkspacePaths;
@@ -19,10 +23,8 @@ use crate::workspace::WorkspacePaths;
 /// The settings of this machine for one workspace, in `.brokspace/`.
 pub const LOCAL_FILE: &str = "local.yml";
 
-const ENABLED: &str = "\
-# Settings of this machine for this workspace (`brok isolate`). Not committed.
-isolated: true
-";
+const HEADER: &str =
+    "# Settings of this machine for this workspace (`brok isolate`, `brok mode set`). Not committed.\n";
 
 /// Whether a workspace is isolated, and who says so.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -35,10 +37,14 @@ pub struct Isolation {
     pub problem: Option<String>,
 }
 
-#[derive(Deserialize)]
+/// The content of the local file.
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LocalFile {
-    isolated: bool,
+pub(crate) struct LocalFile {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) isolated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) collaboration: Option<Collaboration>,
 }
 
 /// The only key read here: the rest of `brok.yml` is not this module's.
@@ -56,7 +62,7 @@ impl Isolation {
             Ok(file) => isolation.by_config |= file.flatten().is_some_and(|file| file.isolated),
             Err(problem) => isolation.problem = Some(problem),
         }
-        match parse::<LocalFile>(&local_file(paths)) {
+        match parse_local(paths) {
             Ok(file) => isolation.by_local = file.is_some_and(|file| file.isolated),
             Err(problem) => isolation.problem = Some(problem),
         }
@@ -103,16 +109,42 @@ pub fn local_file(paths: &WorkspacePaths) -> PathBuf {
 /// Turns isolation on or off for this machine. Turning it off does not
 /// override `brok.yml`.
 pub fn set_local(paths: &WorkspacePaths, isolated: bool) -> Result<()> {
+    let mut file = read_local(paths).unwrap_or_default();
+    file.isolated = isolated;
+    write_local(paths, &file)
+}
+
+/// The local file, or the defaults when there is none. An unreadable file is
+/// an error, with the message to show.
+pub(crate) fn read_local(paths: &WorkspacePaths) -> std::result::Result<LocalFile, String> {
+    parse_local(paths).map(Option::unwrap_or_default)
+}
+
+/// A local file that says nothing was not written by brok (it removes the
+/// file instead), so it counts as unreadable, as it did before every key
+/// became optional.
+fn parse_local(paths: &WorkspacePaths) -> std::result::Result<Option<LocalFile>, String> {
+    let file = parse::<Option<LocalFile>>(&local_file(paths))?;
+    match file {
+        Some(None) => Err(format!("{LOCAL_FILE} is empty")),
+        Some(Some(file)) => Ok(Some(file)),
+        None => Ok(None),
+    }
+}
+
+/// Writes the local file, or removes it when nothing is set.
+pub(crate) fn write_local(paths: &WorkspacePaths, file: &LocalFile) -> Result<()> {
     let path = local_file(paths);
-    if isolated {
-        crate::fsutil::write_atomic(&path, ENABLED.as_bytes())?;
-        keep_out_of_git(paths);
-        return Ok(());
+    if !file.isolated && file.collaboration.is_none() {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(CoreError::io(&path, e)),
+            _ => Ok(()),
+        };
     }
-    match std::fs::remove_file(&path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(CoreError::io(&path, e)),
-        _ => Ok(()),
-    }
+    let yaml = serde_yaml_ng::to_string(file).map_err(|e| CoreError::Config(e.to_string()))?;
+    crate::fsutil::write_atomic(&path, format!("{HEADER}{yaml}").as_bytes())?;
+    keep_out_of_git(paths);
+    Ok(())
 }
 
 /// Workspaces created before the local file existed do not ignore it. The

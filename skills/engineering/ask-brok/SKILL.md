@@ -46,6 +46,7 @@ Each step is optional; enter wherever the work already is.
 | "Where is X handled in this codebase?" | the `brok-context` skill, or `brok search "X"` |
 | "I need to stop and continue later" | `/handoff` |
 | "I want to automate something on file changes" | the `write-shard` skill, then `brok shard new <name>` |
+| "Explain more as you go" / "Just get on with it" / "Go deep on security" | `brok mode set junior\|pleno\|senior\|specialist` (the `collaboration-mode` skill follows it) |
 | "Our team does this the same way every time" | the `write-skill` skill, then `brok skill new <name>` |
 
 ## Brokspace commands worth knowing
@@ -55,6 +56,7 @@ Each step is optional; enter wherever the work already is.
 - `brok skill list`: every skill available here, including shard and workspace skills.
 - `brok skill run <name> "<input>"`: run a skill on the local model.
 - `brok status`, `brok doctor`: what is indexed, what is misconfigured.
+- `brok mode current`: the collaboration mode agents follow here.
 
 ## Answer format
 

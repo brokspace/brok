@@ -13,6 +13,7 @@
 
 pub mod bm25;
 pub mod chunk;
+pub mod context;
 pub mod embed;
 mod index;
 pub mod language;
@@ -27,6 +28,7 @@ pub mod storage;
 pub mod store;
 mod vault;
 
+pub use context::{ChangedFile, ContextRequest, review_context, unavailable as unavailable_context};
 pub use embed::{EmbedKind, Embedder, ModelFiles, load_embedder};
 pub use index::{Access, EXACT_SEARCH_CHUNKS, Index, IndexReport, PartitionStatus, Progress, VectorBatch, VectorJob};
 pub use links::LinkStatus;

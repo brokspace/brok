@@ -6,8 +6,32 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-05
+
+### Added
+
+- Collaboration modes: `brok mode list | current | set | clear` picks `junior`, `pleno`, `senior` or `specialist` (`--focus security`, `performance`, ...), for this workspace on this machine (`.brokspace/local.yml`, not committed) or as your default (`--user`). `brok ask`, `brok chat` and `brok skill run` send the policy of the mode in effect to the agent, `--mode`/`--focus` (and `/mode` in `brok chat`) override it for one request, coding agents read it through the new `brok_mode` MCP tool, and the policies live in the new model-invoked `collaboration-mode` skill, which a workspace can override. A mode changes the collaboration policy, not the model, and every mode keeps the same safety and validation rules ([guide](docs/collaboration-modes.md), [#75](https://github.com/brokspace/brok/issues/75)).
+- `brok chat` no longer drops turns beyond the last 12 silently: the first turn it sends starts with a note such as `[4 earlier turns not included]`, which brok-agent adds to the turns it leaves out itself (refs [brok-agent#24](https://github.com/brokspace/brok-agent/issues/24)).
+- C# (`.cs`) files get syntax-aware chunks like Java: one chunk per namespace, class, record, struct, interface, enum, method, constructor or property (one-line auto-properties stay with the fields around them), with `symbol`, `parent` and `signature`, doc comments and attributes attached. File-scoped namespaces are supported. Existing indexes re-chunk a `.cs` file the next time it changes, or all of them after `brok index --rebuild` (#4).
+- `brok review --report [FILE]` writes a deterministic review report: no model, no network, no credentials. `--format json|markdown|sarif` (SARIF 2.1.0), `--head <rev>` reviews `base...head` from git objects without a checkout, `--fail-on <severity>` (default `error`), and `--verify <profile>` runs a validation profile with the approval rules of `brok verify`. Exit codes match `brok verify`: 0, 1 for findings or errors, 2 for usage errors, 3 when a required analyzer could not run. `brok review` without `--report` works as before (#173).
+- The first review analyzers: changed files and the definitions they touch; binary, generated and large files marked as not analyzed; credential files and added values that look like secrets, with masked evidence and low confidence when only a pattern matched; source changed without a test change nearby, as a low-confidence note; and the result of `--verify`. An analyzer that cannot run is reported as unavailable, never as passed (#171).
+- Review context: `brok review --report` adds the code around the change to the report (`context`), looked up in the existing index of the working tree: definitions of the changed symbols, and tests and other code that mention them, found by name and marked approximate. Bounded by `review.context` in `brok.yml` (symbols, items, bytes, time, `exclude`), deterministic, local, and reported as `partial` or `unavailable` when the index is stale or missing. With `--head` it comes from the base and says so. Optional within report version 1 (#170).
+- The `changes` analyzer also finds the definition a change sits in when it is a context line of the hunk, not only when git prints it after `@@` (#170).
+- A review evaluation corpus: 43 small synthetic changes with the findings a careful reviewer expects, including guards that must find nothing and known false positives and negatives kept on purpose. A test runs `brok review --report --head` on each in ordinary CI and fails when the precision, recall or location accuracy of a rule drops below the baseline in `corpus.json`, when a guard finds something, when a finding points outside the diff, or when a case's fake secret reaches the report. Model findings are scored against seeded defects, in a manual run that never needs a model in CI. See `docs/pr-intelligence/evaluation.md` (#176).
+- The review report gains `files[].additions`, `files[].deletions`, `files[].symbols` and `verification`, all optional within version 1 (#171).
+
+- `brok gc` removes what brok can make again and nothing uses: indexes of repositories that left the workspace, replaced chunk store generations, temporary files and model downloads that stopped over an hour ago, model files the configuration does not use, and the rebuildable folders of workspaces whose project folder is gone (their memories, member clones and any Obsidian vault stay). It only shows the plan and what it would free unless `--apply` (asks first) or `--yes` is given, takes the index lock first, skips what a running brok writes or a program holds open, and `--json` prints the plan or the result (brokspace/brok#74).
+- `storage.warn_above_mb` (default 5120) and `storage.warn_reclaimable_mb` (default 1024) in `brok.yml`: `brok doctor` and `brok storage` warn when the workspace or what `brok gc` can free grows past them; 0 turns a warning off. `brok doctor` also shows the workspace size, and `brok storage --json` gains `abandoned_workspaces`, `reclaimable_bytes` and a `kind` for each leftover (brokspace/brok#74).
+
+- The review report contract, version 1: findings with a rule id, severity, confidence, whether a rule observed it or a model proposed it, and a location checked against the reviewed diff. Documented in `docs/pr-intelligence/report.md` with a JSON Schema; `brok review --report` will write it (#169).
+
+### Fixed
+
+- The build with the LanceDB store (`--features lancedb`) failed after lancedb moved to arrow 59 while brok still used arrow 58. brok now uses arrow 59 too.
+
 ### Documentation
 
+- Code comments now say where private memories live (`~/.brokspace/workspaces/<id>/memory/`, ADR 0023) and what `index.store: auto` does (Arrow for new indexes, an existing LanceDB index kept, ADR 0021).
 - ADR 0024 and `docs/pr-intelligence/discovery.md`: where pull-request review belongs, what it reuses, and its trust boundaries (#168).
 - The README and guides cover `brok trust`, what a cloned repository must be approved for, where uninstalling leaves data, and the `brok-dock`, `brok-api-watch` and `brok-obsidian` shards.
 

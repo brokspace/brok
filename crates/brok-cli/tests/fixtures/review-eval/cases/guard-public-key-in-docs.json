@@ -1,0 +1,33 @@
+{
+ "id": "guard-public-key-in-docs",
+ "description": "A public key quoted in documentation is not a private key.",
+ "languages": [
+  "none"
+ ],
+ "tags": [
+  "secrets",
+  "guard"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "docs/keys.md": [
+   "# Keys"
+  ]
+ },
+ "head": {
+  "docs/keys.md": [
+   "# Keys",
+   "",
+   "```",
+   "-----BEGIN PUBLIC KEY-----",
+   "MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAKexamplepublickeyonly",
+   "-----END PUBLIC KEY-----",
+   "```"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ]
+ }
+}

@@ -29,6 +29,7 @@ workspace** in a temporary directory, with its own user configuration (your
 | `index-incremental` | `brok index` after one file changed |
 | `search` | 20 `brok search` runs; `p50_ms` and `p95_ms` include process startup |
 | `idle-daemon` | `brok run` left alone for `--idle-secs` after a 3 s warm-up |
+| `review` | 10 `brok review --report` runs on a change to one function, with a current index (the analyzers and the review context); `p50_ms` and `p95_ms` include process startup |
 | `multi-repo` | the first index of a workspace with 3 nested repositories and 1 submodule |
 | `multi-workspace-idle` | 3 workspaces running their daemons at once |
 | `llm-answer` | **skipped**: needs a configured LLM; token accounting is brokspace/brok-agent#23 |

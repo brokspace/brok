@@ -1,0 +1,46 @@
+{
+ "id": "tests-inline-rust",
+ "description": "A change that brings its own test module.",
+ "languages": [
+  "rust"
+ ],
+ "tags": [
+  "tests",
+  "guard"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "src/slug.rs": [
+   "pub fn slug(s: &str) -> String {",
+   "    s.to_lowercase()",
+   "}"
+  ]
+ },
+ "head": {
+  "src/slug.rs": [
+   "pub fn slug(s: &str) -> String {",
+   "    s.trim().to_lowercase().replace(' ', \"-\")",
+   "}",
+   "",
+   "#[cfg(test)]",
+   "mod tests {",
+   "    #[test]",
+   "    fn dashes() {",
+   "        assert_eq!(super::slug(\" A b \"), \"a-b\");",
+   "    }",
+   "}"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "tests/"
+  ],
+  "symbols": {
+   "src/slug.rs": [
+    "slug",
+    "tests",
+    "dashes"
+   ]
+  }
+ }
+}

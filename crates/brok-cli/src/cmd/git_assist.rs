@@ -1,7 +1,9 @@
 //! `brok review` and `brok commit`: the built-in skills applied to your git
-//! changes, on your own LLM.
+//! changes, on your own LLM. `brok review --report` instead writes a
+//! deterministic review report ([`super::review_report`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use brok_core::Workspace;
@@ -20,19 +22,49 @@ const MAX_STAT_CHARS: usize = 2_000;
 
 /// Arguments of `brok review`.
 #[derive(Debug, clap::Args)]
+#[command(after_help = "\
+With --report, brok reviews deterministically: no model, no network, no credentials. Exit codes: 0 nothing \
+reaches --fail-on, 1 a finding does (or a required check failed, or an error), 2 usage error, 3 a required \
+analyzer could not run. In a brok workspace with an index, the report also has the code around the change \
+(`context`, from the index of the working tree). It never writes files other than the report, commits or pushes.")]
 pub struct ReviewArgs {
     /// Review only staged changes.
     #[arg(long)]
-    staged: bool,
+    pub(crate) staged: bool,
     /// Review the branch against this ref (e.g. `main`) instead of local changes.
     #[arg(long, conflicts_with = "staged")]
-    base: Option<String>,
+    pub(crate) base: Option<String>,
     /// LLM provider from `llm.providers` in brok.yml.
     #[arg(short, long)]
     provider: Option<String>,
     /// Stream JSON events, one per line (see `brok ask --json`).
     #[arg(long)]
     json: bool,
+    /// Write a deterministic review report to FILE, or to stdout without one. No model is used.
+    #[arg(long, value_name = "FILE", num_args = 0..=1, conflicts_with_all = ["json", "provider"])]
+    pub(crate) report: Option<Option<PathBuf>>,
+    /// Format of the report [default: json].
+    #[arg(long, value_enum, value_name = "FORMAT", requires = "report")]
+    pub(crate) format: Option<super::review_report::Format>,
+    /// Review `<base>...<rev>` from git objects, without checking it out (the base defaults to HEAD).
+    #[arg(long, value_name = "REV", requires = "report", conflicts_with = "staged")]
+    pub(crate) head: Option<String>,
+    /// Exit with 1 when a finding has this severity or a higher one [default: error].
+    #[arg(long, value_enum, value_name = "SEVERITY", requires = "report")]
+    pub(crate) fail_on: Option<super::review_report::FailOn>,
+    /// Also run this profile of `validation.profiles` (as `brok verify` does, after approval).
+    #[arg(long, value_name = "PROFILE", requires = "report")]
+    pub(crate) verify: Option<String>,
+    /// Approve the --verify commands for this run only (for CI).
+    #[arg(short, long, requires = "verify")]
+    pub(crate) yes: bool,
+}
+
+impl ReviewArgs {
+    /// Whether this run writes a report: then nothing but the report is written.
+    pub fn writes_report(&self) -> bool {
+        self.report.is_some()
+    }
 }
 
 /// Arguments of `brok commit`.
@@ -49,7 +81,15 @@ pub struct CommitArgs {
     provider: Option<String>,
 }
 
-pub async fn review(cwd: &Path, args: ReviewArgs) -> Result<()> {
+pub async fn review(cwd: &Path, args: ReviewArgs) -> Result<ExitCode> {
+    if args.writes_report() {
+        return super::review_report::run(cwd, args).await;
+    }
+    ask_model(cwd, args).await.map(|()| ExitCode::SUCCESS)
+}
+
+/// `brok review` without `--report`: the diff to the `code-review` skill.
+async fn ask_model(cwd: &Path, args: ReviewArgs) -> Result<()> {
     let workspace = super::workspace(cwd)?;
     let (diff_args, what) = review_target(cwd, args.base.as_deref(), args.staged)?;
     let (diff_args, left_out) = without_credentials(cwd, diff_args)?;

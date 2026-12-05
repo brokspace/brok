@@ -37,9 +37,16 @@ pub struct BrokConfig {
     pub memory: MemoryConfig,
     /// Local usage metrics (`brok stats`).
     pub metrics: MetricsConfig,
+    /// When `brok doctor` and `brok storage` warn about disk use. Absent
+    /// while the defaults apply.
+    #[serde(skip_serializing_if = "StorageConfig::is_default")]
+    pub storage: StorageConfig,
     /// The project's checks, as profiles of commands. Absent without checks.
     #[serde(skip_serializing_if = "ValidationConfig::is_empty")]
     pub validation: ValidationConfig,
+    /// `brok review` settings. Absent when they are the defaults.
+    #[serde(skip_serializing_if = "ReviewConfig::is_default")]
+    pub review: ReviewConfig,
     /// Debugging aids, all off by default. Absent when none is on.
     #[serde(skip_serializing_if = "DebugConfig::is_default")]
     pub debug: DebugConfig,
@@ -62,7 +69,9 @@ impl Default for BrokConfig {
             search: SearchConfig::default(),
             memory: MemoryConfig::default(),
             metrics: MetricsConfig::default(),
+            storage: StorageConfig::default(),
             validation: ValidationConfig::default(),
+            review: ReviewConfig::default(),
             debug: DebugConfig::default(),
             llm: LlmConfig::default(),
             sync: SyncConfig::default(),
@@ -83,6 +92,53 @@ pub struct DebugConfig {
 impl DebugConfig {
     fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+}
+
+/// `review:` section.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReviewConfig {
+    /// The code around a change that `brok review --report` looks up in the index.
+    pub context: ReviewContextConfig,
+}
+
+impl ReviewConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `review.context:` section: the limits of the review context
+/// (brokspace/brok#170).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReviewContextConfig {
+    /// Changed symbols looked up.
+    pub max_symbols: u32,
+    /// Items in all.
+    pub max_items: u32,
+    /// Items per symbol.
+    pub max_items_per_symbol: u32,
+    /// Bytes of all the excerpts.
+    pub max_bytes: u64,
+    /// Time for the whole lookup, in milliseconds.
+    pub max_ms: u64,
+    /// Globs (relative to the workspace root) of files never used as context,
+    /// on top of `index.exclude` and files that hold credentials.
+    pub exclude: Vec<String>,
+}
+
+impl Default for ReviewContextConfig {
+    fn default() -> Self {
+        Self {
+            max_symbols: 20,
+            max_items: 40,
+            max_items_per_symbol: 6,
+            max_bytes: 32 * 1024,
+            max_ms: 3_000,
+            exclude: Vec::new(),
+        }
     }
 }
 
@@ -168,6 +224,30 @@ pub struct MetricsConfig {
 impl Default for MetricsConfig {
     fn default() -> Self {
         Self { enabled: true, retention_days: 90 }
+    }
+}
+
+/// `storage:` section: thresholds of the disk warnings shown by `brok doctor`
+/// and `brok storage`. 0 turns a warning off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StorageConfig {
+    /// Warn when this workspace keeps more than this many MiB (its state and
+    /// shared memories; the shared embedding models are not counted).
+    pub warn_above_mb: u64,
+    /// Warn when `brok gc` could free more than this many MiB.
+    pub warn_reclaimable_mb: u64,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self { warn_above_mb: 5 * 1024, warn_reclaimable_mb: 1024 }
+    }
+}
+
+impl StorageConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 }
 
@@ -313,7 +393,8 @@ impl Default for IndexConfig {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StoreBackend {
-    /// LanceDB when compiled in, Arrow IPC otherwise.
+    /// Arrow IPC for new indexes. An existing LanceDB index is still opened
+    /// when brok is built with the `lancedb` feature (ADR 0021).
     #[default]
     Auto,
     /// LanceDB (ANN vector index, scales to large workspaces).

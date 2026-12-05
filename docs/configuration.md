@@ -82,6 +82,12 @@ or `%APPDATA%\brokspace\`; override with `BROK_CONFIG_DIR`). `brok init`
 applies it to every new workspace, so you choose a model once per machine. An
 [isolated workspace](memory.md#isolated-workspaces) neither takes it without your agreement nor changes it.
 
+The same file keeps your default [collaboration mode](collaboration-modes.md)
+(`brok mode set <mode> --user`), used by every workspace that sets none
+(`brok mode set <mode>` sets one for a workspace on this machine, in its
+git-ignored `.brokspace/local.yml`, never in `brok.yml`). A brok older than
+modes reads a user configuration holding one as unreadable and ignores it.
+
 ## `search`
 
 | Key | Default | Description |
@@ -114,6 +120,23 @@ See [memory.md](memory.md) for where memories live and how they are captured.
 | `retention_days` | `90` | Older months are deleted when brok starts (1 to 3650). |
 
 See [troubleshooting.md](troubleshooting.md#metrics) for what is recorded.
+
+## `storage`
+
+When `brok doctor` and `brok storage` warn about disk use. Both keys are in MiB; 0 turns a warning off.
+
+| Key | Default | Description |
+|---|---|---|
+| `warn_above_mb` | `5120` | Warn when this workspace keeps more (its state and shared memories; the embedding models shared by all workspaces are not counted). |
+| `warn_reclaimable_mb` | `1024` | Warn when `brok gc` could free more. |
+
+```yaml
+storage:
+  warn_above_mb: 10240
+  warn_reclaimable_mb: 0   # never warn about leftovers
+```
+
+See [troubleshooting.md](troubleshooting.md#a-workspace-takes-too-much-space) for what counts and what `brok gc` removes.
 
 ## `validation`
 
@@ -252,6 +275,25 @@ step in CI: a fresh checkout has nothing uncommitted, so `--changed` would skip 
 
 `--yes` runs the commands of the branch being tested. As with any job that runs a contributor's code, give
 it no secrets: use `pull_request`, not `pull_request_target`.
+
+## `review`
+
+Settings of `brok review --report` ([the review report](pr-intelligence/report.md)). A brok older than this
+key stops on it.
+
+`review.context` bounds the code around a change that the report takes from the index
+([Context](pr-intelligence/report.md#context)):
+
+| Key | Default | Description |
+|---|---|---|
+| `max_symbols` | `20` | Changed symbols looked up, in the order of the diff. |
+| `max_items` | `40` | Items in all. |
+| `max_items_per_symbol` | `6` | Items per symbol. |
+| `max_bytes` | `32768` | Bytes of all the excerpts. |
+| `max_ms` | `3000` | Time for the whole lookup, in milliseconds. |
+| `exclude` | `[]` | Globs (relative to the workspace root) of files never used as context, on top of `index.exclude`. |
+
+What a limit leaves out is counted in the report, and the context is then `partial`.
 
 ## `llm`
 

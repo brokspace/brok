@@ -1,0 +1,51 @@
+{
+ "id": "tests-missing-go",
+ "description": "A Go cache changes without a test.",
+ "languages": [
+  "go"
+ ],
+ "tags": [
+  "tests",
+  "positive"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "svc/internal/cache/lru.go": [
+   "package cache",
+   "",
+   "type LRU struct{ max int }",
+   "",
+   "func (c *LRU) Len() int { return 0 }"
+  ]
+ },
+ "head": {
+  "svc/internal/cache/lru.go": [
+   "package cache",
+   "",
+   "type LRU struct{ max int }",
+   "",
+   "func (c *LRU) Len() int { return 0 }",
+   "",
+   "func (c *LRU) Get(key string) (string, bool) {",
+   "\treturn \"\", false",
+   "}"
+  ]
+ },
+ "expect": {
+  "findings": [
+   {
+    "rule_id": "tests/source-without-test",
+    "path": "svc/internal/cache/lru.go",
+    "line": null,
+    "severity": "note",
+    "confidence": "low"
+   }
+  ],
+  "symbols": {
+   "svc/internal/cache/lru.go": [
+    "Get"
+   ]
+  },
+  "known": "false positive: a definition among the context lines before the change is taken for the one the change sits in, even when it ends before the change"
+ }
+}

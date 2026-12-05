@@ -135,15 +135,18 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok ask <question> [-p provider]` | Answer from your LLM, grounded in your code, with sources |
 | `brok chat [--skill name]` | Conversation with follow-ups (`/skill`, `/clear`, `/exit`) |
 | `brok review [--staged \| --base main]` | Code review of your changes with the `code-review` skill |
+| `brok review --report [FILE] [--format json\|markdown\|sarif]` | Deterministic review report, no model or network: secrets, credential files, untested changes, optional checks, and context from the index ([details](docs/pr-intelligence/report.md#running-a-review)) |
 | `brok commit [--yes \| --print]` | Commit message for the staged changes, then commit |
 | `brok start` / `stop` / `restart` / `logs -f` | The background daemon (bus, live indexing, agent) |
 | `brok isolate` | Keep this workspace apart: no global memories or Obsidian vault in it |
+| `brok mode list \| current \| set \| clear` | [Collaboration mode](docs/collaboration-modes.md): `junior`, `pleno`, `senior` or `specialist`, for this workspace or as your default |
 | `brok workspace export` | A handover document: repositories, shared memories, skills and shards |
 | `brok verify` | Your project's checks from `brok.yml`, run after you approve them |
 | `brok trust` | Approve what a repository asks of your machine: shards to run, keys and questions to send, folders to read |
 | `brok status` / `brok doctor` | What is indexed and running / health check with fixes |
 | `brok stats [--days N]` | Local metrics: search and answer latency, indexing, recent errors |
 | `brok storage [--json]` | Disk used per kind of data and partition, and what is left over (read only) |
+| `brok gc [--apply \| --yes] [--json]` | Shows what is left over and what removing it frees; `--apply` removes it after asking, `--yes` without asking |
 | `brok bug` | A bug report with diagnostics (secrets masked) and a prefilled issue |
 | `brok upgrade [--check]` | Upgrade brok and brok-agent to the latest release, with what changed |
 | `brok index [--rebuild]` | Re-index (incremental; the daemon does it automatically) |

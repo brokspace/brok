@@ -710,9 +710,12 @@ impl Pace {
     }
 }
 
+/// File in `databases/` an index writer holds locked.
+pub(crate) const LOCK_FILE: &str = ".lock";
+
 fn acquire_write_lock(paths: &WorkspacePaths) -> Result<File> {
     std::fs::create_dir_all(&paths.databases)?;
-    let path = paths.databases.join(".lock");
+    let path = paths.databases.join(LOCK_FILE);
     let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
     match file.try_lock() {
         Ok(()) => Ok(file),
@@ -724,13 +727,13 @@ fn acquire_write_lock(paths: &WorkspacePaths) -> Result<File> {
 }
 
 /// Include/exclude rules from `brok.yml`.
-struct FileFilter {
+pub(crate) struct FileFilter {
     include: GlobSet,
     exclude: GlobSet,
 }
 
 impl FileFilter {
-    fn new(config: &IndexConfig) -> Result<Self> {
+    pub(crate) fn new(config: &IndexConfig) -> Result<Self> {
         let build = |patterns: &[String]| -> Result<GlobSet> {
             let mut builder = GlobSetBuilder::new();
             for pattern in patterns {
@@ -741,7 +744,7 @@ impl FileFilter {
         Ok(Self { include: build(&config.include)?, exclude: build(&config.exclude)? })
     }
 
-    fn allows(&self, rel: &str) -> bool {
+    pub(crate) fn allows(&self, rel: &str) -> bool {
         // Not configurable: a pattern must not be able to put a key in a prompt.
         !brok_core::fsutil::is_credential_file(rel) && self.include.is_match(rel) && !self.exclude.is_match(rel)
     }

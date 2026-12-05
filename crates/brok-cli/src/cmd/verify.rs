@@ -123,7 +123,7 @@ fn select(root: &Path, profile: &ValidationProfile, scope: Option<Scope>) -> Res
 }
 
 /// The result of a step that is not going to run.
-fn waiting(step: &ValidationStep, applies: bool) -> StepResult {
+pub(crate) fn waiting(step: &ValidationStep, applies: bool) -> StepResult {
     if applies { StepResult::not_run(step) } else { StepResult::skipped(step) }
 }
 
@@ -163,7 +163,12 @@ fn ask(
 }
 
 /// Runs the selected steps. `quiet`: nothing but the report goes to stdout.
-async fn execute(root: &Path, profile: &ValidationProfile, selected: &[bool], quiet: bool) -> Vec<StepResult> {
+pub(crate) async fn execute(
+    root: &Path,
+    profile: &ValidationProfile,
+    selected: &[bool],
+    quiet: bool,
+) -> Vec<StepResult> {
     let cancel = Arc::new(AtomicBool::new(false));
     // On Unix a step runs in its own process group, which Ctrl+C in the
     // terminal does not reach: end it from here.

@@ -1,0 +1,53 @@
+{
+ "id": "symbols-enclosing-context-line",
+ "description": "A change inside a function whose signature is a context line of the hunk.",
+ "languages": [
+  "rust"
+ ],
+ "tags": [
+  "symbols",
+  "regression"
+ ],
+ "refs": [
+  "#170"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "crates/geo/src/lib.rs": [
+   "pub fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {",
+   "    let dx = a.0 - b.0;",
+   "    let dy = a.1 - b.1;",
+   "    (dx * dx + dy * dy).sqrt()",
+   "}"
+  ],
+  "crates/geo/tests/distance.rs": [
+   "#[test]",
+   "fn zero() {}"
+  ]
+ },
+ "head": {
+  "crates/geo/src/lib.rs": [
+   "pub fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {",
+   "    let dx = a.0 - b.0;",
+   "    let dy = a.1 - b.1;",
+   "    dx.hypot(dy)",
+   "}"
+  ],
+  "crates/geo/tests/distance.rs": [
+   "#[test]",
+   "fn zero() {}",
+   "#[test]",
+   "fn three_four_five() {}"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "symbols": {
+   "crates/geo/src/lib.rs": [
+    "distance"
+   ]
+  }
+ }
+}

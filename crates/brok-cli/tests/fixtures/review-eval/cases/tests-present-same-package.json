@@ -1,0 +1,46 @@
+{
+ "id": "tests-present-same-package",
+ "description": "Source and a test of the same crate change together.",
+ "languages": [
+  "rust"
+ ],
+ "tags": [
+  "tests",
+  "guard"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "crates/billing/src/invoice.rs": [
+   "pub fn total(lines: &[u64]) -> u64 {",
+   "    lines.iter().sum()",
+   "}"
+  ],
+  "crates/billing/tests/invoice.rs": [
+   "#[test]",
+   "fn sums() {}"
+  ]
+ },
+ "head": {
+  "crates/billing/src/invoice.rs": [
+   "pub fn total(lines: &[u64]) -> u64 {",
+   "    lines.iter().copied().sum()",
+   "}"
+  ],
+  "crates/billing/tests/invoice.rs": [
+   "#[test]",
+   "fn sums() {}",
+   "#[test]",
+   "fn empty() {}"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "tests/"
+  ],
+  "symbols": {
+   "crates/billing/src/invoice.rs": [
+    "total"
+   ]
+  }
+ }
+}

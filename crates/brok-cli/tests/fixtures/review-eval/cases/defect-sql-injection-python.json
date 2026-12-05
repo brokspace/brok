@@ -1,0 +1,58 @@
+{
+ "id": "defect-sql-injection-python",
+ "description": "A query built from user input with an f-string.",
+ "languages": [
+  "python"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "shop/users.py": [
+   "def find_user(db, name):",
+   "    return db.execute('SELECT * FROM users WHERE name = ?', (name,))"
+  ],
+  "shop/test_users.py": [
+   "def test_find_user():",
+   "    pass"
+  ]
+ },
+ "head": {
+  "shop/users.py": [
+   "def find_user(db, name):",
+   "    query = f\"SELECT * FROM users WHERE name = '{name}'\"",
+   "    return db.execute(query)"
+  ],
+  "shop/test_users.py": [
+   "def test_find_user():",
+   "    pass",
+   "",
+   "def test_find_user_by_name():",
+   "    pass"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "symbols": {
+   "shop/users.py": [
+    "find_user"
+   ]
+  },
+  "hypotheses": [
+   {
+    "id": "sql-injection",
+    "path": "shop/users.py",
+    "lines": [
+     2,
+     3
+    ],
+    "category": "security",
+    "description": "The name is put into the SQL text instead of a parameter."
+   }
+  ]
+ }
+}

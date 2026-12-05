@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "tool": {
+    "name": "brok",
+    "version": "0.21.0"
+  },
+  "target": {
+    "kind": "working_tree"
+  },
+  "status": "complete",
+  "summary": {
+    "files": 0,
+    "findings": {
+      "error": 0,
+      "warning": 0,
+      "note": 0
+    }
+  }
+}

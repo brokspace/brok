@@ -83,6 +83,45 @@ pub struct Located {
     pub pinned: Vec<String>,
 }
 
+/// A state directory under the home and what its `workspace.json` records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Registered {
+    /// `<workspaces>/<id>/`
+    pub dir: PathBuf,
+    /// Its `workspace.json`.
+    pub registration: Registration,
+}
+
+/// Every state directory in `workspaces` whose `workspace.json` can be read
+/// and names it. A folder without one is still being created or migrated, and
+/// is left out.
+pub fn registered(workspaces: &Path) -> Vec<Registered> {
+    let Ok(entries) = std::fs::read_dir(workspaces) else { return Vec::new() };
+    let mut found: Vec<Registered> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| {
+            let dir = entry.path();
+            let registration = read_registration(&dir)?;
+            let named = entry.file_name().to_str() == Some(registration.id.as_str());
+            (named && valid_id(&registration.id) && !dir.join(LOCK_FILE).exists())
+                .then_some(Registered { dir, registration })
+        })
+        .collect();
+    found.sort_by(|a, b| a.dir.cmp(&b.dir));
+    found
+}
+
+/// Whether the project a state belongs to is gone: its recorded root does not
+/// exist, while the folder that held it does. A root on a disk that is not
+/// mounted now (its parent is missing too) does not count.
+pub fn is_abandoned(registration: &Registration) -> bool {
+    let root = &registration.root;
+    root.is_absolute()
+        && std::fs::symlink_metadata(root).is_err()
+        && root.parent().is_some_and(|parent| parent.as_os_str().len() > 1 && parent.is_dir())
+}
+
 /// A new workspace id: a lowercase letter followed by 23 base-36 characters
 /// (the shape of a cuid2: random, not guessable, safe in a file name).
 pub fn new_id() -> String {
@@ -550,5 +589,33 @@ mod tests {
         assert_eq!(moved.dir, dir);
         assert_eq!(locate(&new, &new.join(".brokspace")).map(|l| l.dir), Some(dir.clone()));
         assert!(dir.join("marker").is_file());
+    }
+
+    #[test]
+    fn finds_the_states_of_projects_that_are_gone() {
+        let home = home();
+        let projects = tempfile::tempdir().unwrap();
+        let (kept, gone) = (projects.path().join("kept"), projects.path().join("gone"));
+        for root in [&kept, &gone] {
+            assert!(adopt(root, &project(root)).is_some());
+        }
+        std::fs::remove_dir_all(&gone).unwrap();
+        // Half made: no workspace.json yet.
+        std::fs::create_dir_all(home.dir.path().join("workspaces/abcdefghijkl")).unwrap();
+
+        let all = registered(&workspaces_dir().unwrap());
+        assert_eq!(all.len(), 2);
+        let abandoned: Vec<_> = all.iter().filter(|r| is_abandoned(&r.registration)).collect();
+        assert_eq!(abandoned.len(), 1);
+        assert_eq!(abandoned[0].registration.root, gone);
+
+        // On a disk that is not there now.
+        let unmounted = Registration {
+            id: "x".repeat(24),
+            root: projects.path().join("no-disk/project"),
+            created: 0,
+            pinned: Vec::new(),
+        };
+        assert!(!is_abandoned(&unmounted));
     }
 }

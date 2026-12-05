@@ -46,7 +46,7 @@ enum Command {
     Ask(cmd::ask::Args),
     /// Chat about the workspace, with follow-up questions.
     Chat(cmd::chat::Args),
-    /// AI code review of your changes (uncommitted, staged or a branch).
+    /// Code review of your changes (uncommitted, staged or a branch): by your LLM, or a deterministic report with --report.
     Review(cmd::git_assist::ReviewArgs),
     /// Approve what this repository's files ask of your machine: shards to run, keys to send.
     Trust(cmd::trust::Args),
@@ -73,6 +73,9 @@ enum Command {
     Config(cmd::config::Command),
     /// Keep this workspace apart: no global memories or Obsidian vault here.
     Isolate(cmd::isolate::Args),
+    /// Collaboration mode (junior, pleno, senior, specialist): how much agents explain, ask and do on their own.
+    #[command(subcommand)]
+    Mode(cmd::mode::Command),
     /// What Brokspace remembers between sessions: decisions, facts, notes, chat sessions.
     #[command(subcommand)]
     Memory(cmd::memory::Command),
@@ -88,6 +91,9 @@ enum Command {
     Migrate(cmd::migrate::Args),
     /// Disk used by this workspace, per kind of data, and what is left over (read only).
     Storage(cmd::storage::Args),
+    /// Remove what brok can make again and nothing uses: old index files, temporary files, unfinished downloads,
+    /// state of deleted projects (shows the plan; --apply removes).
+    Gc(cmd::storage::GcArgs),
     /// Report a bug: gathers diagnostics (secrets masked), lets you review them, opens a prefilled issue.
     Bug(cmd::bug::Args),
     /// Check the installation and explain how to fix what is missing.
@@ -169,11 +175,16 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(dir) => dir,
         None => std::env::current_dir()?,
     };
+    // A review report writes nothing but the report: no state moved, no
+    // .gitignore repaired, no metrics.
+    let read_only = matches!(&cli.command, Command::Review(args) if args.writes_report());
     // A workspace of an older brok moves its state out of the project before anything uses it.
-    if !matches!(cli.command, Command::Migrate(_) | Command::Completions { .. }) {
+    if !read_only && !matches!(cli.command, Command::Migrate(_) | Command::Completions { .. }) {
         cmd::migrate::auto(&cwd);
     }
-    metrics::init(&cwd);
+    if !read_only {
+        metrics::init(&cwd);
+    }
     let done = match cli.command {
         // Its exit code says how the checks went.
         Command::Verify(args) => return cmd::verify::run(&cwd, args).await,
@@ -182,7 +193,8 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Search(args) => cmd::search::run(&cwd, args).await,
         Command::Ask(args) => cmd::ask::run(&cwd, args).await,
         Command::Chat(args) => cmd::chat::run(&cwd, args).await,
-        Command::Review(args) => cmd::git_assist::review(&cwd, args).await,
+        // Its exit code says what the review found.
+        Command::Review(args) => return cmd::git_assist::review(&cwd, args).await,
         Command::Commit(args) => cmd::git_assist::commit(&cwd, args).await,
         Command::Start => cmd::service::start(&cwd).await,
         Command::Stop => cmd::service::stop(&cwd).await,
@@ -193,6 +205,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Setup(args) => cmd::setup::run(&cwd, args).await,
         Command::Config(command) => cmd::config::run(&cwd, command).await,
         Command::Isolate(args) => cmd::isolate::run(&cwd, &args),
+        Command::Mode(command) => cmd::mode::run(&cwd, command),
         Command::Trust(args) => cmd::trust::run(&cwd, &args),
         Command::Memory(command) => cmd::memory::run(&cwd, command).await,
         Command::Link(command) => cmd::link::run(&cwd, command).await,
@@ -200,6 +213,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Stats(args) => cmd::stats::run(&cwd, args).await,
         Command::Migrate(args) => cmd::migrate::run(&cwd, args).await,
         Command::Storage(args) => cmd::storage::run(&cwd, args).await,
+        Command::Gc(args) => cmd::storage::gc(&cwd, args).await,
         Command::Bug(args) => cmd::bug::run(&cwd, args).await,
         Command::Doctor(args) => cmd::doctor::run(&cwd, args).await,
         Command::Upgrade(args) => cmd::upgrade::run(&cwd, args).await,
@@ -241,12 +255,14 @@ fn command_name(command: &Command) -> &'static str {
         Command::Setup(_) => "setup",
         Command::Config(_) => "config",
         Command::Isolate(_) => "isolate",
+        Command::Mode(_) => "mode",
         Command::Memory(_) => "memory",
         Command::Link(_) => "link",
         Command::Workspace(_) => "workspace",
         Command::Stats(_) => "stats",
         Command::Migrate(_) => "migrate",
         Command::Storage(_) => "storage",
+        Command::Gc(_) => "gc",
         Command::Bug(_) => "bug",
         Command::Doctor(_) => "doctor",
         Command::Upgrade(_) => "upgrade",

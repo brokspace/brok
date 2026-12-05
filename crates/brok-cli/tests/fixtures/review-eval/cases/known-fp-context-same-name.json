@@ -1,0 +1,75 @@
+{
+ "id": "known-fp-context-same-name",
+ "description": "Two Python modules define `normalize`: name search cannot tell them apart.",
+ "languages": [
+  "python"
+ ],
+ "tags": [
+  "context",
+  "known-limit"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "text/clean.py": [
+   "def normalize(s):",
+   "    return s.strip()"
+  ],
+  "app/main.py": [
+   "from text.clean import normalize",
+   "",
+   "print(normalize(' a '))"
+  ],
+  "audio/gain.py": [
+   "def normalize(samples):",
+   "    peak = max(samples)",
+   "    return [x / peak for x in samples]"
+  ],
+  "tests/test_clean.py": [
+   "from text.clean import normalize",
+   "",
+   "def test_strip():",
+   "    assert normalize(' a ') == 'a'"
+  ]
+ },
+ "head": {
+  "text/clean.py": [
+   "def normalize(s):",
+   "    return s.strip().lower()"
+  ],
+  "tests/test_clean.py": [
+   "from text.clean import normalize",
+   "",
+   "def test_strip():",
+   "    assert normalize(' A ') == 'a'"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "symbols": {
+   "text/clean.py": [
+    "normalize"
+   ]
+  },
+  "context": [
+   {
+    "kind": "definition",
+    "path": "text/clean.py"
+   },
+   {
+    "kind": "definition",
+    "path": "tests/test_clean.py"
+   },
+   {
+    "kind": "test",
+    "path": "tests/test_clean.py"
+   },
+   {
+    "kind": "reference",
+    "path": "app/main.py"
+   }
+  ],
+  "known": "false positive: audio/gain.py defines another `normalize`; context is found by name, not by a call graph. False negative: the test of `normalize` is listed once, as the definition of `test_strip` (also changed), since a chunk is given to the first symbol that finds it"
+ }
+}

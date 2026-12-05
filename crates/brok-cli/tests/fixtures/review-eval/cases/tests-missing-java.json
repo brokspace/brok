@@ -1,0 +1,58 @@
+{
+ "id": "tests-missing-java",
+ "description": "A Java service gains a method; its test class does not change.",
+ "languages": [
+  "java"
+ ],
+ "tags": [
+  "tests",
+  "positive",
+  "symbols"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "orders/src/main/java/shop/OrderService.java": [
+   "package shop;",
+   "",
+   "public class OrderService {",
+   "    public int count() { return 0; }",
+   "}"
+  ],
+  "orders/src/test/java/shop/OrderServiceTest.java": [
+   "package shop;",
+   "",
+   "class OrderServiceTest {}"
+  ]
+ },
+ "head": {
+  "orders/src/main/java/shop/OrderService.java": [
+   "package shop;",
+   "",
+   "public class OrderService {",
+   "    public int count() { return 0; }",
+   "",
+   "    public void cancel(String id) {",
+   "        if (id == null) throw new IllegalArgumentException();",
+   "    }",
+   "}"
+  ]
+ },
+ "expect": {
+  "findings": [
+   {
+    "rule_id": "tests/source-without-test",
+    "path": "orders/src/main/java/shop/OrderService.java",
+    "line": null,
+    "severity": "note",
+    "confidence": "low"
+   }
+  ],
+  "symbols": {
+   "orders/src/main/java/shop/OrderService.java": [
+    "OrderService",
+    "cancel"
+   ]
+  },
+  "known": "the changes analyzer does not see Java methods (no `fn`/`def` keyword), only the enclosing class"
+ }
+}
