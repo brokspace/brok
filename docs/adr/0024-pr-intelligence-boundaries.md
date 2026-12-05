@@ -1,6 +1,6 @@
 # 0024. PR Intelligence: a deterministic review in `brok review`, published by a separate trusted job
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-05
 
 ## Context
@@ -124,11 +124,11 @@ pattern; neither blocks this work.
   A repository that wants a different review policy changes it on its default branch first.
 - The quality of model findings is judged by #176, not by how many there are.
 
-## Open questions for the maintainer
+## Maintainer decisions (2026-12-05)
 
-1. Where the GitHub workflow lives for other projects: a reusable workflow in `brokspace/.github`, or a new
-   public Action repository (a new repository needs approval).
-2. The default of `--fail-on`: `error` (suggested) or nothing, so that CI only reports at first.
-3. Whether brokspace's own CI may run a hosted model on same-repository PRs, and with which budget.
-4. Priority: DX 1.0 was set to come before PR Intelligence (2026-11-26). This ADR does not change that;
-   it only removes the reason to wait for discovery.
+1. **Workflow location:** the workflows start in `brok` and are documented in `docs/`. A reusable workflow
+   in `brokspace/.github` or a public Action repository is decided when another project wants to use it.
+2. **`--fail-on` defaults to `error`.** Warnings and notes are reported without failing the run.
+3. **No hosted model in brokspace's own CI for v1.** CI runs the deterministic review only; model review
+   stays a local, opt-in step until #176 shows it is worth a budget.
+4. **Priority:** PR Intelligence starts now, with #169.

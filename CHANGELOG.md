@@ -8,7 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Documentation
 
-- ADR 0024 (proposed) and `docs/pr-intelligence/discovery.md`: where pull-request review belongs, what it reuses, and its trust boundaries (#168).
+- ADR 0024 and `docs/pr-intelligence/discovery.md`: where pull-request review belongs, what it reuses, and its trust boundaries (#168).
 - The README and guides cover `brok trust`, what a cloned repository must be approved for, where uninstalling leaves data, and the `brok-dock`, `brok-api-watch` and `brok-obsidian` shards.
 
 ## [0.20.2] - 2026-12-04
