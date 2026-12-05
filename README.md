@@ -139,6 +139,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok commit [--yes \| --print]` | Commit message for the staged changes, then commit |
 | `brok start` / `stop` / `restart` / `logs -f` | The background daemon (bus, live indexing, agent) |
 | `brok isolate` | Keep this workspace apart: no global memories or Obsidian vault in it |
+| `brok mode list \| current \| set \| clear` | [Collaboration mode](docs/collaboration-modes.md): `junior`, `pleno`, `senior` or `specialist`, for this workspace or as your default |
 | `brok workspace export` | A handover document: repositories, shared memories, skills and shards |
 | `brok verify` | Your project's checks from `brok.yml`, run after you approve them |
 | `brok trust` | Approve what a repository asks of your machine: shards to run, keys and questions to send, folders to read |

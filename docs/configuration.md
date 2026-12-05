@@ -82,6 +82,12 @@ or `%APPDATA%\brokspace\`; override with `BROK_CONFIG_DIR`). `brok init`
 applies it to every new workspace, so you choose a model once per machine. An
 [isolated workspace](memory.md#isolated-workspaces) neither takes it without your agreement nor changes it.
 
+The same file keeps your default [collaboration mode](collaboration-modes.md)
+(`brok mode set <mode> --user`), used by every workspace that sets none
+(`brok mode set <mode>` sets one for a workspace on this machine, in its
+git-ignored `.brokspace/local.yml`, never in `brok.yml`). A brok older than
+modes reads a user configuration holding one as unreadable and ignores it.
+
 ## `search`
 
 | Key | Default | Description |
