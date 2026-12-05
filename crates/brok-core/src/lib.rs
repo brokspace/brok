@@ -5,6 +5,7 @@
 #![warn(missing_docs)]
 
 pub mod activity;
+pub mod collaboration;
 pub mod config;
 mod error;
 pub mod fsutil;

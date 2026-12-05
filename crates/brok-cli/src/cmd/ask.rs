@@ -34,6 +34,8 @@ pub struct Args {
     /// `orchestration.enabled` in the agent settings.
     #[arg(short, long, value_parser = ["single", "review", "panel"])]
     workflow: Option<String>,
+    #[command(flatten)]
+    mode: super::mode::Override,
     /// Stream JSON events, one per line, instead of text (for editors and scripts).
     #[arg(long)]
     json: bool,
@@ -55,12 +57,14 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         }
         None => Vec::new(),
     };
+    let catalog = brok_skills::Catalog::load(&workspace);
+    let skill = super::mode::attach(&workspace, &catalog, args.mode.collaboration()?, None)?;
     let (client, _inbox) = daemon::connect_or_start(&workspace).await?;
     let request = AskRequest {
         prompt: args.prompt.join(" "),
         provider: args.provider,
         context_chunks: args.context,
-        skill: None,
+        skill,
         history,
         workflow: args.workflow,
     };

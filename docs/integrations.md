@@ -32,6 +32,7 @@ agent gets these tools:
 | `brok_memory_save` | Saves a [memory](memory.md) (decision, fact, note, handoff) for later sessions |
 | `brok_memory_search` | Searches the memories of this workspace, your global ones and the linked workspaces' |
 | `brok_memory_recent` | The latest memories: agents call it at the start of a task to catch up |
+| `brok_mode` | The developer's [collaboration mode](collaboration-modes.md) and the policy to follow |
 
 | Agent | File written |
 |---|---|
@@ -83,6 +84,7 @@ Editor extensions, scripts and CI read brok through
 | `brok verify --json` | One document ([format](configuration.md#json-output)). |
 | `brok review --report [FILE]` | One review report ([format](pr-intelligence/report.md)); `--format sarif` writes SARIF 2.1.0. Exit codes 0, 1, 2, 3 as `brok verify`. |
 | `brok workspace export --format json` | The [handover document](meta-workspace.md#handing-a-workspace-over) as one document. |
+| `brok mode current --json`, `brok mode list --json` | One document: `mode`, `focus`, `source` (`request`, `workspace`, `user`; all `null` when no mode is set) / `modes[]` (`name`, `summary`, `current`) and `focuses[]` ([collaboration modes](collaboration-modes.md)). |
 | `brok config get [key] --json` | The configuration (or one key) as JSON; change it with `brok config set <key> <value>`. |
 | `brok ask ... --json`, `brok review --json`, `brok skill run ... --json` | A stream, one JSON event per line (see below). |
 

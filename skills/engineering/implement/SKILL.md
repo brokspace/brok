@@ -10,6 +10,9 @@ Turn a spec, a ticket or a clear request into working, tested, reviewed code.
 
 ## 1. Load the work
 
+- Call the Skill tool with "collaboration-mode" and follow the developer's
+  mode for the whole flow: it sets how much you explain and where you pause,
+  never which of the steps below you skip.
 - Read the source: the issue (via the command in `docs/agents/issue-tracker.md`),
   the file, or the conversation. If it is a spec with several tickets, work one
   ticket at a time, in dependency order, starting with any that are unblocked.

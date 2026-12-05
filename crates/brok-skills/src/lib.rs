@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use brok_core::Workspace;
+use brok_core::collaboration::Collaboration;
 use include_dir::{Dir, include_dir};
 
 pub mod import;
@@ -35,6 +36,35 @@ pub use brok_core::fsutil::MANAGED_MARKER;
 pub const BUCKETS: [&str; 2] = ["engineering", "productivity"];
 
 static BUILTIN: Dir<'static> = include_dir!("$BROK_BUILTIN_SKILLS");
+
+/// The skill holding the collaboration policies (brokspace/brok#75).
+pub const COLLABORATION_SKILL: &str = "collaboration-mode";
+
+/// The policy of a collaboration mode, as handed to a model: the rules of
+/// every mode followed by the mode's own, from the `collaboration-mode` skill
+/// of `catalog` (a workspace or shard may override it; a file the override
+/// lacks comes from the built-in skill).
+pub fn collaboration_policy(catalog: &Catalog, collaboration: Collaboration) -> Result<String> {
+    let builtin = Catalog::builtin();
+    let file = |name: &str| -> Result<String> {
+        for skill in [catalog.get(COLLABORATION_SKILL), builtin.get(COLLABORATION_SKILL)].into_iter().flatten() {
+            if let Some((_, bytes)) = skill.files()?.into_iter().find(|(path, _)| path == name) {
+                return Ok(String::from_utf8_lossy(&bytes).trim().to_owned());
+            }
+        }
+        bail!("the {COLLABORATION_SKILL} skill has no {name}")
+    };
+    let mut text = format!(
+        "# Collaboration mode: {collaboration}\n\nThe developer chose how to collaborate. Follow the rules of every \
+         mode and the policy of this mode for the whole request.\n\n{}\n\n{}",
+        file("rules.md")?,
+        file(&format!("{}.md", collaboration.mode))?
+    );
+    if let Some(focus) = collaboration.focus {
+        text.push_str(&format!("\n\nThe focus is `{focus}`."));
+    }
+    Ok(text)
+}
 
 /// The resolved set of skills for a workspace.
 #[derive(Debug, Clone, Default)]
@@ -220,6 +250,33 @@ mod tests {
         }
         assert!(catalog.get("setup-brokspace").unwrap().user_invoked);
         assert!(!catalog.get("tdd").unwrap().user_invoked);
+    }
+
+    #[test]
+    fn every_mode_has_a_policy_with_the_shared_rules() {
+        use brok_core::collaboration::{Focus, Mode};
+        let catalog = Catalog::builtin();
+        assert!(!catalog.get(COLLABORATION_SKILL).unwrap().user_invoked);
+        for mode in Mode::ALL {
+            let policy = collaboration_policy(&catalog, Collaboration::new(mode, None).unwrap()).unwrap();
+            assert!(policy.contains(&format!("# Mode: {mode}")), "{policy}");
+            assert!(policy.contains("Mandatory validation stays the same"), "{mode}: the shared rules");
+        }
+        let security = Collaboration::new(Mode::Specialist, Some(Focus::Security)).unwrap();
+        assert!(collaboration_policy(&catalog, security).unwrap().ends_with("The focus is `security`."));
+    }
+
+    #[test]
+    fn a_workspace_can_rewrite_one_mode_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = brok_core::init::init_workspace(dir.path(), Default::default()).unwrap().workspace;
+        let skill = scaffold(&workspace_skills_dir(&workspace), COLLABORATION_SKILL, false).unwrap();
+        std::fs::write(skill.join("senior.md"), "# Mode: senior\n\nOur team's senior policy.").unwrap();
+        let catalog = Catalog::load(&workspace);
+        let senior = Collaboration::new(brok_core::collaboration::Mode::Senior, None).unwrap();
+        let policy = collaboration_policy(&catalog, senior).unwrap();
+        assert!(policy.contains("Our team's senior policy."));
+        assert!(policy.contains("Mandatory validation stays the same"), "missing files come from the built-in");
     }
 
     #[test]

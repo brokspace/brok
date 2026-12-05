@@ -15,6 +15,7 @@ pub mod link;
 pub mod mcp;
 pub mod memory;
 pub mod migrate;
+pub mod mode;
 pub mod model;
 pub mod outside;
 pub mod review_report;

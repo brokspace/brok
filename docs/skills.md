@@ -36,6 +36,10 @@ brok skill show tdd      # read one
 Not sure where to start? Type `/ask-brok` in your coding agent and describe
 your situation.
 
+The `collaboration-mode` skill adapts the others to your
+[collaboration mode](collaboration-modes.md) (`brok mode set`): how much the
+agent explains, asks and does on its own.
+
 ## Using skills
 
 **In your coding agent** (the main way):
