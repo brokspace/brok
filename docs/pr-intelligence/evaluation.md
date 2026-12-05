@@ -24,7 +24,7 @@ Each case is turned into a fresh git repository: the base is committed on `main`
 (keyword search only, `embeddings.enabled: false`). Then, as the CI workflow will:
 
 ```sh
-brok review --report --head head
+brok review --report --head feature
 ```
 
 The report is read with `Report::from_json`, which applies every rule of the [contract](report.md), and
@@ -205,7 +205,7 @@ BROK_REVIEW_EVAL_ARGS="--with-model" BROK_REVIEW_EVAL_OUT=scorecard-model.json \
   cargo test --release -p brok-cli --test review_eval -- --ignored --nocapture with_extra_args
 ```
 
-`BROK_REVIEW_EVAL_ARGS` is passed to every `brok review --report --head head` (the flag of #172 does not exist
+`BROK_REVIEW_EVAL_ARGS` is passed to every `brok review --report --head feature` (the flag of #172 does not exist
 yet). The test prints the rule table and the model table with the criteria met or not, and fails only on what
 the deterministic run fails on. The cases run in temporary repositories with their own configuration
 (`BROK_CONFIG_DIR`), so the model must be reachable from there, for example a local server named in the

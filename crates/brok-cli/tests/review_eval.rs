@@ -380,7 +380,8 @@ fn run_case(case: &Case, extra: &[String]) -> Run {
     }
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "base"]);
-    git(root, &["switch", "-q", "-c", "head"]);
+    // Not `head`: on a case-insensitive file system git reads that as `HEAD`.
+    git(root, &["switch", "-q", "-c", "feature"]);
     for (path, content) in &case.head {
         match content {
             Some(content) => write(path, content, &mut secrets),
@@ -393,9 +394,9 @@ fn run_case(case: &Case, extra: &[String]) -> Run {
     if indexed {
         ok(&brok(root, &["index"]), "brok index");
     }
-    let diff = git(root, &["diff", "--no-color", "--no-ext-diff", "-M", "main...head"]);
+    let diff = git(root, &["diff", "--no-color", "--no-ext-diff", "-M", "main...feature"]);
 
-    let mut args = vec!["review", "--report", "--head", "head"];
+    let mut args = vec!["review", "--report", "--head", "feature"];
     args.extend(extra.iter().map(String::as_str));
     let started = Instant::now();
     let out = brok(root, &args);
