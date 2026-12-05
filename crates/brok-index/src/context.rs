@@ -155,8 +155,10 @@ impl View {
         }
     }
 
+    /// Whether chunks of `rel` may be context: allowed by the index settings
+    /// and `review.context.exclude`, and a path the report can hold.
     fn usable(&self, rel: &str) -> bool {
-        self.filter.allows(rel) && !self.exclude.is_match(rel)
+        is_inside(rel) && self.filter.allows(rel) && !self.exclude.is_match(rel)
     }
 }
 
