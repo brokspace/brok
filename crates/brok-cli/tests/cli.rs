@@ -1324,3 +1324,62 @@ fn gc_shows_a_plan_and_removes_only_with_yes() {
     let clean = run(&project, &["gc"]);
     assert!(String::from_utf8_lossy(&clean.stdout).contains("Nothing to remove"));
 }
+
+#[test]
+fn the_collaboration_mode_is_personal_layered_and_reaches_coding_agents() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with(dir.path(), "main.rs", "fn main() {}\n");
+    let current = |dir: &Path| json(&brok(dir, &["mode", "current", "--json"]));
+    assert_eq!(current(dir.path())["mode"], Value::Null, "no mode until one is picked");
+
+    assert!(brok(dir.path(), &["mode", "set", "pleno", "--user"]).status.success());
+    let user = current(dir.path());
+    assert_eq!((user["mode"].as_str(), user["source"].as_str()), (Some("pleno"), Some("user")));
+
+    let set = brok(dir.path(), &["mode", "set", "especialista", "--focus", "security"]);
+    assert!(set.status.success(), "{}", String::from_utf8_lossy(&set.stderr));
+    let here = current(dir.path());
+    assert_eq!(
+        (here["mode"].as_str(), here["focus"].as_str(), here["source"].as_str()),
+        (Some("specialist"), Some("security"), Some("workspace"))
+    );
+    let config = std::fs::read_to_string(dir.path().join(".brokspace/brok.yml")).unwrap();
+    assert!(!config.contains("specialist"), "the mode is not written where the team shares it");
+    let local = std::fs::read_to_string(dir.path().join(".brokspace/local.yml")).unwrap();
+    assert!(local.contains("specialist"), "{local}");
+
+    let refused = brok(dir.path(), &["mode", "set", "senior", "--focus", "security"]);
+    assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("specialist"));
+
+    let list = json(&brok(dir.path(), &["mode", "list", "--json"]));
+    let current_names: Vec<&str> = list["modes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["current"] == true)
+        .map(|m| m["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(current_names, ["specialist"]);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_brok"))
+        .arg("mcp")
+        .current_dir(dir.path())
+        .env("BROK_MODELS_DIR", dir.path().join(".models"))
+        .env("BROKSPACE_HOME", home())
+        .env("BROK_CONFIG_DIR", dir.path().join(".config"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"brok_mode","arguments":{}}}"#;
+    child.stdin.take().unwrap().write_all(format!("{request}\n").as_bytes()).unwrap();
+    let out = String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).into_owned();
+    assert!(out.contains("specialist (focus: security)") && out.contains("Mandatory validation"), "{out}");
+
+    assert!(brok(dir.path(), &["mode", "clear"]).status.success());
+    assert!(!dir.path().join(".brokspace/local.yml").exists());
+    assert_eq!(current(dir.path())["source"], "user", "back to the user's default");
+}

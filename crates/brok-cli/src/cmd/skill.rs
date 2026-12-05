@@ -33,6 +33,8 @@ pub enum Command {
         /// LLM provider from `llm.providers` in brok.yml.
         #[arg(short, long)]
         provider: Option<String>,
+        #[command(flatten)]
+        mode: super::mode::Override,
         /// Stream JSON events, one per line (see `brok ask --json`).
         #[arg(long)]
         json: bool,
@@ -104,8 +106,11 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             println!("{}", skill.body);
             Ok(())
         }
-        Command::Run { name, input, provider, json } => {
+        Command::Run { name, input, provider, mode, json } => {
             let skill = catalog.require(&name)?;
+            let invocation =
+                SkillInvocation { name: skill.name.clone(), instructions: skill.instructions_with_references()? };
+            let invocation = super::mode::attach(&workspace, &catalog, mode.collaboration()?, Some(invocation))?;
             let (client, _inbox) = daemon::connect_or_start(&workspace).await?;
             let prompt = if input.is_empty() {
                 "Apply this skill to the current workspace. Start with the first step.".to_owned()
@@ -116,10 +121,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 prompt,
                 provider,
                 context_chunks: None,
-                skill: Some(SkillInvocation {
-                    name: skill.name.clone(),
-                    instructions: skill.instructions_with_references()?,
-                }),
+                skill: invocation,
                 history: Vec::new(),
                 workflow: None,
             };
