@@ -422,6 +422,13 @@
     "ReportFile": {
       "description": "One file of the diff.",
       "properties": {
+        "additions": {
+          "default": 0,
+          "description": "Lines added.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "analyzed": {
           "description": "Whether any analyzer looked at its content.",
           "type": "boolean"
@@ -433,6 +440,13 @@
         "change": {
           "$ref": "#/$defs/ChangeKind",
           "description": "How it changed."
+        },
+        "deletions": {
+          "default": 0,
+          "description": "Lines removed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         },
         "old_path": {
           "description": "Path on the old side, for a rename or copy.",
@@ -451,6 +465,13 @@
             "string",
             "null"
           ]
+        },
+        "symbols": {
+          "description": "Names of definitions the change adds, removes or changes inside, found\nby patterns over the diff, not by a parser: a summary, not a list to\nrely on.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -695,6 +716,113 @@
         "version"
       ],
       "type": "object"
+    },
+    "Verification": {
+      "description": "A `brok verify` profile run as part of a review. The steps come from\n`brok.yml` of the working tree, never from the reviewed head.",
+      "properties": {
+        "approved": {
+          "description": "Whether the commands were allowed to run.",
+          "type": "boolean"
+        },
+        "profile": {
+          "description": "The profile's name in `validation.profiles`.",
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/VerificationResult",
+          "description": "The overall result, as `brok verify` says it."
+        },
+        "steps": {
+          "default": [],
+          "description": "Every step of the profile, in order.",
+          "items": {
+            "$ref": "#/$defs/VerificationStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "profile",
+        "result",
+        "approved"
+      ],
+      "type": "object"
+    },
+    "VerificationResult": {
+      "description": "The overall result of a [`Verification`].",
+      "oneOf": [
+        {
+          "const": "passed",
+          "description": "Every required step passed.",
+          "type": "string"
+        },
+        {
+          "const": "partial",
+          "description": "All that applied passed, and some were skipped.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "A required step failed: the run fails whatever `--fail-on` says.",
+          "type": "string"
+        },
+        {
+          "const": "incomplete",
+          "description": "A required step is unavailable or did not run.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "A result added by a later version.",
+          "type": "string"
+        }
+      ]
+    },
+    "VerificationStep": {
+      "description": "One step of a [`Verification`].",
+      "properties": {
+        "duration_ms": {
+          "default": 0,
+          "description": "How long it ran, in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "exit_code": {
+          "description": "Exit code, when it ended by itself.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Name of the step.",
+          "type": "string"
+        },
+        "output": {
+          "description": "The end of what it printed, secrets masked; or why it could not start.",
+          "type": "string"
+        },
+        "required": {
+          "description": "Whether the overall result depends on it.",
+          "type": "boolean"
+        },
+        "status": {
+          "description": "What happened: `passed`, `failed`, `skipped`, `unavailable` or `not_run` (open).",
+          "type": "string"
+        },
+        "timed_out": {
+          "description": "Whether the time limit ended it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "required",
+        "status"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -752,6 +880,17 @@
     "tool": {
       "$ref": "#/$defs/Tool",
       "description": "What wrote it."
+    },
+    "verification": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Verification"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The result of the `brok verify` profile asked for with `--verify`."
     }
   },
   "required": [

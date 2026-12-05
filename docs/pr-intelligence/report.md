@@ -5,8 +5,72 @@ request ([ADR 0024](../adr/0024-pr-intelligence-boundaries.md)). One format for 
 without a model. JSON Schema: [report.schema.json](report.schema.json), generated from the Rust types in
 `crates/brok-core/src/review/`. Examples: `crates/brok-core/tests/fixtures/review/valid/`.
 
-> The command that writes it (`brok review --report`) is brokspace/brok#173 and not released yet. This page
-> describes the contract it will follow.
+`brok review --report` writes it (below). Its model analyzer (brokspace/brok#172) and the GitHub workflows
+(brokspace/brok#174, #175) are not there yet.
+
+## Running a review
+
+```sh
+brok review --report                              # the uncommitted changes, JSON on stdout
+brok review --report review.md --format markdown  # to a file, for people
+brok review --staged --report --format sarif      # the staged changes, SARIF 2.1.0
+brok review --base main --head feature --report   # main...feature, read from git objects
+brok review --report --verify default --yes       # also run a validation profile (CI)
+```
+
+`--report` turns on the deterministic review: no model, no network, no credentials, and nothing leaves the
+machine. Without it, `brok review` works as before: it sends the diff to your LLM with the `code-review`
+skill.
+
+| Flag | Meaning |
+|---|---|
+| `--report [FILE]` | Write the report to `FILE`, or to stdout without one. A one-line summary goes to stderr. |
+| `--format json\|markdown\|sarif` | `json` (default) is this contract. `markdown` and `sarif` are mappings of it. |
+| `--staged` | Review what is staged instead of all uncommitted changes. |
+| `--base <rev>` | Review `<rev>...HEAD`, the commits of this branch. |
+| `--head <rev>` | Review `<base>...<rev>` (the base defaults to `HEAD`). The files are read from git objects (`git show <rev>:<path>`): nothing is checked out. |
+| `--fail-on note\|warning\|error` | The lowest severity that fails the run. Default `error`. |
+| `--verify <profile>` | Also run a profile of `validation.profiles`, with the approval rules of `brok verify`. |
+| `--yes` | Approve the `--verify` commands for this run only (for CI). |
+
+What comes from where: the diff and, with `--head`, the files come from the repository's objects. `brok.yml`
+and its validation profiles come from the working tree, which in CI is the base: files of the reviewed head
+are data, never configuration. `--verify` runs the checks on the files on disk, so with `--head` the head
+must be checked out; otherwise the `verify` analyzer is `unavailable`. `brok review --report` never writes a
+file other than the report, never commits, pushes, approves or merges, and runs git with `--no-color
+--no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/`.
+
+Exit codes, as `brok verify`:
+
+| Code | Meaning |
+|---|---|
+| `0` | Nothing reaches `--fail-on`. |
+| `1` | An observed finding reaches `--fail-on`, a required `--verify` step failed, or an error stopped the review (the report is then not written). |
+| `2` | Usage error: a flag, a revision that is not a commit, an unknown profile. |
+| `3` | A required analyzer could not run (`status` is `incomplete`), and nothing reached `--fail-on`. |
+
+### Analyzers
+
+| Analyzer | Required | What it does | Rules |
+|---|---|---|---|
+| `files` | yes | Marks files no analyzer reads, with the reason: binary, generated (lock files, `*.min.js` and the like, or a first line saying `@generated` or `DO NOT EDIT`), larger than 1 MiB or with more than 10,000 changed lines, and files that hold credentials. | none |
+| `changes` | yes | Lines added and removed per file, and the names of the definitions the change touches (`files[].symbols`). Patterns over the diff, not a parser. | none |
+| `secrets` | yes | Files that hold credentials, by name (`.env`, private keys, key stores; never read), and added lines that look like secrets: provider tokens, private keys, values assigned to names such as `password`. Values that point elsewhere (`${VAR}`, `process.env.X`, `changeme`) are left out. Evidence is masked. | `secrets/credential-file` (error, high), `secrets/secret-value` (error, low), `secrets/private-key` (error, low) |
+| `tests` | no | Source changed without a test change nearby: in the same package (the part of the path before `src/`, `lib/` and the like) or named after the file, and no tests added in the file itself. A hint. | `tests/source-without-test` (note, low) |
+| `verify` | yes, when asked | The result of `--verify <profile>`, in `verification`. Unavailable when not approved, when a step cannot start, or when the reviewed head is not on disk. | none: a failed required step fails the run |
+
+A pattern is not proof: `secrets/secret-value` and `secrets/private-key` say a value looks like a secret,
+never that the change leaks one or is vulnerable.
+
+### Markdown and SARIF
+
+Markdown lists the findings most severe first with their evidence, the checks, the analyzers and the files.
+Every string of the report is escaped, since file names and evidence come from the change.
+
+SARIF is one run: a rule per `rule_id`, a result per finding (`level` is the severity, the location with
+`uriBaseId` `SRCROOT`, `partialFingerprints["brokFingerprint/v1"]` is the fingerprint, and confidence, kind
+and evidence are in `properties`), suppressions, and the analyzers that did not run and failed checks as
+`toolExecutionNotifications`. `executionSuccessful` is false when the report is `incomplete`.
 
 ## Versions
 
@@ -26,8 +90,9 @@ new severity or confidence) raises `schema_version`, and a reader refuses a repo
 | `summary` | yes | `files`, counts of `findings` per severity, and `highest_severity`. Suppressed findings are not counted. |
 | `findings` | no (empty) | Most severe first, suppressed ones included. |
 | `analyzers` | no (empty) | Every analyzer asked for: `id`, `required`, `status`, `message`, `duration_ms`. |
-| `files` | no (empty) | Every file of the diff: `path`, `old_path`, `change`, `binary`, `analyzed`, `reason`. |
+| `files` | no (empty) | Every file of the diff: `path`, `old_path`, `change`, `binary`, `analyzed`, `reason`, `additions`, `deletions`, `symbols`. |
 | `dropped_findings` | no (0) | Findings left out because their file is not in the diff. |
+| `verification` | no | The `--verify` profile: `profile`, `result` (`passed`, `partial`, `failed`, `incomplete`; open), `approved`, and `steps` with `name`, `required`, `status`, `exit_code`, `timed_out`, `duration_ms` and the end of `output` (secrets masked). |
 
 `status`:
 

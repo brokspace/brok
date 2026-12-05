@@ -8,16 +8,26 @@
 //! [`Report::check_locations`] turns a line outside it into a finding about
 //! the file and drops a finding about a file the diff does not touch.
 //!
+//! The deterministic analyzers ([`analyze`]) need only git and files; the
+//! Markdown and SARIF outputs ([`to_markdown`], [`to_sarif`]) are mappings of
+//! the same report.
+//!
 //! Later versions only add fields and enum values, and readers keep the ones
 //! they do not know ([`Category::Other`] and friends). Anything else raises
 //! [`SCHEMA_VERSION`]. The JSON Schema is `docs/pr-intelligence/report.schema.json`.
 
+mod analyze;
 mod diff;
+mod render;
 mod report;
 
+pub use analyze::{Checks, MAX_CHANGED_LINES, MAX_FILE_BYTES, Options, Source, analyze};
+
 pub use diff::{ChangeKind, Diff, DiffFile, LineRange};
+pub use render::{to_markdown, to_sarif};
 pub use report::{
     AnalyzerRun, AnalyzerStatus, Category, Confidence, Finding, FindingKind, Location, Provenance, ProvenanceKind,
     Related, RelatedKind, Report, ReportError, ReportFile, RunStatus, SCHEMA_VERSION, Severity, SeverityCounts,
-    Summary, Suppression, SuppressionSource, Target, TargetKind, Tool,
+    Summary, Suppression, SuppressionSource, Target, TargetKind, Tool, Verification, VerificationResult,
+    VerificationStep,
 };

@@ -46,7 +46,7 @@ enum Command {
     Ask(cmd::ask::Args),
     /// Chat about the workspace, with follow-up questions.
     Chat(cmd::chat::Args),
-    /// AI code review of your changes (uncommitted, staged or a branch).
+    /// Code review of your changes (uncommitted, staged or a branch): by your LLM, or a deterministic report with --report.
     Review(cmd::git_assist::ReviewArgs),
     /// Approve what this repository's files ask of your machine: shards to run, keys to send.
     Trust(cmd::trust::Args),
@@ -169,11 +169,16 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(dir) => dir,
         None => std::env::current_dir()?,
     };
+    // A review report writes nothing but the report: no state moved, no
+    // .gitignore repaired, no metrics.
+    let read_only = matches!(&cli.command, Command::Review(args) if args.writes_report());
     // A workspace of an older brok moves its state out of the project before anything uses it.
-    if !matches!(cli.command, Command::Migrate(_) | Command::Completions { .. }) {
+    if !read_only && !matches!(cli.command, Command::Migrate(_) | Command::Completions { .. }) {
         cmd::migrate::auto(&cwd);
     }
-    metrics::init(&cwd);
+    if !read_only {
+        metrics::init(&cwd);
+    }
     let done = match cli.command {
         // Its exit code says how the checks went.
         Command::Verify(args) => return cmd::verify::run(&cwd, args).await,
@@ -182,7 +187,8 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Search(args) => cmd::search::run(&cwd, args).await,
         Command::Ask(args) => cmd::ask::run(&cwd, args).await,
         Command::Chat(args) => cmd::chat::run(&cwd, args).await,
-        Command::Review(args) => cmd::git_assist::review(&cwd, args).await,
+        // Its exit code says what the review found.
+        Command::Review(args) => return cmd::git_assist::review(&cwd, args).await,
         Command::Commit(args) => cmd::git_assist::commit(&cwd, args).await,
         Command::Start => cmd::service::start(&cwd).await,
         Command::Stop => cmd::service::stop(&cwd).await,

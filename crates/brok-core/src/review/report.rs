@@ -52,6 +52,67 @@ pub struct Report {
     /// Findings left out because their file is not in the diff.
     #[serde(default)]
     pub dropped_findings: u32,
+    /// The result of the `brok verify` profile asked for with `--verify`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification: Option<Verification>,
+}
+
+/// A `brok verify` profile run as part of a review. The steps come from
+/// `brok.yml` of the working tree, never from the reviewed head.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Verification {
+    /// The profile's name in `validation.profiles`.
+    pub profile: String,
+    /// The overall result, as `brok verify` says it.
+    pub result: VerificationResult,
+    /// Whether the commands were allowed to run.
+    pub approved: bool,
+    /// Every step of the profile, in order.
+    #[serde(default)]
+    pub steps: Vec<VerificationStep>,
+}
+
+/// The overall result of a [`Verification`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum VerificationResult {
+    /// Every required step passed.
+    Passed,
+    /// All that applied passed, and some were skipped.
+    Partial,
+    /// A required step failed: the run fails whatever `--fail-on` says.
+    Failed,
+    /// A required step is unavailable or did not run.
+    Incomplete,
+    /// A result added by a later version.
+    #[serde(other)]
+    Other,
+}
+
+/// One step of a [`Verification`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct VerificationStep {
+    /// Name of the step.
+    pub name: String,
+    /// Whether the overall result depends on it.
+    pub required: bool,
+    /// What happened: `passed`, `failed`, `skipped`, `unavailable` or `not_run` (open).
+    pub status: String,
+    /// Exit code, when it ended by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// Whether the time limit ended it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timed_out: bool,
+    /// How long it ran, in milliseconds.
+    #[serde(default)]
+    pub duration_ms: u64,
+    /// The end of what it printed, secrets masked; or why it could not start.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub output: String,
 }
 
 /// The program that wrote a report.
@@ -401,6 +462,17 @@ pub struct ReportFile {
     /// Why not, when it was not (binary, too large, holds credentials).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Lines added.
+    #[serde(default)]
+    pub additions: u32,
+    /// Lines removed.
+    #[serde(default)]
+    pub deletions: u32,
+    /// Names of definitions the change adds, removes or changes inside, found
+    /// by patterns over the diff, not by a parser: a summary, not a list to
+    /// rely on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<String>,
 }
 
 impl Finding {
@@ -517,6 +589,24 @@ impl Report {
         self.summary = Summary::of(&self.findings, self.summary.files);
     }
 
+    /// The exit code of `brok review --report`: 1 when an observed finding
+    /// that is not suppressed reaches `fail_on`, or a required verification
+    /// step failed; otherwise 3 when the run is [`RunStatus::Incomplete`];
+    /// otherwise 0. A model's hypotheses never fail a run. 2 is left to
+    /// usage errors.
+    pub fn exit_code(&self, fail_on: Severity) -> u8 {
+        let failing =
+            self.findings.iter().any(|f| f.counts() && f.kind == FindingKind::Observed && f.severity >= fail_on);
+        let failed_check = self.verification.as_ref().is_some_and(|v| v.result == VerificationResult::Failed);
+        if failing || failed_check {
+            1
+        } else if self.status == RunStatus::Incomplete {
+            3
+        } else {
+            0
+        }
+    }
+
     /// [`RunStatus`] of these analyzers, given whether every file was analyzed.
     pub fn status_of(analyzers: &[AnalyzerRun], every_file_analyzed: bool) -> RunStatus {
         let missing = |a: &&AnalyzerRun| matches!(a.status, AnalyzerStatus::Unavailable | AnalyzerStatus::Failed);
@@ -622,6 +712,7 @@ mod tests {
             analyzers: Vec::new(),
             files: Vec::new(),
             dropped_findings: 0,
+            verification: None,
         }
     }
 
@@ -684,6 +775,29 @@ deleted file mode 100644
             Report::status_of(&[run(false, AnalyzerStatus::Ran), run(true, AnalyzerStatus::Failed)], true),
             RunStatus::Incomplete
         );
+    }
+
+    #[test]
+    fn the_exit_code_follows_fail_on_checks_and_status() {
+        let mut r = report(vec![finding("brok/a", "src/a.rs", None, Severity::Warning)]);
+        assert_eq!(r.exit_code(Severity::Error), 0);
+        assert_eq!(r.exit_code(Severity::Warning), 1);
+        assert_eq!(r.exit_code(Severity::Note), 1);
+        r.status = RunStatus::Incomplete;
+        assert_eq!(r.exit_code(Severity::Error), 3);
+        assert_eq!(r.exit_code(Severity::Warning), 1, "a finding that fails the run wins");
+        r.status = RunStatus::Complete;
+        r.verification = Some(Verification {
+            profile: "default".into(),
+            result: VerificationResult::Failed,
+            approved: true,
+            steps: Vec::new(),
+        });
+        assert_eq!(r.exit_code(Severity::Error), 1);
+        let mut guess = finding("model/x", "src/a.rs", None, Severity::Error);
+        guess.kind = FindingKind::Hypothesis;
+        let r = report(vec![guess]);
+        assert_eq!(r.exit_code(Severity::Note), 0, "hypotheses never fail a run");
     }
 
     #[test]
