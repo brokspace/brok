@@ -13,6 +13,7 @@ default = ["ast", "onnx"]
 # Syntax-aware chunking with tree-sitter (needs a C compiler).
 ast = [
   "dep:tree-sitter",
+  "dep:tree-sitter-c-sharp",
   "dep:tree-sitter-go",
   "dep:tree-sitter-java",
   "dep:tree-sitter-javascript",
@@ -62,6 +63,7 @@ chrono = { workspace = true, optional = true }
 ort = { workspace = true, optional = true }
 tokenizers = { workspace = true, optional = true }
 tree-sitter = { workspace = true, optional = true }
+tree-sitter-c-sharp = { workspace = true, optional = true }
 tree-sitter-go = { workspace = true, optional = true }
 tree-sitter-java = { workspace = true, optional = true }
 tree-sitter-javascript = { workspace = true, optional = true }

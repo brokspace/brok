@@ -31,6 +31,13 @@ struct Spec {
     /// Values that make a variable declaration a function definition
     /// (`const handler = async () => {}`); empty outside JS/TS.
     function_values: &'static [&'static str],
+    /// Declarations that name the scope of the definitions after them in the
+    /// same container (a C# file-scoped `namespace Foo;`): they stay in the
+    /// preamble and become the `parent` of those definitions.
+    scopes: &'static [&'static str],
+    /// Definitions that only count when they span several lines: a one-line
+    /// C# auto-property stays with the fields around it.
+    multiline_only: &'static [&'static str],
 }
 
 const JS_FUNCTION_VALUES: &[&str] = &["arrow_function", "function_expression", "function", "generator_function"];
@@ -51,6 +58,8 @@ const RUST: Spec = Spec {
     wrappers: &[],
     trivia: &["line_comment", "block_comment", "attribute_item"],
     function_values: &[],
+    scopes: &[],
+    multiline_only: &[],
 };
 
 const PYTHON: Spec = Spec {
@@ -59,6 +68,8 @@ const PYTHON: Spec = Spec {
     wrappers: &["decorated_definition"],
     trivia: &["comment"],
     function_values: &[],
+    scopes: &[],
+    multiline_only: &[],
 };
 
 const JS_DEFINITIONS: &[(&str, ChunkKind)] = &[
@@ -74,6 +85,8 @@ const JAVASCRIPT: Spec = Spec {
     wrappers: &["export_statement"],
     trivia: &["comment"],
     function_values: JS_FUNCTION_VALUES,
+    scopes: &[],
+    multiline_only: &[],
 };
 
 const TS_DEFINITIONS: &[(&str, ChunkKind)] = &[
@@ -94,6 +107,8 @@ const TYPESCRIPT: Spec = Spec {
     wrappers: &["export_statement"],
     trivia: &["comment"],
     function_values: JS_FUNCTION_VALUES,
+    scopes: &[],
+    multiline_only: &[],
 };
 
 const TSX: Spec = Spec {
@@ -102,6 +117,8 @@ const TSX: Spec = Spec {
     wrappers: &["export_statement"],
     trivia: &["comment"],
     function_values: JS_FUNCTION_VALUES,
+    scopes: &[],
+    multiline_only: &[],
 };
 
 const GO: Spec = Spec {
@@ -114,6 +131,8 @@ const GO: Spec = Spec {
     wrappers: &[],
     trivia: &["comment"],
     function_values: &[],
+    scopes: &[],
+    multiline_only: &[],
 };
 
 const JAVA: Spec = Spec {
@@ -130,6 +149,31 @@ const JAVA: Spec = Spec {
     wrappers: &[],
     trivia: &["line_comment", "block_comment"],
     function_values: &[],
+    scopes: &[],
+    multiline_only: &[],
+};
+
+const CSHARP: Spec = Spec {
+    language: || tree_sitter_c_sharp::LANGUAGE.into(),
+    definitions: &[
+        ("namespace_declaration", ChunkKind::Module),
+        ("class_declaration", ChunkKind::Class),
+        ("record_declaration", ChunkKind::Class),
+        ("struct_declaration", ChunkKind::Struct),
+        ("interface_declaration", ChunkKind::Interface),
+        ("enum_declaration", ChunkKind::Enum),
+        ("method_declaration", ChunkKind::Method),
+        ("constructor_declaration", ChunkKind::Method),
+        // Accessors are methods; a property gets no kind of its own.
+        ("property_declaration", ChunkKind::Method),
+    ],
+    wrappers: &[],
+    // Attributes on a declaration are inside its node; a stray
+    // `attribute_list` only appears in code the parser recovered from.
+    trivia: &["comment", "attribute_list"],
+    function_values: &[],
+    scopes: &["file_scoped_namespace_declaration"],
+    multiline_only: &["property_declaration"],
 };
 
 fn spec(language: AstLanguage) -> &'static Spec {
@@ -141,6 +185,7 @@ fn spec(language: AstLanguage) -> &'static Spec {
         AstLanguage::Tsx => &TSX,
         AstLanguage::Go => &GO,
         AstLanguage::Java => &JAVA,
+        AstLanguage::CSharp => &CSHARP,
     }
 }
 
@@ -193,6 +238,8 @@ impl<'s> Walker<'s> {
     fn walk(&self, container: Node<'_>, parent: Option<&str>, out: &mut Vec<Piece>) {
         let mut loose: Option<Span> = None;
         let mut trivia: Option<Span> = None;
+        // Parent of the definitions, narrowed by a file-scoped namespace.
+        let mut scope: Option<String> = parent.map(str::to_owned);
         let mut cursor = container.walk();
         let children: Vec<Node<'_>> = container.named_children(&mut cursor).collect();
 
@@ -226,8 +273,13 @@ impl<'s> Walker<'s> {
                 if let Some(span) = loose.take() {
                     self.emit_loose(span, parent, out);
                 }
-                self.emit_definition(start, child, definition, kind, parent, out);
+                self.emit_definition(start, child, definition, kind, scope.as_deref(), out);
             } else {
+                if self.spec.scopes.contains(&child.kind())
+                    && let Some(name) = self.symbol(child)
+                {
+                    scope = Some(parent.map_or_else(|| name.clone(), |p| format!("{p}::{name}")));
+                }
                 let span = match trivia.take() {
                     Some(run) => merge(Some(run), child_span),
                     None => child_span,
@@ -259,7 +311,8 @@ impl<'s> Walker<'s> {
 
     fn kind_of(&self, node: Node<'_>) -> Option<ChunkKind> {
         if let Some((_, kind)) = self.spec.definitions.iter().find(|(k, _)| *k == node.kind()) {
-            return Some(*kind);
+            let one_line = node.start_position().row == node.end_position().row;
+            return (!one_line || !self.spec.multiline_only.contains(&node.kind())).then_some(*kind);
         }
         self.is_function_binding(node).then_some(ChunkKind::Function)
     }
@@ -373,7 +426,13 @@ impl<'s> Walker<'s> {
     }
 
     fn signature(&self, node: Node<'_>) -> Option<String> {
-        let start = node.start_byte();
+        // C# attributes are part of the declaration node; the signature
+        // starts after them.
+        let mut cursor = node.walk();
+        let start = node
+            .children(&mut cursor)
+            .find(|child| child.kind() != "attribute_list")
+            .map_or(node.start_byte(), |child| child.start_byte());
         let end = node.child_by_field_name("body").map_or_else(
             || self.source[start..node.end_byte()].find('\n').map_or(node.end_byte(), |i| start + i),
             |body| body.start_byte(),
@@ -517,6 +576,122 @@ impl fmt::Display for Point {
             kinds,
             vec![(ChunkKind::Preamble, None), (ChunkKind::Type, Some("Server")), (ChunkKind::Method, Some("Start"))]
         );
+    }
+
+    const CSHARP_SRC: &str = r#"using System;
+
+public class Greeter
+{
+    /// <summary>Says hello.</summary>
+    [Obsolete("Use Greet")]
+    public string Hello(string name)
+    {
+        return "Hello " + name;
+    }
+
+    public string Bye(string name) => "Bye " + name;
+}
+"#;
+
+    #[test]
+    fn csharp_class_is_one_chunk_or_header_plus_methods() {
+        let chunks = run(AstLanguage::CSharp, CSHARP_SRC, 120);
+        let kinds: Vec<_> = chunks.iter().map(|c| (c.0, c.1.as_deref())).collect();
+        assert_eq!(kinds, vec![(ChunkKind::Preamble, None), (ChunkKind::Class, Some("Greeter"))]);
+
+        let pieces = chunk(AstLanguage::CSharp, CSHARP_SRC, ChunkOptions { max_lines: 6 }).unwrap();
+        let summary: Vec<_> =
+            pieces.iter().map(|p| (p.kind, p.symbol.as_deref(), p.parent.as_deref(), p.signature.as_deref())).collect();
+        assert_eq!(
+            summary,
+            vec![
+                (ChunkKind::Preamble, None, None, None),
+                (ChunkKind::Class, Some("Greeter"), None, Some("public class Greeter")),
+                (ChunkKind::Method, Some("Hello"), Some("Greeter"), Some("public string Hello(string name)")),
+                (ChunkKind::Method, Some("Bye"), Some("Greeter"), Some("public string Bye(string name)")),
+            ]
+        );
+        let hello = &CSHARP_SRC[pieces[2].start_byte..pieces[2].end_byte];
+        assert!(
+            hello.starts_with("/// <summary>Says hello.</summary>\n    [Obsolete(\"Use Greet\")]\n    public string")
+        );
+        assert!(hello.ends_with('}'));
+    }
+
+    #[test]
+    fn csharp_namespaces_types_and_members() {
+        let src = r#"namespace Shop.Orders
+{
+    public record OrderDto(string Id, int Count);
+
+    public struct Money { public decimal Amount; }
+
+    public interface IOrders
+    {
+        OrderDto Find(string id);
+    }
+
+    public enum State { New, Paid }
+
+    public sealed class OrderService : IOrders
+    {
+        private readonly int _limit;
+
+        public OrderService(int limit) { _limit = limit; }
+
+        public int Limit { get; set; }
+
+        public int Twice
+        {
+            get { return _limit * 2; }
+        }
+
+        public OrderDto Find(string id) => new(id, _limit);
+    }
+}
+"#;
+        let chunks = run(AstLanguage::CSharp, src, 120);
+        let kinds: Vec<_> = chunks.iter().map(|c| (c.0, c.1.as_deref())).collect();
+        assert_eq!(kinds, vec![(ChunkKind::Module, Some("Shop.Orders"))]);
+
+        let pieces = chunk(AstLanguage::CSharp, src, ChunkOptions { max_lines: 6 }).unwrap();
+        let summary: Vec<_> = pieces.iter().map(|p| (p.kind, p.symbol.as_deref(), p.parent.as_deref())).collect();
+        assert_eq!(
+            summary,
+            vec![
+                (ChunkKind::Module, Some("Shop.Orders"), None),
+                (ChunkKind::Class, Some("OrderDto"), Some("Shop.Orders")),
+                (ChunkKind::Struct, Some("Money"), Some("Shop.Orders")),
+                (ChunkKind::Interface, Some("IOrders"), Some("Shop.Orders")),
+                (ChunkKind::Enum, Some("State"), Some("Shop.Orders")),
+                (ChunkKind::Class, Some("OrderService"), Some("Shop.Orders")),
+                (ChunkKind::Block, None, Some("Shop.Orders::OrderService")),
+                (ChunkKind::Method, Some("OrderService"), Some("Shop.Orders::OrderService")),
+                (ChunkKind::Block, None, Some("Shop.Orders::OrderService")),
+                (ChunkKind::Method, Some("Twice"), Some("Shop.Orders::OrderService")),
+                (ChunkKind::Method, Some("Find"), Some("Shop.Orders::OrderService")),
+            ]
+        );
+        let signature =
+            |symbol: &str| pieces.iter().find(|p| p.symbol.as_deref() == Some(symbol)).unwrap().signature.as_deref();
+        assert_eq!(signature("Shop.Orders"), Some("namespace Shop.Orders"));
+        assert_eq!(signature("OrderService"), Some("public sealed class OrderService : IOrders"));
+        assert_eq!(signature("Twice"), Some("public int Twice"));
+        // A one-line auto-property stays with the code around it.
+        assert!(pieces.iter().all(|p| p.symbol.as_deref() != Some("Limit")));
+    }
+
+    #[test]
+    fn csharp_file_scoped_namespace_is_the_parent() {
+        let src = "using System;\n\nnamespace Shop.Orders;\n\n// Totals.\npublic static class Totals\n{\n    public static int Sum(int a, int b) => a + b;\n}\n";
+        let pieces = chunk(AstLanguage::CSharp, src, ChunkOptions { max_lines: 120 }).unwrap();
+        let summary: Vec<_> = pieces.iter().map(|p| (p.kind, p.symbol.as_deref(), p.parent.as_deref())).collect();
+        assert_eq!(
+            summary,
+            vec![(ChunkKind::Preamble, None, None), (ChunkKind::Class, Some("Totals"), Some("Shop.Orders"))]
+        );
+        assert!(src[pieces[0].start_byte..pieces[0].end_byte].ends_with("namespace Shop.Orders;"));
+        assert!(src[pieces[1].start_byte..pieces[1].end_byte].starts_with("// Totals.\npublic static class"));
     }
 
     #[test]
