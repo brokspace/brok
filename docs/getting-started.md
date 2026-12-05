@@ -200,6 +200,7 @@ switches are picked up within seconds.
 | See what it is doing | `brok logs -f` |
 | See what is indexed | `brok status` |
 | Review only staged changes, or a branch | `brok review --staged` / `brok review --base main` |
+| Review without a model: a report for people, scripts or CI | `brok review --report --format markdown` ([details](pr-intelligence/report.md#running-a-review)) |
 | Run the project's checks ([set them up](configuration.md#validation)) | `brok verify` |
 | Just print a commit message | `brok commit --print` |
 | Use a different model for one question | `brok ask -p anthropic "..."` |

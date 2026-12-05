@@ -135,6 +135,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok ask <question> [-p provider]` | Answer from your LLM, grounded in your code, with sources |
 | `brok chat [--skill name]` | Conversation with follow-ups (`/skill`, `/clear`, `/exit`) |
 | `brok review [--staged \| --base main]` | Code review of your changes with the `code-review` skill |
+| `brok review --report [FILE] [--format json\|markdown\|sarif]` | Deterministic review report, no model or network: secrets, credential files, untested changes, optional checks ([details](docs/pr-intelligence/report.md#running-a-review)) |
 | `brok commit [--yes \| --print]` | Commit message for the staged changes, then commit |
 | `brok start` / `stop` / `restart` / `logs -f` | The background daemon (bus, live indexing, agent) |
 | `brok isolate` | Keep this workspace apart: no global memories or Obsidian vault in it |
