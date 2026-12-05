@@ -710,16 +710,28 @@ deleted file mode 100644
     /// changing them, run `BROK_UPDATE_SCHEMA=1 cargo test -p brok-core review`.
     #[test]
     fn the_published_schema_is_current() {
-        let schema = schemars::schema_for!(Report);
-        let text = serde_json::to_string_pretty(&schema).unwrap() + "\n";
+        // Keys sorted: other crates of the build can turn on schemars'
+        // `preserve_order`, which changes only the order.
+        fn sorted(value: serde_json::Value) -> serde_json::Value {
+            match value {
+                serde_json::Value::Object(map) => {
+                    let map: std::collections::BTreeMap<_, _> = map.into_iter().map(|(k, v)| (k, sorted(v))).collect();
+                    serde_json::Value::Object(map.into_iter().collect())
+                }
+                serde_json::Value::Array(items) => serde_json::Value::Array(items.into_iter().map(sorted).collect()),
+                other => other,
+            }
+        }
+        let schema = sorted(serde_json::to_value(schemars::schema_for!(Report)).unwrap());
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/pr-intelligence/report.schema.json");
         if std::env::var_os("BROK_UPDATE_SCHEMA").is_some() {
-            std::fs::write(&path, &text).unwrap();
+            std::fs::write(&path, serde_json::to_string_pretty(&schema).unwrap() + "\n").unwrap();
         }
-        let published = std::fs::read_to_string(&path).unwrap_or_default();
+        let published: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_default()).unwrap_or_default();
         assert!(
-            published == text,
+            sorted(published) == schema,
             "docs/pr-intelligence/report.schema.json is out of date: run with BROK_UPDATE_SCHEMA=1"
         );
     }

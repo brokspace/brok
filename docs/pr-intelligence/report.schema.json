@@ -1,81 +1,14 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Report",
-  "description": "One review run.",
-  "type": "object",
-  "properties": {
-    "analyzers": {
-      "description": "Every analyzer that was asked for, and what became of it.",
-      "type": "array",
-      "default": [],
-      "items": {
-        "$ref": "#/$defs/AnalyzerRun"
-      }
-    },
-    "dropped_findings": {
-      "description": "Findings left out because their file is not in the diff.",
-      "type": "integer",
-      "format": "uint32",
-      "default": 0,
-      "minimum": 0
-    },
-    "files": {
-      "description": "Every file of the diff, and whether it was analyzed.",
-      "type": "array",
-      "default": [],
-      "items": {
-        "$ref": "#/$defs/ReportFile"
-      }
-    },
-    "findings": {
-      "description": "Every finding, most severe first. Suppressed ones included.",
-      "type": "array",
-      "default": [],
-      "items": {
-        "$ref": "#/$defs/Finding"
-      }
-    },
-    "schema_version": {
-      "description": "[`SCHEMA_VERSION`] of the brok that wrote it.",
-      "type": "integer",
-      "format": "uint32",
-      "minimum": 0
-    },
-    "status": {
-      "description": "Whether every analyzer ran.",
-      "$ref": "#/$defs/RunStatus"
-    },
-    "summary": {
-      "description": "Counts, for a one-line summary.",
-      "$ref": "#/$defs/Summary"
-    },
-    "target": {
-      "description": "What was reviewed.",
-      "$ref": "#/$defs/Target"
-    },
-    "tool": {
-      "description": "What wrote it.",
-      "$ref": "#/$defs/Tool"
-    }
-  },
-  "required": [
-    "schema_version",
-    "tool",
-    "target",
-    "status",
-    "summary"
-  ],
   "$defs": {
     "AnalyzerRun": {
       "description": "One analyzer of a run.",
-      "type": "object",
       "properties": {
         "duration_ms": {
-          "description": "How long it took, in milliseconds.",
-          "type": "integer",
-          "format": "uint64",
           "default": 0,
-          "minimum": 0
+          "description": "How long it took, in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
         "id": {
           "description": "Stable id, the first part of its rules' ids.",
@@ -93,43 +26,44 @@
           "type": "boolean"
         },
         "status": {
-          "description": "What became of it.",
-          "$ref": "#/$defs/AnalyzerStatus"
+          "$ref": "#/$defs/AnalyzerStatus",
+          "description": "What became of it."
         }
       },
       "required": [
         "id",
         "required",
         "status"
-      ]
+      ],
+      "type": "object"
     },
     "AnalyzerStatus": {
       "description": "What became of an analyzer.",
       "oneOf": [
         {
+          "const": "ran",
           "description": "It ran on everything it applies to.",
-          "type": "string",
-          "const": "ran"
+          "type": "string"
         },
         {
+          "const": "skipped",
           "description": "Nothing in the diff is for it.",
-          "type": "string",
-          "const": "skipped"
+          "type": "string"
         },
         {
+          "const": "unavailable",
           "description": "It cannot run here (no model configured, program missing, not approved).",
-          "type": "string",
-          "const": "unavailable"
+          "type": "string"
         },
         {
+          "const": "failed",
           "description": "It started and failed; its findings may be missing.",
-          "type": "string",
-          "const": "failed"
+          "type": "string"
         },
         {
+          "const": "other",
           "description": "A status added by a later version.",
-          "type": "string",
-          "const": "other"
+          "type": "string"
         }
       ]
     },
@@ -137,44 +71,44 @@
       "description": "Area of a finding.",
       "oneOf": [
         {
+          "const": "correctness",
           "description": "Wrong behavior.",
-          "type": "string",
-          "const": "correctness"
+          "type": "string"
         },
         {
+          "const": "security",
           "description": "Secrets, credentials, unsafe input handling.",
-          "type": "string",
-          "const": "security"
+          "type": "string"
         },
         {
+          "const": "testing",
           "description": "Missing or failing tests.",
-          "type": "string",
-          "const": "testing"
+          "type": "string"
         },
         {
+          "const": "maintainability",
           "description": "Hard to change or understand.",
-          "type": "string",
-          "const": "maintainability"
+          "type": "string"
         },
         {
+          "const": "performance",
           "description": "Time, memory or I/O.",
-          "type": "string",
-          "const": "performance"
+          "type": "string"
         },
         {
+          "const": "style",
           "description": "Formatting and conventions.",
-          "type": "string",
-          "const": "style"
+          "type": "string"
         },
         {
+          "const": "validation",
           "description": "Results of the project's own checks (`brok verify`).",
-          "type": "string",
-          "const": "validation"
+          "type": "string"
         },
         {
+          "const": "other",
           "description": "Anything else, including categories added by a later version.",
-          "type": "string",
-          "const": "other"
+          "type": "string"
         }
       ]
     },
@@ -182,34 +116,34 @@
       "description": "How a file changed.",
       "oneOf": [
         {
+          "const": "added",
           "description": "New file.",
-          "type": "string",
-          "const": "added"
+          "type": "string"
         },
         {
+          "const": "modified",
           "description": "Changed in place.",
-          "type": "string",
-          "const": "modified"
+          "type": "string"
         },
         {
+          "const": "deleted",
           "description": "Removed: it has no new side, so findings about it are about the file.",
-          "type": "string",
-          "const": "deleted"
+          "type": "string"
         },
         {
+          "const": "renamed",
           "description": "Moved, perhaps changed too.",
-          "type": "string",
-          "const": "renamed"
+          "type": "string"
         },
         {
+          "const": "copied",
           "description": "Copied from another file, perhaps changed too.",
-          "type": "string",
-          "const": "copied"
+          "type": "string"
         },
         {
+          "const": "other",
           "description": "A kind added by a later version.",
-          "type": "string",
-          "const": "other"
+          "type": "string"
         }
       ]
     },
@@ -217,40 +151,39 @@
       "description": "How likely a finding is true.",
       "oneOf": [
         {
+          "const": "low",
           "description": "A heuristic: often wrong.",
-          "type": "string",
-          "const": "low"
+          "type": "string"
         },
         {
+          "const": "medium",
           "description": "Usually right.",
-          "type": "string",
-          "const": "medium"
+          "type": "string"
         },
         {
+          "const": "high",
           "description": "Checked exactly, or reproduced.",
-          "type": "string",
-          "const": "high"
+          "type": "string"
         }
       ]
     },
     "Finding": {
       "description": "One problem or remark about the change.",
-      "type": "object",
       "properties": {
         "category": {
-          "description": "What area it is about.",
-          "$ref": "#/$defs/Category"
+          "$ref": "#/$defs/Category",
+          "description": "What area it is about."
         },
         "confidence": {
-          "description": "How likely it is true.",
-          "$ref": "#/$defs/Confidence"
+          "$ref": "#/$defs/Confidence",
+          "description": "How likely it is true."
         },
         "evidence": {
           "description": "What it is based on: the matched text (secrets masked), a command's\noutput, the model's quote of the code. At least one item.",
-          "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "type": "array"
         },
         "explanation": {
           "description": "Why it matters, in a few sentences.",
@@ -261,27 +194,27 @@
           "type": "string"
         },
         "kind": {
-          "description": "Seen by a rule, or proposed by a model.",
-          "$ref": "#/$defs/FindingKind"
+          "$ref": "#/$defs/FindingKind",
+          "description": "Seen by a rule, or proposed by a model."
         },
         "location": {
-          "description": "Where it is.",
-          "$ref": "#/$defs/Location"
+          "$ref": "#/$defs/Location",
+          "description": "Where it is."
         },
         "location_adjusted": {
           "description": "The line was outside the diff, so the finding was moved to the file.",
           "type": "boolean"
         },
         "provenance": {
-          "description": "Which analyzer produced it, and how.",
-          "$ref": "#/$defs/Provenance"
+          "$ref": "#/$defs/Provenance",
+          "description": "Which analyzer produced it, and how."
         },
         "related": {
           "description": "Symbols, tests and files it relates to.",
-          "type": "array",
           "items": {
             "$ref": "#/$defs/Related"
-          }
+          },
+          "type": "array"
         },
         "remediation": {
           "description": "What to do about it.",
@@ -295,11 +228,10 @@
           "type": "string"
         },
         "severity": {
-          "description": "How much it matters if true.",
-          "$ref": "#/$defs/Severity"
+          "$ref": "#/$defs/Severity",
+          "description": "How much it matters if true."
         },
         "suppression": {
-          "description": "Present when the finding was dismissed; it then counts nowhere.",
           "anyOf": [
             {
               "$ref": "#/$defs/Suppression"
@@ -307,7 +239,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Present when the finding was dismissed; it then counts nowhere."
         },
         "title": {
           "description": "One line.",
@@ -326,35 +259,35 @@
         "location",
         "evidence",
         "provenance"
-      ]
+      ],
+      "type": "object"
     },
     "FindingKind": {
       "description": "Where a finding comes from.",
       "oneOf": [
         {
+          "const": "observed",
           "description": "A rule matched, or a command failed: the evidence can be checked.",
-          "type": "string",
-          "const": "observed"
+          "type": "string"
         },
         {
+          "const": "hypothesis",
           "description": "A model proposed it: plausible, not verified.",
-          "type": "string",
-          "const": "hypothesis"
+          "type": "string"
         }
       ]
     },
     "Location": {
       "description": "A place in the reviewed change.",
-      "type": "object",
       "properties": {
         "end_line": {
           "description": "Last line, included; equals `start_line` when absent.",
+          "format": "uint32",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
+          ]
         },
         "path": {
           "description": "Relative to the repository, with `/`.",
@@ -362,29 +295,29 @@
         },
         "start_line": {
           "description": "First line on the new side; absent when the finding is about the file.",
+          "format": "uint32",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
+          ]
         }
       },
       "required": [
         "path"
-      ]
+      ],
+      "type": "object"
     },
     "Provenance": {
       "description": "Which analyzer produced a finding, and how.",
-      "type": "object",
       "properties": {
         "analyzer": {
           "description": "The analyzer's id, as in [`AnalyzerRun::id`].",
           "type": "string"
         },
         "kind": {
-          "description": "A rule, or a model and where it ran.",
-          "$ref": "#/$defs/ProvenanceKind"
+          "$ref": "#/$defs/ProvenanceKind",
+          "description": "A rule, or a model and where it ran."
         },
         "model": {
           "description": "The model, for a model.",
@@ -404,43 +337,42 @@
       "required": [
         "analyzer",
         "kind"
-      ]
+      ],
+      "type": "object"
     },
     "ProvenanceKind": {
       "description": "How an analyzer works.",
       "oneOf": [
         {
+          "const": "rule",
           "description": "Deterministic code: same input, same result.",
-          "type": "string",
-          "const": "rule"
+          "type": "string"
         },
         {
+          "const": "local_model",
           "description": "A model on this machine or network.",
-          "type": "string",
-          "const": "local_model"
+          "type": "string"
         },
         {
+          "const": "hosted_model",
           "description": "A model of a hosted provider.",
-          "type": "string",
-          "const": "hosted_model"
+          "type": "string"
         },
         {
+          "const": "other",
           "description": "A kind added by a later version.",
-          "type": "string",
-          "const": "other"
+          "type": "string"
         }
       ]
     },
     "Related": {
       "description": "Something a finding relates to.",
-      "type": "object",
       "properties": {
         "kind": {
-          "description": "What it is.",
-          "$ref": "#/$defs/RelatedKind"
+          "$ref": "#/$defs/RelatedKind",
+          "description": "What it is."
         },
         "location": {
-          "description": "Where it is, when known.",
           "anyOf": [
             {
               "$ref": "#/$defs/Location"
@@ -448,7 +380,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Where it is, when known."
         },
         "name": {
           "description": "Its name or path.",
@@ -458,36 +391,36 @@
       "required": [
         "kind",
         "name"
-      ]
+      ],
+      "type": "object"
     },
     "RelatedKind": {
       "description": "Kinds of [`Related`].",
       "oneOf": [
         {
+          "const": "symbol",
           "description": "A function, type or other symbol.",
-          "type": "string",
-          "const": "symbol"
+          "type": "string"
         },
         {
+          "const": "test",
           "description": "A test.",
-          "type": "string",
-          "const": "test"
+          "type": "string"
         },
         {
+          "const": "file",
           "description": "A file.",
-          "type": "string",
-          "const": "file"
+          "type": "string"
         },
         {
+          "const": "other",
           "description": "A kind added by a later version.",
-          "type": "string",
-          "const": "other"
+          "type": "string"
         }
       ]
     },
     "ReportFile": {
       "description": "One file of the diff.",
-      "type": "object",
       "properties": {
         "analyzed": {
           "description": "Whether any analyzer looked at its content.",
@@ -498,8 +431,8 @@
           "type": "boolean"
         },
         "change": {
-          "description": "How it changed.",
-          "$ref": "#/$defs/ChangeKind"
+          "$ref": "#/$defs/ChangeKind",
+          "description": "How it changed."
         },
         "old_path": {
           "description": "Path on the old side, for a rename or copy.",
@@ -524,30 +457,31 @@
         "path",
         "change",
         "analyzed"
-      ]
+      ],
+      "type": "object"
     },
     "RunStatus": {
       "description": "Whether a run is the whole answer.",
       "oneOf": [
         {
+          "const": "complete",
           "description": "Every analyzer ran on every file it applies to.",
-          "type": "string",
-          "const": "complete"
+          "type": "string"
         },
         {
+          "const": "partial",
           "description": "An optional analyzer did not run, or some files were not analyzed.",
-          "type": "string",
-          "const": "partial"
+          "type": "string"
         },
         {
+          "const": "incomplete",
           "description": "A required analyzer did not run: no finding does not mean nothing is wrong.",
-          "type": "string",
-          "const": "incomplete"
+          "type": "string"
         },
         {
+          "const": "other",
           "description": "A status added by a later version.",
-          "type": "string",
-          "const": "other"
+          "type": "string"
         }
       ]
     },
@@ -555,67 +489,65 @@
       "description": "How much a finding matters if it is true. The levels are SARIF's.",
       "oneOf": [
         {
+          "const": "note",
           "description": "Worth knowing; nothing to fix necessarily.",
-          "type": "string",
-          "const": "note"
+          "type": "string"
         },
         {
+          "const": "warning",
           "description": "Should be fixed or explained before merging.",
-          "type": "string",
-          "const": "warning"
+          "type": "string"
         },
         {
+          "const": "error",
           "description": "Must be fixed: broken, unsafe or leaking a secret.",
-          "type": "string",
-          "const": "error"
+          "type": "string"
         }
       ]
     },
     "SeverityCounts": {
       "description": "Findings per severity.",
-      "type": "object",
       "properties": {
         "error": {
           "description": "[`Severity::Error`].",
-          "type": "integer",
           "format": "uint32",
-          "minimum": 0
+          "minimum": 0,
+          "type": "integer"
         },
         "note": {
           "description": "[`Severity::Note`].",
-          "type": "integer",
           "format": "uint32",
-          "minimum": 0
+          "minimum": 0,
+          "type": "integer"
         },
         "warning": {
           "description": "[`Severity::Warning`].",
-          "type": "integer",
           "format": "uint32",
-          "minimum": 0
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
         "error",
         "warning",
         "note"
-      ]
+      ],
+      "type": "object"
     },
     "Summary": {
       "description": "Counts of a [`Report`].",
-      "type": "object",
       "properties": {
         "files": {
           "description": "Files in the diff.",
-          "type": "integer",
           "format": "uint32",
-          "minimum": 0
+          "minimum": 0,
+          "type": "integer"
         },
         "findings": {
-          "description": "Findings that are not suppressed, by severity.",
-          "$ref": "#/$defs/SeverityCounts"
+          "$ref": "#/$defs/SeverityCounts",
+          "description": "Findings that are not suppressed, by severity."
         },
         "highest_severity": {
-          "description": "The highest severity among those findings. Not a merge decision.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -623,17 +555,18 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "The highest severity among those findings. Not a merge decision."
         }
       },
       "required": [
         "files",
         "findings"
-      ]
+      ],
+      "type": "object"
     },
     "Suppression": {
       "description": "Why a finding was dismissed.",
-      "type": "object",
       "properties": {
         "reason": {
           "description": "Why, as written there.",
@@ -643,42 +576,42 @@
           ]
         },
         "source": {
-          "description": "Where the dismissal is recorded.",
-          "$ref": "#/$defs/SuppressionSource"
+          "$ref": "#/$defs/SuppressionSource",
+          "description": "Where the dismissal is recorded."
         }
       },
       "required": [
         "source"
-      ]
+      ],
+      "type": "object"
     },
     "SuppressionSource": {
       "description": "Where a dismissal is recorded.",
       "oneOf": [
         {
+          "const": "config",
           "description": "`brok.yml` of the base.",
-          "type": "string",
-          "const": "config"
+          "type": "string"
         },
         {
+          "const": "inline",
           "description": "A comment next to the code.",
-          "type": "string",
-          "const": "inline"
+          "type": "string"
         },
         {
+          "const": "baseline",
           "description": "A list of known findings.",
-          "type": "string",
-          "const": "baseline"
+          "type": "string"
         },
         {
+          "const": "other",
           "description": "A source added by a later version.",
-          "type": "string",
-          "const": "other"
+          "type": "string"
         }
       ]
     },
     "Target": {
       "description": "What a review looked at.",
-      "type": "object",
       "properties": {
         "base": {
           "description": "Full commit id of the base, when there is one.",
@@ -695,17 +628,17 @@
           ]
         },
         "kind": {
-          "description": "Which changes.",
-          "$ref": "#/$defs/TargetKind"
+          "$ref": "#/$defs/TargetKind",
+          "description": "Which changes."
         },
         "pull_request": {
           "description": "Pull request number, in CI.",
+          "format": "uint64",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ],
-          "format": "uint64",
-          "minimum": 0
+          ]
         },
         "repository": {
           "description": "`owner/name` on the forge, in CI.",
@@ -717,36 +650,36 @@
       },
       "required": [
         "kind"
-      ]
+      ],
+      "type": "object"
     },
     "TargetKind": {
       "description": "Which changes a review looked at.",
       "oneOf": [
         {
+          "const": "working_tree",
           "description": "Changes not committed yet.",
-          "type": "string",
-          "const": "working_tree"
+          "type": "string"
         },
         {
+          "const": "staged",
           "description": "Staged changes.",
-          "type": "string",
-          "const": "staged"
+          "type": "string"
         },
         {
+          "const": "range",
           "description": "Commits from `base` to `head`.",
-          "type": "string",
-          "const": "range"
+          "type": "string"
         },
         {
+          "const": "other",
           "description": "A kind added by a later version.",
-          "type": "string",
-          "const": "other"
+          "type": "string"
         }
       ]
     },
     "Tool": {
       "description": "The program that wrote a report.",
-      "type": "object",
       "properties": {
         "name": {
           "description": "`brok`.",
@@ -760,7 +693,74 @@
       "required": [
         "name",
         "version"
-      ]
+      ],
+      "type": "object"
     }
-  }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One review run.",
+  "properties": {
+    "analyzers": {
+      "default": [],
+      "description": "Every analyzer that was asked for, and what became of it.",
+      "items": {
+        "$ref": "#/$defs/AnalyzerRun"
+      },
+      "type": "array"
+    },
+    "dropped_findings": {
+      "default": 0,
+      "description": "Findings left out because their file is not in the diff.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "files": {
+      "default": [],
+      "description": "Every file of the diff, and whether it was analyzed.",
+      "items": {
+        "$ref": "#/$defs/ReportFile"
+      },
+      "type": "array"
+    },
+    "findings": {
+      "default": [],
+      "description": "Every finding, most severe first. Suppressed ones included.",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "type": "array"
+    },
+    "schema_version": {
+      "description": "[`SCHEMA_VERSION`] of the brok that wrote it.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "status": {
+      "$ref": "#/$defs/RunStatus",
+      "description": "Whether every analyzer ran."
+    },
+    "summary": {
+      "$ref": "#/$defs/Summary",
+      "description": "Counts, for a one-line summary."
+    },
+    "target": {
+      "$ref": "#/$defs/Target",
+      "description": "What was reviewed."
+    },
+    "tool": {
+      "$ref": "#/$defs/Tool",
+      "description": "What wrote it."
+    }
+  },
+  "required": [
+    "schema_version",
+    "tool",
+    "target",
+    "status",
+    "summary"
+  ],
+  "title": "Report",
+  "type": "object"
 }
