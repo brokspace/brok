@@ -20,6 +20,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Documentation
 
+- Code comments now say where private memories live (`~/.brokspace/workspaces/<id>/memory/`, ADR 0023) and what `index.store: auto` does (Arrow for new indexes, an existing LanceDB index kept, ADR 0021).
 - ADR 0024 and `docs/pr-intelligence/discovery.md`: where pull-request review belongs, what it reuses, and its trust boundaries (#168).
 - The README and guides cover `brok trust`, what a cloned repository must be approved for, where uninstalling leaves data, and the `brok-dock`, `brok-api-watch` and `brok-obsidian` shards.
 

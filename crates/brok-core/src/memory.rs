@@ -5,11 +5,14 @@
 //! note. The files are the source of truth; search indexes them on the fly.
 //!
 //! ```text
-//! <root>/.brokspace/memory/<id>.md   private: this workspace, never committed
+//! <state>/memory/<id>.md            private: this workspace, never committed
 //! <root>/.brokspace-memory/<id>.md   shared: committed, the team gets it with git
 //! <config dir>/memory/<id>.md        global: yours, in every workspace
 //! <vault>/<folder>/<id>.md           obsidian: a folder of your Obsidian vault
 //! ```
+//!
+//! `<state>` is the workspace state in the user home,
+//! `~/.brokspace/workspaces/<id>/` (ADR 0023).
 //!
 //! Forgetting a private or global memory moves it to `.forgotten/` next to
 //! it (nothing is lost by mistake); a shared one is deleted, git keeps its
@@ -216,7 +219,7 @@ struct Front {
 /// The memory folders of a workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryDirs {
-    /// `.brokspace/memory/`
+    /// `memory/` of the workspace state (`~/.brokspace/workspaces/<id>/`).
     pub private: PathBuf,
     /// `.brokspace-memory/`
     pub shared: PathBuf,
