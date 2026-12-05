@@ -767,6 +767,42 @@ pub fn mask_secrets(text: &str) -> String {
     ASSIGNED_SECRET.replace_all(&out, "$1$2$3[secret]").into_owned()
 }
 
+/// What [`find_secrets`] saw in a text: the patterns [`mask_secrets`] masks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretMatch {
+    /// A value in a known format: a provider token, a private key, a web
+    /// token or credentials in a URL.
+    Token,
+    /// A value assigned to a name such as `password` or `api_key`.
+    Assigned {
+        /// The name, as written.
+        name: String,
+        /// The value, as written. Never show it: [`mask_secrets`] the text.
+        value: String,
+    },
+}
+
+/// The secret-looking values in `text`, by the patterns of [`mask_secrets`]:
+/// [`SecretMatch::Token`] once per pattern that matches, then each
+/// assignment whose value is not one of those tokens.
+pub fn find_secrets(text: &str) -> Vec<SecretMatch> {
+    let mut found = Vec::new();
+    let mut rest = text.to_owned();
+    for pattern in SECRETS.iter() {
+        if pattern.is_match(&rest) {
+            found.push(SecretMatch::Token);
+            rest = pattern.replace_all(&rest, "[secret]").into_owned();
+        }
+    }
+    for captures in ASSIGNED_SECRET.captures_iter(&rest) {
+        let value = &captures[4];
+        if !value.contains("[secret]") {
+            found.push(SecretMatch::Assigned { name: captures[1].to_owned(), value: value.to_owned() });
+        }
+    }
+    found
+}
+
 /// The current time, RFC 3339 in UTC with seconds.
 pub fn now_rfc3339() -> String {
     rfc3339_at(SystemTime::now())
@@ -1027,6 +1063,17 @@ mod tests {
         assert!(!masked.contains("AKIAABCD"), "{masked}");
         assert!(masked.contains("DB_PASSWORD=[secret]"), "{masked}");
         assert_eq!(mask_secrets("the token expires after 10 minutes"), "the token expires after 10 minutes");
+    }
+
+    #[test]
+    fn secrets_are_found_by_kind() {
+        let found = find_secrets("api_key = \"ghp_abcdefghijklmnopqrstuvwxyz0123456789\" password: hunter2hunter");
+        assert_eq!(
+            found,
+            [SecretMatch::Token, SecretMatch::Assigned { name: "password".into(), value: "hunter2hunter".into() }],
+            "the token is not counted again as an assignment"
+        );
+        assert!(find_secrets("the token expires after 10 minutes").is_empty());
     }
 
     #[test]

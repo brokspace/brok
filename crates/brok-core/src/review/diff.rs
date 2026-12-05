@@ -50,6 +50,14 @@ pub struct DiffFile {
     pub binary: bool,
     /// Lines of the new side each hunk covers, context included.
     pub hunks: Vec<LineRange>,
+    /// Added lines: the line number on the new side and the text, without
+    /// the leading `+`.
+    pub added: Vec<(u32, String)>,
+    /// Removed lines, without the leading `-`.
+    pub removed: Vec<String>,
+    /// What git printed after each hunk header (`@@ ... @@ fn name() {`):
+    /// the enclosing definition, by git's own heuristic. Empty ones left out.
+    pub sections: Vec<String>,
 }
 
 impl DiffFile {
@@ -95,7 +103,12 @@ impl Diff {
                     if new.1 > 0 {
                         file.hunks.push(LineRange { start: new.0, end: new.0 + new.1 - 1 });
                     }
-                    skip_hunk(&mut lines, old.1, new.1).map_err(|()| malformed(next))?;
+                    if let Some((_, section)) = range.split_once("@@")
+                        && !section.trim().is_empty()
+                    {
+                        file.sections.push(section.trim().to_owned());
+                    }
+                    read_hunk(&mut lines, old.1, new, &mut file).map_err(|()| malformed(next))?;
                     after_hunk = true;
                 } else if after_hunk {
                     // Only another hunk may follow a hunk.
@@ -136,6 +149,9 @@ struct Header {
     deleted: bool,
     binary: bool,
     hunks: Vec<LineRange>,
+    added_lines: Vec<(u32, String)>,
+    removed_lines: Vec<String>,
+    sections: Vec<String>,
 }
 
 impl Header {
@@ -180,7 +196,16 @@ impl Header {
         };
         let path = if change == ChangeKind::Deleted { old.clone()? } else { new.clone()? };
         let old_path = matches!(change, ChangeKind::Renamed | ChangeKind::Copied).then_some(old).flatten();
-        Some(DiffFile { path, old_path, change, binary: self.binary, hunks: self.hunks })
+        Some(DiffFile {
+            path,
+            old_path,
+            change,
+            binary: self.binary,
+            hunks: self.hunks,
+            added: self.added_lines,
+            removed: self.removed_lines,
+            sections: self.sections,
+        })
     }
 }
 
@@ -226,19 +251,33 @@ fn side_range(text: &str) -> Option<(u32, u32)> {
     }
 }
 
-/// Consumes the body of a hunk: `old` lines of the old side and `new` of the
-/// new side, plus "\ No newline at end of file" markers.
-fn skip_hunk<'a>(lines: &mut std::iter::Peekable<impl Iterator<Item = &'a str>>, old: u32, new: u32) -> Result<(), ()> {
-    let (mut old, mut new) = (old, new);
+/// Reads the body of a hunk: `old` lines of the old side and `new.1` of the
+/// new side, starting at line `new.0`, plus "\ No newline at end of file"
+/// markers. Added and removed lines go to `file`.
+fn read_hunk<'a>(
+    lines: &mut std::iter::Peekable<impl Iterator<Item = &'a str>>,
+    old: u32,
+    new: (u32, u32),
+    file: &mut Header,
+) -> Result<(), ()> {
+    let (mut old, mut line_no, mut new) = (old, new.0, new.1);
     while old > 0 || new > 0 {
         let line = lines.next().ok_or(())?;
         match line.as_bytes().first() {
             Some(b' ') | None => {
                 old = old.checked_sub(1).ok_or(())?;
                 new = new.checked_sub(1).ok_or(())?;
+                line_no += 1;
             }
-            Some(b'-') => old = old.checked_sub(1).ok_or(())?,
-            Some(b'+') => new = new.checked_sub(1).ok_or(())?,
+            Some(b'-') => {
+                old = old.checked_sub(1).ok_or(())?;
+                file.removed_lines.push(line[1..].to_owned());
+            }
+            Some(b'+') => {
+                new = new.checked_sub(1).ok_or(())?;
+                file.added_lines.push((line_no, line[1..].to_owned()));
+                line_no += 1;
+            }
             Some(b'\\') => {}
             Some(_) => return Err(()),
         }
@@ -374,6 +413,10 @@ new mode 100755
         assert_eq!(lib.hunks, [LineRange { start: 1, end: 4 }, LineRange { start: 40, end: 40 }]);
         assert!(diff.file("gone.rs").unwrap().hunks.is_empty());
         assert_eq!(diff.file("café.md").unwrap().hunks, [LineRange { start: 1, end: 2 }]);
+        assert_eq!(lib.added, [(2, "fn b() { 1 }".to_owned()), (3, "fn c() {}".to_owned()), (40, "y".to_owned())]);
+        assert_eq!(lib.removed, ["fn b() {}", "gone", "also gone", "x"]);
+        assert_eq!(lib.sections, ["fn e() {"]);
+        assert_eq!(diff.file("gone.rs").unwrap().removed[0], "-- a comment that starts like a header");
     }
 
     #[test]
