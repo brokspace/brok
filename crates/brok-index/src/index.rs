@@ -710,9 +710,12 @@ impl Pace {
     }
 }
 
+/// File in `databases/` an index writer holds locked.
+pub(crate) const LOCK_FILE: &str = ".lock";
+
 fn acquire_write_lock(paths: &WorkspacePaths) -> Result<File> {
     std::fs::create_dir_all(&paths.databases)?;
-    let path = paths.databases.join(".lock");
+    let path = paths.databases.join(LOCK_FILE);
     let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
     match file.try_lock() {
         Ok(()) => Ok(file),
