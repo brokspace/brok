@@ -138,6 +138,11 @@ jobs:
           save-if: false
           workspaces: brok
           key: bench-${{ matrix.mode }}
+      # Prebuilt ONNX Runtime objects call `__isPlatformVersionAtLeast`, which
+      # lives in clang's compiler runtime; rustc links with -nodefaultlibs.
+      - name: Link the clang runtime (macOS)
+        if: runner.os == 'macOS' && matrix.mode == 'semantic'
+        run: echo "RUSTFLAGS=-C link-arg=$(clang --print-resource-dir)/lib/darwin/libclang_rt.osx.a" >> "$GITHUB_ENV"
       # Text mode measures the lean build, like the committed baselines;
       # semantic mode needs the default features (ONNX), never LanceDB.
       - name: Build brok (release)
