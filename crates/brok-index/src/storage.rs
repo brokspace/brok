@@ -906,7 +906,8 @@ mod tests {
         assert_eq!(plan.reclaimable_bytes, plan.leftover_bytes);
         let survivors: Vec<_> = snapshot(root)
             .into_iter()
-            .filter(|(path, _)| !plan.leftovers.iter().any(|l| root.join(path).starts_with(&l.absolute)))
+            // The workspace root is canonical (`/private/var` on macOS), like the leftovers' paths.
+            .filter(|(path, _)| !plan.leftovers.iter().any(|l| workspace.root().join(path).starts_with(&l.absolute)))
             .collect();
 
         let done = collect_in(&workspace, &plan, &Roots::default(), later(), &nobody_runs);
