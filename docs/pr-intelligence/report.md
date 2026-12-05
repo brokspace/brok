@@ -33,6 +33,10 @@ skill.
 | `--verify <profile>` | Also run a profile of `validation.profiles`, with the approval rules of `brok verify`. |
 | `--yes` | Approve the `--verify` commands for this run only (for CI). |
 
+When the repository is in a brok workspace with an index, the report also carries the code around the
+change: definitions of the changed symbols, places that mention them and tests, read from that index
+([Context](#context) below). Run `brok index` first (or keep `brok run` going) so the index is current.
+
 What comes from where: the diff and, with `--head`, the files come from the repository's objects. `brok.yml`
 and its validation profiles come from the working tree, which in CI is the base: files of the reviewed head
 are data, never configuration. `--verify` runs the checks on the files on disk, so with `--head` the head
@@ -92,6 +96,7 @@ new severity or confidence) raises `schema_version`, and a reader refuses a repo
 | `analyzers` | no (empty) | Every analyzer asked for: `id`, `required`, `status`, `message`, `duration_ms`. |
 | `files` | no (empty) | Every file of the diff: `path`, `old_path`, `change`, `binary`, `analyzed`, `reason`, `additions`, `deletions`, `symbols`. |
 | `dropped_findings` | no (0) | Findings left out because their file is not in the diff. |
+| `context` | no | The code around the change, from the index ([Context](#context)). `brok review --report` always writes it, `unavailable` when there is no index. It does not change `status`. |
 | `verification` | no | The `--verify` profile: `profile`, `result` (`passed`, `partial`, `failed`, `incomplete`; open), `approved`, and `steps` with `name`, `required`, `status`, `exit_code`, `timed_out`, `duration_ms` and the end of `output` (secrets masked). |
 
 `status`:
@@ -108,6 +113,40 @@ new severity or confidence) raises `schema_version`, and a reader refuses a repo
 Analyzer `status` (open): `ran`, `skipped` (nothing in the diff is for it), `unavailable` (cannot run here:
 no model, program missing, not approved) or `failed`. An analyzer that did not run is never reported as
 passed.
+
+## Context
+
+The code a reviewer (or a model, later) needs next to the diff, looked up in the existing index of the
+working tree: no second index, no model, no network, and nothing outside the workspace (no linked
+workspace, no memory). There is no call graph ([ADR 0024](../adr/0024-pr-intelligence-boundaries.md)):
+for each symbol in `files[].symbols`, brok finds every indexed chunk whose text holds the name as a whole
+identifier and sorts it:
+
+| `kind` | `found_by` | `approximate` | What it is |
+|---|---|---|---|
+| `definition` | `index_symbol` (the syntax-aware chunker named it) or `definition_pattern` (a line that looks like `fn name`, `def name`, `class name`...) | `false` | Where a symbol with that name is defined. |
+| `test` | `name_search` | `true` | A test file or test module that mentions the name. |
+| `reference` | `name_search` | `true` | Other code that mentions it: a likely caller or user. |
+
+Found by name, a reference may be about another symbol with the same name, and a call through another
+name is missed. Read them as leads, not as a list of callers.
+
+| Field | Meaning |
+|---|---|
+| `status` | `complete`: everything found is in, from an index that is current for every file used. `partial`: something was left out by the limits or the time, or the index is older than some files (`stale_files`). `unavailable`: no workspace or no index; no context says nothing about the code. Open enum. |
+| `basis` | `working_tree`: a review of uncommitted changes, so the index holds the reviewed side. `base`: `--staged`, `--base` or `--head`; the index is of the working tree (in CI, the base), the changes are only in the diff, and lines in changed files are left out. Open enum. |
+| `notes` | Why it is partial or unavailable, and, with `--head`, that the context comes from the base and not from the reviewed head. |
+| `symbols` | The changed symbols looked up, in the order of the diff. Names shorter than 3 characters are not. |
+| `items` | `kind`, `symbol`, `location` (`path` relative to the repository; lines only when reliable), `found_by`, `approximate`, `enclosing` (the function or class around it), `in_diff`, `stale`, and `excerpt`: the indexed text, cut to 2 KiB, secrets masked. One item of each symbol in turn, definitions first, then tests, then references outside the diff before those in it. |
+| `omitted`, `stale_files`, `bytes`, `limits`, `duration_ms` | Items left out, files whose index entry is out of date, the size of the excerpts, the limits used, and the time taken. |
+
+Lines are left out (and `stale` set) when the file changed on disk since it was indexed, and for files of
+the diff when `basis` is `base`. The same index, change and limits give the same context; only a time limit
+that runs out can change it, and the context then says so.
+
+The limits are `review.context` in `brok.yml` ([configuration](../configuration.md#review)): symbols (20),
+items in all (40) and per symbol (6), bytes of excerpts (32 KiB), time (3 s), and `exclude` globs on top of
+`index.exclude`. Files that hold credentials are never indexed, so never in context.
 
 ## Findings
 
