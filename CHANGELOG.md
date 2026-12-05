@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-05
+
+### Added
+
+- Add /work, the development lifecycle workflow (#411)
+
 ## [0.21.0] - 2026-12-05
 
 ### Added
