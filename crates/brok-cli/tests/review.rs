@@ -559,6 +559,11 @@ fn with_head_the_context_comes_from_the_base_and_says_so() {
     write(dir.path(), "src/config.rs", &format!("// moved down\n\n{CHANGED_CONFIG_RS}"));
     git(dir.path(), &["commit", "-qam", "feature"]);
     git(dir.path(), &["switch", "-q", "main"]);
+    // As in CI: the base is checked out, then indexed (on Windows the switch may rewrite line endings).
+    index(dir.path());
+    // Same content written again: a new time, same hash, still current.
+    let path = dir.path().join("src/config.rs");
+    std::fs::write(&path, std::fs::read(&path).unwrap()).unwrap();
     let c = context(&report(dir.path(), &["--head", "feature"], 0)).clone();
     assert_eq!(c.basis, ContextBasis::Base);
     assert!(c.notes[0].contains("(the base)") && c.notes[0].contains("not from the reviewed head"), "{:?}", c.notes);
