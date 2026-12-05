@@ -252,6 +252,47 @@ mod tests {
         assert!(!catalog.get("tdd").unwrap().user_invoked);
     }
 
+    /// The skills a skill's body tells the agent to call
+    /// (`Call the Skill tool with "<name>"`, in either case and possibly across
+    /// a line break).
+    fn called_skills(body: &str) -> Vec<String> {
+        const CALL: &str = "call the Skill tool with \"";
+        let text = body.split_whitespace().collect::<Vec<_>>().join(" ").replace("Call the Skill", "call the Skill");
+        text.split(CALL).skip(1).filter_map(|rest| rest.split_once('"')).map(|(name, _)| name.to_owned()).collect()
+    }
+
+    #[test]
+    fn work_is_a_user_invoked_flow_over_the_lifecycle_skills() {
+        let catalog = Catalog::builtin();
+        let work = catalog.get("work").expect("built-in `work` (brokspace/brok#77)");
+        assert!(work.user_invoked, "/work is typed by the developer");
+        assert_eq!(work.bucket.as_deref(), Some("engineering"));
+        let calls = called_skills(&work.body);
+        for name in ["collaboration-mode", "brok-context", "tdd", "diagnosing-bugs", "code-review"] {
+            assert!(calls.iter().any(|c| c == name), "/work reuses `{name}`, calls {calls:?}");
+        }
+        for command in ["brok verify --json", "brok review --report"] {
+            assert!(work.body.contains(command), "/work runs `{command}`");
+        }
+        let instructions = work.instructions_with_references().unwrap();
+        assert!(instructions.contains("## Reference: report.md"), "brok skill run carries the report format");
+    }
+
+    #[test]
+    fn built_in_skills_only_call_model_invoked_skills_that_exist() {
+        let catalog = Catalog::builtin();
+        let mut checked = 0;
+        for skill in catalog.iter() {
+            let name = &skill.name;
+            for called in called_skills(&skill.body) {
+                let target = catalog.get(&called).unwrap_or_else(|| panic!("`{name}` calls missing skill `{called}`"));
+                assert!(!target.user_invoked, "`{name}` calls user-invoked `{called}`: tell the user to run it");
+                checked += 1;
+            }
+        }
+        assert!(checked >= 10, "expected skill calls in the built-ins, found {checked}");
+    }
+
     #[test]
     fn every_mode_has_a_policy_with_the_shared_rules() {
         use brok_core::collaboration::{Focus, Mode};

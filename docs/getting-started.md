@@ -305,7 +305,7 @@ are removed from the context before anything is sent to an LLM.
 ## 7. Skills
 
 A skill is a small, reusable workflow for AI: a `SKILL.md` file with
-instructions. Brokspace ships 20 of them.
+instructions. Brokspace ships 23 of them.
 
 ```sh
 brok skill list                                    # what is available

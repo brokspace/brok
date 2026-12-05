@@ -1,0 +1,5 @@
+interface:
+  display_name: "Work"
+  short_description: "Take a task from request to validated, reviewed change"
+policy:
+  allow_implicit_invocation: false

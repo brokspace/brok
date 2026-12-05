@@ -71,7 +71,7 @@ that a mode you name overrides the stored one for that task.
 - **Coding agents** (Claude Code, Cursor, Copilot, Codex) get the
   `collaboration-mode` skill from `brok skill export` and the `brok_mode` tool
   from `brok mcp`, which returns the mode in effect and its policy. Other
-  skills (`tdd`, `code-review`, `implement`) keep deciding what must be done;
+  skills (`tdd`, `code-review`, `implement`, `work`) keep deciding what must be done;
   the mode decides how the agent explains, asks and pauses while doing it.
 - **Editors** that call `brok ask` and `brok skill run` get it the same way;
   `brok mode current --json` prints `{"mode", "focus", "source"}` (all `null`
