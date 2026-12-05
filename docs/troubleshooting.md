@@ -116,7 +116,7 @@ is, the command says so and the workspace keeps working where it is: `brok stop`
 - **Mixed versions**: a brok older than 0.19 on a migrated project starts an empty state in `.brokspace/`. Update
   everyone who uses the workspace; `BROKSPACE_NO_MIGRATE=1` keeps a workspace where it is meanwhile.
 - **A project you deleted** leaves its folder in `~/.brokspace/workspaces/`; it holds a `workspace.json` that names the
-  project, so you know what to remove.
+  project. `brok gc` lists it and removes what brok can make again (see below); its memories stay.
 - **A read only home** (some containers and CI) cannot hold the state: point `BROKSPACE_HOME` at a writable folder, or
   brok keeps the state in the project as before.
 
@@ -128,10 +128,32 @@ partition's index, the embedding models shared by your workspaces, and what look
 - the index of a submodule or nested repository that is not part of the workspace now (it is reused if
   the repository comes back);
 - chunk store generations that were replaced;
-- temporary files older than an hour.
+- temporary files older than an hour;
+- model downloads that stopped over an hour ago, and in the workspace's own model folder, models or
+  variants the configuration does not use;
+- the state of workspaces whose project folder is gone (its parent folder must still exist, so a
+  project on a disk that is not plugged in does not count).
 
-The command only reads. Check a path before removing it, with brok stopped. To rebuild an index from
-scratch, use `brok index --rebuild`. Old versions kept inside a LanceDB store are not reported as
+`brok storage` only reads. `brok gc` shows the same list and what removing it would free, and removes
+nothing. `brok gc --apply` removes it after asking; `brok gc --yes` does not ask (scripts), and
+`brok gc --json` prints the plan, or with `--yes` what was removed and what was kept.
+
+What `brok gc` never removes: memories (private, shared, global), `brok.yml` and the rest of the
+project's `.brokspace/`, sources, shard data, member clones, and any folder that holds an Obsidian vault.
+Of a workspace whose project is gone it removes `databases/`, `cache/`, `logs/`, `metrics/`, `run/`,
+`links/` and `shards/`, and the whole folder only when nothing else is in it. It is safe to run while
+brok works:
+
+- it takes the index lock first, so while `brok run` or `brok index` writes the index, index files are
+  kept and the output says to `brok stop` first;
+- it measures again just before removing and leaves what changed since the plan;
+- a workspace whose brok is running is skipped;
+- a file another program holds open (Windows does not delete those, and antivirus scanners hold new
+  files for a moment) is retried for a moment, then kept and reported.
+
+`brok doctor` shows the size of the workspace and what `brok gc` can free, and warns above the limits
+in `storage:` of `brok.yml` (see [configuration.md](configuration.md#storage)). To rebuild an index
+from scratch, use `brok index --rebuild`. Old versions kept inside a LanceDB store are not reported as
 left over.
 
 ### An index made with LanceDB

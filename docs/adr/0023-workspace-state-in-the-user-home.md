@@ -47,7 +47,9 @@ project with only its settings.
 - A project folder is small, clean and safe to commit, share or archive; state follows the user, not the repository.
 - Several people sharing one machine account get a state each per clone, and deleting a project leaves its state
   behind: `brok storage` shows its size and `brok migrate` / `brok doctor` show where it is. Removing orphaned state
-  (a state whose recorded root is gone) is left to a later command, not done by surprise.
+  (a state whose recorded root is gone) is left to a later command, not done by surprise. That command is
+  `brok gc` (brokspace/brok#74): it lists such a state, removes only on `--apply` or `--yes`, and keeps its
+  memories.
 - An older brok opened on a migrated project starts an empty state in `.brokspace/` and a team that mixes versions
   sees two indexes; the changelog says to update together.
 - The id file is the only new thing git could see; `protect_private_files` adds its rule to older `.gitignore` files.

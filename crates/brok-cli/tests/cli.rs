@@ -1262,3 +1262,65 @@ fn a_member_index_made_with_lancedb_is_reported_and_converted() {
     assert!(rebuilt.status.success(), "{}", String::from_utf8_lossy(&rebuilt.stderr));
     assert_eq!(search()["hits"][0]["member"], "plain");
 }
+
+#[test]
+fn gc_shows_a_plan_and_removes_only_with_yes() {
+    let dir = tempfile::tempdir().unwrap();
+    // A home of its own: `brok gc` also clears the state of projects that are
+    // gone, and other tests' projects come and go.
+    let home = dir.path().join(".home");
+    let (project, deleted) = (dir.path().join("project"), dir.path().join("deleted"));
+    let run = |cwd: &Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_brok"))
+            .args(args)
+            .current_dir(cwd)
+            .env("BROK_MODELS_DIR", dir.path().join(".models"))
+            .env("BROKSPACE_HOME", &home)
+            .env("BROK_CONFIG_DIR", dir.path().join(".config"))
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("brok runs")
+    };
+    let init = ["init", "--yes", "--no-agent", "--skip-model", "--no-llm", "--no-integrations", "--no-index"];
+    for root in [&project, &deleted] {
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+        assert!(run(root, &init).status.success());
+        assert!(run(root, &["memory", "add", "keep this decision"]).status.success());
+    }
+    let state_of = |root: &Path| {
+        let id = std::fs::read_to_string(root.join(".brokspace/id")).unwrap();
+        home.join("workspaces").join(id.trim())
+    };
+    let (state, abandoned) = (state_of(&project), state_of(&deleted));
+    let gone = state.join("databases/hot/gone");
+    std::fs::create_dir_all(&gone).unwrap();
+    std::fs::write(gone.join("bm25.bin"), vec![0u8; 4096]).unwrap();
+    std::fs::create_dir_all(abandoned.join("databases/cold")).unwrap();
+    std::fs::write(abandoned.join("databases/cold/bm25.bin"), vec![0u8; 8192]).unwrap();
+    std::fs::remove_dir_all(&deleted).unwrap();
+
+    let plan = json(&run(&project, &["gc", "--json"]));
+    assert_eq!(plan["dry_run"], true);
+    let leftovers = plan["leftovers"].as_array().unwrap();
+    assert!(leftovers.iter().any(|l| l["kind"] == "orphaned_partition" && l["bytes"] == 4096), "{plan}");
+    let others = plan["abandoned_workspaces"].as_array().unwrap();
+    assert_eq!(others.len(), 1, "{plan}");
+    assert_eq!(others[0]["kept"], serde_json::json!(["memory"]));
+    assert!(gone.is_dir(), "a plan removes nothing");
+
+    let unattended = run(&project, &["gc", "--apply"]);
+    assert!(!unattended.status.success(), "no terminal to ask in");
+    assert!(String::from_utf8_lossy(&unattended.stderr).contains("--yes"));
+    assert!(gone.is_dir());
+
+    let done = json(&run(&project, &["gc", "--yes", "--json"]));
+    assert!(done["freed_bytes"].as_u64().unwrap() >= 4096 + 8192, "{done}");
+    assert!(!gone.exists() && !abandoned.join("databases").exists());
+    assert!(std::fs::read_dir(abandoned.join("memory")).unwrap().next().is_some(), "memories stay");
+    let memories = run(&project, &["memory", "list"]);
+    assert!(String::from_utf8_lossy(&memories.stdout).contains("keep this decision"));
+    assert!(project.join(".brokspace/brok.yml").is_file() && project.join("main.rs").is_file());
+    let clean = run(&project, &["gc"]);
+    assert!(String::from_utf8_lossy(&clean.stdout).contains("Nothing to remove"));
+}
