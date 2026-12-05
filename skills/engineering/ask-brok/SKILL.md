@@ -27,6 +27,8 @@ Each step is optional; enter wherever the work already is.
 2. `/to-spec`: turn the conversation into a spec on the issue tracker.
 3. `/to-tickets`: split the spec into tracer-bullet tickets with blocking edges.
 4. `/implement`: build a ticket or spec test-first and close with a review.
+   For one task that has no spec yet, `/work` runs steps 1 to 4 in one flow
+   and closes with `brok verify` and a review.
 5. `/retro`: after a session, improve the agent's environment.
 
 ## Situations
@@ -38,6 +40,7 @@ Each step is optional; enter wherever the work already is.
 | "Write this up as an issue" | `/to-spec` |
 | "This is too big for one PR" | `/to-tickets` |
 | "Build issue #42" | `/implement` |
+| "Do this task with me, start to finish" / "Add retry support to the client" | `/work` |
 | "What needs my attention on the tracker?" | `/triage` |
 | "This bug makes no sense" | the `diagnosing-bugs` skill |
 | "Review my changes" | the `code-review` skill |

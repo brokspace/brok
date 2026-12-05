@@ -40,6 +40,28 @@ The `collaboration-mode` skill adapts the others to your
 [collaboration mode](collaboration-modes.md) (`brok mode set`): how much the
 agent explains, asks and does on its own.
 
+### One task, start to finish: `/work`
+
+`/work <task>` takes one task through eight steps: understand, inspect (the
+index), specify, plan, implement (`tdd`, or `diagnosing-bugs` for a bug),
+validate (`brok verify`), review (`brok review --report`, then the
+`code-review` skill) and summarize. It composes the skills above instead of
+repeating them, and it follows your collaboration mode: in `senior` mode it
+goes ahead with a plan that stays inside the request; in the others it waits
+for you to agree the plan.
+
+In every mode it asks before a scope change or a high-impact action, never
+commits, pushes or merges unless you ask, and keeps its plan in the
+conversation instead of writing files. Its report keeps the result of
+`brok verify` (deterministic), the rule findings of `brok review --report` and
+the AI review apart, and says "not run" for a check that did not run. The
+checks run only after you approved them once with `brok verify` in a terminal:
+the agent never passes `--yes`. Through `brok skill run`, which has no tools,
+it stops after the plan and hands you the commands to run.
+
+For a spec or tickets already on the tracker, `/implement` is the shorter
+flow.
+
 ## Using skills
 
 **In your coding agent** (the main way):

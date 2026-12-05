@@ -59,7 +59,7 @@ A source-control provider declares capabilities (`status`, `history`, `submodule
 
 ## Planned, not available
 
-For clarity, these are tracked but **not** in the product: engineering-context and agent-execution providers; non-Git source control; using relationships in retrieval; the development lifecycle workflow (`/work`). Follow brokspace/brok#108 and the issues it links.
+For clarity, these are tracked but **not** in the product: engineering-context and agent-execution providers; non-Git source control; using relationships in retrieval. Follow brokspace/brok#108 and the issues it links.
 
 ## Writing a provider
 
