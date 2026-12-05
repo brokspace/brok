@@ -12,6 +12,10 @@
 //! Markdown and SARIF outputs ([`to_markdown`], [`to_sarif`]) are mappings of
 //! the same report.
 //!
+//! The optional model analyzer ([`model_request`], [`add_model_review`])
+//! builds what is sent to a model through brok-agent and checks what comes
+//! back; the caller does the asking.
+//!
 //! [`ReviewContext`] is filled by `brok-index` (it needs the index), never
 //! by the analyzers here.
 //!
@@ -21,6 +25,7 @@
 
 mod analyze;
 mod diff;
+mod model;
 mod render;
 mod report;
 
@@ -29,6 +34,10 @@ pub use analyze::{
 };
 
 pub use diff::{ChangeKind, Diff, DiffFile, LineRange};
+pub use model::{
+    LeftOut, MODEL_ANALYZER, ModelAnswer, ModelLimits, ModelOutcome, ModelRequest, ParsedAnswer, add_model_review,
+    model_request, parse_model_answer,
+};
 pub use render::{to_markdown, to_sarif};
 pub use report::{
     AnalyzerRun, AnalyzerStatus, Category, Confidence, ContextBasis, ContextItem, ContextKind, ContextLimits,

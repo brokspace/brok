@@ -1,0 +1,58 @@
+{
+ "id": "defect-underflow-rust",
+ "description": "The last index of a list that may be empty.",
+ "languages": [
+  "rust"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "crates/feed/src/last.rs": [
+   "pub fn count(items: &[String]) -> usize {",
+   "    items.len()",
+   "}"
+  ],
+  "crates/feed/tests/last.rs": [
+   "#[test]",
+   "fn count() {}"
+  ]
+ },
+ "head": {
+  "crates/feed/src/last.rs": [
+   "pub fn count(items: &[String]) -> usize {",
+   "    items.len()",
+   "}",
+   "",
+   "pub fn last(items: &[String]) -> &str {",
+   "    let at = items.len() - 1;",
+   "    &items[at]",
+   "}"
+  ],
+  "crates/feed/tests/last.rs": [
+   "#[test]",
+   "fn count() {}",
+   "#[test]",
+   "fn last() {}"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "integer-underflow",
+    "path": "crates/feed/src/last.rs",
+    "lines": [
+     6,
+     7
+    ],
+    "category": "correctness",
+    "description": "For an empty slice `len() - 1` underflows: a panic in debug, a huge index in release."
+   }
+  ]
+ }
+}

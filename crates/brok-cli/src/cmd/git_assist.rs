@@ -23,10 +23,22 @@ const MAX_STAT_CHARS: usize = 2_000;
 /// Arguments of `brok review`.
 #[derive(Debug, clap::Args)]
 #[command(after_help = "\
-With --report, brok reviews deterministically: no model, no network, no credentials. Exit codes: 0 nothing \
-reaches --fail-on, 1 a finding does (or a required check failed, or an error), 2 usage error, 3 a required \
-analyzer could not run. In a brok workspace with an index, the report also has the code around the change \
-(`context`, from the index of the working tree). It never writes files other than the report, commits or pushes.")]
+With --report alone, brok reviews deterministically: no model, no network, no credentials, nothing leaves the machine. \
+Exit codes: 0 nothing reaches --fail-on, 1 a finding does (or a required check failed, or an error), 2 usage \
+error, 3 a required analyzer could not run. In a brok workspace with an index, the report also has the code \
+around the change (`context`, from the index of the working tree). It never writes files other than the report, \
+commits or pushes.
+
+What is sent where:
+  brok review                       the diff (up to 14,000 characters, without files that hold credentials) and \
+four matching excerpts of the index to the LLM provider of brok.yml, through brok-agent.
+  brok review --report              nothing: no model, no network.
+  brok review --report --with-model the diff of the files the review read (no files that hold credentials, no \
+binary, generated or large files), numbered, with secret-looking values masked, plus excerpts of the review \
+context, at most 14,000 characters in all, to one provider through brok-agent: --provider, else \
+llm.roles.reviewer, else llm.default. A provider on this machine (localhost) keeps it on the machine; any other \
+receives it, and must be named with --provider or llm.roles.reviewer. Model findings are hypotheses: they never \
+fail the run unless --fail-on-hypotheses.")]
 pub struct ReviewArgs {
     /// Review only staged changes.
     #[arg(long)]
@@ -34,14 +46,14 @@ pub struct ReviewArgs {
     /// Review the branch against this ref (e.g. `main`) instead of local changes.
     #[arg(long, conflicts_with = "staged")]
     pub(crate) base: Option<String>,
-    /// LLM provider from `llm.providers` in brok.yml.
+    /// LLM provider from `llm.providers` in brok.yml (with --report, only with --with-model).
     #[arg(short, long)]
-    provider: Option<String>,
+    pub(crate) provider: Option<String>,
     /// Stream JSON events, one per line (see `brok ask --json`).
     #[arg(long)]
     json: bool,
     /// Write a deterministic review report to FILE, or to stdout without one. No model is used.
-    #[arg(long, value_name = "FILE", num_args = 0..=1, conflicts_with_all = ["json", "provider"])]
+    #[arg(long, value_name = "FILE", num_args = 0..=1, conflicts_with = "json")]
     pub(crate) report: Option<Option<PathBuf>>,
     /// Format of the report [default: json].
     #[arg(long, value_enum, value_name = "FORMAT", requires = "report")]
@@ -58,6 +70,12 @@ pub struct ReviewArgs {
     /// Approve the --verify commands for this run only (for CI).
     #[arg(short, long, requires = "verify")]
     pub(crate) yes: bool,
+    /// Also ask a model for findings, through brok-agent. Sends the masked diff and context (see below).
+    #[arg(long, requires = "report")]
+    pub(crate) with_model: bool,
+    /// Let model findings (hypotheses) that reach --fail-on fail the run too.
+    #[arg(long, requires = "with_model")]
+    pub(crate) fail_on_hypotheses: bool,
 }
 
 impl ReviewArgs {

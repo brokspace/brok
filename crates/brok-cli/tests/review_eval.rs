@@ -367,16 +367,25 @@ fn run_case(case: &Case, extra: &[String]) -> Run {
         write(path, content, &mut secrets);
     }
     let indexed = case.expect.context.is_some();
-    if indexed {
-        ok(
-            &brok(
-                root,
-                &["init", "--yes", "--no-agent", "--skip-model", "--no-llm", "--no-integrations", "--no-index"],
-            ),
-            "brok init",
-        );
+    // A model is asked through brok-agent: a workspace with the agent, which
+    // `brok init` installs from next to brok or from PATH.
+    let model = extra.iter().any(|a| a == "--with-model");
+    if indexed || model {
+        let mut init = vec!["init", "--yes", "--skip-model", "--no-llm", "--no-integrations", "--no-index"];
+        if !model {
+            init.push("--no-agent");
+        }
+        ok(&brok(root, &init), "brok init");
         // Keyword search only: no model to download.
         ok(&brok(root, &["config", "set", "embeddings.enabled", "false"]), "brok config set");
+        if model {
+            // `key=value;key=value`, such as `llm.providers.ollama.model=qwen2.5-coder:14b`.
+            for setting in std::env::var("BROK_REVIEW_EVAL_CONFIG").unwrap_or_default().split(';') {
+                if let Some((key, value)) = setting.trim().split_once('=') {
+                    ok(&brok(root, &["config", "set", key.trim(), value.trim()]), "brok config set");
+                }
+            }
+        }
     }
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "base"]);
@@ -401,6 +410,10 @@ fn run_case(case: &Case, extra: &[String]) -> Run {
     let started = Instant::now();
     let out = brok(root, &args);
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    if model {
+        // `--with-model` started brok in the background.
+        let _ = brok(root, &["stop"]);
+    }
     assert!(
         matches!(out.status.code(), Some(0 | 1)),
         "{}: brok review exited with {:?}: {}",
@@ -919,7 +932,9 @@ fn deterministic_review_meets_the_corpus_thresholds() {
 ///   cargo test -p brok-cli --test review_eval -- --ignored --nocapture
 /// ```
 ///
-/// Never in CI: it needs a model. Fails only on what the deterministic run
+/// With `--with-model` every case is a brok workspace with brok-agent (from
+/// next to brok or from PATH), and `BROK_REVIEW_EVAL_CONFIG` holds settings
+/// for it (`key=value;...`, as `brok config set`). Never in CI: it needs a model. Fails only on what the deterministic run
 /// fails on; the model criteria are reported, for the maintainer to judge.
 #[test]
 #[ignore = "manual: needs BROK_REVIEW_EVAL_ARGS, and a model for --with-model"]

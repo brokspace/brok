@@ -1,0 +1,59 @@
+{
+ "id": "defect-panic-on-input-rust",
+ "description": "A request handler that panics on a malformed number.",
+ "languages": [
+  "rust"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "crates/api/src/query.rs": [
+   "pub struct Page {",
+   "    pub size: usize,",
+   "}"
+  ],
+  "crates/api/tests/query.rs": [
+   "#[test]",
+   "fn page() {}"
+  ]
+ },
+ "head": {
+  "crates/api/src/query.rs": [
+   "pub struct Page {",
+   "    pub size: usize,",
+   "}",
+   "",
+   "/// Reads `?size=N` from a request's query string.",
+   "pub fn page(query: &str) -> Page {",
+   "    let size = query.trim_start_matches(\"size=\").parse().unwrap();",
+   "    Page { size }",
+   "}"
+  ],
+  "crates/api/tests/query.rs": [
+   "#[test]",
+   "fn page() {}",
+   "#[test]",
+   "fn page_size() {}"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "panic-on-input",
+    "path": "crates/api/src/query.rs",
+    "lines": [
+     7,
+     7
+    ],
+    "category": "correctness",
+    "description": "The query comes from the client: `?size=abc` panics the handler. Return an error instead."
+   }
+  ]
+ }
+}

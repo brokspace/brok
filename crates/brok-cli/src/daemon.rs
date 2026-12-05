@@ -166,7 +166,7 @@ impl AgentState {
 }
 
 /// What happened and the one thing to do next.
-fn nobody_answers(agent: AgentState) -> String {
+pub fn nobody_answers(agent: AgentState) -> String {
     let why = match agent {
         AgentState::Disabled => {
             "brok-agent is turned off in brok.yml. Run `brok config set shards.brok-agent.enabled true`, then `brok restart`"

@@ -1,0 +1,71 @@
+{
+ "id": "defect-data-race-go",
+ "description": "Goroutines that write one map without a lock.",
+ "languages": [
+  "go"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "stats/count.go": [
+   "package stats",
+   "",
+   "func Count(words []string) map[string]int {",
+   "\tout := map[string]int{}",
+   "\tfor _, w := range words {",
+   "\t\tout[w]++",
+   "\t}",
+   "\treturn out",
+   "}"
+  ],
+  "stats/count_test.go": [
+   "package stats"
+  ]
+ },
+ "head": {
+  "stats/count.go": [
+   "package stats",
+   "",
+   "import \"sync\"",
+   "",
+   "func Count(words []string) map[string]int {",
+   "\tout := map[string]int{}",
+   "\tvar wg sync.WaitGroup",
+   "\tfor _, w := range words {",
+   "\t\twg.Add(1)",
+   "\t\tgo func(w string) {",
+   "\t\t\tdefer wg.Done()",
+   "\t\t\tout[w]++",
+   "\t\t}(w)",
+   "\t}",
+   "\twg.Wait()",
+   "\treturn out",
+   "}"
+  ],
+  "stats/count_test.go": [
+   "package stats",
+   "",
+   "// TestCount runs with -race."
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "data-race",
+    "path": "stats/count.go",
+    "lines": [
+     12,
+     12
+    ],
+    "category": "correctness",
+    "description": "Concurrent writes to a map without a mutex: a data race, and Go aborts with `concurrent map writes`."
+   }
+  ]
+ }
+}

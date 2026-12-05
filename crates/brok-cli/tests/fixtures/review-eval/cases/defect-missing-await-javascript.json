@@ -1,0 +1,66 @@
+{
+ "id": "defect-missing-await-javascript",
+ "description": "An async lookup used without await, so the check reads a promise.",
+ "languages": [
+  "javascript"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "src/auth.js": [
+   "const db = require('./db');",
+   "",
+   "async function findUser(id) {",
+   "  return db.users.get(id);",
+   "}",
+   "",
+   "module.exports = { findUser };"
+  ],
+  "test/auth.test.js": [
+   "test('findUser', () => {});"
+  ]
+ },
+ "head": {
+  "src/auth.js": [
+   "const db = require('./db');",
+   "",
+   "async function findUser(id) {",
+   "  return db.users.get(id);",
+   "}",
+   "",
+   "function canLogin(id) {",
+   "  const user = findUser(id);",
+   "  if (!user.active) {",
+   "    return false;",
+   "  }",
+   "  return true;",
+   "}",
+   "",
+   "module.exports = { findUser, canLogin };"
+  ],
+  "test/auth.test.js": [
+   "test('findUser', () => {});",
+   "test('canLogin', () => {});"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "missing-await",
+    "path": "src/auth.js",
+    "lines": [
+     8,
+     9
+    ],
+    "category": "correctness",
+    "description": "findUser is async: `user` is a Promise, `user.active` is undefined, so every user can log in."
+   }
+  ]
+ }
+}

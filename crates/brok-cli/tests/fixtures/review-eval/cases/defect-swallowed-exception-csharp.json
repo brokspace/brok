@@ -1,0 +1,76 @@
+{
+ "id": "defect-swallowed-exception-csharp",
+ "description": "A save that reports success when it failed.",
+ "languages": [
+  "csharp"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "src/Store/Orders.cs": [
+   "namespace Store;",
+   "",
+   "public class Orders",
+   "{",
+   "    private readonly IDb db;",
+   "    public Orders(IDb db) { this.db = db; }",
+   "}"
+  ],
+  "tests/Store.Tests/OrdersTests.cs": [
+   "namespace Store.Tests;",
+   "",
+   "public class OrdersTests {}"
+  ]
+ },
+ "head": {
+  "src/Store/Orders.cs": [
+   "namespace Store;",
+   "",
+   "public class Orders",
+   "{",
+   "    private readonly IDb db;",
+   "    public Orders(IDb db) { this.db = db; }",
+   "",
+   "    public bool Save(Order order)",
+   "    {",
+   "        try",
+   "        {",
+   "            db.Insert(order);",
+   "        }",
+   "        catch (Exception)",
+   "        {",
+   "        }",
+   "        return true;",
+   "    }",
+   "}"
+  ],
+  "tests/Store.Tests/OrdersTests.cs": [
+   "namespace Store.Tests;",
+   "",
+   "public class OrdersTests",
+   "{",
+   "    // Save next",
+   "}"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "swallowed-exception",
+    "path": "src/Store/Orders.cs",
+    "lines": [
+     14,
+     17
+    ],
+    "category": "correctness",
+    "description": "Every exception is swallowed and Save returns true: callers think a failed order was stored."
+   }
+  ]
+ }
+}

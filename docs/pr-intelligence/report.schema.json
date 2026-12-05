@@ -15,7 +15,7 @@
           "type": "string"
         },
         "message": {
-          "description": "Why it did not run, or failed.",
+          "description": "Why it did not run, or failed; for one that ran, what it left out.",
           "type": [
             "string",
             "null"
