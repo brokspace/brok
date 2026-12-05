@@ -16,13 +16,14 @@ use crate::measure::{self, Measured, Sandbox, dir_size};
 use crate::report::{Environment, FixtureInfo, Report, SCHEMA_VERSION, Scenario, Status};
 
 /// Scenario names, in execution order.
-pub const ALL: [&str; 9] = [
+pub const ALL: [&str; 10] = [
     "init",
     "index-initial",
     "index-noop",
     "index-incremental",
     "search",
     "idle-daemon",
+    "review",
     "multi-repo",
     "multi-workspace-idle",
     "llm-answer",
@@ -163,13 +164,13 @@ pub fn run(opts: &Options) -> Result<Report> {
         }
     }
     // Picking a later scenario alone still needs an index to measure.
-    let index_dependents = ["index-noop", "index-incremental", "search", "idle-daemon"];
+    let index_dependents = ["index-noop", "index-incremental", "search", "idle-daemon", "review"];
     if init_ok && !wanted(opts, "index-initial") && index_dependents.iter().any(|n| wanted(opts, n)) {
         ctx.run_ok(&ws, &["index"])?;
     }
     let skip_rest = |name: &str| Scenario::skipped(name, "init failed, so nothing else could run");
 
-    for name in ["index-initial", "index-noop", "index-incremental", "search", "idle-daemon"] {
+    for name in ["index-initial", "index-noop", "index-incremental", "search", "idle-daemon", "review"] {
         if !wanted(opts, name) {
             continue;
         }
@@ -185,6 +186,7 @@ pub fn run(opts: &Options) -> Result<Report> {
                 one_shot(&ctx, name, &ws, &["index"])?
             }
             "search" => search(&ctx, &ws, &fixture)?,
+            "review" => review(&ctx, &ws, base.path())?,
             _ => idle_daemon(&ctx, &ws)?,
         };
         scenarios.push(s);
@@ -254,6 +256,50 @@ fn search(ctx: &Ctx<'_>, ws: &Path, fixture: &Fixture) -> Result<Scenario> {
     s.extra.insert("p50_ms".into(), percentile(&times, 50) as f64);
     s.extra.insert("p95_ms".into(), percentile(&times, 95) as f64);
     s.reason = failed.then(|| "a search exited with an error".to_owned());
+    Ok(s)
+}
+
+/// Runs of `brok review --report` in the review scenario.
+const REVIEW_RUNS: usize = 10;
+
+/// `brok review --report` on a change to one function, with a current index:
+/// the deterministic analyzers and the review context (brokspace/brok#170).
+/// The change is undone afterwards.
+fn review(ctx: &Ctx<'_>, ws: &Path, out: &Path) -> Result<Scenario> {
+    let restore = fixture::change_for_review(ws)?;
+    ctx.run_ok(ws, &["index"])?;
+    let report = out.join("review.json");
+    let report_arg = report.to_string_lossy().into_owned();
+    let before = ctx.sandbox.git_calls();
+    let mut times: Vec<u64> = Vec::new();
+    let (mut cpu, mut peak, mut read, mut write) = (0, 0, 0, 0);
+    let mut failed = false;
+    for _ in 0..REVIEW_RUNS {
+        let m = measure::run_to_completion(&mut ctx.brok(ws, &["review", "--report", &report_arg]))?;
+        failed |= !m.success;
+        times.push(m.wall.as_millis() as u64);
+        cpu += m.cpu_ms;
+        peak = peak.max(m.peak_rss);
+        read += m.read_bytes;
+        write += m.write_bytes;
+    }
+    let git_calls = ctx.sandbox.git_calls().zip(before).map(|(a, b)| a - b);
+    restore()?;
+    ctx.run_ok(ws, &["index"])?;
+    times.sort_unstable();
+    let total: u64 = times.iter().sum();
+    let mut s = Scenario::new("review", if failed { Status::Failed } else { Status::Passed });
+    s.wall_ms = Some(total);
+    s.cpu_ms = Some(cpu);
+    s.cpu_percent = Some(if total == 0 { 0.0 } else { (cpu as f64 / total as f64 * 1000.0).round() / 10.0 });
+    s.peak_rss_bytes = Some(peak);
+    s.io_read_bytes = Some(read);
+    s.io_write_bytes = Some(write);
+    s.git_subprocesses = git_calls;
+    s.extra.insert("runs".into(), times.len() as f64);
+    s.extra.insert("p50_ms".into(), percentile(&times, 50) as f64);
+    s.extra.insert("p95_ms".into(), percentile(&times, 95) as f64);
+    s.reason = failed.then(|| "a review exited with an error".to_owned());
     Ok(s)
 }
 

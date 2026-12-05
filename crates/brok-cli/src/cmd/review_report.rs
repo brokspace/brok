@@ -14,9 +14,11 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use brok_core::Workspace;
 use brok_core::review::{
-    self, Checks, Diff, Options, Report, RunStatus, Severity, Source, Target, TargetKind, Verification,
+    self, Checks, ContextBasis, ContextStatus, Diff, Options, Report, ReviewContext, RunStatus, Severity, Source,
+    Target, TargetKind, Verification,
 };
 use brok_core::verify::{Approvals, Changes, display_command, visible};
+use brok_index::{ChangedFile, ContextRequest};
 
 use super::git_assist::ReviewArgs;
 use crate::ui;
@@ -106,7 +108,8 @@ pub async fn run(cwd: &Path, args: ReviewArgs) -> Result<ExitCode> {
         },
     };
 
-    let report = review::analyze(&diff, &plan.source, plan.target, Options { checks });
+    let mut report = review::analyze(&diff, &plan.source, plan.target.clone(), Options { checks });
+    report.context = Some(context(cwd, &top, &plan, &report).await);
     report.validate().context("brok wrote a report that breaks its own contract; please report this bug")?;
     let body = match args.format.unwrap_or(Format::Json) {
         Format::Json => serde_json::to_string_pretty(&report)? + "\n",
@@ -256,6 +259,124 @@ async fn checks(
     }))
 }
 
+/// The code around the change, from the index of the brok workspace this
+/// repository is in (brokspace/brok#170). Only the working tree's index is
+/// read: with `--head`, that is the base, and the context says so.
+async fn context(cwd: &Path, top: &Path, plan: &Plan, report: &Report) -> ReviewContext {
+    let basis =
+        if matches!(plan.source, Source::WorkingTree(_)) { ContextBasis::WorkingTree } else { ContextBasis::Base };
+    let Ok(workspace) = Workspace::discover(cwd) else {
+        let limits = brok_core::config::ReviewContextConfig::default();
+        let note = "this repository is not in a brok workspace: run `brok init` and `brok index` for review context";
+        return brok_index::unavailable_context(basis, &limits, vec![note.into()]);
+    };
+    let limits = workspace.config().review.context.clone();
+    let Some(map) = PathMap::new(top, workspace.root()) else {
+        let note = "the brok workspace and the git repository do not contain one another";
+        return brok_index::unavailable_context(basis, &limits, vec![note.into()]);
+    };
+    let mut outside = 0;
+    let files = report
+        .files
+        .iter()
+        .filter_map(|file| {
+            let path = map.to_workspace(&file.path);
+            if path.is_none() {
+                outside += 1;
+            }
+            Some(ChangedFile {
+                path: path?,
+                old_path: file.old_path.as_deref().and_then(|old| map.to_workspace(old)),
+                deleted: file.change == review::ChangeKind::Deleted,
+                binary: file.binary,
+                symbols: file.symbols.clone(),
+            })
+        })
+        .collect();
+    let mut context = brok_index::review_context(&workspace, &ContextRequest { files, basis, limits }).await;
+    let before = context.items.len();
+    context.items.retain_mut(|item| match map.to_repository(&item.location.path) {
+        Some(path) => {
+            item.location.path = path;
+            true
+        }
+        None => false,
+    });
+    let left = before - context.items.len();
+    if left > 0 {
+        context.omitted += u32::try_from(left).unwrap_or(u32::MAX);
+        context.bytes = context.items.iter().map(|i| i.excerpt.len() as u64).sum();
+        context.notes.push(format!("{left} item(s) outside this repository left out"));
+    }
+    if outside > 0 && context.status != ContextStatus::Unavailable {
+        context.status = ContextStatus::Partial;
+        context
+            .notes
+            .push(format!("{outside} changed file(s) outside the brok workspace, which its index does not cover"));
+    }
+    if let Some(head) = &plan.target.head
+        && basis == ContextBasis::Base
+        && plan.target.kind == TargetKind::Range
+    {
+        context.notes.insert(
+            0,
+            format!(
+                "context comes from the index of the working tree (the base), not from the reviewed head {}: the \
+                 head's changes are only in the diff, and lines in changed files are left out",
+                &head[..head.len().min(12)]
+            ),
+        );
+    } else if basis == ContextBasis::Base {
+        context.notes.insert(
+            0,
+            "context comes from the index of the working tree, which is not the reviewed side: lines in changed \
+             files are left out"
+                .into(),
+        );
+    }
+    context
+}
+
+/// Paths of the repository (diff and report) and of the workspace (index),
+/// when one folder holds the other.
+struct PathMap {
+    /// Where the workspace root is in the repository (`""`: the same folder).
+    workspace_in_repository: Option<String>,
+    /// Where the repository is in the workspace, when the workspace is above it.
+    repository_in_workspace: Option<String>,
+}
+
+impl PathMap {
+    fn new(top: &Path, root: &Path) -> Option<Self> {
+        let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let (top, root) = (canonical(top), canonical(root));
+        let relative = |p: &Path| p.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+        if let Ok(inside) = root.strip_prefix(&top) {
+            return Some(Self { workspace_in_repository: Some(relative(inside)), repository_in_workspace: None });
+        }
+        let above = top.strip_prefix(&root).ok()?;
+        Some(Self { workspace_in_repository: None, repository_in_workspace: Some(relative(above)) })
+    }
+
+    fn to_workspace(&self, path: &str) -> Option<String> {
+        match (&self.workspace_in_repository, &self.repository_in_workspace) {
+            (Some(prefix), _) if prefix.is_empty() => Some(path.to_owned()),
+            (Some(prefix), _) => path.strip_prefix(prefix.as_str())?.strip_prefix('/').map(str::to_owned),
+            (None, Some(prefix)) => Some(format!("{prefix}/{path}")),
+            (None, None) => None,
+        }
+    }
+
+    fn to_repository(&self, path: &str) -> Option<String> {
+        match (&self.workspace_in_repository, &self.repository_in_workspace) {
+            (Some(prefix), _) if prefix.is_empty() => Some(path.to_owned()),
+            (Some(prefix), _) => Some(format!("{prefix}/{path}")),
+            (None, Some(prefix)) => path.strip_prefix(prefix.as_str())?.strip_prefix('/').map(str::to_owned),
+            (None, None) => None,
+        }
+    }
+}
+
 /// One line on stderr: stdout may be the report.
 fn summarize(report: &Report, written: Option<&Path>) {
     let counts = &report.summary.findings;
@@ -270,6 +391,20 @@ fn summarize(report: &Report, written: Option<&Path>) {
         "Review {status}: {} error(s), {} warning(s), {} note(s){place}",
         counts.error, counts.warning, counts.note
     ));
+    if let Some(context) = &report.context {
+        let status = match context.status {
+            ContextStatus::Complete => "complete",
+            ContextStatus::Partial => "partial",
+            ContextStatus::Unavailable => "unavailable",
+            ContextStatus::Other => "other",
+        };
+        let why = match context.status {
+            ContextStatus::Unavailable => context.notes.last().map(|n| format!(": {n}")).unwrap_or_default(),
+            ContextStatus::Partial => " (the report's context notes say why)".to_owned(),
+            _ => String::new(),
+        };
+        ui::note(&format!("Context {status}, {} item(s){why}", context.items.len()));
+    }
     for analyzer in report.analyzers.iter().filter(|a| a.required && a.message.is_some()) {
         ui::warn(&format!("{}: {}", analyzer.id, analyzer.message.as_deref().unwrap_or_default()));
     }

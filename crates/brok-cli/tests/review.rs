@@ -410,3 +410,215 @@ fn review_without_report_works_as_before() {
     let out = brok(outside.path(), &["review"]);
     assert_eq!(out.status.code(), Some(1));
 }
+
+// Review context (brokspace/brok#170): a bounded lookup in the index of the working tree.
+
+use brok_core::review::{ContextBasis, ContextKind, ContextMethod, ContextStatus, ReviewContext};
+
+const CONFIG_RS: &str = "pub fn load_config(path: &str) -> String {\n    path.to_owned()\n}\n";
+const CHANGED_CONFIG_RS: &str = "pub fn load_config(path: &str) -> String {\n    path.trim().to_owned()\n}\n";
+
+/// A committed brok workspace, indexed, where `load_config` is defined, called and tested.
+fn indexed_repo(extra_config: &str) -> tempfile::TempDir {
+    let dir = repo(&[
+        ("src/config.rs", CONFIG_RS),
+        ("src/main.rs", "fn main() {\n    let c = load_config(\"a\");\n    println!(\"{c}\");\n}\n"),
+        ("src/other.rs", "// reload_config and load_configs are other names.\nfn reload_config() {}\n"),
+        ("tests/config.rs", "#[test]\nfn loads() {\n    assert_eq!(load_config(\"x\"), \"x\");\n}\n"),
+    ]);
+    let init = brok(
+        dir.path(),
+        &["init", "--yes", "--no-agent", "--skip-model", "--no-llm", "--no-integrations", "--no-index"],
+    );
+    assert!(init.status.success(), "init failed: {}", stderr(&init));
+    // Keyword search only: no model to download.
+    let set = brok(dir.path(), &["config", "set", "embeddings.enabled", "false"]);
+    assert!(set.status.success(), "{}", stderr(&set));
+    let config = dir.path().join(".brokspace/brok.yml");
+    let mut yaml = std::fs::read_to_string(&config).unwrap();
+    yaml.push_str(extra_config);
+    std::fs::write(config, yaml).unwrap();
+    index(dir.path());
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-qm", "workspace"]);
+    dir
+}
+
+fn index(dir: &Path) {
+    let out = brok(dir, &["index"]);
+    assert!(out.status.success(), "brok index failed: {}", stderr(&out));
+}
+
+fn context(report: &Report) -> &ReviewContext {
+    report.context.as_ref().expect("brok review --report always says what became of the context")
+}
+
+/// (kind, path, start line) of every item.
+fn items(context: &ReviewContext) -> Vec<(ContextKind, &str, Option<u32>)> {
+    context.items.iter().map(|i| (i.kind, i.location.path.as_str(), i.location.start_line)).collect()
+}
+
+#[test]
+fn context_has_definitions_references_and_tests_of_the_changed_symbols() {
+    let dir = indexed_repo("");
+    write(dir.path(), "src/config.rs", CHANGED_CONFIG_RS);
+    index(dir.path());
+    let r = report(dir.path(), &[], 0);
+    let c = context(&r);
+    assert_eq!(c.status, ContextStatus::Complete, "{:?}", c.notes);
+    assert_eq!(c.basis, ContextBasis::WorkingTree);
+    assert_eq!(c.symbols, ["load_config"]);
+    assert_eq!(
+        items(c),
+        [
+            (ContextKind::Definition, "src/config.rs", Some(1)),
+            (ContextKind::Test, "tests/config.rs", Some(3)),
+            (ContextKind::Reference, "src/main.rs", Some(2)),
+        ],
+        "whole names only: `reload_config` is not `load_config`"
+    );
+    let definition = &c.items[0];
+    assert!(definition.in_diff && !definition.approximate && definition.excerpt.contains("path.trim()"));
+    assert!(matches!(definition.found_by, ContextMethod::IndexSymbol | ContextMethod::DefinitionPattern));
+    let reference = &c.items[2];
+    assert!(reference.approximate && !reference.in_diff);
+    assert_eq!(
+        (reference.found_by, reference.excerpt.as_str()),
+        (ContextMethod::NameSearch, "let c = load_config(\"a\");")
+    );
+    assert_eq!(c.bytes, c.items.iter().map(|i| i.excerpt.len() as u64).sum::<u64>());
+    assert_eq!(r.status, RunStatus::Complete, "the context does not change the review's status");
+
+    // Deterministic: the same index and change give the same context.
+    let mut again = context(&report(dir.path(), &[], 0)).clone();
+    again.duration_ms = c.duration_ms;
+    assert_eq!(&again, c);
+
+    // Markdown lists it.
+    let out = brok(dir.path(), &["review", "--report", "--format", "markdown"]);
+    let markdown = String::from_utf8(out.stdout).unwrap();
+    assert!(markdown.contains("## Context") && markdown.contains("`src/main.rs:2`"), "{markdown}");
+}
+
+#[test]
+fn a_stale_index_gives_a_partial_context_without_unreliable_lines() {
+    let dir = indexed_repo("");
+    // Not indexed since: the index still has the old text.
+    write(dir.path(), "src/config.rs", CHANGED_CONFIG_RS);
+    let r = report(dir.path(), &[], 0);
+    let c = context(&r);
+    assert_eq!(c.status, ContextStatus::Partial);
+    assert_eq!(c.stale_files, 1);
+    assert!(c.notes.iter().any(|n| n.contains("run `brok index`")), "{:?}", c.notes);
+    let definition = c.items.iter().find(|i| i.kind == ContextKind::Definition).unwrap();
+    assert!(definition.stale && definition.location.start_line.is_none());
+    let reference = c.items.iter().find(|i| i.kind == ContextKind::Reference).unwrap();
+    assert_eq!(reference.location.start_line, Some(2), "a current file keeps its lines");
+
+    // Renamed and deleted, then indexed: current again, at the new path.
+    git(dir.path(), &["checkout", "--", "src/config.rs"]);
+    git(dir.path(), &["mv", "src/config.rs", "src/settings.rs"]);
+    write(dir.path(), "src/settings.rs", CHANGED_CONFIG_RS);
+    std::fs::remove_file(dir.path().join("tests/config.rs")).unwrap();
+    let c = context(&report(dir.path(), &[], 0)).clone();
+    assert_eq!((c.status, c.stale_files), (ContextStatus::Partial, 3), "{:?}", c.notes);
+    index(dir.path());
+    let c = context(&report(dir.path(), &[], 0)).clone();
+    assert_eq!(c.status, ContextStatus::Complete, "{:?}", c.notes);
+    assert_eq!(
+        items(&c),
+        [(ContextKind::Definition, "src/settings.rs", Some(1)), (ContextKind::Reference, "src/main.rs", Some(2))]
+    );
+}
+
+#[test]
+fn without_an_index_the_context_is_unavailable() {
+    // Not a brok workspace.
+    let dir = repo(&[("src/a.rs", "pub fn alpha() {\n    1;\n}\n")]);
+    write(dir.path(), "src/a.rs", "pub fn alpha() {\n    2;\n}\n");
+    let r = report(dir.path(), &[], 0);
+    assert_eq!(context(&r).status, ContextStatus::Unavailable);
+    assert!(context(&r).notes[0].contains("brok init"));
+    assert_eq!(r.status, RunStatus::Complete);
+
+    // A workspace that was never indexed.
+    let init = brok(
+        dir.path(),
+        &["init", "--yes", "--no-agent", "--skip-model", "--no-llm", "--no-integrations", "--no-index"],
+    );
+    assert!(init.status.success(), "{}", stderr(&init));
+    let c = context(&report(dir.path(), &[], 0)).clone();
+    assert_eq!(c.status, ContextStatus::Unavailable);
+    assert!(c.items.is_empty() && c.notes.iter().any(|n| n.contains("brok index")), "{:?}", c.notes);
+}
+
+#[test]
+fn with_head_the_context_comes_from_the_base_and_says_so() {
+    let dir = indexed_repo("");
+    git(dir.path(), &["switch", "-q", "-c", "feature"]);
+    write(dir.path(), "src/config.rs", &format!("// moved down\n\n{CHANGED_CONFIG_RS}"));
+    git(dir.path(), &["commit", "-qam", "feature"]);
+    git(dir.path(), &["switch", "-q", "main"]);
+    // As in CI: the base is checked out, then indexed (on Windows the switch may rewrite line endings).
+    index(dir.path());
+    // Same content written again: a new time, same hash, still current.
+    let path = dir.path().join("src/config.rs");
+    std::fs::write(&path, std::fs::read(&path).unwrap()).unwrap();
+    let c = context(&report(dir.path(), &["--head", "feature"], 0)).clone();
+    assert_eq!(c.basis, ContextBasis::Base);
+    assert!(c.notes[0].contains("(the base)") && c.notes[0].contains("not from the reviewed head"), "{:?}", c.notes);
+    assert_eq!(c.status, ContextStatus::Complete, "the base is indexed: {:?}", c.notes);
+    let definition = c.items.iter().find(|i| i.kind == ContextKind::Definition).unwrap();
+    assert!(definition.in_diff && definition.location.start_line.is_none(), "base lines are not the head's");
+    assert!(definition.excerpt.contains("path.to_owned()"), "the base's text: {}", definition.excerpt);
+    let reference = c.items.iter().find(|i| i.kind == ContextKind::Reference).unwrap();
+    assert_eq!(reference.location.start_line, Some(2), "a file the diff does not touch keeps its lines");
+}
+
+#[test]
+fn the_limits_and_exclusions_come_from_brok_yml() {
+    let dir = indexed_repo("review:\n  context:\n    max_symbols: 1\n");
+    write(dir.path(), "src/config.rs", &format!("{CHANGED_CONFIG_RS}\npub fn save_config() {{}}\n"));
+    index(dir.path());
+    let c = context(&report(dir.path(), &[], 0)).clone();
+    assert_eq!((c.symbols.len(), c.limits.max_symbols), (1, 1));
+    assert_eq!(c.status, ContextStatus::Partial);
+    assert!(c.notes.iter().any(|n| n.contains("first 1 of 2")), "{:?}", c.notes);
+
+    let dir = indexed_repo("review:\n  context:\n    exclude: ['tests/**']\n");
+    write(dir.path(), "src/config.rs", CHANGED_CONFIG_RS);
+    index(dir.path());
+    let c = context(&report(dir.path(), &[], 0)).clone();
+    assert_eq!(c.status, ContextStatus::Complete, "{:?}", c.notes);
+    assert_eq!(
+        items(&c),
+        [(ContextKind::Definition, "src/config.rs", Some(1)), (ContextKind::Reference, "src/main.rs", Some(2))],
+        "the test is excluded"
+    );
+
+    let dir = indexed_repo("review:\n  context:\n    max_items: 1\n");
+    write(dir.path(), "src/config.rs", CHANGED_CONFIG_RS);
+    index(dir.path());
+    let c = context(&report(dir.path(), &[], 0)).clone();
+    assert_eq!((c.items.len(), c.omitted, c.status), (1, 2, ContextStatus::Partial));
+    assert_eq!(c.items[0].kind, ContextKind::Definition);
+
+    let dir = indexed_repo("review:\n  context:\n    max_bytes: 40\n");
+    write(dir.path(), "src/config.rs", CHANGED_CONFIG_RS);
+    index(dir.path());
+    let c = context(&report(dir.path(), &[], 0)).clone();
+    assert!(c.bytes <= 40 && c.omitted > 0 && c.status == ContextStatus::Partial, "{c:?}");
+}
+
+#[test]
+fn files_without_recognized_definitions_have_nothing_to_look_up() {
+    let dir = indexed_repo("");
+    write(dir.path(), "notes.txt", "hello\n");
+    git(dir.path(), &["add", "notes.txt"]);
+    git(dir.path(), &["commit", "-qm", "notes"]);
+    write(dir.path(), "notes.txt", "hello again\n");
+    index(dir.path());
+    let c = context(&report(dir.path(), &[], 0)).clone();
+    assert_eq!(c.status, ContextStatus::Complete);
+    assert!(c.items.is_empty() && c.notes.iter().any(|n| n.contains("no definition brok recognizes")), "{:?}", c.notes);
+}

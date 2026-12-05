@@ -3,7 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use brok_core::review::{AnalyzerStatus, Category, ChangeKind, Finding, Report, ReportError, TargetKind};
+use brok_core::review::{
+    AnalyzerStatus, Category, ChangeKind, ContextBasis, ContextKind, ContextMethod, ContextStatus, Finding, Report,
+    ReportError, TargetKind,
+};
 
 fn fixtures(kind: &str) -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/review").join(kind);
@@ -44,6 +47,15 @@ fn values_added_by_a_later_version_are_kept_as_other() {
 }
 
 #[test]
+fn context_kinds_added_by_a_later_version_are_kept_as_other() {
+    let report = read(&fixtures("valid").into_iter().find(|p| p.ends_with("with-context.json")).unwrap()).unwrap();
+    let context = report.context.expect("the fixture has a context");
+    assert_eq!((context.status, context.basis), (ContextStatus::Partial, ContextBasis::Base));
+    assert_eq!((context.items[2].kind, context.items[2].found_by), (ContextKind::Other, ContextMethod::Other));
+    assert!(context.items[1].approximate && context.items[0].location.start_line.is_none());
+}
+
+#[test]
 fn a_report_without_any_model_is_complete_on_its_own() {
     let report = read(&fixtures("valid").into_iter().find(|p| p.ends_with("deterministic.json")).unwrap()).unwrap();
     assert!(report.findings.iter().all(|f| f.provenance.kind == brok_core::review::ProvenanceKind::Rule));
@@ -54,6 +66,7 @@ fn invalid_reports_are_refused_with_the_reason() {
     let expected = [
         ("absolute-path", "relative path"),
         ("bad-rule-id", "rule_id"),
+        ("context-outside", "context item 1"),
         ("end-before-start", "end_line is before"),
         ("line-zero", "counted from 1"),
         ("missing-rule-id", "missing field `rule_id`"),

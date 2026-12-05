@@ -270,6 +270,25 @@ step in CI: a fresh checkout has nothing uncommitted, so `--changed` would skip 
 `--yes` runs the commands of the branch being tested. As with any job that runs a contributor's code, give
 it no secrets: use `pull_request`, not `pull_request_target`.
 
+## `review`
+
+Settings of `brok review --report` ([the review report](pr-intelligence/report.md)). A brok older than this
+key stops on it.
+
+`review.context` bounds the code around a change that the report takes from the index
+([Context](pr-intelligence/report.md#context)):
+
+| Key | Default | Description |
+|---|---|---|
+| `max_symbols` | `20` | Changed symbols looked up, in the order of the diff. |
+| `max_items` | `40` | Items in all. |
+| `max_items_per_symbol` | `6` | Items per symbol. |
+| `max_bytes` | `32768` | Bytes of all the excerpts. |
+| `max_ms` | `3000` | Time for the whole lookup, in milliseconds. |
+| `exclude` | `[]` | Globs (relative to the workspace root) of files never used as context, on top of `index.exclude`. |
+
+What a limit leaves out is counted in the report, and the context is then `partial`.
+
 ## `llm`
 
 OpenAI-compatible chat completion endpoints used by `brok-agent`.

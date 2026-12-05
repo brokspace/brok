@@ -9,8 +9,8 @@
 use serde_json::{Value, json};
 
 use super::report::{
-    AnalyzerRun, AnalyzerStatus, Confidence, Finding, FindingKind, Report, RunStatus, Severity, SuppressionSource,
-    TargetKind, VerificationResult,
+    AnalyzerRun, AnalyzerStatus, Confidence, ContextBasis, ContextStatus, Finding, FindingKind, Report, ReviewContext,
+    RunStatus, Severity, SuppressionSource, TargetKind, VerificationResult,
 };
 
 /// The report as Markdown, for a terminal, a file or a pull request comment.
@@ -65,6 +65,10 @@ pub fn to_markdown(report: &Report) -> String {
         for step in checks.steps.iter().filter(|s| s.status == "failed" && !s.output.trim().is_empty()) {
             out.push_str(&format!("Output of {}:\n\n{}\n", code(&step.name), fenced(step.output.trim_end())));
         }
+    }
+
+    if let Some(context) = &report.context {
+        write_context(&mut out, context);
     }
 
     out.push_str("## Analyzers\n\n| Analyzer | Required | Status | Message |\n|---|---|---|---|\n");
@@ -134,6 +138,51 @@ fn write_finding(out: &mut String, finding: &Finding) {
     out.push_str(&format!("{}\n", fenced(&finding.evidence.join("\n"))));
     if let Some(remediation) = &finding.remediation {
         out.push_str(&format!("**What to do:** {}\n\n", text(remediation)));
+    }
+}
+
+/// The context as a table, without excerpts: they are in the JSON.
+fn write_context(out: &mut String, context: &ReviewContext) {
+    let status = match context.status {
+        ContextStatus::Complete => "complete",
+        ContextStatus::Partial => "**partial**",
+        ContextStatus::Unavailable => "**unavailable**",
+        ContextStatus::Other => "other",
+    };
+    let basis = match context.basis {
+        ContextBasis::WorkingTree => "the index of the working tree",
+        ContextBasis::Base => "the index of the working tree, not the reviewed side",
+        ContextBasis::Other => "other",
+    };
+    out.push_str(&format!(
+        "## Context\n\nFrom {basis}: {status}, {} {}{}. References and tests are found by name: approximate.\n\n",
+        context.items.len(),
+        plural(u32::try_from(context.items.len()).unwrap_or(u32::MAX), "item", "items"),
+        if context.omitted > 0 { format!(", {} left out by the limits", context.omitted) } else { String::new() },
+    ));
+    for note in &context.notes {
+        out.push_str(&format!("- {}\n", text(note)));
+    }
+    if !context.notes.is_empty() {
+        out.push('\n');
+    }
+    if !context.items.is_empty() {
+        out.push_str("| Symbol | Kind | Where | In |\n|---|---|---|---|\n");
+        for item in &context.items {
+            let place = match (item.location.start_line, item.location.end_line) {
+                (Some(start), Some(end)) if end != start => format!("{}:{start}-{end}", item.location.path),
+                (Some(start), _) => format!("{}:{start}", item.location.path),
+                _ => item.location.path.clone(),
+            };
+            out.push_str(&format!(
+                "| {} | {} | {} | {} |\n",
+                code(&item.symbol),
+                cell(&enum_text(&item.kind)),
+                code(&place),
+                item.enclosing.as_deref().map(code).unwrap_or_default()
+            ));
+        }
+        out.push('\n');
     }
 }
 

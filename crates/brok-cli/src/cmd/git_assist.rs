@@ -25,7 +25,8 @@ const MAX_STAT_CHARS: usize = 2_000;
 #[command(after_help = "\
 With --report, brok reviews deterministically: no model, no network, no credentials. Exit codes: 0 nothing \
 reaches --fail-on, 1 a finding does (or a required check failed, or an error), 2 usage error, 3 a required \
-analyzer could not run. It never writes files other than the report, commits or pushes.")]
+analyzer could not run. In a brok workspace with an index, the report also has the code around the change \
+(`context`, from the index of the working tree). It never writes files other than the report, commits or pushes.")]
 pub struct ReviewArgs {
     /// Review only staged changes.
     #[arg(long)]

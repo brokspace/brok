@@ -167,6 +167,197 @@
         }
       ]
     },
+    "ContextBasis": {
+      "description": "What the index holds compared with the reviewed change.",
+      "oneOf": [
+        {
+          "const": "working_tree",
+          "description": "The index of the working tree, which holds the reviewed changes.",
+          "type": "string"
+        },
+        {
+          "const": "base",
+          "description": "The index of the working tree, which is not the reviewed new side\n(`--staged`, `--base`, `--head`; in CI, the base). The changes are in\nthe diff only, and lines in changed files are left out.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "A basis added by a later version.",
+          "type": "string"
+        }
+      ]
+    },
+    "ContextItem": {
+      "description": "One place of a [`ReviewContext`].",
+      "properties": {
+        "approximate": {
+          "description": "Found by name only: it may be about another symbol with that name.",
+          "type": "boolean"
+        },
+        "enclosing": {
+          "description": "The symbol around it, such as the function that mentions the name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "excerpt": {
+          "description": "The indexed text, cut short, secrets masked.",
+          "type": "string"
+        },
+        "found_by": {
+          "$ref": "#/$defs/ContextMethod",
+          "description": "How it was found."
+        },
+        "in_diff": {
+          "description": "The file is in the reviewed diff.",
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/ContextKind",
+          "description": "What it is to the symbol."
+        },
+        "location": {
+          "$ref": "#/$defs/Location",
+          "description": "Where it is. Lines only when they are reliable: the file is indexed\nas it is on disk, and that is the reviewed side."
+        },
+        "stale": {
+          "description": "The file changed on disk since it was indexed.",
+          "type": "boolean"
+        },
+        "symbol": {
+          "description": "The changed symbol it is about.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "symbol",
+        "location",
+        "found_by",
+        "approximate",
+        "excerpt"
+      ],
+      "type": "object"
+    },
+    "ContextKind": {
+      "description": "Kinds of [`ContextItem`].",
+      "oneOf": [
+        {
+          "const": "definition",
+          "description": "Where a symbol with that name is defined.",
+          "type": "string"
+        },
+        {
+          "const": "reference",
+          "description": "Code that mentions the name: a likely caller or user.",
+          "type": "string"
+        },
+        {
+          "const": "test",
+          "description": "A test that mentions the name.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "A kind added by a later version.",
+          "type": "string"
+        }
+      ]
+    },
+    "ContextLimits": {
+      "description": "The limits of a [`ReviewContext`] (`review.context` in `brok.yml`).",
+      "properties": {
+        "max_bytes": {
+          "description": "Bytes of all the excerpts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_items": {
+          "description": "Items in all.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_items_per_symbol": {
+          "description": "Items per symbol.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_ms": {
+          "description": "Time for the whole lookup, in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_symbols": {
+          "description": "Changed symbols looked up.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_symbols",
+        "max_items",
+        "max_items_per_symbol",
+        "max_bytes",
+        "max_ms"
+      ],
+      "type": "object"
+    },
+    "ContextMethod": {
+      "description": "How a [`ContextItem`] was found.",
+      "oneOf": [
+        {
+          "const": "index_symbol",
+          "description": "The index's syntax-aware chunker named the definition.",
+          "type": "string"
+        },
+        {
+          "const": "definition_pattern",
+          "description": "A line of the indexed text looks like its definition.",
+          "type": "string"
+        },
+        {
+          "const": "name_search",
+          "description": "The indexed text mentions the name.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "A method added by a later version.",
+          "type": "string"
+        }
+      ]
+    },
+    "ContextStatus": {
+      "description": "Whether a [`ReviewContext`] is the whole answer.",
+      "oneOf": [
+        {
+          "const": "complete",
+          "description": "Everything found is in, and the index is current for every file used.",
+          "type": "string"
+        },
+        {
+          "const": "partial",
+          "description": "Something was left out (limits, time) or the index is stale.",
+          "type": "string"
+        },
+        {
+          "const": "unavailable",
+          "description": "No index to look in: no context, which says nothing about the code.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "A status added by a later version.",
+          "type": "string"
+        }
+      ]
+    },
     "Finding": {
       "description": "One problem or remark about the change.",
       "properties": {
@@ -478,6 +669,78 @@
         "path",
         "change",
         "analyzed"
+      ],
+      "type": "object"
+    },
+    "ReviewContext": {
+      "description": "Code around a change, found in the existing index by the names of the\nchanged symbols (brokspace/brok#170). Bounded by [`ContextLimits`], and\nthe same for the same index, diff and limits.\n\nThere is no call graph: references and tests are places whose text\nmentions a name, so they are approximate.",
+      "properties": {
+        "basis": {
+          "$ref": "#/$defs/ContextBasis",
+          "description": "What the index holds compared with the reviewed change."
+        },
+        "bytes": {
+          "default": 0,
+          "description": "Bytes of all the excerpts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "duration_ms": {
+          "default": 0,
+          "description": "How long it took, in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "description": "What was found, at most [`ContextLimits::max_items`].",
+          "items": {
+            "$ref": "#/$defs/ContextItem"
+          },
+          "type": "array"
+        },
+        "limits": {
+          "$ref": "#/$defs/ContextLimits",
+          "description": "The limits it was looked up with."
+        },
+        "notes": {
+          "description": "Why the context is partial or unavailable, and what it cannot know.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "omitted": {
+          "default": 0,
+          "description": "Items found and left out by the limits.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stale_files": {
+          "default": 0,
+          "description": "Files whose index entry is older than the file on disk, or that are\nnot indexed yet: their lines are left out.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/ContextStatus",
+          "description": "Whether it is all the limits allow, from an index that is current."
+        },
+        "symbols": {
+          "description": "The changed symbols looked up, in order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "status",
+        "basis",
+        "limits"
       ],
       "type": "object"
     },
@@ -835,6 +1098,17 @@
         "$ref": "#/$defs/AnalyzerRun"
       },
       "type": "array"
+    },
+    "context": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReviewContext"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Code around the change, looked up in the index of the working tree:\ndefinitions of the changed symbols, and places that mention them.\nSeparate from the findings: it does not change [`Report::status`]."
     },
     "dropped_findings": {
       "default": 0,
