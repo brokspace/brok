@@ -192,6 +192,18 @@ pub fn touch_one_file(root: &Path) -> Result<()> {
     std::fs::write(&path, text).with_context(|| format!("write {}", path.display()))
 }
 
+/// Changes the body of the first function of one source file, for the
+/// review scenario, and returns what puts the file back.
+pub fn change_for_review(root: &Path) -> Result<impl FnOnce() -> Result<()>> {
+    let path = root.join("src").join("module_1").join("file_0.py");
+    let text = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    let changed =
+        text.replacen("        for attempt in range(retries):", "        for attempt in range(retries + 1):", 1);
+    anyhow::ensure!(changed != text, "the fixture's first function is not where the review scenario expects it");
+    std::fs::write(&path, changed).with_context(|| format!("write {}", path.display()))?;
+    Ok(move || std::fs::write(&path, text).with_context(|| format!("write {}", path.display())))
+}
+
 fn write_sources(dir: &Path, count: usize, rng: &mut Rng, prefix: &str) -> Result<(usize, u64)> {
     let mut bytes = 0;
     for i in 0..count {
