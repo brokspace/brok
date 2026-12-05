@@ -1,0 +1,295 @@
+//! `brok review --report`: the deterministic review of a change, written as
+//! a report ([ADR 0024](https://github.com/brokspace/brok/blob/staging/docs/adr/0024-pr-intelligence-boundaries.md)).
+//!
+//! No model, no network, no credentials. The diff and, with `--head`, the
+//! files come from git objects: nothing is checked out. `brok.yml` and its
+//! validation profiles come from the working tree, never from the reviewed
+//! head. Nothing is written but the report.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Instant;
+
+use anyhow::{Context, Result, bail};
+use brok_core::Workspace;
+use brok_core::review::{
+    self, Checks, Diff, Options, Report, RunStatus, Severity, Source, Target, TargetKind, Verification,
+};
+use brok_core::verify::{Approvals, Changes, display_command, visible};
+
+use super::git_assist::ReviewArgs;
+use crate::ui;
+
+/// Format of a review report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Format {
+    /// The review report contract (docs/pr-intelligence/report.md).
+    Json,
+    /// For people: a terminal, a file, a pull request comment.
+    Markdown,
+    /// SARIF 2.1.0, for code scanning tools.
+    Sarif,
+}
+
+/// The lowest severity that fails a review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum FailOn {
+    /// Any finding.
+    Note,
+    /// Warnings and errors.
+    Warning,
+    /// Errors only.
+    Error,
+}
+
+impl From<FailOn> for Severity {
+    fn from(value: FailOn) -> Self {
+        match value {
+            FailOn::Note => Self::Note,
+            FailOn::Warning => Self::Warning,
+            FailOn::Error => Self::Error,
+        }
+    }
+}
+
+/// Exit code of a usage error, as clap's.
+const USAGE: u8 = 2;
+
+fn usage(message: &str) -> Result<ExitCode> {
+    ui::error(message);
+    Ok(ExitCode::from(USAGE))
+}
+
+/// What is reviewed: the `git diff` arguments, the report's target and where
+/// the new side of the files is read.
+struct Plan {
+    diff: Vec<String>,
+    target: Target,
+    source: Source,
+}
+
+pub async fn run(cwd: &Path, args: ReviewArgs) -> Result<ExitCode> {
+    let Ok(top) = git(cwd, &["rev-parse", "--show-toplevel"]) else {
+        bail!(
+            "`brok review` reviews git changes, and this folder is not in a git repository (start one with `git init`)"
+        );
+    };
+    let top = PathBuf::from(top.trim_end_matches(['\n', '\r']));
+    let plan = match plan(&top, &args) {
+        Ok(plan) => plan,
+        Err(message) => return usage(&message),
+    };
+
+    let mut command = vec![
+        "-c".to_owned(),
+        "core.quotePath=true".to_owned(),
+        "diff".to_owned(),
+        "--no-color".to_owned(),
+        "--no-ext-diff".to_owned(),
+        "--no-textconv".to_owned(),
+        "--no-relative".to_owned(),
+        "--src-prefix=a/".to_owned(),
+        "--dst-prefix=b/".to_owned(),
+        "-M".to_owned(),
+    ];
+    command.extend(plan.diff.iter().cloned());
+    command.push("--".to_owned());
+    let text = git(&top, &command.iter().map(String::as_str).collect::<Vec<_>>())?;
+    let diff = Diff::parse(&text).context("git printed a diff brok cannot read")?;
+
+    let checks = match &args.verify {
+        None => None,
+        Some(profile) => match checks(cwd, &top, profile, args.yes, &plan, &diff).await? {
+            Ok(checks) => Some(checks),
+            Err(message) => return usage(&message),
+        },
+    };
+
+    let report = review::analyze(&diff, &plan.source, plan.target, Options { checks });
+    report.validate().context("brok wrote a report that breaks its own contract; please report this bug")?;
+    let body = match args.format.unwrap_or(Format::Json) {
+        Format::Json => serde_json::to_string_pretty(&report)? + "\n",
+        Format::Markdown => review::to_markdown(&report),
+        Format::Sarif => serde_json::to_string_pretty(&review::to_sarif(&report))? + "\n",
+    };
+    let destination = args.report.clone().flatten();
+    match &destination {
+        Some(path) => std::fs::write(path, body).with_context(|| format!("cannot write {}", path.display()))?,
+        // A closed pipe is not an error.
+        None => drop(std::io::stdout().write_all(body.as_bytes())),
+    }
+    summarize(&report, destination.as_deref());
+    Ok(ExitCode::from(report.exit_code(args.fail_on.map_or(Severity::Error, Severity::from))))
+}
+
+/// The diff to review, or a usage error.
+fn plan(top: &Path, args: &ReviewArgs) -> Result<Plan, String> {
+    let current = commit(top, "HEAD").ok();
+    let target = |kind, base: Option<&String>, head: Option<&String>| Target {
+        kind,
+        base: base.cloned(),
+        head: head.cloned(),
+        repository: None,
+        pull_request: None,
+    };
+    if args.head.is_some() || args.base.is_some() {
+        let base = match (&args.base, &current) {
+            (Some(base), _) => commit(top, base)?,
+            (None, Some(current)) => current.clone(),
+            (None, None) => return Err("this repository has no commits yet: pass --base <rev> with --head".into()),
+        };
+        let head = match (&args.head, &current) {
+            (Some(head), _) => commit(top, head)?,
+            (None, Some(current)) => current.clone(),
+            (None, None) => return Err("this repository has no commits yet, so there is no branch to review".into()),
+        };
+        return Ok(Plan {
+            diff: vec![format!("{base}...{head}")],
+            target: target(TargetKind::Range, Some(&base), Some(&head)),
+            source: Source::Commit { root: top.to_path_buf(), commit: head.clone() },
+        });
+    }
+    if args.staged || current.is_none() {
+        // Before the first commit only what is staged can be shown as a change.
+        return Ok(Plan {
+            diff: vec!["--cached".into()],
+            target: target(TargetKind::Staged, current.as_ref(), None),
+            source: Source::Index(top.to_path_buf()),
+        });
+    }
+    let base = current.expect("checked above");
+    Ok(Plan {
+        diff: vec![base.clone()],
+        target: target(TargetKind::WorkingTree, Some(&base), None),
+        source: Source::WorkingTree(top.to_path_buf()),
+    })
+}
+
+/// The full id of the commit `rev` names, or why it names none.
+fn commit(top: &Path, rev: &str) -> Result<String, String> {
+    if rev.is_empty() || rev.starts_with('-') || rev.chars().any(char::is_control) {
+        return Err(format!("not a revision: {:?}", visible(rev)));
+    }
+    git(top, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")])
+        .map(|id| id.trim().to_owned())
+        .map_err(|_| format!("`{}` is not a commit in this repository (fetch it first?)", visible(rev)))
+}
+
+/// Runs the `--verify` profile with the approval rules of `brok verify`.
+/// `Err` is a usage error.
+async fn checks(
+    cwd: &Path,
+    top: &Path,
+    name: &str,
+    yes: bool,
+    plan: &Plan,
+    diff: &Diff,
+) -> Result<Result<Checks, String>> {
+    let Ok(workspace) = Workspace::discover(cwd) else {
+        return Ok(Err(
+            "--verify runs a profile of validation.profiles in brok.yml, and this folder has no brok workspace: run `brok init`"
+                .into(),
+        ));
+    };
+    let profiles = &workspace.config().validation.profiles;
+    let Some(profile) = profiles.get(name) else {
+        let known = profiles.keys().map(String::as_str).collect::<Vec<_>>().join(", ");
+        let known = if known.is_empty() { "none".to_owned() } else { known };
+        return Ok(Err(format!("no profile `{}` in validation.profiles (there is: {known})", visible(name))));
+    };
+    let root = workspace.root();
+    // The checks run on the files on disk: they must be the reviewed ones.
+    if let Some(head) = &plan.target.head
+        && commit(top, "HEAD").ok().as_ref() != Some(head)
+    {
+        return Ok(Ok(Checks::Unavailable(format!(
+            "the checks run on the files on disk, which are not the reviewed head {}: check it out to verify it",
+            &head[..head.len().min(12)]
+        ))));
+    }
+
+    let prefix = git(root, &["rev-parse", "--show-prefix"]).unwrap_or_default();
+    let prefix = prefix.trim();
+    let changes = Changes {
+        paths: diff
+            .files
+            .iter()
+            .flat_map(|f| std::iter::once(&f.path).chain(f.old_path.as_ref()))
+            .filter_map(|path| path.strip_prefix(prefix))
+            .map(str::to_owned)
+            .collect(),
+        directory: false,
+        unstaged: false,
+    };
+    let selected: Vec<bool> = profile.steps.iter().map(|step| changes.select(step)).collect();
+    let needed = selected.contains(&true);
+    let approvals = Approvals::user();
+    let remembered = approvals.as_ref().is_some_and(|a| a.approved(root, name, profile));
+    let mut approved = !needed || yes || remembered;
+    let shown = visible(name);
+    if needed {
+        eprintln!("Checks of profile `{shown}` (from brok.yml in this folder):");
+        for (step, &applies) in profile.steps.iter().zip(&selected) {
+            let skipped = if applies { "" } else { "  (skipped: no matching change)" };
+            eprintln!("  {}  {}{skipped}", visible(&step.name), display_command(step));
+        }
+    }
+    if !approved && console::user_attended_stderr() && console::Term::stderr().is_term() {
+        approved = dialoguer::Confirm::new()
+            .with_prompt("They run with your permissions. Run them?")
+            .default(false)
+            .interact_on(&console::Term::stderr())?;
+        if approved && let Some(approvals) = &approvals {
+            approvals.approve(root, name, profile).context("saving the approval")?;
+        }
+    }
+    let started = Instant::now();
+    let results = if approved {
+        super::verify::execute(root, profile, &selected, true).await
+    } else {
+        profile.steps.iter().zip(&selected).map(|(step, &applies)| super::verify::waiting(step, applies)).collect()
+    };
+    Ok(Ok(Checks::Ran {
+        verification: Verification::from_steps(name, approved, &results),
+        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    }))
+}
+
+/// One line on stderr: stdout may be the report.
+fn summarize(report: &Report, written: Option<&Path>) {
+    let counts = &report.summary.findings;
+    let status = match report.status {
+        RunStatus::Complete => "complete",
+        RunStatus::Partial => "partial",
+        RunStatus::Incomplete => "incomplete",
+        RunStatus::Other => "other",
+    };
+    let place = written.map(|p| format!("; report in {}", p.display())).unwrap_or_default();
+    ui::note(&format!(
+        "Review {status}: {} error(s), {} warning(s), {} note(s){place}",
+        counts.error, counts.warning, counts.note
+    ));
+    for analyzer in report.analyzers.iter().filter(|a| a.required && a.message.is_some()) {
+        ui::warn(&format!("{}: {}", analyzer.id, analyzer.message.as_deref().unwrap_or_default()));
+    }
+    if let Some(checks) = &report.verification {
+        for step in checks.steps.iter().filter(|s| s.status == "failed") {
+            let optional = if step.required { "" } else { " (optional)" };
+            ui::warn(&format!(
+                "check `{}`{optional} of profile `{}` failed",
+                visible(&step.name),
+                visible(&checks.profile)
+            ));
+        }
+    }
+}
+
+/// `git -C <dir> <args>`, stdout as text.
+fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    let output = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().context("cannot run git")?;
+    if !output.status.success() {
+        bail!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&output.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
