@@ -60,6 +60,10 @@ pub struct Scenario {
     /// Size of the whole `.brokspace` folder after the scenario, in bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_state_bytes: Option<u64>,
+    /// Size of the embedding model cache shared by all workspaces, as
+    /// `brok storage` accounts it, in bytes (0 when nothing is downloaded).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_cache_bytes: Option<u64>,
     /// Other counters of the scenario (`runs`, `p95_ms`, `workspaces`, ...).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub extra: std::collections::BTreeMap<String, f64>,
@@ -81,6 +85,7 @@ impl Scenario {
             git_subprocesses: None,
             index_bytes: None,
             workspace_state_bytes: None,
+            model_cache_bytes: None,
             extra: std::collections::BTreeMap::new(),
         }
     }
@@ -178,6 +183,7 @@ mod tests {
         full.git_subprocesses = Some(1);
         full.index_bytes = Some(1);
         full.workspace_state_bytes = Some(1);
+        full.model_cache_bytes = Some(1);
         full.extra.insert("runs".into(), 1.0);
         let report = Report {
             schema_version: SCHEMA_VERSION,
@@ -216,6 +222,7 @@ mod tests {
             "git_subprocesses",
             "index_bytes",
             "workspace_state_bytes",
+            "model_cache_bytes",
         ]
         .iter()
         .map(|s| (*s).to_owned())
