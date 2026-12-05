@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `brok chat` no longer drops turns beyond the last 12 silently: the first turn it sends starts with a note such as `[4 earlier turns not included]`, which brok-agent adds to the turns it leaves out itself (refs [brok-agent#24](https://github.com/brokspace/brok-agent/issues/24)).
 - `brok review --report [FILE]` writes a deterministic review report: no model, no network, no credentials. `--format json|markdown|sarif` (SARIF 2.1.0), `--head <rev>` reviews `base...head` from git objects without a checkout, `--fail-on <severity>` (default `error`), and `--verify <profile>` runs a validation profile with the approval rules of `brok verify`. Exit codes match `brok verify`: 0, 1 for findings or errors, 2 for usage errors, 3 when a required analyzer could not run. `brok review` without `--report` works as before (#173).
 - The first review analyzers: changed files and the definitions they touch; binary, generated and large files marked as not analyzed; credential files and added values that look like secrets, with masked evidence and low confidence when only a pattern matched; source changed without a test change nearby, as a low-confidence note; and the result of `--verify`. An analyzer that cannot run is reported as unavailable, never as passed (#171).
 - The review report gains `files[].additions`, `files[].deletions`, `files[].symbols` and `verification`, all optional within version 1 (#171).

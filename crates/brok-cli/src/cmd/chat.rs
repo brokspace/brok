@@ -14,6 +14,42 @@ use crate::{daemon, ui};
 /// Turns kept as context (each question and answer is one turn).
 const MAX_TURNS: usize = 12;
 
+/// The conversation sent with each question: the newest [`MAX_TURNS`] turns,
+/// and how many older ones were dropped.
+#[derive(Debug, Default)]
+struct History {
+    turns: Vec<ChatTurn>,
+    dropped: usize,
+}
+
+impl History {
+    fn push(&mut self, question: &str, answer: String) {
+        self.turns.push(ChatTurn { role: ChatRole::User, content: question.to_owned() });
+        self.turns.push(ChatTurn { role: ChatRole::Assistant, content: answer });
+        let excess = self.turns.len().saturating_sub(MAX_TURNS);
+        self.turns.drain(..excess);
+        self.dropped += excess;
+    }
+
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The turns to send. Once turns were dropped, the first one starts with
+    /// a note such as `[4 earlier turns not included]` and a line break, so
+    /// the agent does not take the oldest kept turn for the start of the
+    /// conversation. brok-agent reads the note back and adds the turns it
+    /// leaves out itself; any other agent still gets a readable note.
+    fn to_send(&self) -> Vec<ChatTurn> {
+        let mut turns = self.turns.clone();
+        if let Some(first) = turns.first_mut().filter(|_| self.dropped > 0) {
+            let plural = if self.dropped == 1 { "" } else { "s" };
+            first.content = format!("[{} earlier turn{plural} not included]\n{}", self.dropped, first.content);
+        }
+        turns
+    }
+}
+
 /// Arguments of `brok chat`.
 #[derive(Debug, clap::Args)]
 pub struct Args {
@@ -30,7 +66,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let catalog = Catalog::load(&workspace);
     let (client, _inbox) = daemon::connect_or_start(&workspace).await?;
     let mut skill = args.skill.as_deref().map(|name| load_skill(&catalog, name)).transpose()?;
-    let mut history: Vec<ChatTurn> = Vec::new();
+    let mut history = History::default();
 
     ui::header("brok chat");
     ui::hint("Ask about your code; follow-ups keep the context. /help for commands, /exit to leave.");
@@ -82,17 +118,12 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             provider: args.provider.clone(),
             context_chunks: None,
             skill: skill.clone(),
-            history: history.clone(),
+            history: history.to_send(),
             workflow: None,
         };
         println!();
         match super::ask::stream(&client, &request, &workspace.config().llm).await {
-            Ok(answer) => {
-                history.push(ChatTurn { role: ChatRole::User, content: line.to_owned() });
-                history.push(ChatTurn { role: ChatRole::Assistant, content: answer });
-                let excess = history.len().saturating_sub(MAX_TURNS);
-                history.drain(..excess);
-            }
+            Ok(answer) => history.push(line, answer),
             Err(e) => ui::warn(&format!("{e:#}")),
         }
     }
@@ -102,4 +133,33 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
 fn load_skill(catalog: &Catalog, name: &str) -> Result<SkillInvocation> {
     let skill = catalog.require(name)?;
     Ok(SkillInvocation { name: skill.name.clone(), instructions: skill.instructions_with_references()? })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropped_turns_are_counted_in_a_note_on_the_first_turn() {
+        let mut history = History::default();
+        for n in 0..MAX_TURNS / 2 {
+            history.push(&format!("q{n}"), format!("a{n}"));
+        }
+        let sent = history.to_send();
+        assert_eq!(sent.len(), MAX_TURNS);
+        assert_eq!(sent[0].content, "q0", "nothing dropped, no note");
+
+        history.push("q6", "a6".into());
+        history.push("q7", "a7".into());
+        let sent = history.to_send();
+        assert_eq!(sent.len(), MAX_TURNS);
+        assert_eq!(sent[0].role, ChatRole::User);
+        assert_eq!(sent[0].content, "[4 earlier turns not included]\nq2");
+        assert_eq!(sent[MAX_TURNS - 1].content, "a7");
+        assert_eq!(history.turns[0].content, "q2", "the note is only added to what is sent");
+
+        history.clear();
+        history.push("again", "fresh".into());
+        assert_eq!(history.to_send()[0].content, "again", "/clear forgets the count too");
+    }
 }
