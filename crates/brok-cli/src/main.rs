@@ -88,6 +88,9 @@ enum Command {
     Migrate(cmd::migrate::Args),
     /// Disk used by this workspace, per kind of data, and what is left over (read only).
     Storage(cmd::storage::Args),
+    /// Remove what brok can make again and nothing uses: old index files, temporary files, unfinished downloads,
+    /// state of deleted projects (shows the plan; --apply removes).
+    Gc(cmd::storage::GcArgs),
     /// Report a bug: gathers diagnostics (secrets masked), lets you review them, opens a prefilled issue.
     Bug(cmd::bug::Args),
     /// Check the installation and explain how to fix what is missing.
@@ -206,6 +209,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Stats(args) => cmd::stats::run(&cwd, args).await,
         Command::Migrate(args) => cmd::migrate::run(&cwd, args).await,
         Command::Storage(args) => cmd::storage::run(&cwd, args).await,
+        Command::Gc(args) => cmd::storage::gc(&cwd, args).await,
         Command::Bug(args) => cmd::bug::run(&cwd, args).await,
         Command::Doctor(args) => cmd::doctor::run(&cwd, args).await,
         Command::Upgrade(args) => cmd::upgrade::run(&cwd, args).await,
@@ -253,6 +257,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Stats(_) => "stats",
         Command::Migrate(_) => "migrate",
         Command::Storage(_) => "storage",
+        Command::Gc(_) => "gc",
         Command::Bug(_) => "bug",
         Command::Doctor(_) => "doctor",
         Command::Upgrade(_) => "upgrade",

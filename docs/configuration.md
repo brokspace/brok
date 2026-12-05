@@ -115,6 +115,23 @@ See [memory.md](memory.md) for where memories live and how they are captured.
 
 See [troubleshooting.md](troubleshooting.md#metrics) for what is recorded.
 
+## `storage`
+
+When `brok doctor` and `brok storage` warn about disk use. Both keys are in MiB; 0 turns a warning off.
+
+| Key | Default | Description |
+|---|---|---|
+| `warn_above_mb` | `5120` | Warn when this workspace keeps more (its state and shared memories; the embedding models shared by all workspaces are not counted). |
+| `warn_reclaimable_mb` | `1024` | Warn when `brok gc` could free more. |
+
+```yaml
+storage:
+  warn_above_mb: 10240
+  warn_reclaimable_mb: 0   # never warn about leftovers
+```
+
+See [troubleshooting.md](troubleshooting.md#a-workspace-takes-too-much-space) for what counts and what `brok gc` removes.
+
 ## `validation`
 
 The project's checks, run by `brok verify`

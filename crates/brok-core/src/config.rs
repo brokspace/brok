@@ -37,6 +37,10 @@ pub struct BrokConfig {
     pub memory: MemoryConfig,
     /// Local usage metrics (`brok stats`).
     pub metrics: MetricsConfig,
+    /// When `brok doctor` and `brok storage` warn about disk use. Absent
+    /// while the defaults apply.
+    #[serde(skip_serializing_if = "StorageConfig::is_default")]
+    pub storage: StorageConfig,
     /// The project's checks, as profiles of commands. Absent without checks.
     #[serde(skip_serializing_if = "ValidationConfig::is_empty")]
     pub validation: ValidationConfig,
@@ -62,6 +66,7 @@ impl Default for BrokConfig {
             search: SearchConfig::default(),
             memory: MemoryConfig::default(),
             metrics: MetricsConfig::default(),
+            storage: StorageConfig::default(),
             validation: ValidationConfig::default(),
             debug: DebugConfig::default(),
             llm: LlmConfig::default(),
@@ -168,6 +173,30 @@ pub struct MetricsConfig {
 impl Default for MetricsConfig {
     fn default() -> Self {
         Self { enabled: true, retention_days: 90 }
+    }
+}
+
+/// `storage:` section: thresholds of the disk warnings shown by `brok doctor`
+/// and `brok storage`. 0 turns a warning off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StorageConfig {
+    /// Warn when this workspace keeps more than this many MiB (its state and
+    /// shared memories; the shared embedding models are not counted).
+    pub warn_above_mb: u64,
+    /// Warn when `brok gc` could free more than this many MiB.
+    pub warn_reclaimable_mb: u64,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self { warn_above_mb: 5 * 1024, warn_reclaimable_mb: 1024 }
+    }
+}
+
+impl StorageConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 }
 

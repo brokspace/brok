@@ -10,6 +10,7 @@ use brok_core::isolation::{Isolation, brought_in};
 use brok_index::{Access, Index, ModelFiles};
 use brok_shard::{Registry, SYSTEM_AGENT};
 use console::style;
+use indicatif::HumanBytes;
 use serde::Serialize;
 
 use crate::integrations::{self, Agent};
@@ -286,6 +287,8 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
         report.line(Status::Ok, "embeddings", "disabled (text search only)", None);
     }
 
+    check_storage(workspace, report).await;
+
     if let Some((detail, fix)) = costly_batch(&config.embeddings, GPU_BUILD) {
         report.line(Status::Warn, "batch size", &detail, Some(fix));
     }
@@ -426,6 +429,32 @@ const CPU_BATCH_LIMIT: usize = 4;
 
 /// What to say about a batch size that costs a CPU gigabytes for nothing
 /// (`brok.yml` files written by brok 0.9 and earlier say 16).
+/// Disk use against the `storage:` thresholds of `brok.yml`.
+async fn check_storage(workspace: &Workspace, report: &mut Report) {
+    let limits = workspace.config().storage.clone();
+    let measured = workspace.clone();
+    let Ok(storage) = tokio::task::spawn_blocking(move || brok_index::storage::report(&measured)).await else {
+        return;
+    };
+    let warnings = brok_index::storage::warnings(&storage, &limits);
+    let mut detail = HumanBytes(storage.total_bytes).to_string();
+    if storage.reclaimable_bytes > 0 {
+        detail.push_str(&format!(", {} can be freed", HumanBytes(storage.reclaimable_bytes)));
+    }
+    if warnings.is_empty() {
+        let fix = (storage.reclaimable_bytes > 0).then_some("brok gc   (shows what it would remove)");
+        report.line(Status::Ok, "storage", &detail, fix);
+        return;
+    }
+    let found: Vec<String> = warnings.iter().map(super::storage::warning_text).collect();
+    let fix = if storage.reclaimable_bytes > 0 {
+        "brok gc --apply   (removes what brok can make again; `brok storage` shows the rest)"
+    } else {
+        "brok storage   (shows what takes the space; storage.warn_above_mb changes the limit)"
+    };
+    report.line(Status::Warn, "storage", &found.join("; "), Some(fix));
+}
+
 fn costly_batch(embeddings: &EmbeddingsConfig, gpu_build: bool) -> Option<(String, &'static str)> {
     let on_cpu = embeddings.device == Device::Cpu || (embeddings.device == Device::Auto && !gpu_build);
     (embeddings.enabled && on_cpu && embeddings.batch_size > CPU_BATCH_LIMIT).then(|| {
