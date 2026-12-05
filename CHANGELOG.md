@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The review report contract, version 1: findings with a rule id, severity, confidence, whether a rule observed it or a model proposed it, and a location checked against the reviewed diff. Documented in `docs/pr-intelligence/report.md` with a JSON Schema; `brok review --report` will write it (#169).
+
 ### Documentation
 
 - The README and guides cover `brok trust`, what a cloned repository must be approved for, where uninstalling leaves data, and the `brok-dock`, `brok-api-watch` and `brok-obsidian` shards.

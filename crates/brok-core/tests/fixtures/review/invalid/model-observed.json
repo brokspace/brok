@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "tool": {
+    "name": "brok",
+    "version": "0.21.0"
+  },
+  "target": {
+    "kind": "range",
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "repository": "brokspace/brok",
+    "pull_request": 355
+  },
+  "status": "partial",
+  "summary": {
+    "files": 3,
+    "findings": {
+      "error": 1,
+      "warning": 0,
+      "note": 1
+    },
+    "highest_severity": "error"
+  },
+  "findings": [
+    {
+      "fingerprint": "7d6836c2d11248f29aad86f6226dead3",
+      "rule_id": "brok/credential-file",
+      "category": "security",
+      "severity": "error",
+      "confidence": "high",
+      "kind": "observed",
+      "title": "A credential file is added",
+      "explanation": "Files that hold credentials should not be committed.",
+      "remediation": "Remove the file and rotate what it holds.",
+      "location": {
+        "path": ".env"
+      },
+      "evidence": [
+        ".env"
+      ],
+      "provenance": {
+        "analyzer": "model",
+        "kind": "hosted_model",
+        "model": "m",
+        "provider": "p"
+      }
+    },
+    {
+      "fingerprint": "8d5b01ed60cec295979d70bd0bb702ce",
+      "rule_id": "brok/untested-change",
+      "category": "testing",
+      "severity": "note",
+      "confidence": "low",
+      "kind": "observed",
+      "title": "Source changed without a test change",
+      "explanation": "A heuristic: tests may live elsewhere.",
+      "remediation": "Remove the file and rotate what it holds.",
+      "location": {
+        "path": "src/lib.rs",
+        "start_line": 10,
+        "end_line": 14
+      },
+      "evidence": [
+        "src/lib.rs changed, no test file changed"
+      ],
+      "provenance": {
+        "analyzer": "brok",
+        "kind": "rule"
+      }
+    }
+  ],
+  "analyzers": [
+    {
+      "id": "brok",
+      "required": true,
+      "status": "ran",
+      "duration_ms": 12
+    },
+    {
+      "id": "model",
+      "required": false,
+      "status": "unavailable",
+      "message": "no model configured (--with-model not given)"
+    }
+  ],
+  "files": [
+    {
+      "path": ".env",
+      "change": "added",
+      "analyzed": true
+    },
+    {
+      "path": "src/lib.rs",
+      "change": "modified",
+      "analyzed": true
+    },
+    {
+      "path": "logo.png",
+      "change": "added",
+      "binary": true,
+      "analyzed": false,
+      "reason": "binary"
+    }
+  ],
+  "dropped_findings": 0
+}

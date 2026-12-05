@@ -17,6 +17,7 @@ pub mod memory;
 pub mod metrics;
 pub mod partition;
 pub mod provider;
+pub mod review;
 pub mod state;
 pub mod trust;
 pub mod user;
