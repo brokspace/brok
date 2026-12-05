@@ -16,7 +16,7 @@ use crate::measure::{self, Measured, Sandbox, dir_size};
 use crate::report::{Environment, FixtureInfo, Report, SCHEMA_VERSION, Scenario, Status};
 
 /// Scenario names, in execution order.
-pub const ALL: [&str; 10] = [
+pub const ALL: [&str; 11] = [
     "init",
     "index-initial",
     "index-noop",
@@ -26,6 +26,7 @@ pub const ALL: [&str; 10] = [
     "review",
     "multi-repo",
     "multi-workspace-idle",
+    "model-cache",
     "llm-answer",
 ];
 
@@ -198,10 +199,13 @@ pub fn run(opts: &Options) -> Result<Report> {
     if wanted(opts, "multi-workspace-idle") {
         scenarios.push(multi_workspace(&ctx, base.path())?);
     }
+    if wanted(opts, "model-cache") {
+        scenarios.push(if init_ok { model_cache(&ctx, &ws)? } else { skip_rest("model-cache") });
+    }
     if wanted(opts, "llm-answer") {
         scenarios.push(Scenario::skipped(
             "llm-answer",
-            "needs a configured LLM provider; token accounting for answers and reviews is tracked in brokspace/brok-agent#23",
+            "needs a configured LLM provider; provider-reported token usage needs a usage field in brok-sdk `AskDone` (not released yet)",
         ));
     }
 
@@ -370,6 +374,37 @@ fn multi_workspace(ctx: &Ctx<'_>, base: &Path) -> Result<Scenario> {
     Ok(s)
 }
 
+/// The shared embedding model cache, as `brok storage --json` accounts it
+/// (`shared_models`): the same number a user sees. Text mode downloads no
+/// model, so it is 0 there; `--semantic` measures the configured model.
+fn model_cache(ctx: &Ctx<'_>, ws: &Path) -> Result<Scenario> {
+    let output = ctx.brok(ws, &["storage", "--json"]).output().context("run brok storage --json")?;
+    if !output.status.success() {
+        let mut s = Scenario::new("model-cache", Status::Failed);
+        s.reason = Some("`brok storage --json` exited with an error".into());
+        return Ok(s);
+    }
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).context("parse the output of brok storage --json")?;
+    Ok(match shared_model_bytes(&report) {
+        Some(bytes) => {
+            let mut s = Scenario::new("model-cache", Status::Passed);
+            s.model_cache_bytes = Some(bytes);
+            s
+        }
+        None => Scenario::skipped("model-cache", "this brok does not report the shared model cache"),
+    })
+}
+
+/// `shared_models.bytes` of a `brok storage --json` report: `null` means no
+/// model is downloaded (0), a missing key a brok without that accounting.
+fn shared_model_bytes(report: &serde_json::Value) -> Option<u64> {
+    match report.get("shared_models")? {
+        serde_json::Value::Null => Some(0),
+        models => models.get("bytes")?.as_u64(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,6 +416,14 @@ mod tests {
         let v: Vec<u64> = (1..=20).collect();
         assert_eq!(percentile(&v, 50), 10);
         assert_eq!(percentile(&v, 95), 19);
+    }
+
+    #[test]
+    fn the_model_cache_comes_from_brok_storage() {
+        use serde_json::json;
+        assert_eq!(shared_model_bytes(&json!({ "shared_models": { "path": "/m", "bytes": 42 } })), Some(42));
+        assert_eq!(shared_model_bytes(&json!({ "shared_models": null })), Some(0), "nothing downloaded");
+        assert_eq!(shared_model_bytes(&json!({ "total_bytes": 1 })), None, "an older brok");
     }
 
     #[test]

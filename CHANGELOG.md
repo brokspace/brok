@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `brok-bench` measures the shared embedding model cache (`model-cache` scenario, `model_cache_bytes`), read from `brok storage --json`, and the Bench workflow, run by hand with `baselines`, produces text and semantic baselines on Linux, macOS and Windows runners as artifacts. See `docs/benchmarks.md` (refs #71).
+
 ## [0.21.0] - 2026-12-05
 
 ### Added
