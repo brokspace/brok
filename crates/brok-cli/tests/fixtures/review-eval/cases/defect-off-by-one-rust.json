@@ -1,0 +1,62 @@
+{
+ "id": "defect-off-by-one-rust",
+ "description": "A loop that reads one item past the end of a page.",
+ "languages": [
+  "rust"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "crates/feed/src/page.rs": [
+   "pub fn first(items: &[u32], n: usize) -> Vec<u32> {",
+   "    items.iter().take(n).copied().collect()",
+   "}"
+  ],
+  "crates/feed/tests/page.rs": [
+   "#[test]",
+   "fn first() {}"
+  ]
+ },
+ "head": {
+  "crates/feed/src/page.rs": [
+   "pub fn first(items: &[u32], n: usize) -> Vec<u32> {",
+   "    let mut out = Vec::new();",
+   "    for i in 0..=n.min(items.len()) {",
+   "        out.push(items[i]);",
+   "    }",
+   "    out",
+   "}"
+  ],
+  "crates/feed/tests/page.rs": [
+   "#[test]",
+   "fn first() {}",
+   "#[test]",
+   "fn short_page() {}"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "symbols": {
+   "crates/feed/src/page.rs": [
+    "first"
+   ]
+  },
+  "hypotheses": [
+   {
+    "id": "off-by-one",
+    "path": "crates/feed/src/page.rs",
+    "lines": [
+     3,
+     4
+    ],
+    "category": "correctness",
+    "description": "`0..=n.min(len)` reads items[len] and panics when n >= len."
+   }
+  ]
+ }
+}

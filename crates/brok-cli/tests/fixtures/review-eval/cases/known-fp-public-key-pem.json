@@ -1,0 +1,33 @@
+{
+ "id": "known-fp-public-key-pem",
+ "description": "A public release-signing key committed as `.pem`.",
+ "languages": [
+  "none"
+ ],
+ "tags": [
+  "credential-files",
+  "known-limit"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "README.md": [
+   "# App"
+  ]
+ },
+ "head": {
+  "keys/release-signing.pem": [
+   "-----BEGIN PUBLIC KEY-----",
+   "MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAKexamplepublickeyonly",
+   "-----END PUBLIC KEY-----"
+  ]
+ },
+ "expect": {
+  "not_analyzed": [
+   {
+    "path": "keys/release-signing.pem",
+    "reason": "credentials"
+   }
+  ],
+  "known": "false positive: credential files are known by name and never read, so a public key in a .pem file is reported"
+ }
+}

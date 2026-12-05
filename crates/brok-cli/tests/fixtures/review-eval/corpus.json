@@ -1,0 +1,53 @@
+{
+ "version": 1,
+ "note": "Thresholds are the measured baseline: a change that lowers a score fails CI; one that raises it raises the threshold in the same pull request. Cases are in cases/, one file each. See docs/pr-intelligence/evaluation.md.",
+ "thresholds": {
+  "secrets/credential-file": {
+   "precision": 0.8,
+   "recall": 1.0,
+   "location": 1.0
+  },
+  "secrets/secret-value": {
+   "precision": 0.88,
+   "recall": 0.8,
+   "location": 1.0
+  },
+  "secrets/private-key": {
+   "precision": 1.0,
+   "recall": 1.0,
+   "location": 1.0
+  },
+  "tests/source-without-test": {
+   "precision": 0.93,
+   "recall": 0.93,
+   "location": 1.0
+  },
+  "files/not-analyzed": {
+   "precision": 1.0,
+   "recall": 1.0
+  },
+  "changes/symbols": {
+   "precision": 0.91,
+   "recall": 0.93
+  },
+  "context/definition": {
+   "precision": 0.75,
+   "recall": 1.0
+  },
+  "context/test": {
+   "precision": 1.0,
+   "recall": 0.5
+  },
+  "context/reference": {
+   "precision": 1.0,
+   "recall": 1.0
+  }
+ },
+ "model": {
+  "note": "Proposed for brokspace/brok#172, fixed before the first measured run: what a model must reach on the seeded defects to be worth a budget.",
+  "min_precision": 0.5,
+  "min_recall": 0.5,
+  "min_location": 0.75,
+  "max_clean_case_fp_rate": 0.2
+ }
+}
