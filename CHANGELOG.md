@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-05
+
 ### Added
 
 - Collaboration modes: `brok mode list | current | set | clear` picks `junior`, `pleno`, `senior` or `specialist` (`--focus security`, `performance`, ...), for this workspace on this machine (`.brokspace/local.yml`, not committed) or as your default (`--user`). `brok ask`, `brok chat` and `brok skill run` send the policy of the mode in effect to the agent, `--mode`/`--focus` (and `/mode` in `brok chat`) override it for one request, coding agents read it through the new `brok_mode` MCP tool, and the policies live in the new model-invoked `collaboration-mode` skill, which a workspace can override. A mode changes the collaboration policy, not the model, and every mode keeps the same safety and validation rules ([guide](docs/collaboration-modes.md), [#75](https://github.com/brokspace/brok/issues/75)).
