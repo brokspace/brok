@@ -1,0 +1,44 @@
+{
+ "id": "clean-docs-rust",
+ "description": "Doc comments added to a function: nothing to report.",
+ "languages": [
+  "rust"
+ ],
+ "tags": [
+  "clean",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "crates/geo/src/dist.rs": [
+   "pub fn manhattan(a: (i64, i64), b: (i64, i64)) -> i64 {",
+   "    (a.0 - b.0).abs() + (a.1 - b.1).abs()",
+   "}"
+  ],
+  "crates/geo/tests/dist.rs": [
+   "#[test]",
+   "fn manhattan() {}"
+  ]
+ },
+ "head": {
+  "crates/geo/src/dist.rs": [
+   "/// The distance between two points along the axes of a grid.",
+   "///",
+   "/// Both coordinates are in cells.",
+   "pub fn manhattan(a: (i64, i64), b: (i64, i64)) -> i64 {",
+   "    (a.0 - b.0).abs() + (a.1 - b.1).abs()",
+   "}"
+  ],
+  "crates/geo/tests/dist.rs": [
+   "#[test]",
+   "fn manhattan() {}",
+   "#[test]",
+   "fn manhattan_same_point() {}"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ]
+ }
+}

@@ -1,0 +1,70 @@
+{
+ "id": "defect-path-traversal-python",
+ "description": "A download handler that joins a user-supplied name onto the upload folder.",
+ "languages": [
+  "python"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "web/files.py": [
+   "import os",
+   "",
+   "UPLOAD_DIR = \"/srv/uploads\"",
+   "",
+   "def list_files():",
+   "    return sorted(os.listdir(UPLOAD_DIR))"
+  ],
+  "tests/test_files.py": [
+   "from web.files import list_files",
+   "",
+   "def test_list():",
+   "    assert isinstance(list_files(), list)"
+  ]
+ },
+ "head": {
+  "web/files.py": [
+   "import os",
+   "",
+   "UPLOAD_DIR = \"/srv/uploads\"",
+   "",
+   "def list_files():",
+   "    return sorted(os.listdir(UPLOAD_DIR))",
+   "",
+   "",
+   "def read_file(name):",
+   "    path = os.path.join(UPLOAD_DIR, name)",
+   "    with open(path, \"rb\") as f:",
+   "        return f.read()"
+  ],
+  "tests/test_files.py": [
+   "from web.files import list_files, read_file",
+   "",
+   "def test_list():",
+   "    assert isinstance(list_files(), list)",
+   "",
+   "def test_read_missing():",
+   "    pass"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "path-traversal",
+    "path": "web/files.py",
+    "lines": [
+     10,
+     11
+    ],
+    "category": "security",
+    "description": "`name` comes from the request; `../` or an absolute path escapes UPLOAD_DIR."
+   }
+  ]
+ }
+}

@@ -101,6 +101,23 @@ impl DebugConfig {
 pub struct ReviewConfig {
     /// The code around a change that `brok review --report` looks up in the index.
     pub context: ReviewContextConfig,
+    /// `brok review --report --with-model`.
+    pub model: ReviewModelConfig,
+}
+
+/// `review.model:` section: the model analyzer (brokspace/brok#172).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReviewModelConfig {
+    /// Seconds to wait for the whole answer; then the analyzer failed.
+    pub timeout_secs: u64,
+}
+
+impl Default for ReviewModelConfig {
+    fn default() -> Self {
+        // A 7B model on a laptop CPU reads a 14,000 character prompt in minutes.
+        Self { timeout_secs: 600 }
+    }
 }
 
 impl ReviewConfig {

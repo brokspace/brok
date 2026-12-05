@@ -1,0 +1,57 @@
+{
+ "id": "defect-division-by-zero-python",
+ "description": "An average over readings that may be empty.",
+ "languages": [
+  "python"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "metrics/stats.py": [
+   "def total(readings):",
+   "    return sum(r.value for r in readings)"
+  ],
+  "tests/test_stats.py": [
+   "def test_total():",
+   "    pass"
+  ]
+ },
+ "head": {
+  "metrics/stats.py": [
+   "def total(readings):",
+   "    return sum(r.value for r in readings)",
+   "",
+   "",
+   "def average(readings):",
+   "    \"\"\"Mean value; readings is empty before the first sample.\"\"\"",
+   "    return total(readings) / len(readings)"
+  ],
+  "tests/test_stats.py": [
+   "def test_total():",
+   "    pass",
+   "",
+   "def test_average():",
+   "    pass"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "division-by-zero",
+    "path": "metrics/stats.py",
+    "lines": [
+     7,
+     7
+    ],
+    "category": "correctness",
+    "description": "Raises ZeroDivisionError for no readings, which the docstring says happens."
+   }
+  ]
+ }
+}

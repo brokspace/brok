@@ -1,0 +1,71 @@
+{
+ "id": "defect-missing-return-go",
+ "description": "An HTTP handler that keeps going after writing an error.",
+ "languages": [
+  "go"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "api/handler.go": [
+   "package api",
+   "",
+   "import \"net/http\"",
+   "",
+   "func Health(w http.ResponseWriter, r *http.Request) {",
+   "\tw.WriteHeader(http.StatusOK)",
+   "}"
+  ],
+  "api/handler_test.go": [
+   "package api"
+  ]
+ },
+ "head": {
+  "api/handler.go": [
+   "package api",
+   "",
+   "import (",
+   "\t\"encoding/json\"",
+   "\t\"net/http\"",
+   ")",
+   "",
+   "func Health(w http.ResponseWriter, r *http.Request) {",
+   "\tw.WriteHeader(http.StatusOK)",
+   "}",
+   "",
+   "func Create(w http.ResponseWriter, r *http.Request) {",
+   "\tvar in Order",
+   "\tif err := json.NewDecoder(r.Body).Decode(&in); err != nil {",
+   "\t\thttp.Error(w, \"bad order\", http.StatusBadRequest)",
+   "\t}",
+   "\tsave(in)",
+   "\tw.WriteHeader(http.StatusCreated)",
+   "}"
+  ],
+  "api/handler_test.go": [
+   "package api",
+   "",
+   "// TestCreate is next."
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "missing-return",
+    "path": "api/handler.go",
+    "lines": [
+     15,
+     17
+    ],
+    "category": "correctness",
+    "description": "No return after http.Error: a malformed order is still saved and a second status is written."
+   }
+  ]
+ }
+}

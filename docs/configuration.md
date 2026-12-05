@@ -295,6 +295,15 @@ key stops on it.
 
 What a limit leaves out is counted in the report, and the context is then `partial`.
 
+`review.model` is for `brok review --report --with-model` ([Model review](pr-intelligence/report.md#model-review)):
+
+| Key | Default | Description |
+|---|---|---|
+| `timeout_secs` | `600` | Seconds to wait for the model's whole answer. Then the `model` analyzer is `failed` and the rest of the report is kept. A 7B model on a laptop CPU can take minutes to read the prompt. |
+
+The provider is `--provider`, else `llm.roles.reviewer`, else `llm.default`; one that does not run on this
+machine is used only when named by `--provider` or `llm.roles.reviewer`.
+
 ## `llm`
 
 OpenAI-compatible chat completion endpoints used by `brok-agent`.

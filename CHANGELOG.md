@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `brok review --report --with-model` also asks a model for findings, through brok-agent (`agent:ask`), never a vendor SDK. It sends the diff of the files the review read, numbered on the new side, with secret-looking values and private key lines masked, plus excerpts of the review context, at most 14,000 characters, to one provider: `--provider`, else `llm.roles.reviewer`, else `llm.default`. Files that hold credentials, binary, generated and large files are never sent, and a provider that does not run on this machine gets the diff only when it is named. The answer must be strict JSON; each finding needs a path that was sent and evidence quoted from it, becomes a `hypothesis` with the rule id `model/<rule>`, at most `medium` confidence and `local_model` or `hosted_model` provenance (provider and model names, never URLs or keys), and its lines are fitted to the diff. A missing model, a malformed answer, an agent error or a timeout (`review.model.timeout_secs`, default 600) marks the optional `model` analyzer `unavailable` or `failed` and keeps every deterministic finding. Hypotheses never fail a run unless `--fail-on-hypotheses` is given. `--help` and `docs/pr-intelligence/report.md` say what is sent where in each mode (#172).
+- The review evaluation corpus gains 16 seeded defects (path traversal, a mutable default, division by zero, a missing `await`, an inverted limit, stored XSS, a missing `return`, a data race, `==` on strings, a resource leak, a boundary off by one, SQL and command injection, a panic and an underflow on input, a swallowed exception) in Python, JavaScript, TypeScript, Go, Java, Kotlin, Ruby, Rust, C# and PHP, and 4 clean controls: 20 defects and 5 clean cases for scoring a model. With `--with-model` the manual run makes each case a workspace with brok-agent, and `BROK_REVIEW_EVAL_CONFIG` configures it (#172).
+
 ## [0.21.0] - 2026-12-05
 
 ### Added
