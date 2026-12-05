@@ -65,6 +65,64 @@ pub fn move_dir(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Removes a file or a whole folder, tolerating transient locks. Links are
+/// removed, never followed. A path that is already gone counts as removed.
+///
+/// On Windows a file another process has open or mapped cannot be deleted,
+/// antivirus scanners hold new files for a moment, and git marks its objects
+/// read only. Each removal is retried with backoff, read only files are made
+/// writable, and what stays locked is reported as an error naming the path, so
+/// the caller can skip it and say why.
+pub fn remove_all(path: &Path) -> Result<()> {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return Ok(()) };
+    if metadata.is_dir() {
+        for entry in std::fs::read_dir(path).map_err(|e| CoreError::io(path, e))? {
+            let entry = entry.map_err(|e| CoreError::io(path, e))?;
+            remove_all(&entry.path())?;
+        }
+        retry_locked(path, || std::fs::remove_dir(path))
+    } else {
+        retry_locked(path, || std::fs::remove_file(path))
+    }
+}
+
+/// Runs `remove` until it succeeds, the path is gone or about two seconds
+/// passed while it was denied.
+fn retry_locked(path: &Path, remove: impl Fn() -> std::io::Result<()>) -> Result<()> {
+    let mut delay = std::time::Duration::from_millis(25);
+    let mut writable = false;
+    for attempt in 0..8 {
+        match remove() {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && attempt < 7 => {
+                if !writable {
+                    writable = true;
+                    make_writable(path);
+                    continue;
+                }
+                std::thread::sleep(delay);
+                delay = (delay * 2).min(std::time::Duration::from_millis(500));
+            }
+            Err(e) => return Err(CoreError::io(path, e)),
+        }
+    }
+    // Every attempt above returns or retries; the last one returns its error.
+    Err(CoreError::io(path, std::io::Error::new(std::io::ErrorKind::PermissionDenied, "still in use")))
+}
+
+/// Clears the read only attribute (Windows refuses to delete such a file).
+fn make_writable(path: &Path) {
+    if let Ok(metadata) = std::fs::symlink_metadata(path) {
+        let mut permissions = metadata.permissions();
+        if permissions.readonly() {
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+            let _ = std::fs::set_permissions(path, permissions);
+        }
+    }
+}
+
 /// Recursively copies a directory tree.
 pub fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     std::fs::create_dir_all(to).map_err(|e| CoreError::io(to, e))?;
@@ -131,6 +189,36 @@ pub fn to_workspace_relative(root: &Path, path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removes_trees_and_tolerates_what_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let tree = dir.path().join("tree");
+        std::fs::create_dir_all(tree.join("a/b")).unwrap();
+        std::fs::write(tree.join("a/b/file"), "x").unwrap();
+        let read_only = tree.join("a/locked");
+        std::fs::write(&read_only, "x").unwrap();
+        let mut permissions = std::fs::metadata(&read_only).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&read_only, permissions).unwrap();
+        remove_all(&tree).unwrap();
+        assert!(!tree.exists());
+        remove_all(&tree).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn removes_a_link_without_following_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("keep"), "x").unwrap();
+        let tree = dir.path().join("tree");
+        std::fs::create_dir_all(&tree).unwrap();
+        std::os::unix::fs::symlink(&outside, tree.join("link")).unwrap();
+        remove_all(&tree).unwrap();
+        assert!(outside.join("keep").is_file());
+    }
 
     #[test]
     fn relative_paths() {
