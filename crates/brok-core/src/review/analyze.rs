@@ -250,6 +250,7 @@ pub fn analyze(diff: &Diff, source: &Source, target: Target, options: Options) -
         files,
         dropped_findings: 0,
         verification,
+        context: None,
     };
     report.check_locations(diff);
     report
@@ -357,7 +358,7 @@ fn is_source(path: &str) -> bool {
 }
 
 /// Whether `path` is a test, by the usual names and folders.
-fn is_test(path: &str) -> bool {
+pub fn is_test(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     let mut parts: Vec<&str> = lower.split('/').collect();
     let name = parts.pop().unwrap_or_default();
@@ -444,6 +445,13 @@ static DEFINITION: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid definition pattern")
 });
 
+/// The name `line` defines, when it looks like a definition in a common
+/// language (`fn`, `def`, `class`, `function`, `func` and the like). A
+/// pattern, not a parser.
+pub fn definition_name(line: &str) -> Option<&str> {
+    DEFINITION.captures(line).and_then(|c| c.get(1)).map(|m| m.as_str())
+}
+
 /// Names of the definitions `file`'s change adds, removes or changes inside.
 fn symbols(file: &DiffFile) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
@@ -454,10 +462,10 @@ fn symbols(file: &DiffFile) -> Vec<String> {
         .chain(file.removed.iter().map(String::as_str))
         .chain(file.sections.iter().map(String::as_str));
     for line in lines {
-        if let Some(name) = DEFINITION.captures(line).map(|c| c[1].to_owned())
-            && !names.contains(&name)
+        if let Some(name) = definition_name(line)
+            && !names.iter().any(|n| n == name)
         {
-            names.push(name);
+            names.push(name.to_owned());
             if names.len() == MAX_SYMBOLS {
                 break;
             }

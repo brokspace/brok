@@ -55,6 +55,158 @@ pub struct Report {
     /// The result of the `brok verify` profile asked for with `--verify`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification: Option<Verification>,
+    /// Code around the change, looked up in the index of the working tree:
+    /// definitions of the changed symbols, and places that mention them.
+    /// Separate from the findings: it does not change [`Report::status`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ReviewContext>,
+}
+
+/// Code around a change, found in the existing index by the names of the
+/// changed symbols (brokspace/brok#170). Bounded by [`ContextLimits`], and
+/// the same for the same index, diff and limits.
+///
+/// There is no call graph: references and tests are places whose text
+/// mentions a name, so they are approximate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ReviewContext {
+    /// Whether it is all the limits allow, from an index that is current.
+    pub status: ContextStatus,
+    /// What the index holds compared with the reviewed change.
+    pub basis: ContextBasis,
+    /// Why the context is partial or unavailable, and what it cannot know.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    /// The changed symbols looked up, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<String>,
+    /// What was found, at most [`ContextLimits::max_items`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<ContextItem>,
+    /// Items found and left out by the limits.
+    #[serde(default)]
+    pub omitted: u32,
+    /// Files whose index entry is older than the file on disk, or that are
+    /// not indexed yet: their lines are left out.
+    #[serde(default)]
+    pub stale_files: u32,
+    /// Bytes of all the excerpts.
+    #[serde(default)]
+    pub bytes: u64,
+    /// The limits it was looked up with.
+    pub limits: ContextLimits,
+    /// How long it took, in milliseconds.
+    #[serde(default)]
+    pub duration_ms: u64,
+}
+
+/// Whether a [`ReviewContext`] is the whole answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ContextStatus {
+    /// Everything found is in, and the index is current for every file used.
+    Complete,
+    /// Something was left out (limits, time) or the index is stale.
+    Partial,
+    /// No index to look in: no context, which says nothing about the code.
+    Unavailable,
+    /// A status added by a later version.
+    #[serde(other)]
+    Other,
+}
+
+/// What the index holds compared with the reviewed change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ContextBasis {
+    /// The index of the working tree, which holds the reviewed changes.
+    WorkingTree,
+    /// The index of the working tree, which is not the reviewed new side
+    /// (`--staged`, `--base`, `--head`; in CI, the base). The changes are in
+    /// the diff only, and lines in changed files are left out.
+    Base,
+    /// A basis added by a later version.
+    #[serde(other)]
+    Other,
+}
+
+/// The limits of a [`ReviewContext`] (`review.context` in `brok.yml`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ContextLimits {
+    /// Changed symbols looked up.
+    pub max_symbols: u32,
+    /// Items in all.
+    pub max_items: u32,
+    /// Items per symbol.
+    pub max_items_per_symbol: u32,
+    /// Bytes of all the excerpts.
+    pub max_bytes: u64,
+    /// Time for the whole lookup, in milliseconds.
+    pub max_ms: u64,
+}
+
+/// One place of a [`ReviewContext`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ContextItem {
+    /// What it is to the symbol.
+    pub kind: ContextKind,
+    /// The changed symbol it is about.
+    pub symbol: String,
+    /// Where it is. Lines only when they are reliable: the file is indexed
+    /// as it is on disk, and that is the reviewed side.
+    pub location: Location,
+    /// How it was found.
+    pub found_by: ContextMethod,
+    /// Found by name only: it may be about another symbol with that name.
+    pub approximate: bool,
+    /// The symbol around it, such as the function that mentions the name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enclosing: Option<String>,
+    /// The file is in the reviewed diff.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_diff: bool,
+    /// The file changed on disk since it was indexed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
+    /// The indexed text, cut short, secrets masked.
+    pub excerpt: String,
+}
+
+/// Kinds of [`ContextItem`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ContextKind {
+    /// Where a symbol with that name is defined.
+    Definition,
+    /// Code that mentions the name: a likely caller or user.
+    Reference,
+    /// A test that mentions the name.
+    Test,
+    /// A kind added by a later version.
+    #[serde(other)]
+    Other,
+}
+
+/// How a [`ContextItem`] was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ContextMethod {
+    /// The index's syntax-aware chunker named the definition.
+    IndexSymbol,
+    /// A line of the indexed text looks like its definition.
+    DefinitionPattern,
+    /// The indexed text mentions the name.
+    NameSearch,
+    /// A method added by a later version.
+    #[serde(other)]
+    Other,
 }
 
 /// A `brok verify` profile run as part of a review. The steps come from
@@ -552,6 +704,11 @@ impl Report {
                 return Err(at("a model's finding is a hypothesis"));
             }
         }
+        if let Some(context) = &self.context {
+            for (i, item) in context.items.iter().enumerate() {
+                check_location(&item.location).map_err(|e| ReportError::Invalid(format!("context item {i}: {e}")))?;
+            }
+        }
         if self.summary != Summary::of(&self.findings, self.summary.files) {
             return invalid("summary does not match the findings".into());
         }
@@ -713,6 +870,7 @@ mod tests {
             files: Vec::new(),
             dropped_findings: 0,
             verification: None,
+            context: None,
         }
     }
 

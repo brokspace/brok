@@ -57,6 +57,9 @@ pub struct DiffFile {
     pub removed: Vec<String>,
     /// What git printed after each hunk header (`@@ ... @@ fn name() {`):
     /// the enclosing definition, by git's own heuristic. Empty ones left out.
+    /// Also the last context line above a change that looks like a
+    /// definition the change is indented under, which git leaves out when it
+    /// is inside the hunk.
     pub sections: Vec<String>,
 }
 
@@ -261,10 +264,29 @@ fn read_hunk<'a>(
     file: &mut Header,
 ) -> Result<(), ()> {
     let (mut old, mut line_no, mut new) = (old, new.0, new.1);
+    // The last context line that looks like a definition, until a change
+    // below it makes it a section of the hunk.
+    let mut definition: Option<&str> = None;
     while old > 0 || new > 0 {
         let line = lines.next().ok_or(())?;
+        // A change indented deeper than the definition is inside it.
+        let indent = |text: &str| text.len() - text.trim_start().len();
+        if matches!(line.as_bytes().first(), Some(b'-' | b'+'))
+            && let Some(def) = definition
+            && !line[1..].trim().is_empty()
+            && indent(&line[1..]) > indent(def)
+        {
+            definition = None;
+            if !file.sections.iter().any(|s| s == def.trim()) {
+                file.sections.push(def.trim().to_owned());
+            }
+        }
         match line.as_bytes().first() {
             Some(b' ') | None => {
+                let text = line.get(1..).unwrap_or_default();
+                if super::analyze::definition_name(text).is_some() {
+                    definition = Some(text);
+                }
                 old = old.checked_sub(1).ok_or(())?;
                 new = new.checked_sub(1).ok_or(())?;
                 line_no += 1;
@@ -417,6 +439,16 @@ new mode 100755
         assert_eq!(lib.removed, ["fn b() {}", "gone", "also gone", "x"]);
         assert_eq!(lib.sections, ["fn e() {"]);
         assert_eq!(diff.file("gone.rs").unwrap().removed[0], "-- a comment that starts like a header");
+    }
+
+    #[test]
+    fn a_definition_above_a_change_in_its_hunk_is_a_section() {
+        let diff = Diff::parse(
+            "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,6 +1,6 @@\n pub fn load(path: &str) {\n-    old();\n+    new();\n }\n fn after() {\n \n }\n",
+        )
+        .unwrap();
+        // `after` is below the change: it is not touched.
+        assert_eq!(diff.files[0].sections, ["pub fn load(path: &str) {"]);
     }
 
     #[test]

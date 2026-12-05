@@ -12,6 +12,9 @@
 //! Markdown and SARIF outputs ([`to_markdown`], [`to_sarif`]) are mappings of
 //! the same report.
 //!
+//! [`ReviewContext`] is filled by `brok-index` (it needs the index), never
+//! by the analyzers here.
+//!
 //! Later versions only add fields and enum values, and readers keep the ones
 //! they do not know ([`Category::Other`] and friends). Anything else raises
 //! [`SCHEMA_VERSION`]. The JSON Schema is `docs/pr-intelligence/report.schema.json`.
@@ -21,13 +24,15 @@ mod diff;
 mod render;
 mod report;
 
-pub use analyze::{Checks, MAX_CHANGED_LINES, MAX_FILE_BYTES, Options, Source, analyze};
+pub use analyze::{
+    Checks, MAX_CHANGED_LINES, MAX_FILE_BYTES, Options, Source, analyze, definition_name, is_test as is_test_path,
+};
 
 pub use diff::{ChangeKind, Diff, DiffFile, LineRange};
 pub use render::{to_markdown, to_sarif};
 pub use report::{
-    AnalyzerRun, AnalyzerStatus, Category, Confidence, Finding, FindingKind, Location, Provenance, ProvenanceKind,
-    Related, RelatedKind, Report, ReportError, ReportFile, RunStatus, SCHEMA_VERSION, Severity, SeverityCounts,
-    Summary, Suppression, SuppressionSource, Target, TargetKind, Tool, Verification, VerificationResult,
-    VerificationStep,
+    AnalyzerRun, AnalyzerStatus, Category, Confidence, ContextBasis, ContextItem, ContextKind, ContextLimits,
+    ContextMethod, ContextStatus, Finding, FindingKind, Location, Provenance, ProvenanceKind, Related, RelatedKind,
+    Report, ReportError, ReportFile, ReviewContext, RunStatus, SCHEMA_VERSION, Severity, SeverityCounts, Summary,
+    Suppression, SuppressionSource, Target, TargetKind, Tool, Verification, VerificationResult, VerificationStep,
 };
