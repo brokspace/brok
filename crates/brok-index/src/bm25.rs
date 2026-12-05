@@ -124,6 +124,36 @@ impl Bm25Index {
         }
     }
 
+    /// The term an identifier is indexed under, whole: `load_config` and
+    /// `loadConfig` are found by it, not by their parts. `None` for text that
+    /// is not one identifier, or that is too short or too common to index.
+    pub fn term_of(name: &str) -> Option<String> {
+        if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return None;
+        }
+        tokenize(name).next()
+    }
+
+    /// Every live chunk holding `term` (see [`Bm25Index::term_of`]), in the
+    /// order they were indexed, and how many there are; at most `limit` ids.
+    /// Exact, unlike a ranked search: nothing below a score is left out.
+    pub fn with_term(&self, term: &str, limit: usize) -> (Vec<(String, String)>, usize) {
+        let Some(postings) = self.postings.get(term) else { return (Vec::new(), 0) };
+        let mut found = Vec::new();
+        let mut total = 0;
+        for &(slot, _) in postings {
+            let doc = &self.docs[slot as usize];
+            if !doc.live {
+                continue;
+            }
+            total += 1;
+            if found.len() < limit {
+                found.push((doc.chunk_id.clone(), doc.path.clone()));
+            }
+        }
+        (found, total)
+    }
+
     /// Top `k` chunk ids for `query`, best first.
     pub fn search(&self, query: &str, k: usize) -> Vec<(String, f32)> {
         let (_, ranked) = self.score(query, k);
@@ -334,6 +364,25 @@ mod tests {
         }
         assert!(index.docs.len() > index.len(), "tombstones expected");
         check(&index);
+    }
+
+    #[test]
+    fn chunks_are_found_by_a_whole_identifier() {
+        let mut index = Bm25Index::default();
+        index.add("1", "a.rs", "fn load_config() {}");
+        index.add("2", "b.rs", "let c = load_config();");
+        index.add("3", "c.rs", "fn load(config: Config) {}");
+        index.add("4", "d.rs", "loadConfig(path)");
+        index.remove_path("b.rs");
+        let term = Bm25Index::term_of("load_config").unwrap();
+        assert_eq!(index.with_term(&term, 10), (vec![("1".to_owned(), "a.rs".to_owned())], 1));
+        let term = Bm25Index::term_of("loadConfig").unwrap();
+        assert_eq!(index.with_term(&term, 10).1, 1);
+        assert_eq!(Bm25Index::term_of("load"), Some("load".to_owned()));
+        assert_eq!(Bm25Index::term_of("a.b"), None);
+        assert_eq!(Bm25Index::term_of("the"), None);
+        let (some, total) = index.with_term(&Bm25Index::term_of("fn").unwrap(), 1);
+        assert_eq!((some.len(), total), (1, 2));
     }
 
     #[test]
