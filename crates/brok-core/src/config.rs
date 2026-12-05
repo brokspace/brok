@@ -313,7 +313,8 @@ impl Default for IndexConfig {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StoreBackend {
-    /// LanceDB when compiled in, Arrow IPC otherwise.
+    /// Arrow IPC for new indexes. An existing LanceDB index is still opened
+    /// when brok is built with the `lancedb` feature (ADR 0021).
     #[default]
     Auto,
     /// LanceDB (ANN vector index, scales to large workspaces).
