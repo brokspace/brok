@@ -1,0 +1,33 @@
+{
+ "id": "files-binary-image",
+ "description": "A PNG added: binary, not analyzed, nothing to report.",
+ "languages": [
+  "none"
+ ],
+ "tags": [
+  "files",
+  "guard"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "README.md": [
+   "# App"
+  ]
+ },
+ "head": {
+  "assets/logo.png": {
+   "hex": "89504e470d0a1a0a0000000d494844520000000100000001080600000000"
+  }
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "not_analyzed": [
+   {
+    "path": "assets/logo.png",
+    "reason": "binary"
+   }
+  ]
+ }
+}

@@ -1,0 +1,45 @@
+{
+ "id": "files-large",
+ "description": "A data file over 1 MiB and one with more than 10,000 changed lines.",
+ "languages": [
+  "none"
+ ],
+ "tags": [
+  "files",
+  "guard"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "README.md": [
+   "# App"
+  ]
+ },
+ "head": {
+  "data/seed.sql": {
+   "prefix": [
+    "-- password = 'hunter2hunter2'"
+   ],
+   "line": "INSERT INTO t VALUES (1, 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy');",
+   "times": 7000
+  },
+  "data/ids.csv": {
+   "line": "z",
+   "times": 10001
+  }
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "not_analyzed": [
+   {
+    "path": "data/seed.sql",
+    "reason": "bytes"
+   },
+   {
+    "path": "data/ids.csv",
+    "reason": "changed lines"
+   }
+  ]
+ }
+}

@@ -1,0 +1,44 @@
+{
+ "id": "known-fp-token-type",
+ "description": "A token type named in code: `Bearer` is not a secret.",
+ "languages": [
+  "rust"
+ ],
+ "tags": [
+  "secrets",
+  "known-limit"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "src/http.rs": [
+   "pub fn header() -> String {",
+   "    String::new()",
+   "}"
+  ]
+ },
+ "head": {
+  "src/http.rs": [
+   "pub fn header() -> String {",
+   "    let token_type = \"Bearer\";",
+   "    format!(\"{token_type} \")",
+   "}"
+  ]
+ },
+ "expect": {
+  "findings": [
+   {
+    "rule_id": "tests/source-without-test",
+    "path": "src/http.rs",
+    "line": null,
+    "severity": "note",
+    "confidence": "low"
+   }
+  ],
+  "symbols": {
+   "src/http.rs": [
+    "header"
+   ]
+  },
+  "known": "false positive: any value of 6 or more characters assigned to a name with `token` looks like a secret"
+ }
+}

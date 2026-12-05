@@ -1,0 +1,72 @@
+{
+ "id": "context-rust-definition-test-reference",
+ "description": "A changed function: its definition, the test that calls it and a caller.",
+ "languages": [
+  "rust"
+ ],
+ "tags": [
+  "context",
+  "positive"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "src/config.rs": [
+   "pub fn load_config(path: &str) -> String {",
+   "    path.to_owned()",
+   "}"
+  ],
+  "src/main.rs": [
+   "fn main() {",
+   "    let c = load_config(\"a\");",
+   "    println!(\"{c}\");",
+   "}"
+  ],
+  "src/other.rs": [
+   "// reload_config and load_configs are other names.",
+   "fn reload_config() {}"
+  ],
+  "tests/config.rs": [
+   "#[test]",
+   "fn loads() {",
+   "    assert_eq!(load_config(\"x\"), \"x\");",
+   "}"
+  ]
+ },
+ "head": {
+  "src/config.rs": [
+   "pub fn load_config(path: &str) -> String {",
+   "    path.trim().to_owned()",
+   "}"
+  ],
+  "tests/config.rs": [
+   "#[test]",
+   "fn loads() {",
+   "    assert_eq!(load_config(\" x \"), \"x\");",
+   "}"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "symbols": {
+   "src/config.rs": [
+    "load_config"
+   ]
+  },
+  "context": [
+   {
+    "kind": "definition",
+    "path": "src/config.rs"
+   },
+   {
+    "kind": "test",
+    "path": "tests/config.rs"
+   },
+   {
+    "kind": "reference",
+    "path": "src/main.rs"
+   }
+  ]
+ }
+}

@@ -1,0 +1,49 @@
+{
+ "id": "tests-python-named-after-file",
+ "description": "A Python module and the test named after it.",
+ "languages": [
+  "python"
+ ],
+ "tags": [
+  "tests",
+  "guard"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "services/pricing/discount.py": [
+   "def discount(total):",
+   "    return 0"
+  ],
+  "tests/test_discount.py": [
+   "from services.pricing.discount import discount",
+   "",
+   "def test_none():",
+   "    assert discount(10) == 0"
+  ]
+ },
+ "head": {
+  "services/pricing/discount.py": [
+   "def discount(total):",
+   "    return total // 10 if total >= 100 else 0"
+  ],
+  "tests/test_discount.py": [
+   "from services.pricing.discount import discount",
+   "",
+   "def test_none():",
+   "    assert discount(10) == 0",
+   "",
+   "def test_ten_percent():",
+   "    assert discount(200) == 20"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "tests/"
+  ],
+  "symbols": {
+   "services/pricing/discount.py": [
+    "discount"
+   ]
+  }
+ }
+}

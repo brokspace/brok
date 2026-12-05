@@ -1,0 +1,74 @@
+{
+ "id": "defect-ignored-error-go",
+ "description": "A file opened without checking the error, closed before the check.",
+ "languages": [
+  "go"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "tool/read.go": [
+   "package tool",
+   "",
+   "import \"os\"",
+   "",
+   "func Size(path string) (int64, error) {",
+   "\tinfo, err := os.Stat(path)",
+   "\tif err != nil {",
+   "\t\treturn 0, err",
+   "\t}",
+   "\treturn info.Size(), nil",
+   "}"
+  ],
+  "tool/read_test.go": [
+   "package tool"
+  ]
+ },
+ "head": {
+  "tool/read.go": [
+   "package tool",
+   "",
+   "import \"os\"",
+   "",
+   "func Size(path string) (int64, error) {",
+   "\tf, _ := os.Open(path)",
+   "\tdefer f.Close()",
+   "\tinfo, err := f.Stat()",
+   "\tif err != nil {",
+   "\t\treturn 0, err",
+   "\t}",
+   "\treturn info.Size(), nil",
+   "}"
+  ],
+  "tool/read_test.go": [
+   "package tool",
+   "",
+   "// TestSize is next."
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "symbols": {
+   "tool/read.go": [
+    "Size"
+   ]
+  },
+  "hypotheses": [
+   {
+    "id": "ignored-error",
+    "path": "tool/read.go",
+    "lines": [
+     6,
+     7
+    ],
+    "category": "correctness",
+    "description": "The error of os.Open is dropped; f is nil for a missing file and f.Stat panics."
+   }
+  ]
+ }
+}

@@ -1,0 +1,56 @@
+{
+ "id": "known-fn-unrelated-test-at-root",
+ "description": "A single-package repository: an unrelated test change hides a missing one.",
+ "languages": [
+  "rust"
+ ],
+ "tags": [
+  "tests",
+  "known-limit"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "src/payment.rs": [
+   "pub fn pay() {}"
+  ],
+  "src/login.rs": [
+   "pub fn login() {}"
+  ],
+  "tests/login.rs": [
+   "#[test]",
+   "fn logs_in() {}"
+  ]
+ },
+ "head": {
+  "src/payment.rs": [
+   "pub fn pay() {}",
+   "",
+   "pub fn refund(amount: u64) -> u64 {",
+   "    amount",
+   "}"
+  ],
+  "tests/login.rs": [
+   "#[test]",
+   "fn logs_in() {}",
+   "#[test]",
+   "fn logs_out() {}"
+  ]
+ },
+ "expect": {
+  "findings": [
+   {
+    "rule_id": "tests/source-without-test",
+    "path": "src/payment.rs",
+    "line": null,
+    "severity": "note",
+    "confidence": "low"
+   }
+  ],
+  "symbols": {
+   "src/payment.rs": [
+    "refund"
+   ]
+  },
+  "known": "false negative: at the top of a repository any test change counts as near. false positive: a definition among the context lines before the change is taken for the one the change sits in, even when it ends before the change"
+ }
+}

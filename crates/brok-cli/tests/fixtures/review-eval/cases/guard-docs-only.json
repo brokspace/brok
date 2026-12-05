@@ -1,0 +1,39 @@
+{
+ "id": "guard-docs-only",
+ "description": "Only documentation changes.",
+ "languages": [
+  "none"
+ ],
+ "tags": [
+  "tests",
+  "guard"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "README.md": [
+   "# App",
+   "",
+   "Install it."
+  ],
+  "docs/guide.md": [
+   "# Guide"
+  ]
+ },
+ "head": {
+  "README.md": [
+   "# App",
+   "",
+   "Install it with `make install`."
+  ],
+  "docs/guide.md": [
+   "# Guide",
+   "",
+   "Read the README first."
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ]
+ }
+}

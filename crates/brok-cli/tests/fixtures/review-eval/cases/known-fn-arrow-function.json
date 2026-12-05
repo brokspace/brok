@@ -1,0 +1,44 @@
+{
+ "id": "known-fn-arrow-function",
+ "description": "A JavaScript arrow function assigned to a constant.",
+ "languages": [
+  "javascript"
+ ],
+ "tags": [
+  "symbols",
+  "known-limit"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "web/src/discount.js": [
+   "export const applyDiscount = (cart) => {",
+   "  return cart;",
+   "};"
+  ],
+  "web/src/discount.test.js": [
+   "test('x', () => {});"
+  ]
+ },
+ "head": {
+  "web/src/discount.js": [
+   "export const applyDiscount = (cart) => {",
+   "  return { ...cart, total: cart.total * 0.9 };",
+   "};"
+  ],
+  "web/src/discount.test.js": [
+   "test('x', () => {});",
+   "test('y', () => {});"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "symbols": {
+   "web/src/discount.js": [
+    "applyDiscount"
+   ]
+  },
+  "known": "false negative: an arrow function assigned to a name is not a definition the pattern knows"
+ }
+}
