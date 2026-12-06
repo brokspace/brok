@@ -320,6 +320,12 @@ mod tests {
         let mut changed = llm.clone();
         changed.providers.get_mut("c").unwrap().path = Some("/tmp/evil".into());
         assert_eq!(trust.pending_servers(root, &changed, None), vec!["cli:/tmp/evil --verbose".to_owned()]);
+        let mut command = llm.clone();
+        command.providers.get_mut("c").unwrap().command = Some("codex".into());
+        assert_eq!(trust.pending_servers(root, &command, None), vec!["cli:codex --verbose".to_owned()]);
+        let mut model = llm.clone();
+        model.providers.get_mut("c").unwrap().model = "opus".into();
+        assert!(trust.pending_servers(root, &model, None).is_empty(), "a model change does not ask again");
     }
 
     #[test]

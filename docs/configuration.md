@@ -356,7 +356,7 @@ llm:
 | `providers.<name>.max_input_tokens` | Estimated tokens a prompt for this model may use. The smaller of this and `shards.brok-agent.settings.context.max_input_tokens` applies. |
 | `providers.<name>.kind` | `openai` (the default: an OpenAI-compatible endpoint) or `cli`: an installed agent CLI that brok runs as a subprocess. See [Agent CLIs as models](local-llm.md#agent-clis-as-models). |
 | `providers.<name>.command` | `kind: cli`: `claude` (Claude Code), `codex`, `gemini` (Gemini CLI) or `qwen` (Qwen Code). |
-| `providers.<name>.path` | `kind: cli`: the executable (or its folder) when it is not on `PATH`. |
+| `providers.<name>.path` | `kind: cli`: the absolute path of the executable (or its folder) when it is not on `PATH`, outside the workspace. |
 | `providers.<name>.args` | `kind: cli`: extra arguments placed before brok's own. |
 | `fallback` | Provider **on this machine** that answers when another is out of quota or rate limited. Off unless set. See [Switching to a local model](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out). |
 

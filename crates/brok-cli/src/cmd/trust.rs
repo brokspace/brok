@@ -113,8 +113,26 @@ pub fn approved_llm(workspace: &Workspace) -> LlmConfig {
 /// brok runs those itself (`brok ask`); an agent that reads `llm` expects
 /// every provider to have a `base_url`.
 pub fn shard_llm(workspace: &Workspace) -> LlmConfig {
-    let mut llm = approved_llm(workspace);
+    without_cli(approved_llm(workspace))
+}
+
+/// `llm` without its agent CLIs, and without names that pointed at them: a
+/// `default` that named one becomes the fallback, `ollama` or the first
+/// provider left (empty when none is), and such roles and fallback are
+/// dropped, so a shard never asks for a provider it was not given.
+fn without_cli(mut llm: LlmConfig) -> LlmConfig {
     llm.providers.retain(|_, provider| !provider.is_cli());
+    let known = |name: &str| llm.providers.contains_key(name);
+    let fallback = llm.fallback.take().filter(|name| known(name));
+    llm.roles.retain(|_, name| known(name));
+    if !known(&llm.default) {
+        llm.default = fallback
+            .clone()
+            .or_else(|| known("ollama").then(|| "ollama".to_owned()))
+            .or_else(|| llm.providers.keys().next().cloned())
+            .unwrap_or_default();
+    }
+    llm.fallback = fallback;
     llm
 }
 
@@ -203,4 +221,37 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
     }
     ui::success("Approved. Run `brok restart` to apply it.");
     Ok(())
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+    use brok_core::config::{LlmProvider, ProviderKind};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn shards_never_get_names_of_agent_clis() {
+        let cli = LlmProvider {
+            kind: ProviderKind::Cli,
+            command: Some("claude".into()),
+            ..LlmProvider::openai("", "sonnet")
+        };
+        let local = LlmProvider::openai("http://localhost:1234/v1", "m");
+        let llm = LlmConfig {
+            default: "claude".into(),
+            providers: BTreeMap::from([("claude".into(), cli), ("lm".into(), local)]),
+            fallback: Some("claude".into()),
+            roles: BTreeMap::from([("reviewer".into(), "claude".into()), ("planner".into(), "lm".into())]),
+        };
+        let shard = without_cli(llm.clone());
+        assert_eq!(shard.default, "lm");
+        assert_eq!(shard.fallback, None);
+        assert_eq!(shard.roles, BTreeMap::from([("planner".into(), "lm".into())]));
+        assert!(!shard.providers.contains_key("claude"));
+
+        let mut only_cli = llm;
+        only_cli.providers.remove("lm");
+        let shard = without_cli(only_cli);
+        assert!(shard.providers.is_empty() && shard.default.is_empty() && shard.roles.is_empty());
+    }
 }

@@ -150,10 +150,14 @@ fn save_cli(workspace: &mut Workspace, command: &str, path: Option<&Path>, model
     let provider = LlmProvider {
         kind: brok_core::config::ProviderKind::Cli,
         command: Some(command.to_owned()),
-        path: path.map(|p| p.to_string_lossy().into_owned()),
+        path: path
+            .map(|p| std::path::absolute(p).with_context(|| format!("cannot resolve {}", p.display())))
+            .transpose()?
+            .map(|p| p.to_string_lossy().into_owned()),
         ..LlmProvider::openai("", model.unwrap_or_default())
     };
     let program = crate::agent_cli::executable(&provider)?;
+    crate::agent_cli::outside_workspace(&program, workspace.root())?;
     // The user chose it here: that is the approval a repository's brok.yml
     // would otherwise need (`brok trust`).
     let trust = brok_core::trust::Trust::user().context("no configuration directory to record the approval in")?;

@@ -696,6 +696,11 @@ fn provider_errors(name: &str, provider: &LlmProvider) -> Vec<String> {
                     "llm.providers.{name}: an agent CLI handles its own login: remove base_url and api_key_env"
                 ));
             }
+            // A relative path would be read against wherever brok runs, and
+            // `brok trust` approves the path as written.
+            if provider.path.as_deref().is_some_and(|path| !std::path::Path::new(path).is_absolute()) {
+                errors.push(format!("llm.providers.{name}: path must be absolute"));
+            }
         }
     }
     errors

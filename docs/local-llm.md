@@ -135,11 +135,15 @@ llm:
 
 How it works and what it never does:
 
-- brok runs the CLI as a subprocess in the workspace root, with the question, the retrieved context and the Quick Skill instructions on stdin, and streams what it prints (`brok ask --json` emits the usual `chunk` and `done` events). It stops a CLI that writes nothing for 10 minutes, or goes silent for 3 minutes once answering.
-- **The CLI handles its own login.** brok never opens its credential or configuration files, and does not pass it an API key. `login` in `--detect` is `ok` or `needed` only when the CLI can say so itself (`codex login status`); otherwise it is `unknown`, and a failed answer names the login command.
-- The CLI sends your question to its own vendor: it is a hosted model, so it can never be `llm.fallback`.
-- A CLI provider that only the repository's `brok.yml` names is a program brok would start: like a shard, it waits for `brok trust`, and changing its `command`, `path` or `args` asks again. `brok setup llm --cli` records your approval.
-- An empty `model` (or `default`) keeps the CLI's own default model. Workflows (`--workflow review|panel`) and brok-agent do not use CLI providers yet: brok answers with them itself.
+- brok runs the CLI as a subprocess in the workspace root, with the question, the retrieved context and the Quick Skill instructions on stdin, and streams what it prints (`brok ask --json` emits the usual `chunk` and `done` events). It stops a CLI that writes nothing for 10 minutes, or goes silent for 3 minutes once answering. On Windows the npm `.cmd` shims are found too, and a stopped CLI is stopped with everything it started.
+- **Secrets are masked first.** As with any other provider, secrets found in the retrieved code, the earlier turns and the Quick Skill instructions are masked before the prompt reaches the CLI, which sends it to its vendor.
+- **The CLI handles its own login.** brok never opens its credential or configuration files, and does not pass it an API key. `login` in `--detect` is `ok` or `needed` only when the CLI can say so itself (`codex login status`); otherwise it is `unknown`. When an answer fails, brok shows the end of what the CLI wrote and its login command.
+- **The CLI may use its own tools**, under its own permission settings, in the workspace root. Retrieved repository content is part of the prompt, so it can try to steer the CLI (prompt injection): keep the CLI's permissions as strict as you would for any task on this repository. `args` from a repository (for example `--dangerously-skip-permissions` or `--yolo`) are why `brok trust` shows the full command line.
+- The CLI sends your question to its own vendor: it is a hosted model, so it can never be `llm.fallback`, and when it fails (out of quota, rate limited, logged out) brok reports the error and does **not** switch to `llm.fallback`.
+- A CLI provider that only the repository's `brok.yml` names is a program brok would start: like a shard, it waits for `brok trust`, and changing its `command`, `path` or `args` asks again. Changing only its `model` does not. `path` must be absolute, and brok does not run a CLI that lies inside the workspace, since an approval covers the command line, not the file's contents.
+- `brok setup llm --cli` records your approval and makes the CLI `llm.default`, replacing whatever was the default (Ollama or the first local model found): you chose it.
+- brok always pipes the prompt on stdin, so Gemini CLI and Qwen Code run headless without extra flags; Claude Code gets `-p --output-format text` and Codex `exec -`.
+- An empty `model` (or `default`) keeps the CLI's own default model; the suggestions in `--detect` may lag behind what the CLI accepts. Workflows (`--workflow review|panel`) and brok-agent do not use CLI providers yet ([brok-agent#127](https://github.com/brokspace/brok-agent/issues/127)): brok answers with them itself, and shards receive `llm` without them (a `default`, role or fallback that named one is dropped).
 
 ## Using the same model elsewhere
 

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use brok_core::Workspace;
 use brok_core::config::LlmProvider;
+use brok_core::memory::mask_secrets;
 use brok_sdk::payload::{AskChunk, AskDone, AskFailed, AskRequest, ChatRole, SearchRequest, SearchResults, SourceRef};
 use brok_sdk::{BrokClient, Event};
 use console::style;
@@ -296,16 +297,28 @@ async fn answer_with_cli(
 }
 
 /// One prompt for an agent CLI: Quick Skill instructions, workspace context,
-/// earlier turns, then the question.
+/// earlier turns, then the question. Secrets in the instructions, the context
+/// and the earlier turns are masked first, as the agent does before a prompt
+/// leaves the machine: the CLI sends it to its vendor.
 fn cli_prompt(request: &AskRequest, hits: &[brok_sdk::payload::SearchHit]) -> String {
     let mut prompt = String::new();
     if let Some(skill) = &request.skill {
-        prompt.push_str(&format!("Follow these instructions ({}):\n\n{}\n\n", skill.name, skill.instructions));
+        prompt.push_str(&format!(
+            "Follow these instructions ({}):\n\n{}\n\n",
+            skill.name,
+            mask_secrets(&skill.instructions)
+        ));
     }
     if !hits.is_empty() {
         prompt.push_str("Context from the workspace:\n\n");
         for hit in hits {
-            prompt.push_str(&format!("--- {}:{}-{}\n{}\n\n", hit.path, hit.start_line, hit.end_line, hit.content));
+            prompt.push_str(&format!(
+                "--- {}:{}-{}\n{}\n\n",
+                hit.path,
+                hit.start_line,
+                hit.end_line,
+                mask_secrets(&hit.content)
+            ));
         }
     }
     if !request.history.is_empty() {
@@ -315,7 +328,7 @@ fn cli_prompt(request: &AskRequest, hits: &[brok_sdk::payload::SearchHit]) -> St
                 ChatRole::User => "User",
                 ChatRole::Assistant => "Assistant",
             };
-            prompt.push_str(&format!("{who}: {}\n\n", turn.content));
+            prompt.push_str(&format!("{who}: {}\n\n", mask_secrets(&turn.content)));
         }
     }
     prompt.push_str(&request.prompt);
@@ -379,6 +392,26 @@ fn print_sources(done: &AskDone) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cli_prompt_masks_secrets() {
+        let secret = "sk-abcdefghijklmnopqrstuvwxyz123456";
+        let request: AskRequest = serde_json::from_value(json!({
+            "prompt": "what does it do?",
+            "history": [{ "role": "user", "content": format!("my key is {secret}") }],
+            "skill": { "name": "s", "instructions": format!("api_key = \"{secret}\"") },
+        }))
+        .unwrap();
+        let hit: brok_sdk::payload::SearchHit = serde_json::from_value(json!({
+            "chunk_id": "c", "partition": "p", "path": "src/a.rs", "language": "rust", "kind": "function",
+            "start_line": 1, "end_line": 2, "score": 1.0,
+            "content": format!("let token = \"{secret}\";"),
+        }))
+        .unwrap();
+        let prompt = cli_prompt(&request, &[hit]);
+        assert!(!prompt.contains("abcdefghij"), "{prompt}");
+        assert!(prompt.contains("src/a.rs:1-2") && prompt.ends_with("what does it do?"), "{prompt}");
+    }
 
     #[test]
     fn the_done_event_carries_usage_only_when_reported() {

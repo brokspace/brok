@@ -110,6 +110,24 @@ fn executable_names(program: &str) -> Vec<String> {
     }
 }
 
+/// Fails when `program` lies inside the workspace at `root`. `brok trust`
+/// approves a command line, not the file's contents: a CLI the repository
+/// ships could change after the approval and run new code with no prompt.
+pub fn outside_workspace(program: &Path, root: &Path) -> Result<()> {
+    let program = canonical(program);
+    if program.starts_with(canonical(root)) {
+        bail!(
+            "{} is inside the workspace: brok runs only an agent CLI installed outside it (fix `path`)",
+            program.display()
+        );
+    }
+    Ok(())
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// `program` in one of the `PATH` folders.
 pub fn on_path(program: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
@@ -123,6 +141,9 @@ pub fn executable(provider: &LlmProvider) -> Result<PathBuf> {
     let command = provider.command.as_deref().context("the provider has no `command`")?;
     if let Some(path) = provider.path.as_deref() {
         let path = PathBuf::from(path);
+        if !path.is_absolute() {
+            bail!("`path` {} must be absolute", path.display());
+        }
         if path.is_file() {
             return Ok(path);
         }
@@ -218,6 +239,36 @@ pub fn arguments(id: &str, model: &str) -> Vec<String> {
     args
 }
 
+/// Bytes of stderr kept for the error message.
+const STDERR_TAIL: usize = 8 * 1024;
+
+/// Largest answer brok takes from a CLI.
+const MAX_ANSWER: usize = 4 << 20;
+
+/// Whether the CLI's error output is about logging in.
+fn looks_like_login(stderr: &str) -> bool {
+    let lower = stderr.to_lowercase();
+    ["log in", "login", "logged in", "sign in", "authenticat", "unauthorized", "api key", "401"]
+        .iter()
+        .any(|needle| lower.contains(needle))
+}
+
+/// Stops the CLI and what it started. On Windows an npm `.cmd` shim runs the
+/// CLI under `cmd.exe`: killing only that process would leave the CLI
+/// running, so the whole tree goes (`taskkill /T`).
+async fn kill_tree(child: &mut tokio::process::Child) {
+    #[cfg(windows)]
+    if let Some(pid) = child.id() {
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await;
+    }
+    let _ = child.kill().await;
+}
+
 /// Limits on one answer.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
@@ -240,6 +291,7 @@ pub async fn run(
     let id = provider.command.as_deref().unwrap_or_default();
     let spec = spec(id).with_context(|| format!("`{id}` is not a known agent CLI"))?;
     let program = executable(provider)?;
+    outside_workspace(&program, cwd)?;
     let mut command = Command::new(&program);
     command
         .args(&provider.args)
@@ -259,10 +311,20 @@ pub async fn run(
         let _ = stdin.shutdown().await;
     });
     let mut stderr = child.stderr.take().context("no stderr")?;
+    // Only the end of stderr is kept: it says why the CLI failed.
     let errors = tokio::spawn(async move {
-        let mut text = String::new();
-        let _ = stderr.read_to_string(&mut text).await;
-        text
+        let mut tail: Vec<u8> = Vec::new();
+        let mut buffer = [0u8; 4096];
+        while let Ok(read) = stderr.read(&mut buffer).await {
+            if read == 0 {
+                break;
+            }
+            tail.extend_from_slice(&buffer[..read]);
+            if tail.len() > STDERR_TAIL {
+                tail.drain(..tail.len() - STDERR_TAIL);
+            }
+        }
+        String::from_utf8_lossy(&tail).into_owned()
     });
 
     let mut stdout = child.stdout.take().context("no stdout")?;
@@ -274,12 +336,16 @@ pub async fn run(
         let read = match tokio::time::timeout(wait, stdout.read(&mut buffer)).await {
             Ok(read) => read.context("reading the CLI's output")?,
             Err(_) => {
-                let _ = child.kill().await;
+                kill_tree(&mut child).await;
                 bail!("{} wrote nothing for {} s: stopped it", spec.name, wait.as_secs());
             }
         };
         if read == 0 {
             break;
+        }
+        if text.len() + pending.len() + read > MAX_ANSWER {
+            kill_tree(&mut child).await;
+            bail!("{} wrote more than {} MiB: stopped it", spec.name, MAX_ANSWER >> 20);
         }
         pending.extend_from_slice(&buffer[..read]);
         // Hand on whole UTF-8 characters only.
@@ -308,14 +374,60 @@ pub async fn run(
         Some(status) => {
             let tail: Vec<&str> = errors.lines().filter(|l| !l.trim().is_empty()).collect();
             let tail = tail[tail.len().saturating_sub(5)..].join("\n");
+            let login = if looks_like_login(&tail) {
+                format!(". Run `{}` in a terminal to log in", spec.login)
+            } else {
+                format!(". If you are not logged in, run `{}` in a terminal", spec.login)
+            };
             bail!(
-                "{} exited with {status}{}. Not logged in? Run `{}` in a terminal",
+                "{} exited with {status}{}{login}",
                 spec.name,
                 if tail.is_empty() { String::new() } else { format!(":\n{tail}") },
-                spec.login
             )
         }
         None => bail!("{} did not exit after its answer", spec.name),
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    /// npm installs the CLIs as `.cmd` shims: detection finds them, on
+    /// `PATH` or in a folder, and asks them for their version.
+    #[tokio::test]
+    async fn cmd_shims_are_found_and_asked() {
+        assert!(executable_names("claude").contains(&"claude.cmd".to_owned()));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("claude.cmd"), "@echo off\r\necho 2.0.0 (Claude Code)\r\n").unwrap();
+        let found = detect(Some(dir.path())).await;
+        let claude = found.iter().find(|d| d.id == "claude").expect("the .cmd shim");
+        assert_eq!(claude.path, dir.path().join("claude.cmd"));
+        assert_eq!(claude.version.as_deref(), Some("2.0.0 (Claude Code)"));
+
+        let provider = LlmProvider {
+            kind: brok_core::config::ProviderKind::Cli,
+            command: Some("claude".into()),
+            path: Some(dir.path().to_string_lossy().into_owned()),
+            ..LlmProvider::openai("", "")
+        };
+        assert_eq!(executable(&provider).unwrap(), dir.path().join("claude.cmd"));
+    }
+
+    #[tokio::test]
+    async fn a_cmd_shim_answers_from_stdin() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("gemini.cmd"), "@echo off\r\nmore\r\n").unwrap();
+        let provider = LlmProvider {
+            kind: brok_core::config::ProviderKind::Cli,
+            command: Some("gemini".into()),
+            path: Some(dir.path().to_string_lossy().into_owned()),
+            ..LlmProvider::openai("", "")
+        };
+        let limits = Limits { first_output: Duration::from_secs(30), idle: Duration::from_secs(30) };
+        let work = tempfile::tempdir().unwrap();
+        let text = run(&provider, work.path(), "hello there", limits, |_| Ok(())).await.unwrap();
+        assert!(text.contains("hello there"), "{text}");
     }
 }
 
@@ -356,7 +468,8 @@ mod tests {
         // Echoes its arguments and stdin, as an agent CLI would answer.
         let cli = script(dir.path(), "claude", "echo \"args: $*\"; cat");
         let mut chunks = Vec::new();
-        let text = run(&provider("claude", &cli), dir.path(), "hello there", LIMITS, |piece| {
+        let work = tempfile::tempdir().unwrap();
+        let text = run(&provider("claude", &cli), work.path(), "hello there", LIMITS, |piece| {
             chunks.push(piece.to_owned());
             Ok(())
         })
@@ -371,9 +484,37 @@ mod tests {
     async fn a_failing_cli_names_its_login_command() {
         let dir = tempfile::tempdir().unwrap();
         let cli = script(dir.path(), "codex", "echo 'not logged in' >&2; exit 3");
-        let error = run(&provider("codex", &cli), dir.path(), "q", LIMITS, |_| Ok(())).await.unwrap_err();
+        let error = run(&provider("codex", &cli), tempfile::tempdir().unwrap().path(), "q", LIMITS, |_| Ok(()))
+            .await
+            .unwrap_err();
         let message = format!("{error:#}");
-        assert!(message.contains("not logged in") && message.contains("codex login"), "{message}");
+        assert!(message.contains("not logged in") && message.contains("Run `codex login`"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn other_failures_only_mention_the_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = script(dir.path(), "claude", "echo 'unknown model: nope' >&2; exit 1");
+        let error = run(&provider("claude", &cli), tempfile::tempdir().unwrap().path(), "q", LIMITS, |_| Ok(()))
+            .await
+            .unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("unknown model") && message.contains("If you are not logged in"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn a_cli_inside_the_workspace_is_not_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = script(dir.path(), "claude", "echo hi");
+        let error = run(&provider("claude", &cli), dir.path(), "q", LIMITS, |_| Ok(())).await.unwrap_err();
+        assert!(format!("{error:#}").contains("inside the workspace"), "{error:#}");
+    }
+
+    #[test]
+    fn a_relative_path_is_refused() {
+        let mut relative = provider("claude", Path::new("x"));
+        relative.path = Some("./bin/claude".into());
+        assert!(format!("{:#}", executable(&relative).unwrap_err()).contains("absolute"));
     }
 
     #[tokio::test]
@@ -381,7 +522,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cli = script(dir.path(), "gemini", "sleep 30");
         let limits = Limits { first_output: Duration::from_millis(300), idle: Duration::from_millis(300) };
-        let error = run(&provider("gemini", &cli), dir.path(), "q", limits, |_| Ok(())).await.unwrap_err();
+        let error = run(&provider("gemini", &cli), tempfile::tempdir().unwrap().path(), "q", limits, |_| Ok(()))
+            .await
+            .unwrap_err();
         assert!(format!("{error:#}").contains("wrote nothing"), "{error:#}");
     }
 
