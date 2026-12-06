@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "brok_version": "brok 0.21.0",
+  "environment": {
+    "os": "windows",
+    "arch": "x86_64",
+    "cpus": 4,
+    "total_memory_mb": 16378
+  },
+  "fixture": {
+    "size": "small",
+    "files": 50,
+    "bytes": 68151,
+    "repositories": 1
+  },
+  "mode": "text",
+  "scenarios": [
+    {
+      "name": "init",
+      "status": "passed",
+      "wall_ms": 73,
+      "cpu_ms": 31,
+      "cpu_percent": 42.5,
+      "peak_rss_bytes": 10678272,
+      "io_read_bytes": 17412,
+      "io_write_bytes": 5176,
+      "index_bytes": 0,
+      "workspace_state_bytes": 5131
+    },
+    {
+      "name": "index-initial",
+      "status": "passed",
+      "wall_ms": 67,
+      "cpu_ms": 15,
+      "cpu_percent": 22.2,
+      "peak_rss_bytes": 13406208,
+      "io_read_bytes": 112301,
+      "io_write_bytes": 81342,
+      "index_bytes": 109217,
+      "workspace_state_bytes": 114483
+    },
+    {
+      "name": "index-noop",
+      "status": "passed",
+      "wall_ms": 37,
+      "cpu_ms": 0,
+      "cpu_percent": 0.0,
+      "peak_rss_bytes": 5672960,
+      "io_read_bytes": 0,
+      "io_write_bytes": 0,
+      "index_bytes": 109217,
+      "workspace_state_bytes": 114615
+    },
+    {
+      "name": "index-incremental",
+      "status": "passed",
+      "wall_ms": 67,
+      "cpu_ms": 31,
+      "cpu_percent": 46.1,
+      "peak_rss_bytes": 13053952,
+      "io_read_bytes": 74207,
+      "io_write_bytes": 6251,
+      "index_bytes": 115647,
+      "workspace_state_bytes": 121178
+    },
+    {
+      "name": "search",
+      "status": "passed",
+      "wall_ms": 760,
+      "cpu_ms": 106,
+      "cpu_percent": 13.9,
+      "peak_rss_bytes": 9134080,
+      "io_read_bytes": 0,
+      "io_write_bytes": 0,
+      "extra": {
+        "p50_ms": 38.0,
+        "p95_ms": 39.0,
+        "runs": 20.0
+      }
+    },
+    {
+      "name": "idle-daemon",
+      "status": "passed",
+      "wall_ms": 10011,
+      "cpu_ms": 0,
+      "cpu_percent": 0.0,
+      "peak_rss_bytes": 13594624,
+      "io_read_bytes": 0,
+      "io_write_bytes": 0,
+      "index_bytes": 115647,
+      "workspace_state_bytes": 123418,
+      "extra": {
+        "steady_rss_bytes": 13594624.0,
+        "window_secs": 10.0
+      }
+    },
+    {
+      "name": "review",
+      "status": "passed",
+      "wall_ms": 1033,
+      "cpu_ms": 409,
+      "cpu_percent": 39.6,
+      "peak_rss_bytes": 17932288,
+      "io_read_bytes": 3326,
+      "io_write_bytes": 0,
+      "extra": {
+        "p50_ms": 102.0,
+        "p95_ms": 108.0,
+        "runs": 10.0
+      }
+    },
+    {
+      "name": "multi-repo",
+      "status": "passed",
+      "wall_ms": 791,
+      "cpu_ms": 289,
+      "cpu_percent": 36.5,
+      "peak_rss_bytes": 53223424,
+      "io_read_bytes": 250271,
+      "io_write_bytes": 235542,
+      "index_bytes": 217821,
+      "workspace_state_bytes": 223092,
+      "extra": {
+        "files": 90.0,
+        "repositories": 5.0
+      }
+    },
+    {
+      "name": "multi-workspace-idle",
+      "status": "passed",
+      "wall_ms": 9962,
+      "cpu_ms": 0,
+      "cpu_percent": 0.0,
+      "peak_rss_bytes": 40611840,
+      "io_read_bytes": 218481,
+      "io_write_bytes": 3465,
+      "extra": {
+        "steady_rss_bytes": 40611840.0,
+        "window_secs": 10.0,
+        "workspaces": 3.0
+      }
+    },
+    {
+      "name": "model-cache",
+      "status": "passed",
+      "model_cache_bytes": 0
+    },
+    {
+      "name": "llm-answer",
+      "status": "skipped",
+      "reason": "needs a configured LLM provider; provider-reported token usage needs a usage field in brok-sdk `AskDone` (not released yet)"
+    }
+  ]
+}
