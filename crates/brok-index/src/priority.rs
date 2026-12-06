@@ -1,17 +1,41 @@
 //! Background indexing at low operating system priority (brokspace/brok#425).
 //!
-//! Indexing work runs on a thread of its own whose priority is lowered
-//! before the work starts: nice 10 and best-effort I/O level 7 on Linux,
-//! the background QoS class on macOS, `THREAD_PRIORITY_BELOW_NORMAL` on
-//! Windows. The thread is never reused, so the tokio blocking pool that
-//! searches use keeps its normal priority. The embedding model's own worker
-//! threads are shared with searches and keep normal priority too: the
-//! lowered thread is the one that reads, chunks and drives the model.
+//! Indexing work runs on a dedicated rayon pool whose worker threads lower
+//! their own priority when they start: nice 10 and best-effort I/O level 7
+//! on Linux, the background QoS class on macOS,
+//! `THREAD_PRIORITY_BELOW_NORMAL` on Windows. Parallel iterators inside the
+//! work (reading and chunking files) run on that same pool, so they are
+//! lowered too. The pool is created once and reused, and it is never shared
+//! with the tokio blocking pool that searches use. The embedding model's own
+//! worker threads are shared with searches and keep normal priority.
 
 use anyhow::{Context, Result};
+use std::sync::OnceLock;
 
-/// Runs `work` on a new thread, at low priority when `low` is true, and
-/// waits for it without blocking the async runtime.
+/// The low priority pool, or the error that kept it from starting.
+fn low_pool() -> Result<&'static rayon::ThreadPool> {
+    static POOL: OnceLock<std::result::Result<rayon::ThreadPool, String>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .thread_name(|n| format!("brok-index-low-{n}"))
+            .start_handler(|_| {
+                let (cpu, io) = lower_current_thread_parts();
+                if !cpu {
+                    tracing::debug!("could not lower the CPU priority of an indexing thread");
+                }
+                if !io {
+                    tracing::debug!("could not lower the I/O priority of an indexing thread");
+                }
+            })
+            .build()
+            .map_err(|e| e.to_string())
+    })
+    .as_ref()
+    .map_err(|e| anyhow::anyhow!("starting the low priority indexing pool: {e}"))
+}
+
+/// Runs `work` on the low priority pool when `low` is true (on the blocking
+/// pool otherwise) and waits for it without blocking the async runtime.
 pub(crate) async fn background<R, F>(low: bool, work: F) -> Result<R>
 where
     R: Send + 'static,
@@ -21,22 +45,17 @@ where
         return Ok(tokio::task::spawn_blocking(work).await?);
     }
     let (send, receive) = tokio::sync::oneshot::channel();
-    std::thread::Builder::new()
-        .name("brok-index-low".into())
-        .spawn(move || {
-            if !lower_current_thread() {
-                tracing::debug!("could not lower the priority of the indexing thread");
-            }
-            let _ = send.send(work());
-        })
-        .context("starting the indexing thread")?;
-    receive.await.context("the indexing thread stopped without a result")
+    low_pool()?.spawn(move || {
+        let _ = send.send(work());
+    });
+    receive.await.context("the indexing work stopped without a result")
 }
 
 /// Lowers the CPU and I/O priority of the calling thread. Returns whether
-/// the operating system accepted it.
+/// the operating system accepted each, as `(cpu, io)`. Platforms without a
+/// separate I/O priority report `io` the same as `cpu`.
 #[allow(unsafe_code)]
-pub(crate) fn lower_current_thread() -> bool {
+fn lower_current_thread_parts() -> (bool, bool) {
     #[cfg(target_os = "linux")]
     {
         // SAFETY: plain system calls on the calling thread, no pointers.
@@ -45,13 +64,14 @@ pub(crate) fn lower_current_thread() -> bool {
             let cpu = libc::setpriority(libc::PRIO_PROCESS, tid, 10) == 0;
             // IOPRIO_WHO_PROCESS = 1, IOPRIO_CLASS_BE = 2 shifted by 13, level 7.
             let io = libc::syscall(libc::SYS_ioprio_set, 1, tid, (2 << 13) | 7) == 0;
-            cpu && io
+            (cpu, io)
         }
     }
     #[cfg(target_os = "macos")]
     {
         // SAFETY: changes the QoS class of the calling thread only.
-        unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_BACKGROUND, 0) == 0 }
+        let ok = unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_BACKGROUND, 0) == 0 };
+        (ok, ok)
     }
     #[cfg(windows)]
     {
@@ -59,11 +79,12 @@ pub(crate) fn lower_current_thread() -> bool {
             GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
         };
         // SAFETY: the pseudo handle of the calling thread needs no closing.
-        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) != 0 }
+        let ok = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) != 0 };
+        (ok, ok)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
-        false
+        (false, false)
     }
 }
 
@@ -93,9 +114,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn searches_after_indexing_keep_the_normal_priority() {
+    async fn parallel_workers_inside_the_work_are_lowered() {
+        use rayon::prelude::*;
         let before = nice();
-        background(true, || ()).await.unwrap();
-        assert_eq!(tokio::task::spawn_blocking(nice).await.unwrap(), before);
+        let nices = background(true, || (0..64).into_par_iter().map(|_| nice()).collect::<Vec<_>>()).await.unwrap();
+        assert!(nices.iter().all(|&n| n >= before.max(10)), "{nices:?}");
+        // The global rayon pool is untouched.
+        let global: Vec<i32> = (0..64).into_par_iter().map(|_| nice()).collect();
+        assert!(global.iter().all(|&n| n == before), "{global:?}");
+    }
+
+    #[test]
+    fn io_priority_is_lowered() {
+        let (_, io) = background_io();
+        assert!(io, "ioprio_set failed on this kernel");
+    }
+
+    fn background_io() -> (bool, bool) {
+        std::thread::spawn(lower_current_thread_parts).join().unwrap()
     }
 }

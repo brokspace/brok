@@ -75,7 +75,7 @@ tree-sitter-typescript = { workspace = true, optional = true }
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_System_Threading"] }
+windows-sys.workspace = true
 
 [dev-dependencies]
 sysinfo.workspace = true
