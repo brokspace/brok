@@ -15,9 +15,11 @@ use `/work` instead.
 
 ## 1. Load the work
 
-- Call the Skill tool with "collaboration-mode" and follow the developer's
-  mode for the whole flow: it sets how much you explain and where you pause,
-  never which of the steps below you skip.
+- Call the Skill tool with "level" and follow the developer's level for the
+  whole flow: it sets how much you explain and where you pause, never which
+  of the steps below you skip. Before implementing, `autonomous` may go
+  ahead with a plan that stays inside the scope; the default (no level),
+  `guided` and `copilot` wait for the developer to approve the plan.
 - Read the source: the issue (via the command in `docs/agents/issue-tracker.md`),
   the file, or the conversation. If it is a spec with several tickets, work one
   ticket at a time, in dependency order, starting with any that are unblocked.

@@ -34,7 +34,7 @@ pub enum Command {
         #[arg(short, long)]
         provider: Option<String>,
         #[command(flatten)]
-        mode: super::mode::Override,
+        level: super::level::Override,
         /// Stream JSON events, one per line (see `brok ask --json`).
         #[arg(long)]
         json: bool,
@@ -106,11 +106,11 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             println!("{}", skill.body);
             Ok(())
         }
-        Command::Run { name, input, provider, mode, json } => {
+        Command::Run { name, input, provider, level, json } => {
             let skill = catalog.require(&name)?;
             let invocation =
                 SkillInvocation { name: skill.name.clone(), instructions: skill.instructions_with_references()? };
-            let invocation = super::mode::attach(&workspace, &catalog, mode.collaboration()?, Some(invocation))?;
+            let invocation = super::level::attach(&workspace, &catalog, level.choice()?, Some(invocation))?;
             let (client, _inbox) = daemon::connect_or_start(&workspace).await?;
             let prompt = if input.is_empty() {
                 "Apply this skill to the current workspace. Start with the first step.".to_owned()

@@ -15,7 +15,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Levels replace the collaboration modes of 0.21.0: `brok level list | current [--policy] | set <level> [--focus <domain>] [--user] | clear [--user]` (with `--json`) picks Level 1 `guided` (small steps, explains, waits for approval before changes), Level 2 `copilot` (agrees a plan, pauses at checkpoints) or Level 3 `autonomous` (end to end within the agreed scope, reports at the end), with an optional focus at any level; no level is the default and changes nothing. `1`/`2`/`3` and `guiado`, `copiloto`, `autonomo`/`autônomo` work as names. `--level`/`--focus` on `brok ask`, `brok chat` and `brok skill run`, `/level` in `brok chat`, the `brok_level` MCP tool, the `level` skill and the `level` key in `.brokspace/local.yml` and the user `config.yml`. Every level keeps the security rules, never grants more permissions, runs required checks through `brok verify` and needs your go-ahead for destructive actions. `/work` and `/implement` follow it: `autonomous` may go ahead with a plan inside the scope, the default, `guided` and `copilot` wait for plan approval ([guide](docs/levels.md), [#428](https://github.com/brokspace/brok/issues/428)).
 - The built-in `implement` skill validates with `brok verify` (profiles from `brok verify --list`) instead of hard-coded cargo commands. It never passes `--yes`: when the checks are not approved it asks you to run `brok verify` once in a terminal (ADR 0019). `/implement` and `/work` each say when to use which.
+
+### Deprecated
+
+- Collaboration modes, until brok 0.23.0: `brok mode ...` is a hidden alias of `brok level ...` that prints a one-line note on stderr, `--mode` an alias of `--level`, `/mode` of `/level`, and the `brok_mode` MCP tool answers like `brok_level` with a `deprecation` field. A mode stored under the 0.21.0 `collaboration` key is read as a level (`junior` as `guided`, `pleno` as `copilot`, `senior` and `specialist` as `autonomous`, keeping the focus) and replaced by the `level` key on the next write, keeping other settings such as isolation. The `collaboration-mode` skill only points to `level` ([migration](docs/levels.md#migrating-from-collaboration-modes-brok-0210), [#428](https://github.com/brokspace/brok/issues/428)).
 
 ## [0.21.0] - 2026-12-05
 
