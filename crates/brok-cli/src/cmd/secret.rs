@@ -126,7 +126,19 @@ pub fn run(cwd: &Path, command: Command) -> Result<()> {
             if !brok_sdk::manifest::is_valid_name(&program) {
                 bail!("`{program}` is not a shard name; see `brok shard list`");
             }
-            user_trust()?.allow_secret(workspace.root(), &program, &name)?;
+            let trust = user_trust()?;
+            let variable = brok_shard::manifest::secret_variable(&name);
+            if let Some(other) = trust.secret_grants(workspace.root()).into_iter().find(|g| {
+                g.program == program && g.secret != name && brok_shard::manifest::secret_variable(&g.secret) == variable
+            }) {
+                bail!(
+                    "{program} already may receive `{}`, which reaches it as {variable} too; \
+                     revoke it first (`brok secret revoke {} --from {program}`) or rename one of the secrets",
+                    other.secret,
+                    other.secret
+                );
+            }
+            trust.allow_secret(workspace.root(), &program, &name)?;
             ui::success(&format!("{program} may receive `{name}` in this workspace from its next start"));
             if store.find(Some(workspace.root()), &name).is_none() {
                 ui::hint(&format!("`{name}` is not stored yet: `brok secret set {name}`"));
@@ -262,7 +274,19 @@ fn hand_over_from(
     if wanted.is_empty() {
         return llm;
     }
+    // Two names can map to one variable (`a.b` and `a_b`): the first one in
+    // order keeps it and the other is withheld, so a provider never points at
+    // a variable that holds another secret's value.
+    let mut taken = std::collections::BTreeMap::new();
     for name in &wanted {
+        let variable = brok_shard::manifest::secret_variable(name);
+        if let Some(first) = taken.get(&variable) {
+            ui::warn(&format!(
+                "{program} does not get the secret `{name}`: `{first}` already reaches it as {variable}; \
+                 rename one of the two secrets"
+            ));
+            continue;
+        }
         if !trust.is_some_and(|t| t.secret(workspace.root(), program, name)) {
             ui::warn(&format!(
                 "{program} asks for the secret `{name}`, which you have not granted: \
@@ -278,6 +302,7 @@ fn hand_over_from(
         match found {
             Ok(Some((value, scope))) => {
                 let variable = env.add_secret(name, &value);
+                taken.insert(variable.clone(), name.clone());
                 activity.record("secret_read", program, json!({ "secret": name, "scope": scope.to_string() }));
                 if let Some(llm) = &mut llm {
                     for provider in llm.providers.values_mut() {
@@ -398,5 +423,41 @@ mod tests {
         let given = hand_over_from(Some(&f.trust), Ok(&f.store), &f.workspace, &agent, &llm, &[], &mut env, &log);
         assert_eq!(given.unwrap().providers["hosted"].api_key_env.as_deref(), Some("BROK_SECRET_HOSTED"));
         assert!(env.names().any(|n| n == "BROK_SECRET_HOSTED"));
+    }
+
+    #[test]
+    fn two_names_with_one_variable_never_cross_providers() {
+        let f = fixture();
+        let root = f.workspace.root();
+        f.store.set(&SecretScope::Global, "work.key", "first-value-111").unwrap();
+        f.store.set(&SecretScope::Global, "work_key", "second-value-222").unwrap();
+        let log = brok_core::activity::ActivityLog::always(f.workspace.paths());
+        let agent = shard(brok_shard::SYSTEM_AGENT, &[]);
+        let mut llm = LlmConfig::default();
+        llm.providers.insert(
+            "one".into(),
+            LlmProvider {
+                api_key_secret: Some("work.key".into()),
+                ..LlmProvider::openai("https://one.example.com/v1", "m")
+            },
+        );
+        llm.providers.insert(
+            "two".into(),
+            LlmProvider {
+                api_key_secret: Some("work_key".into()),
+                ..LlmProvider::openai("https://two.example.com/v1", "m")
+            },
+        );
+        f.trust.allow_secret(root, brok_shard::SYSTEM_AGENT, "work.key").unwrap();
+        f.trust.allow_secret(root, brok_shard::SYSTEM_AGENT, "work_key").unwrap();
+
+        let mut env = env_of(&agent);
+        let given =
+            hand_over_from(Some(&f.trust), Ok(&f.store), &f.workspace, &agent, &llm, &[], &mut env, &log).unwrap();
+        assert_eq!(given.providers["one"].api_key_env.as_deref(), Some("BROK_SECRET_WORK_KEY"));
+        assert_eq!(given.providers["two"].api_key_env, None, "the second name is withheld");
+        let audit = activity(&f);
+        assert_eq!(audit.lines().count(), 1, "{audit}");
+        assert!(audit.contains("\"work.key\""), "{audit}");
     }
 }

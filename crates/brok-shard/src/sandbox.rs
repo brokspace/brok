@@ -187,6 +187,15 @@ mod tests {
     }
 
     #[test]
+    fn set_token_replaces_the_empty_token_of_a_start() {
+        let mut env =
+            SandboxEnv::from_vars(&manifest(&[]), Path::new("/ws"), &Endpoint::new("/ws/brok.sock"), "", source());
+        env.set_token("real-token");
+        let tokens: Vec<_> = env.vars.iter().filter(|(k, _)| k == "BROK_TOKEN").map(|(_, v)| v.clone()).collect();
+        assert_eq!(tokens, vec![OsString::from("real-token")]);
+    }
+
+    #[test]
     fn scrubs_everything_not_requested() {
         let env = SandboxEnv::from_vars(
             &manifest(&["*_API_KEY", "OPENAI_*"]),

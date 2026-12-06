@@ -222,6 +222,14 @@ them for this workspace. At start the shard receives each granted secret that is
 `BROK_SECRET_<NAME>`, and nothing else: a shard without a grant does not get the value, a grant for
 another shard does not count, and the variable is never inherited from your shell.
 
+Names that differ only in case or in `-`, `.` and `_` (`work.key`, `work-key`, `WORK_KEY`) share
+one variable, so a shard may ask for only one of them: `shard.json` is rejected otherwise, and
+`brok secret grant` refuses a second such name for the same program. If such grants exist anyway, the
+first name in sorted order is handed over and the others are withheld with a warning.
+
+The activity log records each hand-over at start (`secret_read`), not each time the shard reads the
+variable.
+
 ```sh
 brok secret grants [--json]               # program, secret, whether it is stored: never values
 brok secret grant github --to my-shard    # grant one by hand

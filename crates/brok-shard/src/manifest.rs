@@ -37,6 +37,12 @@ pub fn parse(json: &str) -> Result<(ShardManifest, Vec<String>)> {
             }
             names.sort();
             names.dedup();
+            if let Some((a, b)) = colliding(&names) {
+                bail!(
+                    "permissions.secrets: `{a}` and `{b}` would both reach the shard as {}; ask for one of them",
+                    secret_variable(a)
+                );
+            }
             names
         }
         Some(_) => bail!("permissions.secrets must be a list of secret names"),
@@ -54,8 +60,27 @@ pub fn secret_variable(name: &str) -> String {
     format!("BROK_SECRET_{name}")
 }
 
+/// Two names of `names` that [`secret_variable`] maps to the same variable,
+/// if any (`a.b`, `a-b` and `A_B` all become `BROK_SECRET_A_B`).
+pub fn colliding(names: &[String]) -> Option<(&str, &str)> {
+    let mut seen = std::collections::BTreeMap::new();
+    for name in names {
+        if let Some(first) = seen.insert(secret_variable(name), name.as_str()) {
+            return Some((first, name.as_str()));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn names_that_share_a_variable_are_rejected() {
+        let err = parse(&json(serde_json::json!(["work.key", "work_key"]))).unwrap_err();
+        assert!(format!("{err:#}").contains("BROK_SECRET_WORK_KEY"), "{err:#}");
+        assert!(parse(&json(serde_json::json!(["work.key", "work.key2"]))).is_ok());
+    }
+
     use super::*;
 
     fn json(secrets: Value) -> String {
