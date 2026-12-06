@@ -118,6 +118,11 @@
           },
           "type": "array"
         },
+        "low_priority": {
+          "default": true,
+          "description": "Runs background indexing at low OS priority (brokspace/brok#425).",
+          "type": "boolean"
+        },
         "max_chunk_lines": {
           "default": 120,
           "description": "Maximum lines per chunk before an AST node is split.",
@@ -933,6 +938,7 @@
         "include": [
           "**/*"
         ],
+        "low_priority": true,
         "max_chunk_lines": 120,
         "max_file_kb": 512,
         "store": "auto"
