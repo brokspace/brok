@@ -94,7 +94,10 @@ fn stub_agent() -> ExitCode {
                     let text = std::fs::read_to_string(stub.join("answer")).unwrap_or_default();
                     let _ = client.reply(&event, &AskChunk { text }).await;
                     let provider = ask.provider.clone().unwrap_or_else(|| "none".into());
-                    let done = AskDone { provider, model: "stub-model".into(), sources: vec![], steps: vec![] };
+                    // Parsed, so new optional brok-sdk fields do not break it.
+                    let done: AskDone =
+                        serde_json::from_value(serde_json::json!({ "provider": provider, "model": "stub-model" }))
+                            .expect("an AskDone");
                     let _ = client.reply(&event, &done).await;
                 }
             }
