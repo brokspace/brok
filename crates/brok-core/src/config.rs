@@ -595,6 +595,11 @@ pub struct LlmProvider {
     /// Environment variable holding the API key (never the key itself).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
+    /// Name of the secret in the local store (`brok secret set <name>`)
+    /// holding the API key, for when `api_key_env` is unset. Never the key.
+    /// brok-agent reads it once secret grants land (#421).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_secret: Option<String>,
     /// Sampling temperature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
@@ -623,6 +628,7 @@ impl LlmProvider {
             base_url: base_url.into(),
             model: model.into(),
             api_key_env: None,
+            api_key_secret: None,
             temperature: None,
             max_tokens: None,
             max_input_tokens: None,
@@ -651,6 +657,18 @@ impl LlmProvider {
                 }
                 line
             }
+        }
+    }
+
+    /// Whether a request to this provider would go without the key it
+    /// needs. brok-agent reads only `api_key_env` until secret grants land
+    /// (#421), so a provider that names only `api_key_secret` counts as
+    /// missing its key, stored or not. Reads only the variable, never the
+    /// secret store.
+    pub fn key_missing(&self) -> bool {
+        match &self.api_key_env {
+            Some(var) => std::env::var_os(var).is_none_or(|v| v.is_empty()),
+            None => self.api_key_secret.is_some(),
         }
     }
 
@@ -691,9 +709,9 @@ fn provider_errors(name: &str, provider: &LlmProvider) -> Vec<String> {
                     AGENT_CLIS.join(", ")
                 )),
             }
-            if !provider.base_url.is_empty() || provider.api_key_env.is_some() {
+            if !provider.base_url.is_empty() || provider.api_key_env.is_some() || provider.api_key_secret.is_some() {
                 errors.push(format!(
-                    "llm.providers.{name}: an agent CLI handles its own login: remove base_url and api_key_env"
+                    "llm.providers.{name}: an agent CLI handles its own login: remove base_url, api_key_env and api_key_secret"
                 ));
             }
             // A relative path would be read against wherever brok runs, and
@@ -853,6 +871,13 @@ impl BrokConfig {
                 errors.push(format!("llm.roles.{role} is not a role (use one of: {})", LLM_ROLES.join(", ")));
             } else if !self.llm.providers.contains_key(provider) {
                 errors.push(format!("llm.roles.{role} `{provider}` is not listed in llm.providers"));
+            }
+        }
+        for (name, provider) in &self.llm.providers {
+            if provider.api_key_secret.as_deref().is_some_and(|secret| !crate::secrets::valid_name(secret)) {
+                errors.push(format!(
+                    "llm.providers.{name}.api_key_secret must be 1 to 128 letters, digits, `_`, `-` or `.`"
+                ));
             }
         }
         if self.llm.providers.values().any(|p| p.max_input_tokens == Some(0)) {
@@ -1255,6 +1280,18 @@ fn inline_comment_start(line: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_provider_with_only_a_secret_is_missing_its_key_until_421() {
+        let mut provider = LlmConfig::default().providers.into_values().next().unwrap();
+        assert!(!provider.key_missing(), "no key needed");
+        provider.api_key_secret = Some("hosted".into());
+        assert!(provider.key_missing(), "brok-agent does not read secrets yet");
+        provider.api_key_env = Some("BROK_TEST_KEY_THAT_IS_NEVER_SET".into());
+        assert!(provider.key_missing());
+        provider.api_key_env = Some("PATH".into());
+        assert!(!provider.key_missing());
+    }
 
     #[test]
     fn low_priority_indexing_is_on_by_default_and_can_be_turned_off() {
@@ -1661,6 +1698,7 @@ mod tests {
             "{ kind: cli, model: m }",
             "{ kind: cli, command: bash, model: m }",
             "{ kind: cli, command: codex, model: m, api_key_env: OPENAI_API_KEY }",
+            "{ kind: cli, command: codex, model: m, api_key_secret: openai }",
             "{ model: m }",
             "{ base_url: 'http://localhost:1/v1', model: m, command: claude }",
         ] {

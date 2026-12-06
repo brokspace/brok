@@ -62,6 +62,9 @@ tempfile = "3.20"
 # Only to generate the published JSON Schemas in tests.
 schemars = "1.2"
 dirs = "7"
+# OS credential stores (features per target in brok-core) and the encrypted-file fallback.
+keyring = { version = "3.6", default-features = false }
+chacha20poly1305 = "0.10"
 clap_complete = "4.5"
 sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 url = "2"

@@ -344,6 +344,17 @@ mod tests {
     }
 
     #[test]
+    fn stored_secret_values_are_redacted() {
+        let dir = tempfile::tempdir().unwrap();
+        let value = "bug report 9c41e7 kettle";
+        brok_core::secrets::SecretStore::at(dir.path(), false)
+            .set(&brok_core::secrets::SecretScope::Global, "BUG", value)
+            .unwrap();
+        let text = redact(&format!("error: auth failed with {value}"));
+        assert!(!text.contains(value) && text.contains("[secret]"), "{text}");
+    }
+
+    #[test]
     fn local_llms() {
         assert!(is_local("http://localhost:11434/v1"));
         assert!(is_local("http://127.0.0.1:1234/v1"));

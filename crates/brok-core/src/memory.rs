@@ -761,9 +761,11 @@ static ASSIGNED_SECRET: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid assignment pattern")
 });
 
-/// Replaces anything that looks like a secret with `[secret]`.
+/// Replaces anything that looks like a secret with `[secret]`, and every
+/// value of the secret store this process stored or read
+/// ([`crate::secrets::mask_known`]).
 pub fn mask_secrets(text: &str) -> String {
-    let mut out = text.to_owned();
+    let mut out = crate::secrets::mask_known(text);
     for pattern in SECRETS.iter() {
         out = pattern.replace_all(&out, "[secret]").into_owned();
     }

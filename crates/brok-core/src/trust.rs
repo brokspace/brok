@@ -35,11 +35,15 @@ const KNOWN: [(&str, &str); 9] = [
 /// A server a project wants to send an API key to.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct KeyUse {
-    /// Name of the variable holding the key.
+    /// Name of the variable holding the key, or `secret <name>` for a secret
+    /// of the local store (`api_key_secret`).
     pub variable: String,
     /// Where `brok.yml` sends it.
     pub base_url: String,
 }
+
+/// How [`KeyUse::variable`] names a secret of the local store.
+pub const SECRET_PREFIX: &str = "secret ";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct File {
@@ -104,11 +108,18 @@ impl Trust {
         let pending: BTreeSet<KeyUse> = llm
             .providers
             .values()
-            .filter_map(|provider| {
-                let variable = provider.api_key_env.clone()?;
-                let used = KeyUse { variable, base_url: provider.base_url.clone() };
-                let owned = own.is_some_and(|own| own.providers.values().any(|p| same_use(p, &used)));
-                (!owned && !is_expected(&used) && !agreed.contains(&line(&used))).then_some(used)
+            .flat_map(|provider| {
+                let secret = provider.api_key_secret.as_ref().map(|name| format!("{SECRET_PREFIX}{name}"));
+                provider
+                    .api_key_env
+                    .iter()
+                    .cloned()
+                    .chain(secret)
+                    .map(|variable| KeyUse { variable, base_url: provider.base_url.clone() })
+            })
+            .filter(|used| {
+                let owned = own.is_some_and(|own| own.providers.values().any(|p| same_use(p, used)));
+                !owned && !is_expected(used) && !agreed.contains(&line(used))
             })
             .collect();
         pending.into_iter().collect()
@@ -184,7 +195,9 @@ impl Trust {
 }
 
 fn same_use(provider: &LlmProvider, used: &KeyUse) -> bool {
-    provider.base_url == used.base_url && provider.api_key_env.as_ref() == Some(&used.variable)
+    provider.base_url == used.base_url
+        && (provider.api_key_env.as_ref() == Some(&used.variable)
+            || provider.api_key_secret.as_ref().is_some_and(|name| used.variable == format!("{SECRET_PREFIX}{name}")))
 }
 
 fn line(used: &KeyUse) -> String {
@@ -363,6 +376,21 @@ mod tests {
         trust.allow_key(dir.path(), &pending[0]).unwrap();
         assert!(trust.pending_keys(dir.path(), &own, None).is_empty());
         assert!(asks("https://other.example.com/v1", "ANTHROPIC_API_KEY"), "only what was agreed");
+    }
+
+    #[test]
+    fn a_secret_named_by_the_workspace_needs_consent_even_for_a_known_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let trust = Trust::at(dir.path().join("trust.json"));
+        let mut llm = llm("https://api.anthropic.com/v1", "UNUSED");
+        let provider = llm.providers.get_mut("p").unwrap();
+        provider.api_key_env = None;
+        provider.api_key_secret = Some("anthropic".into());
+        let pending = trust.pending_keys(dir.path(), &llm, None);
+        assert_eq!(pending.iter().map(|k| k.variable.as_str()).collect::<Vec<_>>(), ["secret anthropic"]);
+        assert!(trust.pending_keys(dir.path(), &llm, Some(&llm)).is_empty(), "the user's own defaults");
+        trust.allow_key(dir.path(), &pending[0]).unwrap();
+        assert!(trust.pending_keys(dir.path(), &llm, None).is_empty());
     }
 
     #[test]

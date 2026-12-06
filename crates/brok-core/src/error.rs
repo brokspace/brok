@@ -23,6 +23,9 @@ pub enum CoreError {
         /// stderr or spawn error.
         message: String,
     },
+    /// The secret store cannot be used.
+    #[error("secret store: {0}")]
+    Secret(String),
     /// File system error with the offending path.
     #[error("{path}: {source}")]
     Io {

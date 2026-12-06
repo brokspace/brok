@@ -234,6 +234,13 @@
             "null"
           ]
         },
+        "api_key_secret": {
+          "description": "Name of the secret in the local store (`brok secret set <name>`)\nholding the API key, for when `api_key_env` is unset. Never the key.\nbrok-agent reads it once secret grants land (#421).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "args": {
           "description": "`kind: cli`: extra arguments placed before brok's own.",
           "items": {

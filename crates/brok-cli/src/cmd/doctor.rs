@@ -146,7 +146,7 @@ fn hosted_keys(hosted: &[local_llm::Hosted], report: &mut Report) {
 }
 
 /// Whether the provider `name` can answer.
-async fn check_model(llm: &LlmConfig, name: &str, label: &str, report: &mut Report) {
+async fn check_model(llm: &LlmConfig, root: &Path, name: &str, label: &str, report: &mut Report) {
     match llm.providers.get(name) {
         Some(provider) if provider.is_cli() => match crate::agent_cli::executable(provider) {
             Ok(program) => {
@@ -160,14 +160,25 @@ async fn check_model(llm: &LlmConfig, name: &str, label: &str, report: &mut Repo
             Err(e) => report.line(Status::Warn, label, &format!("{name}: {e:#}"), Some("brok setup llm --detect")),
         },
         Some(provider) => {
-            let missing_key = provider.api_key_env.as_ref().filter(|var| std::env::var_os(var).is_none());
-            if let Some(var) = missing_key {
-                report.line(
-                    Status::Warn,
-                    label,
-                    &format!("{name}: {var} is not set"),
-                    Some(&format!("export {var}=...")),
-                );
+            if provider.key_missing() {
+                let (detail, fix) = match (&provider.api_key_env, &provider.api_key_secret) {
+                    (Some(var), _) => (format!("{name}: {var} is not set"), format!("export {var}=...")),
+                    (None, secret) => {
+                        let secret = secret.as_deref().unwrap_or_default();
+                        let stored = match brok_core::secrets::SecretStore::open() {
+                            Ok(store) => match store.find(Some(root), secret) {
+                                Some(scope) => format!("secret `{secret}` is stored ({scope})"),
+                                None => format!("there is no secret `{secret}`"),
+                            },
+                            Err(error) => format!("the secret store cannot be opened ({error})"),
+                        };
+                        (
+                            format!("{name}: {stored}, but brok-agent does not read secrets yet (#421)"),
+                            "also set api_key_env to a variable holding the key".to_owned(),
+                        )
+                    }
+                };
+                report.line(Status::Warn, label, &detail, Some(&fix));
             } else {
                 match local_llm::list_models(&provider.base_url).await {
                     Some(models) if local_llm::has_model(&models, &provider.model) || models.is_empty() => report.line(
@@ -321,9 +332,9 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
         report.line(Status::Warn, "batch size", &detail, Some(fix));
     }
 
-    check_model(&config.llm, &config.llm.default, "llm", report).await;
+    check_model(&config.llm, workspace.root(), &config.llm.default, "llm", report).await;
     if let Some(fallback) = &config.llm.fallback {
-        check_model(&config.llm, fallback, "llm fallback", report).await;
+        check_model(&config.llm, workspace.root(), fallback, "llm fallback", report).await;
     }
 
     match Registry::new(workspace.paths()).get(SYSTEM_AGENT) {

@@ -23,6 +23,7 @@ pub mod review_report;
 pub mod run;
 pub mod scope;
 pub mod search;
+pub mod secret;
 pub mod service;
 pub mod setup;
 pub mod shard;

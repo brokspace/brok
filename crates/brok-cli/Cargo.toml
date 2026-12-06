@@ -45,7 +45,7 @@ brok-skills.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 console.workspace = true
-dialoguer.workspace = true
+dialoguer = { workspace = true, features = ["password"] }
 tempfile.workspace = true
 indicatif.workspace = true
 reqwest.workspace = true

@@ -1405,3 +1405,62 @@ fn deprecated_mode_spellings_still_work_for_one_release() {
     let help = String::from_utf8_lossy(&brok(dir.path(), &["--help"]).stdout).into_owned();
     assert!(help.contains("level") && !help.contains(" mode "), "the alias is hidden: {help}");
 }
+
+#[test]
+fn secrets_are_stored_listed_and_removed_without_their_values() {
+    use std::io::Write;
+    use std::process::Stdio;
+    const VALUE: &str = "sk-cli-test-0123456789abcdefghijklmnop";
+    let dir = tempfile::tempdir().unwrap();
+    let init = brok(
+        dir.path(),
+        &["init", "--yes", "--no-agent", "--skip-model", "--no-llm", "--no-integrations", "--no-index"],
+    );
+    assert!(init.status.success(), "init failed: {}", String::from_utf8_lossy(&init.stderr));
+    let set = |args: &[&str]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_brok"))
+            .args(args)
+            .current_dir(dir.path())
+            .env("BROKSPACE_HOME", home())
+            .env("BROK_CONFIG_DIR", dir.path().join(".config"))
+            .env("BROK_SECRET_STORE", "file")
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(format!("{VALUE}\n").as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let mut outputs = vec![set(&["secret", "set", "hosted"]), set(&["secret", "set", "hosted", "--global"])];
+    for output in &outputs {
+        assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    }
+    let list = brok(dir.path(), &["secret", "list", "--json"]);
+    let rows = json(&list);
+    let scopes: Vec<_> = rows.as_array().unwrap().iter().map(|r| (r["name"].clone(), r["scope"].clone())).collect();
+    assert_eq!(scopes, [("hosted".into(), "global".into()), ("hosted".into(), "workspace".into())]);
+    assert!(rows.as_array().unwrap().iter().all(|r| r["store"] == "file"));
+    outputs.push(list);
+    outputs.push(brok(dir.path(), &["secret", "list"]));
+
+    // The value is in no output and no file brok wrote.
+    for output in &outputs {
+        let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(!text.contains(VALUE), "{text}");
+    }
+    let mut pending = vec![dir.path().to_path_buf(), state(dir.path())];
+    while let Some(path) = pending.pop() {
+        if path.is_dir() {
+            pending.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        } else if let Ok(bytes) = std::fs::read(&path) {
+            assert!(!String::from_utf8_lossy(&bytes).contains(VALUE), "{} holds the value", path.display());
+        }
+    }
+
+    assert!(brok(dir.path(), &["secret", "rm", "hosted"]).status.success());
+    assert!(!brok(dir.path(), &["secret", "rm", "hosted"]).status.success(), "already gone");
+    assert!(brok(dir.path(), &["secret", "rm", "hosted", "--global"]).status.success());
+    assert_eq!(json(&brok(dir.path(), &["secret", "list", "--json"])), serde_json::json!([]));
+}
