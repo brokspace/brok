@@ -78,6 +78,40 @@ Codex, Cursor, Copilot and others). Folders are marked `.brokspace-managed`
 and refreshed on every export; brok never overwrites a folder it did not
 create. Commit them to share with your team.
 
+### Export destinations
+
+Each agent gets its known skills folder unless `brok.yml` names another one.
+Custom agents exist only through this map:
+
+```yaml
+skills:
+  export:
+    claude: tools/claude-skills     # relative to the workspace
+    my-bot: ~/.my-bot/skills        # a custom agent: export --agent my-bot
+```
+
+`brok skill export` with no `--agent` writes for the detected agents, the
+portable `.agents/skills/` and every agent in `skills.export`. Nothing is
+written outside the chosen folders: a folder with `..` is refused, a folder
+inside the workspace that leads out of it through a link gets nothing, and a
+folder outside the workspace is written only after you agree once on this
+machine (a prompt in a terminal, or `--allow-outside`). `--global` uses each
+built-in agent's folder in your home directory and ignores `skills.export`.
+The CLI keeps the command name `brok skill`.
+
+`brok skill export --json` streams one JSON object per line, for editors that
+show progress:
+
+```json
+{"type":"progress","agent":"claude","skill":"code-review","index":1,"total":12}
+{"type":"summary","agent":"claude","dir":".claude/skills","exported":["code-review"],"skipped":[{"skill":"grill-me","reason":"folder exists and was not created by brok"}],"errors":[]}
+```
+
+Agents that read the same folder (`agents`, `cursor`, `vscode` and `codex`
+share `.agents/skills/`) are written once; each still gets a `summary`, with
+`shared_with` naming the others. An error has `skill: null` when the whole
+folder failed. The command exits non-zero when any summary has errors.
+
 **On your local LLM**, through `brok-agent` (needs `brok run`):
 
 ```sh
