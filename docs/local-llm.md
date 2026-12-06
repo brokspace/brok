@@ -90,7 +90,24 @@ export ANTHROPIC_API_KEY=...        # PowerShell: $env:ANTHROPIC_API_KEY = "..."
 brok ask -p anthropic "explain the retry policy"
 ```
 
-Keys are read from the environment, never stored in `brok.yml`, and secrets
+`brok setup llm` looks for these key variables and, for each one that is
+set, adds the provider to `brok.yml` (with `api_key_env` naming the
+variable) and tells you how to use it. With no local server running, it also
+offers them as the default; local stays the default otherwise, and `--yes`
+never picks a hosted model. `brok doctor` lists them as `hosted llm`.
+
+| Variable | Provider | Base URL |
+|---|---|---|
+| `OPENAI_API_KEY` | `openai` | `https://api.openai.com/v1` |
+| `ANTHROPIC_API_KEY` | `anthropic` | `https://api.anthropic.com/v1` |
+| `DEEPSEEK_API_KEY` | `deepseek` | `https://api.deepseek.com/v1` |
+| `GROQ_API_KEY` | `groq` | `https://api.groq.com/openai/v1` |
+| `OPENROUTER_API_KEY` | `openrouter` | `https://openrouter.ai/api/v1` |
+| `GEMINI_API_KEY` | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| `MISTRAL_API_KEY` | `mistral` | `https://api.mistral.ai/v1` |
+
+Only environment variables are checked: brok never reads another tool's
+configuration or credential files. Keys are read from the environment, never stored in `brok.yml`, and secrets
 found in retrieved code are redacted before any prompt leaves your machine.
 
 ## Using the same model elsewhere

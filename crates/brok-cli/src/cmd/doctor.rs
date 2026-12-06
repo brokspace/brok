@@ -128,6 +128,20 @@ pub async fn checks(cwd: &Path) -> Vec<Check> {
     report.checks
 }
 
+/// The hosted providers whose key variable is set, by variable name only.
+fn hosted_keys(hosted: &[local_llm::Hosted], report: &mut Report) {
+    if hosted.is_empty() {
+        return;
+    }
+    let found: Vec<String> = hosted.iter().map(|h| format!("{} ({})", h.provider, h.api_key_env)).collect();
+    report.line(
+        Status::Ok,
+        "hosted llm",
+        &format!("key variable set for {}", found.join(", ")),
+        Some("brok setup llm offers them; `brok ask -p <provider>` uses one"),
+    );
+}
+
 /// Whether the provider `name` can answer.
 async fn check_model(llm: &LlmConfig, name: &str, label: &str, report: &mut Report) {
     match llm.providers.get(name) {
@@ -297,6 +311,7 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
     if let Some(fallback) = &config.llm.fallback {
         check_model(&config.llm, fallback, "llm fallback", report).await;
     }
+    hosted_keys(&local_llm::detect_hosted(local_llm::env_set), report);
 
     match Registry::new(workspace.paths()).get(SYSTEM_AGENT) {
         Ok(Some(agent)) if agent.is_runnable() => match brok_shard::install::check_compatible(&agent.manifest) {
@@ -512,6 +527,18 @@ fn windows_long_paths_enabled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_hosted_providers_by_variable_name() {
+        let mut report = Report::default();
+        hosted_keys(&[], &mut report);
+        assert!(report.checks.is_empty());
+        let hosted = local_llm::detect_hosted(|var| var == "GROQ_API_KEY" || var == "OPENAI_API_KEY");
+        hosted_keys(&hosted, &mut report);
+        let json = serde_json::to_value(&report.checks).unwrap();
+        assert_eq!(json[0]["name"], "hosted llm");
+        assert_eq!(json[0]["detail"], "key variable set for openai (OPENAI_API_KEY), groq (GROQ_API_KEY)");
+    }
 
     #[test]
     fn reports_private_files_git_already_tracks() {

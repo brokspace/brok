@@ -3,6 +3,10 @@
 //! Detects the machine's memory, recommends a model size (see
 //! `docs/local-llm.md`), finds a running Ollama or LM Studio server, offers
 //! to download the recommended model, and records the choice in `brok.yml`.
+//! Hosted providers whose key variable is set (`OPENAI_API_KEY`,
+//! `ANTHROPIC_API_KEY`, ...) are offered too, by the variable's name only: no
+//! key is read into the configuration, printed or logged, and no other tool's
+//! credential files are read.
 
 use std::path::Path;
 
@@ -12,7 +16,7 @@ use brok_core::config::LlmProvider;
 use brok_core::isolation::Isolation;
 use dialoguer::{Confirm, Select};
 
-use crate::local_llm::{self, Server, Tier};
+use crate::local_llm::{self, Hosted, Server, Tier};
 use crate::ui;
 
 /// Arguments of `brok setup llm`.
@@ -48,6 +52,9 @@ pub async fn configure(workspace: &mut Workspace, args: &Args) -> Result<()> {
         return Ok(());
     }
 
+    let hosted = local_llm::detect_hosted(local_llm::env_set);
+    offer_hosted(workspace, &hosted)?;
+
     let hardware = local_llm::detect_hardware();
     let tier = local_llm::recommend(hardware);
     ui::step(&format!(
@@ -57,7 +64,7 @@ pub async fn configure(workspace: &mut Workspace, args: &Args) -> Result<()> {
 
     let servers = local_llm::probe().await;
     if servers.is_empty() {
-        return no_server(workspace, &tier);
+        return no_server(workspace, &tier, &hosted, interactive);
     }
     let server = if servers.len() > 1 && interactive {
         let labels: Vec<String> =
@@ -133,7 +140,24 @@ fn choose_listed_model(server: &Server, interactive: bool) -> Result<Option<Stri
 
 /// No server answered: configure the recommendation and explain the
 /// one-time install.
-fn no_server(workspace: &mut Workspace, tier: &Tier) -> Result<()> {
+fn no_server(workspace: &mut Workspace, tier: &Tier, hosted: &[Hosted], interactive: bool) -> Result<()> {
+    // Local stays the default: a hosted model is used only when chosen.
+    if interactive && !hosted.is_empty() {
+        let mut labels = vec![format!("Ollama on this machine (install it later; {})", tier.ollama_model)];
+        labels.extend(
+            hosted.iter().map(|h| format!("{} ({} is set; questions leave this machine)", h.label, h.api_key_env)),
+        );
+        let index =
+            Select::new().with_prompt("No local server found. Which model?").items(&labels).default(0).interact()?;
+        if let Some(choice) = index.checked_sub(1).and_then(|i| hosted.get(i)) {
+            save(workspace, choice.provider, Some(choice.base_url), Some(choice.model))?;
+            ui::success(&format!(
+                "brok ask will use {} via {} (key from {})",
+                choice.model, choice.label, choice.api_key_env
+            ));
+            return Ok(());
+        }
+    }
     save(workspace, "ollama", Some("http://localhost:11434/v1"), Some(tier.ollama_model))?;
     if crate::integrations::on_path("ollama") {
         ui::warn("Ollama is installed but not running. Start the Ollama app (or `ollama serve`), then:");
@@ -145,12 +169,31 @@ fn no_server(workspace: &mut Workspace, tier: &Tier) -> Result<()> {
         }
         ui::hint(&format!("then: ollama pull {}   (LM Studio: search \"{}\")", tier.ollama_model, tier.lmstudio_hint));
     }
-    for (provider, var) in [("anthropic", "ANTHROPIC_API_KEY"), ("deepseek", "DEEPSEEK_API_KEY")] {
-        if std::env::var_os(var).is_some() {
-            ui::hint(&format!("{var} is set: `brok ask -p {provider} \"...\"` works right away"));
+    ui::hint("Run `brok setup llm` again once it is running; search and indexing work without an LLM.");
+    Ok(())
+}
+
+/// Adds a `brok.yml` entry for each detected hosted provider that has none,
+/// with `api_key_env` naming the variable, and says how to use it. The
+/// default provider does not change.
+fn offer_hosted(workspace: &mut Workspace, hosted: &[Hosted]) -> Result<()> {
+    if hosted.is_empty() {
+        return Ok(());
+    }
+    let mut config = workspace.config().clone();
+    let mut added = false;
+    for h in hosted {
+        if !config.llm.providers.contains_key(h.provider) {
+            config.llm.providers.insert(h.provider.to_owned(), local_llm::hosted_entry(h));
+            added = true;
         }
     }
-    ui::hint("Run `brok setup llm` again once it is running; search and indexing work without an LLM.");
+    if added {
+        workspace.save_config(config)?;
+    }
+    for h in hosted {
+        ui::hint(&format!("{} is set: `brok ask -p {} \"...\"` uses {}", h.api_key_env, h.provider, h.label));
+    }
     Ok(())
 }
 
@@ -167,13 +210,17 @@ fn size_of(tier: &Tier) -> &'static str {
 fn save(workspace: &mut Workspace, provider: &str, base_url: Option<&str>, model: Option<&str>) -> Result<()> {
     let mut config = workspace.config().clone();
     let known = local_llm::KNOWN.iter().find(|(name, _, _)| *name == provider).map(|(_, _, url)| *url);
-    let entry = config.llm.providers.entry(provider.to_owned()).or_insert_with(|| LlmProvider {
-        base_url: base_url.or(known).unwrap_or("http://localhost:11434/v1").to_owned(),
-        model: model.unwrap_or("qwen2.5-coder:7b").to_owned(),
-        api_key_env: None,
-        temperature: None,
-        max_tokens: None,
-        max_input_tokens: None,
+    let hosted = local_llm::HOSTED.iter().find(|h| h.provider == provider);
+    let entry = config.llm.providers.entry(provider.to_owned()).or_insert_with(|| match hosted {
+        Some(h) => local_llm::hosted_entry(h),
+        None => LlmProvider {
+            base_url: base_url.or(known).unwrap_or("http://localhost:11434/v1").to_owned(),
+            model: model.unwrap_or("qwen2.5-coder:7b").to_owned(),
+            api_key_env: None,
+            temperature: None,
+            max_tokens: None,
+            max_input_tokens: None,
+        },
     });
     if let Some(url) = base_url {
         entry.base_url = url.to_owned();
