@@ -136,7 +136,7 @@ fn hosted_keys(hosted: &[local_llm::Hosted], report: &mut Report) {
     if hosted.is_empty() {
         return;
     }
-    let found: Vec<String> = hosted.iter().map(|h| format!("{} ({})", h.provider, h.api_key_env)).collect();
+    let found: Vec<String> = hosted.iter().map(|h| format!("{} ({})", h.provider, h.variable)).collect();
     report.line(
         Status::Ok,
         "hosted llm",

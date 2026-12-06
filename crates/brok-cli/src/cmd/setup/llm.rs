@@ -145,7 +145,7 @@ fn no_server(workspace: &mut Workspace, tier: &Tier, hosted: &[Hosted], interact
     if interactive && !hosted.is_empty() {
         let mut labels = vec![format!("Ollama on this machine (install it later; {})", tier.ollama_model)];
         labels.extend(
-            hosted.iter().map(|h| format!("{} ({} is set; questions leave this machine)", h.label, h.api_key_env)),
+            hosted.iter().map(|h| format!("{} ({} is set; questions leave this machine)", h.label, h.variable)),
         );
         let index =
             Select::new().with_prompt("No local server found. Which model?").items(&labels).default(0).interact()?;
@@ -161,7 +161,7 @@ fn no_server(workspace: &mut Workspace, tier: &Tier, hosted: &[Hosted], interact
                 "brok ask will use {} via {} (key from {})",
                 workspace.config().llm.providers.get(choice.provider).map_or(choice.model, |p| p.model.as_str()),
                 choice.label,
-                choice.api_key_env
+                choice.variable
             ));
             return Ok(());
         }
@@ -190,12 +190,12 @@ fn offer_hosted(workspace: &mut Workspace, hosted: &[Hosted], interactive: bool)
     let mut chosen = Vec::new();
     for h in hosted {
         if workspace.config().llm.providers.contains_key(h.provider) {
-            ui::hint(&format!("{} is set: `brok ask -p {} \"...\"` uses {}", h.api_key_env, h.provider, h.label));
+            ui::hint(&format!("{} is set: `brok ask -p {} \"...\"` uses {}", h.variable, h.provider, h.label));
         } else if interactive
             && Confirm::new()
                 .with_prompt(format!(
                     "{} is set. Add {} to brok.yml (shared with the repository; the key itself is never stored)?",
-                    h.api_key_env, h.label
+                    h.variable, h.label
                 ))
                 .default(false)
                 .interact()?
@@ -204,7 +204,7 @@ fn offer_hosted(workspace: &mut Workspace, hosted: &[Hosted], interactive: bool)
         } else {
             ui::hint(&format!(
                 "{} is set: `brok setup llm --provider {}` adds {} to brok.yml",
-                h.api_key_env, h.provider, h.label
+                h.variable, h.provider, h.label
             ));
         }
     }
