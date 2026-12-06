@@ -39,6 +39,9 @@ pub enum Command {
         /// Stream JSON events, one per line (see `brok ask --json`).
         #[arg(long)]
         json: bool,
+        /// With `--json`, also stream `step` events (see `brok ask --events`).
+        #[arg(long, value_name = "VERSION", value_parser = [super::ask::EVENTS_V1], requires = "json")]
+        events: Option<String>,
     },
     /// Create a new skill in `.brokspace/skills/` (or `--dir`).
     New {
@@ -119,7 +122,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             println!("{}", skill.body);
             Ok(())
         }
-        Command::Run { name, input, provider, level, json } => {
+        Command::Run { name, input, provider, level, json, events } => {
             let skill = catalog.require(&name)?;
             let invocation =
                 SkillInvocation { name: skill.name.clone(), instructions: skill.instructions_with_references()? };
@@ -138,7 +141,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 history: Vec::new(),
                 workflow: None,
             };
-            let output = super::ask::Output::text_or_json(json);
+            let output = super::ask::Output::for_args(json, events.as_deref());
             super::ask::answer(&client, &request, output, &workspace).await.map(drop)
         }
         Command::New { name, user_invoked, dir } => {

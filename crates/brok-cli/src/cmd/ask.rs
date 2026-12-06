@@ -13,6 +13,7 @@ use brok_sdk::{BrokClient, Event};
 use console::style;
 use serde_json::json;
 
+use crate::run_events::{MODEL_STEP, RunChange, RunTracker, SEARCH_STEP, StepKind};
 use crate::{daemon, ui};
 
 /// Arguments of `brok ask`.
@@ -41,7 +42,13 @@ pub struct Args {
     /// Stream JSON events, one per line, instead of text (for editors and scripts).
     #[arg(long)]
     json: bool,
+    /// With `--json`, also stream `step` events (schema version; only `v1`).
+    #[arg(long, value_name = "VERSION", value_parser = [EVENTS_V1], requires = "json")]
+    events: Option<String>,
 }
+
+/// The only version of the `--events` schema.
+pub const EVENTS_V1: &str = "v1";
 
 /// Time to wait for the first answer fragment: a 7B model on a laptop CPU
 /// reads a long prompt (a review, a skill) at ~15 tokens/s, so minutes can
@@ -70,7 +77,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         history,
         workflow: args.workflow,
     };
-    answer(&client, &request, Output::text_or_json(args.json), &workspace).await.map(drop)
+    answer(&client, &request, Output::for_args(args.json, args.events.as_deref()), &workspace).await.map(drop)
 }
 
 /// Where answer fragments go.
@@ -83,6 +90,8 @@ pub enum Output {
     /// "model":...,"sources":[...]}` (and `"steps"` when a workflow answered,
     /// `"usage"` when the provider reported token counts). Failures exit non-zero, message on stderr.
     Json,
+    /// `Json` plus `{"type":"step",...}` events (`--events v1`).
+    JsonEvents,
     /// Only collected.
     Silent,
 }
@@ -91,6 +100,18 @@ impl Output {
     /// `Json` when asked for, `Terminal` otherwise.
     pub fn text_or_json(json: bool) -> Self {
         if json { Output::Json } else { Output::Terminal }
+    }
+
+    /// From `--json` and `--events`.
+    pub fn for_args(json: bool, events: Option<&str>) -> Self {
+        match (json, events) {
+            (true, Some(_)) => Output::JsonEvents,
+            _ => Output::text_or_json(json),
+        }
+    }
+
+    fn is_json(self) -> bool {
+        matches!(self, Output::Json | Output::JsonEvents)
     }
 }
 
@@ -124,12 +145,27 @@ pub async fn answer_done(
     let mut first_token = None;
     let asked = request.provider.as_deref().unwrap_or(&llm.default);
     let fallback = llm.fallback.as_deref().map(|fallback| (asked, fallback));
+    let mut tracker = RunTracker::new(client, output, request);
+    tracker.run(RunChange::Started, None).await;
     let result = match llm.providers.get(asked).filter(|provider| provider.is_cli()) {
         Some(provider) => {
-            answer_with_cli(client, workspace, request, (asked, provider), output, &mut waiting, &mut first_token).await
+            answer_with_cli(client, workspace, request, (asked, provider), &mut tracker, &mut waiting, &mut first_token)
+                .await
         }
-        None => receive(client, request, output, fallback, &mut waiting, &mut first_token).await,
+        None => {
+            // The agent searches, reads memories and calls the model itself:
+            // from here that is one step.
+            let step =
+                tracker.start(MODEL_STEP, StepKind::Network, &format!("Answer with {asked} (via brok-agent)")).await;
+            let result = receive(client, request, output, fallback, &mut waiting, &mut first_token).await;
+            tracker.end(step, result.as_ref().err()).await;
+            result
+        }
     };
+    match &result {
+        Ok(_) => tracker.run(RunChange::Finished, None).await,
+        Err(e) => tracker.run(RunChange::Failed, Some(e)).await,
+    }
     if let Some(spinner) = waiting {
         spinner.finish_and_clear();
     }
@@ -178,8 +214,8 @@ async fn receive(
             first_token.get_or_insert_with(Instant::now);
             match output {
                 Output::Terminal => stdout.write_all(chunk.text.as_bytes())?,
-                Output::Json => writeln!(stdout, "{}", json!({ "type": "chunk", "text": chunk.text }))?,
-                Output::Silent => {}
+                o if o.is_json() => writeln!(stdout, "{}", json!({ "type": "chunk", "text": chunk.text }))?,
+                _ => {}
             }
             stdout.flush()?;
             text.push_str(&chunk.text);
@@ -201,7 +237,7 @@ async fn receive(
                     print_steps(&done);
                     print_usage(&done);
                 }
-                Output::Json => {
+                Output::Json | Output::JsonEvents => {
                     writeln!(stdout, "{}", done_event(&done, replaced))?;
                     stdout.flush()?;
                 }
@@ -223,10 +259,11 @@ async fn answer_with_cli(
     workspace: &Workspace,
     request: &AskRequest,
     (name, provider): (&str, &LlmProvider),
-    output: Output,
+    tracker: &mut RunTracker<'_>,
     waiting: &mut Option<indicatif::ProgressBar>,
     first_token: &mut Option<Instant>,
 ) -> Result<(String, AskDone)> {
+    let output = tracker.output();
     // Same consent as a model server: a command line that only the
     // repository's brok.yml names is not started.
     let approved = super::trust::approved_llm(workspace);
@@ -244,9 +281,15 @@ async fn answer_with_cli(
         Vec::new()
     } else {
         let search = SearchRequest::new(request.prompt.clone()).limit(limit);
+        let step = tracker.start(SEARCH_STEP, StepKind::Read, "Search the workspace index").await;
         match client.call::<SearchRequest, SearchResults>(&search, Duration::from_secs(60)).await {
-            Ok(results) => results.hits,
+            Ok(results) => {
+                tracker.end(step, None).await;
+                results.hits
+            }
             Err(e) => {
+                let e = anyhow::Error::from(e);
+                tracker.end(step, Some(&e)).await;
                 ui::warn(&format!("answering without workspace context: {e}"));
                 Vec::new()
             }
@@ -263,6 +306,7 @@ async fn answer_with_cli(
         })
         .collect();
 
+    let step = tracker.start(MODEL_STEP, StepKind::Network, &format!("Answer with {name} (agent CLI)")).await;
     let mut stdout = std::io::stdout().lock();
     let limits = crate::agent_cli::Limits { first_output: FIRST_TOKEN_TIMEOUT, idle: IDLE_TIMEOUT };
     let text = crate::agent_cli::run(provider, workspace.root(), &prompt, limits, |piece| {
@@ -272,13 +316,17 @@ async fn answer_with_cli(
         first_token.get_or_insert_with(Instant::now);
         match output {
             Output::Terminal => stdout.write_all(piece.as_bytes())?,
-            Output::Json => writeln!(stdout, "{}", json!({ "type": "chunk", "text": piece }))?,
-            Output::Silent => {}
+            o if o.is_json() => writeln!(stdout, "{}", json!({ "type": "chunk", "text": piece }))?,
+            _ => {}
         }
         stdout.flush()?;
         Ok(())
     })
-    .await?;
+    .await;
+    drop(stdout);
+    tracker.end(step, text.as_ref().err()).await;
+    let text = text?;
+    let mut stdout = std::io::stdout().lock();
     let done = AskDone { provider: name.to_owned(), model: provider.model.clone(), sources, ..Default::default() };
     match output {
         Output::Terminal => {
@@ -287,7 +335,7 @@ async fn answer_with_cli(
             }
             print_sources(&done);
         }
-        Output::Json => {
+        Output::Json | Output::JsonEvents => {
             writeln!(stdout, "{}", done_event(&done, None))?;
             stdout.flush()?;
         }

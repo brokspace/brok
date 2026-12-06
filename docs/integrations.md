@@ -171,6 +171,42 @@ instead of the provider that was asked, the `done` event also has `"fallback_fro
 `"usage": {"input_tokens": 1200, "output_tokens": 80}`: counts only, summed over every model call of a workflow.
 Without `--json`, the counts follow the sources on stderr as `Tokens: 1200 in, 80 out`.
 
+### Step events (`--events v1`)
+
+`brok ask --json --events v1` (and `brok skill run --json --events v1`) adds a `step` event when each
+stage starts and ends. Without `--events` the stream is unchanged, so older clients keep working;
+`status --json` lists the schema versions this brok knows in `"ask_events": ["v1"]`.
+
+```json
+{"type": "step", "id": "search", "kind": "read", "label": "Search the workspace index", "state": "running"}
+{"type": "step", "id": "search", "kind": "read", "label": "Search the workspace index", "state": "done", "duration_ms": 3}
+{"type": "step", "id": "model", "kind": "network", "label": "Answer with claude (agent CLI)", "state": "running"}
+```
+
+`kind` is `read` or `network` (`write` is reserved: no step changes files today), `state` is
+`running`, `done` or `failed`, and a failed step has a `detail` with the error, secrets masked and cut
+to 300 characters. When brok-agent answers, it searches the index, reads memories and calls the model
+itself, so that is a single `model` step; when an [agent CLI](local-llm.md) answers, brok searches
+first (`search`) and then runs the CLI (`model`). Treat an `id` or `kind` you do not know as
+informational. Events carry labels and timings only, never the question, the context or the answer.
+`tool` and `approval_required` events come with the first tool that writes (none exists yet).
+
+### Run events on the bus
+
+Every answer brok asks for (`brok ask`, `brok skill run`, with or without `--json`) is announced on
+the bus topic `brok:run.event`, with the shape of brok-agent's named runs on `agent:run.event`, so a
+client follows both the same way:
+
+```json
+{"type": "run", "event": "started", "run": {"id": "848f...", "name": "ask", "state": "running", "created_at_ms": 1796585015125, "started_at_ms": 1796585015125}}
+{"type": "step", "run_id": "848f...", "id": "search", "kind": "read", "label": "Search the workspace index", "state": "done", "duration_ms": 0}
+{"type": "run", "event": "finished", "run": {"id": "848f...", "name": "ask", "state": "done", "ended_at_ms": 1796585015126, "step": {...}}}
+```
+
+`name` is the Quick Skill followed, or `ask`. `event` is `started`, `finished` or `failed` (with
+`run.error`, masked); these runs cannot be paused or stopped over the bus: stop the command. Watch
+them with `brok bus tail brok:run.event`.
+
 A failure ends the stream with a non-zero exit code and the message on
 stderr. Follow-up questions pass the conversation so far:
 `brok ask --json --history turns.json "and where is it tested?"`, where
