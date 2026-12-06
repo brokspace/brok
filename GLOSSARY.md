@@ -89,6 +89,7 @@ _Avoid_: admin, root, user (when you mean the bus identity)
 
 **Skill**:
 A reusable instruction set for an agent in the Agent Skills format: a folder with a `SKILL.md` (frontmatter `name` and `description`) and optional reference files. Built-in skills ship inside `brok`; more come from **Skill shards** or the workspace's own `.brokspace/skills/`. Skills run in coding agents (after `brok skill export`) or through the **System shard** with `brok skill run`.
+Shown as **Quick Skills** in user-facing text (editor extension, docs headings and translations); CLI command names such as `brok skill` stay unchanged.
 _Avoid_: prompt, recipe, command, template
 
 **User-invoked skill**:

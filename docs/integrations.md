@@ -2,8 +2,10 @@
 
 Brokspace stays small and plugs into the tools you already use.
 
-LLMs are reached through the OpenAI-compatible API only; native vendor
-clients, LLM CLIs as backends and reading other tools' credential files are
+LLMs are reached through the OpenAI-compatible API, or through an installed
+agent CLI (Claude Code, Codex, Gemini CLI and similar) run as a subprocess that
+handles its own login (planned, [#426](https://github.com/brokspace/brok/issues/426)).
+Native vendor clients and reading other tools' credential files are
 [out of scope](../.out-of-scope/), with the reasons.
 
 | Integration | How | Setup |
