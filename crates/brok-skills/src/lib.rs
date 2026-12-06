@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use brok_core::Workspace;
-use brok_core::collaboration::Collaboration;
+use brok_core::level::Choice;
 use include_dir::{Dir, include_dir};
 
 pub mod import;
@@ -37,31 +37,33 @@ pub const BUCKETS: [&str; 2] = ["engineering", "productivity"];
 
 static BUILTIN: Dir<'static> = include_dir!("$BROK_BUILTIN_SKILLS");
 
-/// The skill holding the collaboration policies (brokspace/brok#75).
-pub const COLLABORATION_SKILL: &str = "collaboration-mode";
+/// The skill holding the level policies (brokspace/brok#75).
+pub const LEVEL_SKILL: &str = "level";
 
-/// The policy of a collaboration mode, as handed to a model: the rules of
-/// every mode followed by the mode's own, from the `collaboration-mode` skill
-/// of `catalog` (a workspace or shard may override it; a file the override
-/// lacks comes from the built-in skill).
-pub fn collaboration_policy(catalog: &Catalog, collaboration: Collaboration) -> Result<String> {
+/// The policy of a level, as handed to a model: the rules of every level
+/// followed by the level's own, from the `level` skill of `catalog` (a
+/// workspace or shard may override it; a file the override lacks comes from
+/// the built-in skill).
+pub fn level_policy(catalog: &Catalog, choice: Choice) -> Result<String> {
     let builtin = Catalog::builtin();
     let file = |name: &str| -> Result<String> {
-        for skill in [catalog.get(COLLABORATION_SKILL), builtin.get(COLLABORATION_SKILL)].into_iter().flatten() {
+        for skill in [catalog.get(LEVEL_SKILL), builtin.get(LEVEL_SKILL)].into_iter().flatten() {
             if let Some((_, bytes)) = skill.files()?.into_iter().find(|(path, _)| path == name) {
                 return Ok(String::from_utf8_lossy(&bytes).trim().to_owned());
             }
         }
-        bail!("the {COLLABORATION_SKILL} skill has no {name}")
+        bail!("the {LEVEL_SKILL} skill has no {name}")
     };
+    let level = choice.level();
     let mut text = format!(
-        "# Collaboration mode: {collaboration}\n\nThe developer chose how to collaborate. Follow the rules of every \
-         mode and the policy of this mode for the whole request.\n\n{}\n\n{}",
+        "# Level {}: {choice}\n\nThe developer chose how much autonomy you have. Follow the rules of every \
+         level and the policy of this level for the whole request.\n\n{}\n\n{}",
+        level.number(),
         file("rules.md")?,
-        file(&format!("{}.md", collaboration.mode))?
+        file(&format!("{level}.md"))?
     );
-    if let Some(focus) = collaboration.focus {
-        text.push_str(&format!("\n\nThe focus is `{focus}`."));
+    if let Some(focus) = choice.focus() {
+        text.push_str(&format!("\n\nThe focus is `{focus}`: look at the task through this domain first."));
     }
     Ok(text)
 }
@@ -268,7 +270,7 @@ mod tests {
         assert!(work.user_invoked, "/work is typed by the developer");
         assert_eq!(work.bucket.as_deref(), Some("engineering"));
         let calls = called_skills(&work.body);
-        for name in ["collaboration-mode", "brok-context", "tdd", "diagnosing-bugs", "code-review"] {
+        for name in ["level", "brok-context", "tdd", "diagnosing-bugs", "code-review"] {
             assert!(calls.iter().any(|c| c == name), "/work reuses `{name}`, calls {calls:?}");
         }
         for command in ["brok verify --json", "brok review --report"] {
@@ -294,29 +296,30 @@ mod tests {
     }
 
     #[test]
-    fn every_mode_has_a_policy_with_the_shared_rules() {
-        use brok_core::collaboration::{Focus, Mode};
+    fn every_level_has_a_policy_with_the_shared_rules() {
+        use brok_core::level::{Focus, Level};
         let catalog = Catalog::builtin();
-        assert!(!catalog.get(COLLABORATION_SKILL).unwrap().user_invoked);
-        for mode in Mode::ALL {
-            let policy = collaboration_policy(&catalog, Collaboration::new(mode, None).unwrap()).unwrap();
-            assert!(policy.contains(&format!("# Mode: {mode}")), "{policy}");
-            assert!(policy.contains("Mandatory validation stays the same"), "{mode}: the shared rules");
+        assert!(!catalog.get(LEVEL_SKILL).unwrap().user_invoked);
+        for level in Level::ALL {
+            let policy = level_policy(&catalog, Choice::new(level, None)).unwrap();
+            assert!(policy.contains(&format!("# Level: {level}")), "{policy}");
+            assert!(policy.contains("Mandatory validation stays the same"), "{level}: the shared rules");
+            assert!(policy.contains("never grants more permissions"), "{level}: the shared rules");
         }
-        let security = Collaboration::new(Mode::Specialist, Some(Focus::Security)).unwrap();
-        assert!(collaboration_policy(&catalog, security).unwrap().ends_with("The focus is `security`."));
+        let security = Choice::new(Level::Copilot, Some(Focus::Security));
+        assert!(level_policy(&catalog, security).unwrap().contains("The focus is `security`"));
     }
 
     #[test]
-    fn a_workspace_can_rewrite_one_mode_policy() {
+    fn a_workspace_can_rewrite_one_level_policy() {
         let dir = tempfile::tempdir().unwrap();
         let workspace = brok_core::init::init_workspace(dir.path(), Default::default()).unwrap().workspace;
-        let skill = scaffold(&workspace_skills_dir(&workspace), COLLABORATION_SKILL, false).unwrap();
-        std::fs::write(skill.join("senior.md"), "# Mode: senior\n\nOur team's senior policy.").unwrap();
+        let skill = scaffold(&workspace_skills_dir(&workspace), LEVEL_SKILL, false).unwrap();
+        std::fs::write(skill.join("copilot.md"), "# Level: copilot\n\nOur team's copilot policy.").unwrap();
         let catalog = Catalog::load(&workspace);
-        let senior = Collaboration::new(brok_core::collaboration::Mode::Senior, None).unwrap();
-        let policy = collaboration_policy(&catalog, senior).unwrap();
-        assert!(policy.contains("Our team's senior policy."));
+        let copilot = Choice::new(brok_core::level::Level::Copilot, None);
+        let policy = level_policy(&catalog, copilot).unwrap();
+        assert!(policy.contains("Our team's copilot policy."));
         assert!(policy.contains("Mandatory validation stays the same"), "missing files come from the built-in");
     }
 

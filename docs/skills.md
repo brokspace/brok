@@ -36,9 +36,8 @@ brok skill show tdd      # read one
 Not sure where to start? Type `/ask-brok` in your coding agent and describe
 your situation.
 
-The `collaboration-mode` skill adapts the others to your
-[collaboration mode](collaboration-modes.md) (`brok mode set`): how much the
-agent explains, asks and does on its own.
+The `level` skill adapts the others to your [level](levels.md)
+(`brok level set`): how much the agent explains, asks and does on its own.
 
 ### One task, start to finish: `/work`
 
@@ -46,9 +45,9 @@ agent explains, asks and does on its own.
 index), specify, plan, implement (`tdd`, or `diagnosing-bugs` for a bug),
 validate (`brok verify`), review (`brok review --report`, then the
 `code-review` skill) and summarize. It composes the skills above instead of
-repeating them, and it follows your collaboration mode: in `senior` mode it
-goes ahead with a plan that stays inside the request; in the others it waits
-for you to agree the plan.
+repeating them, and it follows your level: at `autonomous` it goes ahead
+with a plan that stays inside the request; with no level, `guided` or
+`copilot` it waits for you to approve the plan.
 
 In every mode it asks before a scope change or a high-impact action, never
 commits, pushes or merges unless you ask, and keeps its plan in the

@@ -1,6 +1,6 @@
 ---
 name: work
-description: Take one task from request to a validated, reviewed change in eight steps, following your collaboration mode.
+description: Take one task from request to a validated, reviewed change in eight steps, following your level.
 disable-model-invocation: true
 ---
 
@@ -28,7 +28,7 @@ Three rules hold in every step and every mode:
 
 ## 1. Understand
 
-Call the Skill tool with "collaboration-mode" and follow the mode for the
+Call the Skill tool with "level" and follow the level for the
 whole flow. Restate the request and the expected outcome in two or three
 lines. Ask now, once, about anything ambiguous, with a recommended answer.
 Output: the goal and how we will know it is done.
@@ -54,10 +54,10 @@ requests, say so and suggest the developer run `/to-spec` and `/to-tickets`.
 A short plan: the slices in order, the public seams the tests go through
 (one line each on what a test there catches), the risks. Then:
 
-- no mode, `junior`, `pleno` or `specialist`: wait for the developer to
-  agree the plan;
-- `senior`: go ahead when the plan stays inside the request; wait when it
-  does not.
+- no level (the default), `guided` or `copilot`: wait for the developer to
+  approve the plan (for `copilot` this is its first checkpoint);
+- `autonomous`: go ahead when the plan stays inside the request; wait when
+  it does not.
 
 ## 5. Implement
 

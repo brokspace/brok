@@ -1326,43 +1326,43 @@ fn gc_shows_a_plan_and_removes_only_with_yes() {
 }
 
 #[test]
-fn the_collaboration_mode_is_personal_layered_and_reaches_coding_agents() {
+fn the_level_is_personal_layered_and_reaches_coding_agents() {
     use std::io::Write;
     use std::process::Stdio;
 
     let dir = tempfile::tempdir().unwrap();
     workspace_with(dir.path(), "main.rs", "fn main() {}\n");
-    let current = |dir: &Path| json(&brok(dir, &["mode", "current", "--json"]));
-    assert_eq!(current(dir.path())["mode"], Value::Null, "no mode until one is picked");
+    let current = |dir: &Path| json(&brok(dir, &["level", "current", "--json"]));
+    assert_eq!(current(dir.path())["level"], Value::Null, "no level (the default) until one is picked");
 
-    assert!(brok(dir.path(), &["mode", "set", "pleno", "--user"]).status.success());
+    assert!(brok(dir.path(), &["level", "set", "copiloto", "--user"]).status.success());
     let user = current(dir.path());
-    assert_eq!((user["mode"].as_str(), user["source"].as_str()), (Some("pleno"), Some("user")));
+    assert_eq!((user["level"].as_str(), user["source"].as_str()), (Some("copilot"), Some("user")));
 
-    let set = brok(dir.path(), &["mode", "set", "especialista", "--focus", "security"]);
+    let set = brok(dir.path(), &["level", "set", "3", "--focus", "security"]);
     assert!(set.status.success(), "{}", String::from_utf8_lossy(&set.stderr));
     let here = current(dir.path());
     assert_eq!(
-        (here["mode"].as_str(), here["focus"].as_str(), here["source"].as_str()),
-        (Some("specialist"), Some("security"), Some("workspace"))
+        (here["level"].as_str(), here["number"].as_u64(), here["focus"].as_str(), here["source"].as_str()),
+        (Some("autonomous"), Some(3), Some("security"), Some("workspace"))
     );
     let config = std::fs::read_to_string(dir.path().join(".brokspace/brok.yml")).unwrap();
-    assert!(!config.contains("specialist"), "the mode is not written where the team shares it");
+    assert!(!config.contains("autonomous"), "the level is not written where the team shares it");
     let local = std::fs::read_to_string(dir.path().join(".brokspace/local.yml")).unwrap();
-    assert!(local.contains("specialist"), "{local}");
+    assert!(local.contains("level:") && local.contains("autonomous"), "{local}");
 
-    let refused = brok(dir.path(), &["mode", "set", "senior", "--focus", "security"]);
-    assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("specialist"));
+    let refused = brok(dir.path(), &["level", "set", "expert"]);
+    assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("guided"));
 
-    let list = json(&brok(dir.path(), &["mode", "list", "--json"]));
-    let current_names: Vec<&str> = list["modes"]
+    let list = json(&brok(dir.path(), &["level", "list", "--json"]));
+    let current_names: Vec<&str> = list["levels"]
         .as_array()
         .unwrap()
         .iter()
         .filter(|m| m["current"] == true)
         .map(|m| m["name"].as_str().unwrap())
         .collect();
-    assert_eq!(current_names, ["specialist"]);
+    assert_eq!(current_names, ["autonomous"]);
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_brok"))
         .arg("mcp")
@@ -1374,12 +1374,12 @@ fn the_collaboration_mode_is_personal_layered_and_reaches_coding_agents() {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"brok_mode","arguments":{}}}"#;
+    let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"brok_level","arguments":{}}}"#;
     child.stdin.take().unwrap().write_all(format!("{request}\n").as_bytes()).unwrap();
     let out = String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).into_owned();
-    assert!(out.contains("specialist (focus: security)") && out.contains("Mandatory validation"), "{out}");
+    assert!(out.contains("autonomous (focus: security)") && out.contains("Mandatory validation"), "{out}");
 
-    assert!(brok(dir.path(), &["mode", "clear"]).status.success());
+    assert!(brok(dir.path(), &["level", "clear"]).status.success());
     assert!(!dir.path().join(".brokspace/local.yml").exists());
     assert_eq!(current(dir.path())["source"], "user", "back to the user's default");
 }

@@ -73,9 +73,9 @@ enum Command {
     Config(cmd::config::Command),
     /// Keep this workspace apart: no global memories or Obsidian vault here.
     Isolate(cmd::isolate::Args),
-    /// Collaboration mode (junior, pleno, senior, specialist): how much agents explain, ask and do on their own.
+    /// Level (guided, copilot, autonomous): how much agents explain, ask and do on their own.
     #[command(subcommand)]
-    Mode(cmd::mode::Command),
+    Level(cmd::level::Command),
     /// What Brokspace remembers between sessions: decisions, facts, notes, chat sessions.
     #[command(subcommand)]
     Memory(cmd::memory::Command),
@@ -205,7 +205,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Setup(args) => cmd::setup::run(&cwd, args).await,
         Command::Config(command) => cmd::config::run(&cwd, command).await,
         Command::Isolate(args) => cmd::isolate::run(&cwd, &args),
-        Command::Mode(command) => cmd::mode::run(&cwd, command),
+        Command::Level(command) => cmd::level::run(&cwd, command),
         Command::Trust(args) => cmd::trust::run(&cwd, &args),
         Command::Memory(command) => cmd::memory::run(&cwd, command).await,
         Command::Link(command) => cmd::link::run(&cwd, command).await,
@@ -255,7 +255,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Setup(_) => "setup",
         Command::Config(_) => "config",
         Command::Isolate(_) => "isolate",
-        Command::Mode(_) => "mode",
+        Command::Level(_) => "level",
         Command::Memory(_) => "memory",
         Command::Link(_) => "link",
         Command::Workspace(_) => "workspace",

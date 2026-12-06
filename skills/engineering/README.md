@@ -27,4 +27,4 @@ Daily code work. Promoted: embedded in the `brok` binary and exported by
 - **[write-shard](write-shard/SKILL.md)**: Build a Brokspace shard with `brok-sdk`: events, least-privilege manifest, testing, release.
 - **[goldfish-review](goldfish-review/SKILL.md)**: Review a design document against the live code from a clean session, so what it assumes without saying shows up as questions.
 - **[write-skill](write-skill/SKILL.md)**: Author a good skill, choose its invocation, test it and share it as a skill shard.
-- **[collaboration-mode](collaboration-mode/SKILL.md)**: Adapt how much to explain, ask and do alone to the developer's mode (junior, pleno, senior, specialist).
+- **[level](level/SKILL.md)**: Adapt how much to explain, ask and do alone to the developer's level (Guided, Copilot, Autonomous).

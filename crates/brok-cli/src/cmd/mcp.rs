@@ -8,7 +8,7 @@
 //! - `brok_status`: what is indexed, linked and running;
 //! - `brok_memory_save`, `brok_memory_search`, `brok_memory_recent`:
 //!   memories kept between sessions (decisions, facts, handoffs);
-//! - `brok_mode`: the developer's collaboration mode and its policy.
+//! - `brok_level`: the developer's level (Guided, Copilot, Autonomous) and its policy.
 //!
 //! Messages are newline-delimited JSON-RPC 2.0 on stdin/stdout; logs go to
 //! stderr only. Searches go through `brok run` when it is up (the model is
@@ -36,8 +36,8 @@ between sessions. Call brok_search with a natural-language question or identifie
 find where something is implemented or gather context; results cite path:start-end. At the start of a task, call \
 brok_memory_recent to catch up on recent decisions and handoffs. When you make a decision, learn a non-obvious fact \
 or stop with work left, save it with brok_memory_save (one memory per fact, never secrets). Use brok_status to check \
-freshness and links. Call brok_mode at the start of a task to learn how the developer wants to collaborate (junior, \
-pleno, senior or specialist) and follow its policy.";
+freshness and links. Call brok_level at the start of a task to learn how much autonomy the developer gives you \
+(guided, copilot or autonomous) and follow its policy.";
 
 /// Arguments of `brok mcp`.
 #[derive(Debug, clap::Args)]
@@ -103,7 +103,9 @@ impl Server {
             "brok_memory_save" => self.memory_save(&arguments),
             "brok_memory_search" => self.memory_search(&arguments),
             "brok_memory_recent" => self.memory_recent(&arguments),
-            "brok_mode" => super::mode::describe_for_agent(self.workspace.as_ref().ok()).map_err(|e| format!("{e:#}")),
+            "brok_level" => {
+                super::level::describe_for_agent(self.workspace.as_ref().ok()).map_err(|e| format!("{e:#}"))
+            }
             other => Err(format!("unknown tool `{other}`")),
         };
         match outcome {
@@ -360,10 +362,11 @@ fn tools() -> Value {
             }
         },
         {
-            "name": "brok_mode",
-            "description": "The developer's collaboration mode (junior, pleno, senior or specialist with a focus) and \
-    the policy to follow: how much to explain, ask and do without stopping. Call it at the start of a task. A mode the \
-    developer names in the request overrides it for that task. Every mode keeps the same safety and validation rules.",
+            "name": "brok_level",
+            "description": "The developer's level (guided, copilot or autonomous, optionally with a focus) and the \
+    policy to follow: how much to explain, when to pause for approval and how far to go alone. Call it at the start of \
+    a task. A level the developer names in the request overrides it for that task. Every level keeps the same safety, \
+    permission and validation rules.",
             "inputSchema": { "type": "object", "properties": {} }
         }
     ])
@@ -431,7 +434,7 @@ mod tests {
                 "brok_memory_save",
                 "brok_memory_search",
                 "brok_memory_recent",
-                "brok_mode"
+                "brok_level"
             ]
         );
 

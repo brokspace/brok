@@ -35,7 +35,7 @@ pub struct Args {
     #[arg(short, long, value_parser = ["single", "review", "panel"])]
     workflow: Option<String>,
     #[command(flatten)]
-    mode: super::mode::Override,
+    level: super::level::Override,
     /// Stream JSON events, one per line, instead of text (for editors and scripts).
     #[arg(long)]
     json: bool,
@@ -58,7 +58,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         None => Vec::new(),
     };
     let catalog = brok_skills::Catalog::load(&workspace);
-    let skill = super::mode::attach(&workspace, &catalog, args.mode.collaboration()?, None)?;
+    let skill = super::level::attach(&workspace, &catalog, args.level.choice(), None)?;
     let (client, _inbox) = daemon::connect_or_start(&workspace).await?;
     let request = AskRequest {
         prompt: args.prompt.join(" "),

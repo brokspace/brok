@@ -5,16 +5,16 @@
 //! - **Defaults**: the LLM chosen with `brok setup llm` becomes the default
 //!   for every new workspace (`$BROK_CONFIG_DIR/config.yml`, else the OS
 //!   config directory).
-//! - **Collaboration mode**: the default of `brok mode set <mode> --user`,
-//!   used where a workspace sets none ([`crate::collaboration`]).
+//! - **Level**: the default of `brok level set <level> --user`,
+//!   used where a workspace sets none ([`crate::level`]).
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::collaboration::Collaboration;
 use crate::config::LlmConfig;
 use crate::error::{CoreError, Result};
+use crate::level::Choice;
 
 /// Overrides the model cache directory.
 pub const MODELS_DIR_ENV: &str = "BROK_MODELS_DIR";
@@ -42,9 +42,9 @@ pub struct UserConfig {
     /// LLM routing chosen with `brok setup llm`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub llm: Option<LlmConfig>,
-    /// Collaboration mode chosen with `brok mode set --user`.
+    /// Level chosen with `brok level set --user`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub collaboration: Option<Collaboration>,
+    pub level: Option<Choice>,
 }
 
 impl UserConfig {
@@ -79,7 +79,7 @@ impl UserConfig {
     pub fn save_to(&self, path: &std::path::Path) -> Result<()> {
         let yaml = serde_yaml_ng::to_string(self).map_err(|e| CoreError::Config(e.to_string()))?;
         let text = format!(
-            "# Brokspace defaults of this user (written by `brok setup llm` and `brok mode set --user`).\n{yaml}"
+            "# Brokspace defaults of this user (written by `brok setup llm` and `brok level set --user`).\n{yaml}"
         );
         crate::fsutil::write_atomic(path, text.as_bytes())
     }
@@ -94,7 +94,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("config.yml");
         assert_eq!(UserConfig::load_from(&path), UserConfig::default());
-        let config = UserConfig { llm: Some(LlmConfig::default()), collaboration: None };
+        let config = UserConfig { llm: Some(LlmConfig::default()), level: None };
         config.save_to(&path).unwrap();
         assert_eq!(UserConfig::load_from(&path), config);
         std::fs::write(&path, "nope: [").unwrap();
