@@ -54,15 +54,19 @@ pub struct UnsetArgs {
     key: String,
 }
 
+fn print_schema() -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(&brok_core::config::json_schema())?);
+    Ok(())
+}
+
 pub async fn run(cwd: &Path, command: Command) -> Result<()> {
-    if matches!(command, Command::Schema) {
+    let mut workspace = match command {
         // Needs no workspace: the schema comes from this brok's config types.
-        println!("{}", serde_json::to_string_pretty(&brok_core::config::json_schema())?);
-        return Ok(());
-    }
-    let mut workspace = super::workspace(cwd)?;
+        Command::Schema => return print_schema(),
+        _ => super::workspace(cwd)?,
+    };
     match command {
-        Command::Schema => Ok(()),
+        Command::Schema => unreachable!("handled before opening the workspace"),
         Command::Path => {
             println!("{}", workspace.paths().config_file.display());
             Ok(())

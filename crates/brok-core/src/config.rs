@@ -27,7 +27,8 @@ pub fn json_schema() -> serde_json::Value {
             other => other,
         }
     }
-    let mut schema = serde_json::to_value(schemars::schema_for!(BrokConfig)).unwrap_or_default();
+    let mut schema =
+        serde_json::to_value(schemars::schema_for!(BrokConfig)).expect("a schemars schema always serializes to JSON");
     if let Some(map) = schema.as_object_mut() {
         map.insert("$id".into(), SCHEMA_URL.into());
     }

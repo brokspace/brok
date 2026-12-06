@@ -11,6 +11,11 @@ Changes take effect on the next command (or after restarting `brok run`).
 unset <key>` read and change the file from scripts and editors, with the
 same validation.
 
+Changing `embeddings.model`, `embeddings.dimensions` or setting `index.store` to a store other than the
+index has triggers a rebuild of the affected partitions on the next `brok index`. With `auto`, an index made
+with LanceDB is left alone: `brok status` and `brok doctor` say so, and `brok index --rebuild` converts it to
+the built-in store (embedding everything again).
+
 ## Editor validation
 
 A JSON Schema of `brok.yml`, generated from brok's config types, is published at
@@ -28,10 +33,11 @@ brok you run, which works offline and matches that version exactly. The publishe
 default branch, so it can describe keys newer than your release; a key your brok does not know is
 still rejected when brok loads the file. CI fails when the committed schema is out of date; after
 changing a config type, run `BROK_UPDATE_SCHEMA=1 cargo test -p brok-core config`.
-Changing `embeddings.model`, `embeddings.dimensions` or setting `index.store` to a store other than the
-index has triggers a rebuild of the affected partitions on the next `brok index`. With `auto`, an index made
-with LanceDB is left alone: `brok status` and `brok doctor` say so, and `brok index --rebuild` converts it to
-the built-in store (embedding everything again).
+
+The schema checks the shape of the file (keys, types, defaults). Rules that depend on values, such as
+`version` being 1, `llm.default` naming a configured provider or `llm.roles` using known role names, are
+still checked by `brok config` and when brok loads the file.
+
 
 ## `isolated`
 
