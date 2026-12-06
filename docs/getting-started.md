@@ -209,6 +209,7 @@ switches are picked up within seconds.
 | Review only staged changes, or a branch | `brok review --staged` / `brok review --base main` |
 | Review without a model: a report for people, scripts or CI | `brok review --report --format markdown` ([details](pr-intelligence/report.md#running-a-review)) |
 | The same report, plus your model's findings as hypotheses | `brok review --report --with-model` ([what is sent where](pr-intelligence/report.md#model-review)) |
+| The same review on every GitHub pull request | Two workflows to copy ([PR Intelligence guide](pr-intelligence/README.md#review-every-pull-request-on-github)) |
 | Run the project's checks ([set them up](configuration.md#validation)) | `brok verify` |
 | Just print a commit message | `brok commit --print` |
 | Use a different model for one question | `brok ask -p anthropic "..."` |

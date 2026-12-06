@@ -199,6 +199,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | [Write your first shard](docs/shard-tutorial.md) | A complete shard, step by step |
 | [Shards](docs/shards.md) | Build event-driven integrations, `shard.json` reference |
 | [Shards in Python, TypeScript and Java](docs/shards-other-languages.md) | The protocol, working examples and packaging |
+| [PR Intelligence](docs/pr-intelligence/README.md) | Review a change locally, in CI or on every GitHub pull request: privacy, setup, limits |
 | [Configuration](docs/configuration.md) | Every `brok.yml` key |
 | [Architecture](docs/architecture.md) | How indexing, search and the bus work |
 | [Developer experience roadmap](docs/dx/README.md) | The current priority: audit, journeys, specifications and diagrams |

@@ -30,6 +30,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 - Collaboration modes, until brok 0.23.0: `brok mode ...` is a hidden alias of `brok level ...` that prints a one-line note on stderr, `--mode` an alias of `--level`, `/mode` of `/level`, and the `brok_mode` MCP tool answers like `brok_level` with a `deprecation` field. A mode stored under the 0.21.0 `collaboration` key is read as a level (`junior` as `guided`, `pleno` as `copilot`, `senior` and `specialist` as `autonomous`, keeping the focus) and replaced by the `level` key on the next write, keeping other settings such as isolation. The `collaboration-mode` skill only points to `level` ([migration](docs/levels.md#migrating-from-collaboration-modes-brok-0210), [#428](https://github.com/brokspace/brok/issues/428)).
 
+### Documentation
+
+- PR Intelligence user guide (`docs/pr-intelligence/README.md`): local review without a model, optional local or hosted model and what each mode sends, CI and GitHub pull request setup with permissions and fork rules, reading a report, exit codes, supported languages, known false positives and troubleshooting ([#177](https://github.com/brokspace/brok/issues/177)).
+
 ## [0.21.0] - 2026-12-05
 
 ### Added
