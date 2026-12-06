@@ -50,6 +50,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - The PR review workflow no longer fails the analysis job when a finding is reported: GitHub runs steps with `bash -e`, which stopped the step before the exit code was read, so no report was uploaded. Findings only fail the job with `BROK_REVIEW_GATE=true`, as documented.
+### Documentation
+
+- ADR 0024 lists the two read-only permissions the publishing job needs: `actions: read` for the analysis artifact and `contents: read` for its own script on the default branch.
 
 ## [0.21.0] - 2026-12-05
 

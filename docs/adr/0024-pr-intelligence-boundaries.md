@@ -77,6 +77,8 @@ In short:
      `pull-requests: write`. It accepts the report only if the schema, repository, PR number and head SHA
      match what the GitHub API says now. It escapes every string from the report (file names are input
      too), caps its size, and updates its own comment and Check Run instead of adding more.
+     It also has two read-only permissions: `actions: read`, to download the analysis run's artifact,
+     and `contents: read`, to check out its own script from the default branch (never the PR).
    - No `pull_request_target`, no automatic approval or merge. Third-party actions are pinned to full
      commit SHAs.
    - A model on fork PRs is not supported in v1: forks get no secrets, and a local model in CI is too slow
