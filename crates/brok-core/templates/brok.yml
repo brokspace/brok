@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/brokspace/brok/staging/docs/brok.schema.json
 # Brokspace workspace configuration.
 # Every key is optional: delete what you do not need and the default applies.
 # Reference: https://github.com/brokspace/brok/blob/main/docs/configuration.md

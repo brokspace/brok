@@ -10,6 +10,24 @@ Changes take effect on the next command (or after restarting `brok run`).
 `brok config get [key]`, `brok config set <key> <value>` and `brok config
 unset <key>` read and change the file from scripts and editors, with the
 same validation.
+
+## Editor validation
+
+A JSON Schema of `brok.yml`, generated from brok's config types, is published at
+<https://raw.githubusercontent.com/brokspace/brok/staging/docs/brok.schema.json>
+([`docs/brok.schema.json`](brok.schema.json)). `brok init` starts the file with a header that
+editors using the YAML language server (VS Code's YAML extension, Neovim, Helix, Zed) pick up for
+completion and validation:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/brokspace/brok/staging/docs/brok.schema.json
+```
+
+Add that line to an older `brok.yml` to get the same. `brok config schema` prints the schema of the
+brok you run, which works offline and matches that version exactly. The published file follows the
+default branch, so it can describe keys newer than your release; a key your brok does not know is
+still rejected when brok loads the file. CI fails when the committed schema is out of date; after
+changing a config type, run `BROK_UPDATE_SCHEMA=1 cargo test -p brok-core config`.
 Changing `embeddings.model`, `embeddings.dimensions` or setting `index.store` to a store other than the
 index has triggers a rebuild of the affected partitions on the next `brok index`. With `auto`, an index made
 with LanceDB is left alone: `brok status` and `brok doctor` say so, and `brok index --rebuild` converts it to

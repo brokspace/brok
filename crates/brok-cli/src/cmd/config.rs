@@ -24,6 +24,8 @@ pub enum Command {
     Unset(UnsetArgs),
     /// Print the path of brok.yml.
     Path,
+    /// Print the JSON Schema of brok.yml, for editors and CI.
+    Schema,
 }
 
 /// Arguments of `brok config get`.
@@ -53,8 +55,14 @@ pub struct UnsetArgs {
 }
 
 pub async fn run(cwd: &Path, command: Command) -> Result<()> {
+    if matches!(command, Command::Schema) {
+        // Needs no workspace: the schema comes from this brok's config types.
+        println!("{}", serde_json::to_string_pretty(&brok_core::config::json_schema())?);
+        return Ok(());
+    }
     let mut workspace = super::workspace(cwd)?;
     match command {
+        Command::Schema => Ok(()),
         Command::Path => {
             println!("{}", workspace.paths().config_file.display());
             Ok(())

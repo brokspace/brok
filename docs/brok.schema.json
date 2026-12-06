@@ -1,0 +1,1037 @@
+{
+  "$defs": {
+    "DebugConfig": {
+      "additionalProperties": false,
+      "description": "`debug:` section.",
+      "properties": {
+        "shard_log": {
+          "default": false,
+          "description": "Write what brok does with shards to `audit/shards.jsonl` in the workspace state (`brok status` shows where)\n(see [`crate::activity`]).",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Device": {
+      "description": "Inference device.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "Best available accelerator, falling back to CPU.",
+          "type": "string"
+        },
+        {
+          "const": "cpu",
+          "description": "CPU only.",
+          "type": "string"
+        },
+        {
+          "const": "cuda",
+          "description": "NVIDIA CUDA.",
+          "type": "string"
+        },
+        {
+          "const": "coreml",
+          "description": "Apple CoreML.",
+          "type": "string"
+        },
+        {
+          "const": "directml",
+          "description": "Windows DirectML.",
+          "type": "string"
+        }
+      ]
+    },
+    "EmbeddingsConfig": {
+      "additionalProperties": false,
+      "description": "`embeddings:` section.",
+      "properties": {
+        "batch_size": {
+          "default": 1,
+          "description": "Texts per inference batch. On a CPU a batch costs memory without\nsaving time (see docs/benchmarks.md); GPU builds may want more.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "device": {
+          "$ref": "#/$defs/Device",
+          "default": "auto",
+          "description": "Execution device."
+        },
+        "dimensions": {
+          "default": 768,
+          "description": "Output dimensions (Matryoshka truncation).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Turn semantic search on or off.",
+          "type": "boolean"
+        },
+        "model": {
+          "default": "nomic-embed-text-v1.5",
+          "description": "Model id.",
+          "type": "string"
+        },
+        "variant": {
+          "$ref": "#/$defs/ModelVariant",
+          "default": "quantized",
+          "description": "Weights variant."
+        }
+      },
+      "type": "object"
+    },
+    "IndexConfig": {
+      "additionalProperties": false,
+      "description": "`index:` section.",
+      "properties": {
+        "exclude": {
+          "default": [
+            "**/.git/**",
+            "**/.brokspace/**",
+            "**/target/**",
+            "**/node_modules/**",
+            "**/dist/**",
+            "**/build/**",
+            "**/*.lock",
+            "**/pnpm-lock.yaml",
+            "**/package-lock.json",
+            "**/npm-shrinkwrap.json",
+            "**/go.sum",
+            "**/*.min.js"
+          ],
+          "description": "Exclude globs.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "include": {
+          "default": [
+            "**/*"
+          ],
+          "description": "Include globs.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_chunk_lines": {
+          "default": 120,
+          "description": "Maximum lines per chunk before an AST node is split.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_file_kb": {
+          "default": 512,
+          "description": "Maximum file size in KiB.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "store": {
+          "$ref": "#/$defs/StoreBackend",
+          "default": "auto",
+          "description": "Chunk store backend."
+        }
+      },
+      "type": "object"
+    },
+    "LinkConfig": {
+      "additionalProperties": false,
+      "description": "`workspace.links.<name>`: a workspace on disk (`path`) or a git\nrepository brok clones (`git`).",
+      "properties": {
+        "branch": {
+          "description": "Branch of `git` (the remote's default branch when absent).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "What it is and how this workspace uses it (given to the LLM).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "git": {
+          "description": "Git URL, cloned into `links/<name>/src` of the workspace state (`~/.brokspace/workspaces/<id>/`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "memory": {
+          "description": "Search its memories too (its shared ones, and its private ones when it\nis a Brokspace workspace on this machine).",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "Directory of the workspace, absolute or relative to this workspace's root.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LlmConfig": {
+      "additionalProperties": false,
+      "description": "`llm:` section.",
+      "properties": {
+        "default": {
+          "default": "ollama",
+          "description": "Provider used when none is requested.",
+          "type": "string"
+        },
+        "fallback": {
+          "description": "Provider on this machine that answers when another one is out of quota\nor rate limited. Unset: no switching.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "providers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LlmProvider"
+          },
+          "default": {
+            "ollama": {
+              "base_url": "http://localhost:11434/v1",
+              "model": "qwen2.5-coder:7b"
+            }
+          },
+          "description": "Providers keyed by name.",
+          "type": "object"
+        },
+        "roles": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Roles a model workflow can ask for, each naming a provider of\n`providers` (ADR 0022). A role that is not set uses `default`.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "LlmProvider": {
+      "additionalProperties": false,
+      "description": "An OpenAI-compatible chat completions endpoint.",
+      "properties": {
+        "api_key_env": {
+          "description": "Environment variable holding the API key (never the key itself).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base_url": {
+          "description": "Base URL, up to and including `/v1`.",
+          "type": "string"
+        },
+        "max_input_tokens": {
+          "description": "Estimated tokens a prompt for this model may use.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_tokens": {
+          "description": "Completion token limit.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "Model name.",
+          "type": "string"
+        },
+        "temperature": {
+          "description": "Sampling temperature.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "base_url",
+        "model"
+      ],
+      "type": "object"
+    },
+    "MemberConfig": {
+      "additionalProperties": false,
+      "description": "`workspace.members.<id>`.",
+      "properties": {
+        "branch": {
+          "description": "Branch of `git` (the remote's default branch when absent).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "What it is and how it relates to the rest (given to the LLM).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "git": {
+          "description": "Git URL brok clones (shallow, read only) into\n`.brokspace/members/<id>/src` and indexes into `state/`. Never put\ncredentials in it: use your Git credential helper or SSH keys.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Display name (the id when absent).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Directory of the repository, absolute or relative to this workspace's\nroot. Exactly one of `path` and `git`.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "MemoryConfig": {
+      "additionalProperties": false,
+      "description": "`memory:` section.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Search memories and let tools save them.",
+          "type": "boolean"
+        },
+        "global": {
+          "default": true,
+          "description": "Include the user's global memories, shared by every workspace.",
+          "type": "boolean"
+        },
+        "obsidian": {
+          "$ref": "#/$defs/ObsidianConfig",
+          "default": {
+            "exclude": [],
+            "folder": "Brokspace",
+            "names": "id",
+            "read_only": false,
+            "search": "folder"
+          },
+          "description": "An Obsidian vault used as one more memory store (the `obsidian` scope)."
+        },
+        "sessions": {
+          "default": true,
+          "description": "Save editor chat sessions (the Brokspace chat in an editor) as memories.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "MetricsConfig": {
+      "additionalProperties": false,
+      "description": "`metrics:` section. Metrics stay on this machine, in the workspace state (`metrics/`).",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Record timings and counts of searches, answers, indexing and errors.",
+          "type": "boolean"
+        },
+        "retention_days": {
+          "default": 90,
+          "description": "Days of metrics kept; older months are deleted.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "ModelVariant": {
+      "description": "Model weights variant.",
+      "oneOf": [
+        {
+          "const": "quantized",
+          "description": "int8 quantized weights.",
+          "type": "string"
+        },
+        {
+          "const": "full",
+          "description": "fp32 weights.",
+          "type": "string"
+        }
+      ]
+    },
+    "ObsidianConfig": {
+      "additionalProperties": false,
+      "description": "`memory.obsidian:` section: an Obsidian vault as a memory store.\n\nA vault is a plain folder, so a local vault and a vault synced by Obsidian\nSync, iCloud, Dropbox, OneDrive, Syncthing or git are all configured the\nsame way: with the folder the sync client keeps on this machine.",
+      "properties": {
+        "exclude": {
+          "default": [],
+          "description": "Folders or notes of the vault never searched in `vault` mode, relative\nto the vault (`Private`, `Journal/2024`, `*.excalidraw.md`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "folder": {
+          "default": "Brokspace",
+          "description": "Folder inside the vault where brok reads and writes memories.",
+          "type": "string"
+        },
+        "names": {
+          "$ref": "#/$defs/ObsidianNames",
+          "default": "id",
+          "description": "How brok names the files of the notes it creates in `folder`."
+        },
+        "read_only": {
+          "default": false,
+          "description": "Never write into the vault: for a copy another tool keeps up to date,\nsuch as the mirror of a remote vault. Needs `search: vault`.",
+          "type": "boolean"
+        },
+        "search": {
+          "$ref": "#/$defs/ObsidianSearch",
+          "default": "folder",
+          "description": "What search reads: only `folder`, or every note of the vault\n(read only; brok still writes nowhere but `folder`)."
+        },
+        "vault": {
+          "description": "The vault folder (absolute, `~/...` or relative to the workspace).\nUnset: no vault. It must already exist; brok never creates it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ObsidianNames": {
+      "description": "How `memory.obsidian.names` names new notes.",
+      "oneOf": [
+        {
+          "const": "id",
+          "description": "`20261122-use-redis.md`: the memory id.",
+          "type": "string"
+        },
+        {
+          "const": "title",
+          "description": "`Use Redis.md`: the title, readable in Obsidian's graph and links.\nThe id is kept in the note's properties.",
+          "type": "string"
+        }
+      ]
+    },
+    "ObsidianSearch": {
+      "description": "What `memory.obsidian.search` covers.",
+      "oneOf": [
+        {
+          "const": "folder",
+          "description": "Only the notes in `folder`.",
+          "type": "string"
+        },
+        {
+          "const": "vault",
+          "description": "Every Markdown note of the vault, read only.",
+          "type": "string"
+        }
+      ]
+    },
+    "RelationKind": {
+      "description": "How two members relate.",
+      "oneOf": [
+        {
+          "const": "depends_on",
+          "description": "`from` needs `to` to build or run.",
+          "type": "string"
+        },
+        {
+          "const": "consumes_api",
+          "description": "`from` calls an API `to` publishes.",
+          "type": "string"
+        },
+        {
+          "const": "publishes_api",
+          "description": "`from` publishes an API `to` consumes.",
+          "type": "string"
+        },
+        {
+          "const": "uses_library",
+          "description": "`from` uses `to` as a library.",
+          "type": "string"
+        },
+        {
+          "const": "deploys_with",
+          "description": "`from` is deployed together with `to`.",
+          "type": "string"
+        },
+        {
+          "const": "tests",
+          "description": "`from` holds tests of `to`.",
+          "type": "string"
+        },
+        {
+          "const": "shares_contract_with",
+          "description": "`from` and `to` share a contract (schema, protocol).",
+          "type": "string"
+        }
+      ]
+    },
+    "Relationship": {
+      "additionalProperties": false,
+      "description": "`workspace.relationships[]`: a typed edge between two member ids.",
+      "properties": {
+        "from": {
+          "description": "Source member id.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RelationKind",
+          "description": "Kind of relationship."
+        },
+        "to": {
+          "description": "Target member id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "kind",
+        "to"
+      ],
+      "type": "object"
+    },
+    "RemoteStore": {
+      "additionalProperties": false,
+      "description": "Object storage coordinates. Credentials are read from environment\nvariables at runtime and never stored in the file.",
+      "properties": {
+        "access_key_env": {
+          "default": "AWS_ACCESS_KEY_ID",
+          "description": "Variable holding the access key id.",
+          "type": "string"
+        },
+        "bucket": {
+          "description": "Bucket name.",
+          "type": "string"
+        },
+        "endpoint": {
+          "description": "Custom endpoint (R2, MinIO).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prefix": {
+          "default": "brokspace",
+          "description": "Key prefix inside the bucket.",
+          "type": "string"
+        },
+        "region": {
+          "description": "Region (S3) or `auto` (R2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secret_key_env": {
+          "default": "AWS_SECRET_ACCESS_KEY",
+          "description": "Variable holding the secret access key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bucket"
+      ],
+      "type": "object"
+    },
+    "ReviewConfig": {
+      "additionalProperties": false,
+      "description": "`review:` section.",
+      "properties": {
+        "context": {
+          "$ref": "#/$defs/ReviewContextConfig",
+          "default": {
+            "exclude": [],
+            "max_bytes": 32768,
+            "max_items": 40,
+            "max_items_per_symbol": 6,
+            "max_ms": 3000,
+            "max_symbols": 20
+          },
+          "description": "The code around a change that `brok review --report` looks up in the index."
+        },
+        "model": {
+          "$ref": "#/$defs/ReviewModelConfig",
+          "default": {
+            "timeout_secs": 600
+          },
+          "description": "`brok review --report --with-model`."
+        }
+      },
+      "type": "object"
+    },
+    "ReviewContextConfig": {
+      "additionalProperties": false,
+      "description": "`review.context:` section: the limits of the review context\n(brokspace/brok#170).",
+      "properties": {
+        "exclude": {
+          "default": [],
+          "description": "Globs (relative to the workspace root) of files never used as context,\non top of `index.exclude` and files that hold credentials.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_bytes": {
+          "default": 32768,
+          "description": "Bytes of all the excerpts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_items": {
+          "default": 40,
+          "description": "Items in all.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_items_per_symbol": {
+          "default": 6,
+          "description": "Items per symbol.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_ms": {
+          "default": 3000,
+          "description": "Time for the whole lookup, in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_symbols": {
+          "default": 20,
+          "description": "Changed symbols looked up.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "ReviewModelConfig": {
+      "additionalProperties": false,
+      "description": "`review.model:` section: the model analyzer (brokspace/brok#172).",
+      "properties": {
+        "timeout_secs": {
+          "default": 600,
+          "description": "Seconds to wait for the whole answer; then the analyzer failed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "SearchConfig": {
+      "additionalProperties": false,
+      "description": "`search:` section.",
+      "properties": {
+        "cold_weight": {
+          "default": 0.8500000238418579,
+          "description": "Weight applied to partitions other than the focused (hot) one.",
+          "format": "float",
+          "type": "number"
+        },
+        "limit": {
+          "default": 8,
+          "description": "Default number of hits.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "link_weight": {
+          "default": 0.800000011920929,
+          "description": "Weight applied to results from linked workspaces.",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "ShardEntry": {
+      "additionalProperties": false,
+      "description": "`shards.<name>` entry.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Whether `brok run` starts the shard.",
+          "type": "boolean"
+        },
+        "settings": {
+          "description": "Free-form settings handed to the shard on connect."
+        }
+      },
+      "type": "object"
+    },
+    "StorageConfig": {
+      "additionalProperties": false,
+      "description": "`storage:` section: thresholds of the disk warnings shown by `brok doctor`\nand `brok storage`. 0 turns a warning off.",
+      "properties": {
+        "warn_above_mb": {
+          "default": 5120,
+          "description": "Warn when this workspace keeps more than this many MiB (its state and\nshared memories; the shared embedding models are not counted).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "warn_reclaimable_mb": {
+          "default": 1024,
+          "description": "Warn when `brok gc` could free more than this many MiB.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "StoreBackend": {
+      "description": "Chunk store implementation.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "Arrow IPC for new indexes. An existing LanceDB index is still opened\nwhen brok is built with the `lancedb` feature (ADR 0021).",
+          "type": "string"
+        },
+        {
+          "const": "lancedb",
+          "description": "LanceDB (ANN vector index, scales to large workspaces).",
+          "type": "string"
+        },
+        {
+          "const": "arrow",
+          "description": "Memory-mapped Arrow IPC files with exact (flat) vector search.",
+          "type": "string"
+        }
+      ]
+    },
+    "SyncBackend": {
+      "description": "Index mirroring backend.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "Local only.",
+          "type": "string"
+        },
+        {
+          "const": "s3",
+          "description": "AWS S3.",
+          "type": "string"
+        },
+        {
+          "const": "r2",
+          "description": "Cloudflare R2.",
+          "type": "string"
+        },
+        {
+          "const": "minio",
+          "description": "MinIO or any S3-compatible server.",
+          "type": "string"
+        },
+        {
+          "const": "git-lfs",
+          "description": "Commit the index through Git LFS.",
+          "type": "string"
+        }
+      ]
+    },
+    "SyncConfig": {
+      "additionalProperties": false,
+      "description": "`sync:` section.",
+      "properties": {
+        "backend": {
+          "$ref": "#/$defs/SyncBackend",
+          "default": "none",
+          "description": "Where the index is mirrored."
+        },
+        "remote": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RemoteStore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Object storage settings (S3, R2, MinIO)."
+        }
+      },
+      "type": "object"
+    },
+    "ValidationConfig": {
+      "additionalProperties": false,
+      "description": "`validation:` section. Absent in a workspace without checks.",
+      "properties": {
+        "profiles": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ValidationProfile"
+          },
+          "default": {},
+          "description": "Named sets of steps. `default` is the one used when none is named.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "ValidationProfile": {
+      "additionalProperties": false,
+      "description": "`validation.profiles.<name>`.",
+      "properties": {
+        "steps": {
+          "description": "Steps, run in this order.",
+          "items": {
+            "$ref": "#/$defs/ValidationStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "type": "object"
+    },
+    "ValidationStep": {
+      "additionalProperties": false,
+      "description": "One check: a program and its arguments, never a shell command line.",
+      "properties": {
+        "args": {
+          "description": "Arguments, passed as they are.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "command": {
+          "description": "Program to run: a name found on `PATH`, or a path.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name shown in results, unique in its profile.",
+          "type": "string"
+        },
+        "paths": {
+          "description": "Globs, relative to the workspace, that make the step apply when only\nchanged or staged files are checked. Empty: it always applies.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "required": {
+          "default": true,
+          "description": "Whether the overall result depends on it.",
+          "type": "boolean"
+        },
+        "timeout_secs": {
+          "default": 600,
+          "description": "Seconds before the step is ended and counted as failed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "command"
+      ],
+      "type": "object"
+    },
+    "WorkspaceConfig": {
+      "additionalProperties": false,
+      "description": "`workspace:` section.",
+      "properties": {
+        "links": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LinkConfig"
+          },
+          "default": {},
+          "description": "Other workspaces this one depends on, keyed by name: their code and\nmemories are searched too.",
+          "type": "object"
+        },
+        "members": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MemberConfig"
+          },
+          "description": "Meta Workspace: independent repositories coordinated by this\nworkspace, keyed by id. Absent for a normal workspace.",
+          "type": "object"
+        },
+        "relationships": {
+          "description": "Typed relationships between members.",
+          "items": {
+            "$ref": "#/$defs/Relationship"
+          },
+          "type": "array"
+        },
+        "submodules": {
+          "default": true,
+          "description": "Index git submodules and nested git repositories as hot partitions.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$id": "https://raw.githubusercontent.com/brokspace/brok/staging/docs/brok.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Root of `brok.yml`.",
+  "properties": {
+    "debug": {
+      "$ref": "#/$defs/DebugConfig",
+      "description": "Debugging aids, all off by default. Absent when none is on."
+    },
+    "embeddings": {
+      "$ref": "#/$defs/EmbeddingsConfig",
+      "default": {
+        "batch_size": 1,
+        "device": "auto",
+        "dimensions": 768,
+        "enabled": true,
+        "model": "nomic-embed-text-v1.5",
+        "variant": "quantized"
+      },
+      "description": "Local embedding model."
+    },
+    "index": {
+      "$ref": "#/$defs/IndexConfig",
+      "default": {
+        "exclude": [
+          "**/.git/**",
+          "**/.brokspace/**",
+          "**/target/**",
+          "**/node_modules/**",
+          "**/dist/**",
+          "**/build/**",
+          "**/*.lock",
+          "**/pnpm-lock.yaml",
+          "**/package-lock.json",
+          "**/npm-shrinkwrap.json",
+          "**/go.sum",
+          "**/*.min.js"
+        ],
+        "include": [
+          "**/*"
+        ],
+        "max_chunk_lines": 120,
+        "max_file_kb": 512,
+        "store": "auto"
+      },
+      "description": "What gets indexed and how."
+    },
+    "isolated": {
+      "description": "Neither read nor write the user's global memories or Obsidian vault\nhere (see [`crate::isolation`]). Absent when off.",
+      "type": "boolean"
+    },
+    "llm": {
+      "$ref": "#/$defs/LlmConfig",
+      "default": {
+        "default": "ollama",
+        "providers": {
+          "ollama": {
+            "base_url": "http://localhost:11434/v1",
+            "model": "qwen2.5-coder:7b"
+          }
+        }
+      },
+      "description": "LLM routing (OpenAI-compatible providers)."
+    },
+    "memory": {
+      "$ref": "#/$defs/MemoryConfig",
+      "default": {
+        "enabled": true,
+        "global": true,
+        "obsidian": {
+          "exclude": [],
+          "folder": "Brokspace",
+          "names": "id",
+          "read_only": false,
+          "search": "folder"
+        },
+        "sessions": true
+      },
+      "description": "Memories kept between sessions."
+    },
+    "metrics": {
+      "$ref": "#/$defs/MetricsConfig",
+      "default": {
+        "enabled": true,
+        "retention_days": 90
+      },
+      "description": "Local usage metrics (`brok stats`)."
+    },
+    "review": {
+      "$ref": "#/$defs/ReviewConfig",
+      "description": "`brok review` settings. Absent when they are the defaults."
+    },
+    "search": {
+      "$ref": "#/$defs/SearchConfig",
+      "default": {
+        "cold_weight": 0.8500000238418579,
+        "limit": 8,
+        "link_weight": 0.800000011920929
+      },
+      "description": "Search tuning."
+    },
+    "shards": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ShardEntry"
+      },
+      "default": {},
+      "description": "Per-shard switches and settings, keyed by shard name.",
+      "type": "object"
+    },
+    "storage": {
+      "$ref": "#/$defs/StorageConfig",
+      "description": "When `brok doctor` and `brok storage` warn about disk use. Absent\nwhile the defaults apply."
+    },
+    "sync": {
+      "$ref": "#/$defs/SyncConfig",
+      "default": {
+        "backend": "none"
+      },
+      "description": "Index mirroring."
+    },
+    "validation": {
+      "$ref": "#/$defs/ValidationConfig",
+      "description": "The project's checks, as profiles of commands. Absent without checks."
+    },
+    "version": {
+      "default": 1,
+      "description": "Schema version.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "workspace": {
+      "$ref": "#/$defs/WorkspaceConfig",
+      "default": {
+        "links": {},
+        "submodules": true
+      },
+      "description": "Workspace topology."
+    }
+  },
+  "title": "BrokConfig",
+  "type": "object"
+}
