@@ -115,6 +115,19 @@ configuration or credential files. Keys are never stored in `brok.yml`, and
 secrets found in retrieved code are redacted before any prompt leaves your
 machine.
 
+## Model catalog and connection check
+
+```sh
+brok llm models --json [--provider <id>]   # [{id, kind, default, model, source, models, error?}]
+brok llm check --json                      # [{id, kind: "api"|"cli", ok, latency_ms?, error?}]
+```
+
+`brok llm models` asks each configured provider for its models (`GET /models`: Ollama lists its pulled tags this way). When a provider cannot list them, `source` is `suggested` and `models` holds the configured model plus the names brok knows for that hosted provider or agent CLI; any other name may be typed in. `brok llm check` reports whether each provider answers and how fast; for an agent CLI it only finds the executable and never starts it or reads its login.
+
+API keys are read only from the variable named in `api_key_env`, sent only to that provider's server and never printed. A provider that only the repository's `brok.yml` names is not contacted until `brok trust` approves it. Local providers work offline.
+
+**Default model.** `brok setup llm` picks Ollama when it is running, otherwise the first local server it detects (LM Studio). A hosted provider or an agent CLI becomes the default only when you choose it.
+
 ## Agent CLIs as models
 
 An agent CLI you already use and are logged in to (Claude Code, Codex, Gemini CLI, Qwen Code) can answer `brok ask`, `brok chat` and Quick Skills (`brok skill run`):

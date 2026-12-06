@@ -181,6 +181,13 @@ pub fn is_this_machine(base_url: &str) -> bool {
     })
 }
 
+/// The default-model rule: Ollama when it answers, otherwise the first local
+/// server detected. Hosted providers and agent CLIs are never chosen by it:
+/// they become the default only when the user picks them.
+pub fn default_server(servers: &[Server]) -> Option<usize> {
+    servers.iter().position(|s| s.provider == "ollama").or(if servers.is_empty() { None } else { Some(0) })
+}
+
 /// Probes every known local server concurrently.
 pub async fn probe() -> Vec<Server> {
     let probes = KNOWN.map(|(provider, label, base_url)| async move {
@@ -319,6 +326,22 @@ pub fn install_instructions() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn server(provider: &'static str) -> Server {
+        Server { provider, label: provider, base_url: "http://localhost/v1", models: Vec::new() }
+    }
+
+    #[test]
+    fn ollama_is_the_default_when_present() {
+        assert_eq!(default_server(&[server("lmstudio"), server("ollama")]), Some(1));
+        assert_eq!(default_server(&[server("ollama"), server("lmstudio")]), Some(0));
+    }
+
+    #[test]
+    fn otherwise_the_first_detected_local_server() {
+        assert_eq!(default_server(&[server("lmstudio"), server("other")]), Some(0));
+        assert_eq!(default_server(&[]), None);
+    }
 
     fn hw(ram_gb: u64, vram_gb: Option<u64>) -> Hardware {
         Hardware { ram_gb, vram_gb, apple_silicon: false }

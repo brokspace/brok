@@ -88,12 +88,13 @@ pub async fn configure(workspace: &mut Workspace, args: &Args) -> Result<()> {
     if servers.is_empty() {
         return no_server(workspace, &tier, &hosted, interactive);
     }
+    let preferred = local_llm::default_server(&servers).unwrap_or(0);
     let server = if servers.len() > 1 && interactive {
         let labels: Vec<String> =
             servers.iter().map(|s| format!("{} ({} models at {})", s.label, s.models.len(), s.base_url)).collect();
-        &servers[Select::new().with_prompt("Which local server?").items(&labels).default(0).interact()?]
+        &servers[Select::new().with_prompt("Which local server?").items(&labels).default(preferred).interact()?]
     } else {
-        &servers[0]
+        &servers[preferred]
     };
     ui::success(&format!("Found {} at {} with {} model(s)", server.label, server.base_url, server.models.len()));
 
