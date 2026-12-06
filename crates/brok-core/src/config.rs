@@ -9,6 +9,32 @@ use serde_json::Value;
 use crate::error::{CoreError, Result};
 use crate::validation::ValidationConfig;
 
+/// Where the JSON Schema of `brok.yml` is published (the repository's
+/// default branch), for editors that validate YAML.
+pub const SCHEMA_URL: &str = "https://raw.githubusercontent.com/brokspace/brok/staging/docs/brok.schema.json";
+
+/// The JSON Schema of `brok.yml`, generated from [`BrokConfig`], with object
+/// keys sorted so the output is stable whatever schemars features the build
+/// turns on.
+pub fn json_schema() -> serde_json::Value {
+    fn sorted(value: serde_json::Value) -> serde_json::Value {
+        match value {
+            serde_json::Value::Object(map) => {
+                let map: BTreeMap<_, _> = map.into_iter().map(|(k, v)| (k, sorted(v))).collect();
+                serde_json::Value::Object(map.into_iter().collect())
+            }
+            serde_json::Value::Array(items) => serde_json::Value::Array(items.into_iter().map(sorted).collect()),
+            other => other,
+        }
+    }
+    let mut schema =
+        serde_json::to_value(schemars::schema_for!(BrokConfig)).expect("a schemars schema always serializes to JSON");
+    if let Some(map) = schema.as_object_mut() {
+        map.insert("$id".into(), SCHEMA_URL.into());
+    }
+    sorted(schema)
+}
+
 /// The commented template written by `brok init`.
 pub const DEFAULT_TEMPLATE: &str = include_str!("../templates/brok.yml");
 
@@ -16,7 +42,7 @@ pub const DEFAULT_TEMPLATE: &str = include_str!("../templates/brok.yml");
 pub const CONFIG_VERSION: u32 = 1;
 
 /// Root of `brok.yml`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct BrokConfig {
     /// Schema version.
@@ -81,7 +107,7 @@ impl Default for BrokConfig {
 }
 
 /// `debug:` section.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct DebugConfig {
     /// Write what brok does with shards to `audit/shards.jsonl` in the workspace state (`brok status` shows where)
@@ -96,7 +122,7 @@ impl DebugConfig {
 }
 
 /// `review:` section.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ReviewConfig {
     /// The code around a change that `brok review --report` looks up in the index.
@@ -106,7 +132,7 @@ pub struct ReviewConfig {
 }
 
 /// `review.model:` section: the model analyzer (brokspace/brok#172).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ReviewModelConfig {
     /// Seconds to wait for the whole answer; then the analyzer failed.
@@ -128,7 +154,7 @@ impl ReviewConfig {
 
 /// `review.context:` section: the limits of the review context
 /// (brokspace/brok#170).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ReviewContextConfig {
     /// Changed symbols looked up.
@@ -160,7 +186,7 @@ impl Default for ReviewContextConfig {
 }
 
 /// `workspace:` section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct WorkspaceConfig {
     /// Index git submodules and nested git repositories as hot partitions.
@@ -185,7 +211,7 @@ impl Default for WorkspaceConfig {
 
 /// `workspace.links.<name>`: a workspace on disk (`path`) or a git
 /// repository brok clones (`git`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct LinkConfig {
     /// Directory of the workspace, absolute or relative to this workspace's root.
@@ -229,7 +255,7 @@ impl LinkConfig {
 }
 
 /// `metrics:` section. Metrics stay on this machine, in the workspace state (`metrics/`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct MetricsConfig {
     /// Record timings and counts of searches, answers, indexing and errors.
@@ -246,7 +272,7 @@ impl Default for MetricsConfig {
 
 /// `storage:` section: thresholds of the disk warnings shown by `brok doctor`
 /// and `brok storage`. 0 turns a warning off.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct StorageConfig {
     /// Warn when this workspace keeps more than this many MiB (its state and
@@ -269,7 +295,7 @@ impl StorageConfig {
 }
 
 /// `memory:` section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct MemoryConfig {
     /// Search memories and let tools save them.
@@ -293,7 +319,7 @@ impl Default for MemoryConfig {
 /// A vault is a plain folder, so a local vault and a vault synced by Obsidian
 /// Sync, iCloud, Dropbox, OneDrive, Syncthing or git are all configured the
 /// same way: with the folder the sync client keeps on this machine.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ObsidianConfig {
     /// The vault folder (absolute, `~/...` or relative to the workspace).
@@ -316,7 +342,7 @@ pub struct ObsidianConfig {
 }
 
 /// How `memory.obsidian.names` names new notes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ObsidianNames {
     /// `20261122-use-redis.md`: the memory id.
@@ -328,7 +354,7 @@ pub enum ObsidianNames {
 }
 
 /// What `memory.obsidian.search` covers.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ObsidianSearch {
     /// Only the notes in `folder`.
@@ -364,7 +390,7 @@ impl ObsidianConfig {
 }
 
 /// `index:` section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct IndexConfig {
     /// Include globs.
@@ -410,7 +436,7 @@ impl Default for IndexConfig {
 }
 
 /// Chunk store implementation.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum StoreBackend {
     /// Arrow IPC for new indexes. An existing LanceDB index is still opened
@@ -424,7 +450,7 @@ pub enum StoreBackend {
 }
 
 /// `embeddings:` section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct EmbeddingsConfig {
     /// Turn semantic search on or off.
@@ -456,7 +482,7 @@ impl Default for EmbeddingsConfig {
 }
 
 /// Model weights variant.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ModelVariant {
     /// int8 quantized weights.
@@ -467,7 +493,7 @@ pub enum ModelVariant {
 }
 
 /// Inference device.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Device {
     /// Best available accelerator, falling back to CPU.
@@ -484,7 +510,7 @@ pub enum Device {
 }
 
 /// `search:` section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct SearchConfig {
     /// Default number of hits.
@@ -502,7 +528,7 @@ impl Default for SearchConfig {
 }
 
 /// `llm:` section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct LlmConfig {
     /// Provider used when none is requested.
@@ -542,7 +568,7 @@ impl Default for LlmConfig {
 }
 
 /// An OpenAI-compatible chat completions endpoint.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LlmProvider {
     /// Base URL, up to and including `/v1`.
@@ -575,7 +601,7 @@ impl LlmProvider {
 }
 
 /// `sync:` section.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct SyncConfig {
     /// Where the index is mirrored.
@@ -586,7 +612,7 @@ pub struct SyncConfig {
 }
 
 /// Index mirroring backend.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum SyncBackend {
     /// Local only.
@@ -611,7 +637,7 @@ impl SyncBackend {
 
 /// Object storage coordinates. Credentials are read from environment
 /// variables at runtime and never stored in the file.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteStore {
     /// Bucket name.
@@ -644,7 +670,7 @@ fn default_secret_key_env() -> String {
 }
 
 /// `shards.<name>` entry.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShardEntry {
     /// Whether `brok run` starts the shard.
@@ -1534,5 +1560,25 @@ mod tests {
         assert!(missing.contains("llm.roles.planner `nowhere` is not listed in llm.providers"), "{missing}");
         let unknown = BrokConfig::from_yaml(&yaml("  roles:\n    boss: ollama\n")).unwrap_err().to_string();
         assert!(unknown.contains("not a role") && unknown.contains("reviewer"), "{unknown}");
+    }
+
+    /// `docs/brok.schema.json` is generated from the config types. After
+    /// changing them, run `BROK_UPDATE_SCHEMA=1 cargo test -p brok-core config`.
+    #[test]
+    fn the_published_config_schema_is_current() {
+        let schema = json_schema();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/brok.schema.json");
+        if std::env::var_os("BROK_UPDATE_SCHEMA").is_some() {
+            std::fs::write(&path, serde_json::to_string_pretty(&schema).unwrap() + "\n").unwrap();
+        }
+        let published: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_default()).unwrap_or_default();
+        assert!(published == schema, "docs/brok.schema.json is out of date: run with BROK_UPDATE_SCHEMA=1");
+    }
+
+    #[test]
+    fn the_template_points_editors_at_the_schema() {
+        let first = DEFAULT_TEMPLATE.lines().next().unwrap();
+        assert_eq!(first, format!("# yaml-language-server: $schema={SCHEMA_URL}"));
     }
 }

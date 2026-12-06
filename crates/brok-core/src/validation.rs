@@ -13,7 +13,7 @@ use crate::config::is_link_name;
 const MAX_TIMEOUT_SECS: u64 = 86_400;
 
 /// `validation:` section. Absent in a workspace without checks.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ValidationConfig {
     /// Named sets of steps. `default` is the one used when none is named.
@@ -28,7 +28,7 @@ impl ValidationConfig {
 }
 
 /// `validation.profiles.<name>`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ValidationProfile {
     /// Steps, run in this order.
@@ -36,7 +36,7 @@ pub struct ValidationProfile {
 }
 
 /// One check: a program and its arguments, never a shell command line.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ValidationStep {
     /// Name shown in results, unique in its profile.

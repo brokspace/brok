@@ -21,7 +21,7 @@ use crate::workspace::dunce_canonicalize;
 const SKIP_DIRS: &[&str] = &[".git", ".brokspace", "node_modules", "target", "dist", "build", "vendor"];
 
 /// `workspace.members.<id>`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct MemberConfig {
     /// Directory of the repository, absolute or relative to this workspace's
@@ -45,7 +45,7 @@ pub struct MemberConfig {
 }
 
 /// How two members relate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RelationKind {
     /// `from` needs `to` to build or run.
@@ -95,7 +95,7 @@ impl RelationKind {
 }
 
 /// `workspace.relationships[]`: a typed edge between two member ids.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Relationship {
     /// Source member id.
