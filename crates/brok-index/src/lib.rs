@@ -21,6 +21,7 @@ mod links;
 mod memory;
 mod os;
 pub mod partition_index;
+mod priority;
 pub mod schema;
 mod search;
 pub mod service;

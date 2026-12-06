@@ -806,6 +806,7 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
