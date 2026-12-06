@@ -226,5 +226,5 @@ the scrubbed environment, the working directory.
 What is **declared but not yet enforced by the OS**: file system and network
 access. Consent at install time is the safeguard until OS sandboxes (Landlock,
 Seatbelt, AppContainer) land. `build.command` runs arbitrary code from the
-shard repository (e.g. `build.rs`) — the consent prompt shows it before it
+shard repository (e.g. `build.rs`); the consent prompt shows it before it
 runs. Prefer shards that publish checksum-pinned `releases`.
