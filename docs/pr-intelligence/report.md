@@ -6,7 +6,7 @@ without a model. JSON Schema: [report.schema.json](report.schema.json), generate
 `crates/brok-core/src/review/`. Examples: `crates/brok-core/tests/fixtures/review/valid/`.
 
 `brok review --report` writes it (below), and `--with-model` adds a model's findings
-([Model review](#model-review)). The GitHub workflows (brokspace/brok#174, #175) are not there yet. How well the review does is measured on a corpus of small
+([Model review](#model-review)). The GitHub analysis workflow is in [github-workflow.md](github-workflow.md); publishing (brokspace/brok#175) is not there yet. How well the review does is measured on a corpus of small
 changes in CI: [evaluation.md](evaluation.md).
 
 ## Running a review
