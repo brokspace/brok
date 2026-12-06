@@ -102,6 +102,7 @@ Official guidance: https://code.visualstudio.com/api/working-with-extensions/pub
 2. Run the full CI and promote the intended changes to the release branch.
 3. Push a tag matching the workspace version, such as `v0.4.2`.
 4. Verify the GitHub Release has binaries, checksum sidecars and Linux `.deb` files. The crates.io workflow runs independently for the same tag.
+5. Review and merge the `ci(review): pin brok vX.Y.Z` PR into `staging`. The Release workflow's `bump-review-pin` job opens it after a stable release: it hashes the published `brok-linux-x86_64` (after `gh attestation verify`, not from the `.sha256` sidecar) and updates `BROK_VERSION` and `BROK_SHA256` in every workflow that pins them ([github-workflow.md](pr-intelligence/github-workflow.md)). It uses the brokspace-bot app token so CI runs; without the bot secrets it opens the PR with `GITHUB_TOKEN`, and CI starts only after you close and reopen it.
 
 ### Agent
 
