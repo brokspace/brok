@@ -1,10 +1,12 @@
 //! Run and step events of an answer (brok#152).
 //!
-//! Every answer brok asks for (`brok ask`, `brok skill run`, commit
-//! messages) is a run: it is announced on the bus as `brok:run.event`, with
+//! Every answer a user asks for (`brok ask`, `brok skill run`) is a run: it
+//! is announced on the bus as `brok:run.event`, with
 //! the shape of brok-agent's `agent:run.event`, so a client follows the
 //! answers of the CLI and the named runs of the agent the same way. With
-//! `--json --events v1`, the `step` events also go to stdout.
+//! `--json --events v1`, the `step` events also go to stdout. Answers brok
+//! asks for itself and only collects (`Output::Silent`: commit messages, git
+//! help) are not announced.
 //!
 //! Events carry names, labels, states and durations only: never the
 //! question, context or answer. Error text is masked.
@@ -179,7 +181,12 @@ fn run_event(tracker: &RunTracker<'_>, change: RunChange, error: Option<&str>) -
         run["ended_at_ms"] = json!(ended);
     }
     if let Some(step) = &tracker.step {
-        run["step"] = step.clone();
+        let mut step = step.clone();
+        // The error is in `run.error` already.
+        if let Some(step) = step.as_object_mut() {
+            step.remove("detail");
+        }
+        run["step"] = step;
     }
     if let Some(error) = error {
         run["error"] = json!(error);

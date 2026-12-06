@@ -25,7 +25,11 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     if args.json {
         let status = match Workspace::discover(cwd) {
             Ok(workspace) => json_status(&workspace).await?,
-            Err(_) => json!({ "version": env!("CARGO_PKG_VERSION"), "initialized": false }),
+            Err(_) => json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "initialized": false,
+                "ask_events": [super::ask::EVENTS_V1],
+            }),
         };
         println!("{status}");
         return Ok(());

@@ -68,7 +68,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     };
     let catalog = brok_skills::Catalog::load(&workspace);
     let skill = super::level::attach(&workspace, &catalog, args.level.choice()?, None)?;
-    let (client, _inbox) = daemon::connect_or_start(&workspace).await?;
+    let (client, _inbox) = daemon::connect_to_ask(&workspace, args.provider.as_deref()).await?;
     let request = AskRequest {
         prompt: args.prompt.join(" "),
         provider: args.provider,
@@ -108,10 +108,6 @@ impl Output {
             (true, Some(_)) => Output::JsonEvents,
             _ => Output::text_or_json(json),
         }
-    }
-
-    fn is_json(self) -> bool {
-        matches!(self, Output::Json | Output::JsonEvents)
     }
 }
 
@@ -214,8 +210,10 @@ async fn receive(
             first_token.get_or_insert_with(Instant::now);
             match output {
                 Output::Terminal => stdout.write_all(chunk.text.as_bytes())?,
-                o if o.is_json() => writeln!(stdout, "{}", json!({ "type": "chunk", "text": chunk.text }))?,
-                _ => {}
+                Output::Json | Output::JsonEvents => {
+                    writeln!(stdout, "{}", json!({ "type": "chunk", "text": chunk.text }))?
+                }
+                Output::Silent => {}
             }
             stdout.flush()?;
             text.push_str(&chunk.text);
@@ -316,8 +314,8 @@ async fn answer_with_cli(
         first_token.get_or_insert_with(Instant::now);
         match output {
             Output::Terminal => stdout.write_all(piece.as_bytes())?,
-            o if o.is_json() => writeln!(stdout, "{}", json!({ "type": "chunk", "text": piece }))?,
-            _ => {}
+            Output::Json | Output::JsonEvents => writeln!(stdout, "{}", json!({ "type": "chunk", "text": piece }))?,
+            Output::Silent => {}
         }
         stdout.flush()?;
         Ok(())
