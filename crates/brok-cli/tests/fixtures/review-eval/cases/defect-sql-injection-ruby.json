@@ -1,0 +1,61 @@
+{
+ "id": "defect-sql-injection-ruby",
+ "description": "A search that interpolates a parameter into SQL.",
+ "languages": [
+  "ruby"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "app/controllers/users_controller.rb": [
+   "class UsersController < ApplicationController",
+   "  def index",
+   "    @users = User.order(:name)",
+   "  end",
+   "end"
+  ],
+  "spec/controllers/users_controller_spec.rb": [
+   "describe UsersController do",
+   "end"
+  ]
+ },
+ "head": {
+  "app/controllers/users_controller.rb": [
+   "class UsersController < ApplicationController",
+   "  def index",
+   "    @users = User.order(:name)",
+   "  end",
+   "",
+   "  def search",
+   "    @users = User.where(\"name LIKE '%#{params[:q]}%'\")",
+   "    render :index",
+   "  end",
+   "end"
+  ],
+  "spec/controllers/users_controller_spec.rb": [
+   "describe UsersController do",
+   "  it 'searches'",
+   "end"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "sql-injection",
+    "path": "app/controllers/users_controller.rb",
+    "lines": [
+     7,
+     7
+    ],
+    "category": "security",
+    "description": "params[:q] is interpolated into SQL: SQL injection. Use a bound parameter."
+   }
+  ]
+ }
+}

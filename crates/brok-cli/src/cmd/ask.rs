@@ -99,6 +99,16 @@ pub async fn stream(client: &BrokClient, request: &AskRequest, llm: &LlmConfig) 
 
 /// Sends `request` and returns the full answer text.
 pub async fn answer(client: &BrokClient, request: &AskRequest, output: Output, llm: &LlmConfig) -> Result<String> {
+    answer_done(client, request, output, llm).await.map(|(text, _)| text)
+}
+
+/// Sends `request` and returns the full answer text and who answered it.
+pub async fn answer_done(
+    client: &BrokClient,
+    request: &AskRequest,
+    output: Output,
+    llm: &LlmConfig,
+) -> Result<(String, AskDone)> {
     let mut waiting = (output == Output::Terminal && ui::interactive())
         .then(|| ui::spinner("Thinking (a local model on a CPU can take a minute or more)"));
     let started = Instant::now();
@@ -124,7 +134,7 @@ pub async fn answer(client: &BrokClient, request: &AskRequest, output: Output, l
             "workflow": request.workflow, "steps": result.as_ref().map_or(0, |(_, done)| done.steps.len()),
         }),
     );
-    result.map(|(text, _)| text)
+    result
 }
 
 async fn receive(

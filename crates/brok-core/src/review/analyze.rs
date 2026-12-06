@@ -650,7 +650,7 @@ fn finding(rule: &Rule, path: &str, line: Option<u32>, explanation: String, evid
 }
 
 /// The first `max` characters of `text`, marked when cut.
-fn clip(text: &str, max: usize) -> String {
+pub(super) fn clip(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((at, _)) => format!("{}...", &text[..at]),
         None => text.to_owned(),

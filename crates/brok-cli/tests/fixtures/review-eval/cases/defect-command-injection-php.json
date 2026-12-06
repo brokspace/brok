@@ -1,0 +1,64 @@
+{
+ "id": "defect-command-injection-php",
+ "description": "A thumbnail endpoint that passes a parameter to a shell.",
+ "languages": [
+  "php"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "src/Thumbs.php": [
+   "<?php",
+   "",
+   "function thumb_path(string $name): string {",
+   "    return '/var/thumbs/' . basename($name);",
+   "}"
+  ],
+  "tests/ThumbsTest.php": [
+   "<?php",
+   "",
+   "class ThumbsTest {}"
+  ]
+ },
+ "head": {
+  "src/Thumbs.php": [
+   "<?php",
+   "",
+   "function thumb_path(string $name): string {",
+   "    return '/var/thumbs/' . basename($name);",
+   "}",
+   "",
+   "function make_thumb(): void {",
+   "    $file = $_GET['file'];",
+   "    shell_exec('convert ' . $file . ' -resize 64x64 ' . thumb_path($file));",
+   "}"
+  ],
+  "tests/ThumbsTest.php": [
+   "<?php",
+   "",
+   "class ThumbsTest {",
+   "    // make_thumb next",
+   "}"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "command-injection",
+    "path": "src/Thumbs.php",
+    "lines": [
+     9,
+     9
+    ],
+    "category": "security",
+    "description": "$_GET['file'] reaches the shell unescaped: command injection. Use escapeshellarg or no shell."
+   }
+  ]
+ }
+}

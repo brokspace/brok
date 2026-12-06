@@ -1,0 +1,67 @@
+{
+ "id": "defect-string-equality-java",
+ "description": "Roles compared with == instead of equals.",
+ "languages": [
+  "java"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "app/src/main/java/app/Access.java": [
+   "package app;",
+   "",
+   "public class Access {",
+   "    public static boolean isGuest(User u) {",
+   "        return u == null;",
+   "    }",
+   "}"
+  ],
+  "app/src/test/java/app/AccessTest.java": [
+   "package app;",
+   "",
+   "class AccessTest {}"
+  ]
+ },
+ "head": {
+  "app/src/main/java/app/Access.java": [
+   "package app;",
+   "",
+   "public class Access {",
+   "    public static boolean isGuest(User u) {",
+   "        return u == null;",
+   "    }",
+   "",
+   "    public static boolean isAdmin(User u) {",
+   "        return u != null && u.getRole() == \"admin\";",
+   "    }",
+   "}"
+  ],
+  "app/src/test/java/app/AccessTest.java": [
+   "package app;",
+   "",
+   "class AccessTest {",
+   "    // isAdmin next",
+   "}"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "string-reference-equality",
+    "path": "app/src/main/java/app/Access.java",
+    "lines": [
+     9,
+     9
+    ],
+    "category": "correctness",
+    "description": "== compares references: a role read from a database or request is never == \"admin\"."
+   }
+  ]
+ }
+}

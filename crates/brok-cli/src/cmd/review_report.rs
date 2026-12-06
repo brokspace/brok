@@ -82,6 +82,15 @@ pub async fn run(cwd: &Path, args: ReviewArgs) -> Result<ExitCode> {
         Ok(plan) => plan,
         Err(message) => return usage(&message),
     };
+    if args.provider.is_some() && !args.with_model {
+        return usage("--provider with --report names the model of --with-model: add --with-model");
+    }
+    if let (Some(name), Ok(workspace)) = (&args.provider, Workspace::discover(cwd))
+        && !workspace.config().llm.providers.contains_key(name)
+    {
+        let known = workspace.config().llm.providers.keys().map(String::as_str).collect::<Vec<_>>().join(", ");
+        return usage(&format!("no provider `{}` in llm.providers (there is: {known})", visible(name)));
+    }
 
     let mut command = vec![
         "-c".to_owned(),
@@ -110,6 +119,9 @@ pub async fn run(cwd: &Path, args: ReviewArgs) -> Result<ExitCode> {
 
     let mut report = review::analyze(&diff, &plan.source, plan.target.clone(), Options { checks });
     report.context = Some(context(cwd, &top, &plan, &report).await);
+    if args.with_model {
+        super::review_model::run(cwd, args.provider.as_deref(), &text, &diff, &mut report).await;
+    }
     report.validate().context("brok wrote a report that breaks its own contract; please report this bug")?;
     let body = match args.format.unwrap_or(Format::Json) {
         Format::Json => serde_json::to_string_pretty(&report)? + "\n",
@@ -123,7 +135,8 @@ pub async fn run(cwd: &Path, args: ReviewArgs) -> Result<ExitCode> {
         None => drop(std::io::stdout().write_all(body.as_bytes())),
     }
     summarize(&report, destination.as_deref());
-    Ok(ExitCode::from(report.exit_code(args.fail_on.map_or(Severity::Error, Severity::from))))
+    let fail_on = args.fail_on.map_or(Severity::Error, Severity::from);
+    Ok(ExitCode::from(report.exit_code_with(fail_on, args.fail_on_hypotheses)))
 }
 
 /// The diff to review, or a usage error.
@@ -405,7 +418,9 @@ fn summarize(report: &Report, written: Option<&Path>) {
         };
         ui::note(&format!("Context {status}, {} item(s){why}", context.items.len()));
     }
-    for analyzer in report.analyzers.iter().filter(|a| a.required && a.message.is_some()) {
+    for analyzer in
+        report.analyzers.iter().filter(|a| (a.required || a.id == review::MODEL_ANALYZER) && a.message.is_some())
+    {
         ui::warn(&format!("{}: {}", analyzer.id, analyzer.message.as_deref().unwrap_or_default()));
     }
     if let Some(checks) = &report.verification {

@@ -1,0 +1,70 @@
+{
+ "id": "defect-resource-leak-java",
+ "description": "A stream opened and never closed.",
+ "languages": [
+  "java"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "io/src/main/java/io/Config.java": [
+   "package io;",
+   "",
+   "import java.util.Properties;",
+   "",
+   "public class Config {",
+   "    private final Properties values = new Properties();",
+   "}"
+  ],
+  "io/src/test/java/io/ConfigTest.java": [
+   "package io;",
+   "",
+   "class ConfigTest {}"
+  ]
+ },
+ "head": {
+  "io/src/main/java/io/Config.java": [
+   "package io;",
+   "",
+   "import java.io.FileInputStream;",
+   "import java.io.IOException;",
+   "import java.util.Properties;",
+   "",
+   "public class Config {",
+   "    private final Properties values = new Properties();",
+   "",
+   "    public void load(String path) throws IOException {",
+   "        FileInputStream in = new FileInputStream(path);",
+   "        values.load(in);",
+   "    }",
+   "}"
+  ],
+  "io/src/test/java/io/ConfigTest.java": [
+   "package io;",
+   "",
+   "class ConfigTest {",
+   "    // load next",
+   "}"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "resource-leak",
+    "path": "io/src/main/java/io/Config.java",
+    "lines": [
+     11,
+     12
+    ],
+    "category": "correctness",
+    "description": "The stream is never closed (no try-with-resources): a file handle leaks per call, and on error."
+   }
+  ]
+ }
+}

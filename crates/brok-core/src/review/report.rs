@@ -569,7 +569,7 @@ pub struct AnalyzerRun {
     pub required: bool,
     /// What became of it.
     pub status: AnalyzerStatus,
-    /// Why it did not run, or failed.
+    /// Why it did not run, or failed; for one that ran, what it left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     /// How long it took, in milliseconds.
@@ -752,8 +752,16 @@ impl Report {
     /// otherwise 0. A model's hypotheses never fail a run. 2 is left to
     /// usage errors.
     pub fn exit_code(&self, fail_on: Severity) -> u8 {
-        let failing =
-            self.findings.iter().any(|f| f.counts() && f.kind == FindingKind::Observed && f.severity >= fail_on);
+        self.exit_code_with(fail_on, false)
+    }
+
+    /// [`Report::exit_code`], where hypotheses that reach `fail_on` fail the
+    /// run too when `hypotheses` is true (`--fail-on-hypotheses`).
+    pub fn exit_code_with(&self, fail_on: Severity, hypotheses: bool) -> u8 {
+        let failing = self
+            .findings
+            .iter()
+            .any(|f| f.counts() && (f.kind == FindingKind::Observed || hypotheses) && f.severity >= fail_on);
         let failed_check = self.verification.as_ref().is_some_and(|v| v.result == VerificationResult::Failed);
         if failing || failed_check {
             1

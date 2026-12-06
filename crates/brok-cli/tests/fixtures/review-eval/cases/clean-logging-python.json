@@ -1,0 +1,49 @@
+{
+ "id": "clean-logging-python",
+ "description": "A log line added with its test: nothing to report.",
+ "languages": [
+  "python"
+ ],
+ "tags": [
+  "clean",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "svc/jobs.py": [
+   "import logging",
+   "",
+   "log = logging.getLogger(__name__)",
+   "",
+   "def run(job):",
+   "    return job.execute()"
+  ],
+  "tests/test_jobs.py": [
+   "def test_run():",
+   "    pass"
+  ]
+ },
+ "head": {
+  "svc/jobs.py": [
+   "import logging",
+   "",
+   "log = logging.getLogger(__name__)",
+   "",
+   "def run(job):",
+   "    log.info(\"running job %s\", job.id)",
+   "    return job.execute()"
+  ],
+  "tests/test_jobs.py": [
+   "def test_run():",
+   "    pass",
+   "",
+   "def test_run_logs():",
+   "    pass"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ]
+ }
+}
