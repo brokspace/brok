@@ -52,6 +52,10 @@ enum Command {
         /// Let `brok init` install brok-agent (network); measures its git polling.
         #[arg(long)]
         with_agent: bool,
+        /// Run `llm-answer` (one `brok ask`, with the provider-reported token
+        /// usage). Needs `--with-agent` and an LLM provider set with `--set`.
+        #[arg(long)]
+        llm: bool,
         /// Run only these scenarios (comma separated). See `list`.
         #[arg(long, value_delimiter = ',')]
         only: Vec<String>,
@@ -114,7 +118,7 @@ fn run() -> Result<ExitCode> {
             println!("{} files, {} bytes, {} repositories in {}", f.files, f.bytes, f.repositories, dir.display());
             Ok(ExitCode::SUCCESS)
         }
-        Command::Run { brok, size, out, semantic, idle_secs, with_agent, only, models_dir, config } => {
+        Command::Run { brok, size, out, semantic, idle_secs, with_agent, llm, only, models_dir, config } => {
             for name in &only {
                 if !scenarios::ALL.contains(&name.as_str()) {
                     bail!("unknown scenario `{name}` (see `brok-bench list`)");
@@ -139,6 +143,7 @@ fn run() -> Result<ExitCode> {
                 semantic,
                 idle_secs,
                 with_agent,
+                llm,
                 config,
                 only,
                 models_dir: models_dir.unwrap_or_else(|| own_models.path().to_path_buf()),

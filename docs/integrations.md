@@ -133,7 +133,9 @@ Streaming events:
 
 When the [fallback model](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out) answered
 instead of the provider that was asked, the `done` event also has `"fallback_from": "<provider>"`. When a [workflow](local-llm.md#several-models-for-one-answer) answered, it also has
-`"steps": [{"role": "reviewer", "provider": "ollama", "model": "qwen2.5-coder:7b", "ok": true}]`: names only.
+`"steps": [{"role": "reviewer", "provider": "ollama", "model": "qwen2.5-coder:7b", "ok": true}]`: names only. When the provider reported its token counts, it has
+`"usage": {"input_tokens": 1200, "output_tokens": 80}`: counts only, summed over every model call of a workflow.
+Without `--json`, the counts follow the sources on stderr as `Tokens: 1200 in, 80 out`.
 
 A failure ends the stream with a non-zero exit code and the message on
 stderr. Follow-up questions pass the conversation so far:
