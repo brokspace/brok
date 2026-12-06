@@ -8,7 +8,9 @@ disable-model-invocation: true
 
 One entry point for a task: understand, inspect, specify, plan, implement,
 validate, review, summarize. Each step names its output. Say which step you
-are on. Keep the plan and the notes in this conversation: write no plan,
+are on. Use `/work` for one task that still needs understanding and a plan;
+for a spec or tickets already written, to be built and committed, use
+`/implement`. Keep the plan and the notes in this conversation: write no plan,
 spec or memory file and open no issue unless the developer asks.
 
 Three rules hold in every step and every mode:

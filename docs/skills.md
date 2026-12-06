@@ -60,7 +60,10 @@ the agent never passes `--yes`. Through `brok skill run`, which has no tools,
 it stops after the plan and hands you the commands to run.
 
 For a spec or tickets already on the tracker, `/implement` is the shorter
-flow.
+flow: seams agreed with you, test-first, `brok verify` to validate (profiles
+listed with `brok verify --list`, under the same approval rule: never
+`--yes`), a code review and a commit. Use `/work` when the task still needs
+to be understood and planned, `/implement` when it is already specified.
 
 ## Using skills
 
