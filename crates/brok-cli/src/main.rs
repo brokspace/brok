@@ -80,6 +80,9 @@ enum Command {
     /// Deprecated alias of `brok level` (brok 0.21.0); removed in 0.23.0.
     #[command(subcommand, hide = true)]
     Mode(cmd::level::Command),
+    /// Secrets such as API keys, kept in the OS keyring for this workspace or all of them.
+    #[command(subcommand)]
+    Secret(cmd::secret::Command),
     /// What Brokspace remembers between sessions: decisions, facts, notes, chat sessions.
     #[command(subcommand)]
     Memory(cmd::memory::Command),
@@ -215,6 +218,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             cmd::level::run(&cwd, command)
         }
         Command::Trust(args) => cmd::trust::run(&cwd, &args),
+        Command::Secret(command) => cmd::secret::run(&cwd, command),
         Command::Memory(command) => cmd::memory::run(&cwd, command).await,
         Command::Link(command) => cmd::link::run(&cwd, command).await,
         Command::Workspace(command) => cmd::workspace::run(&cwd, command).await,
@@ -265,6 +269,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Isolate(_) => "isolate",
         Command::Level(_) => "level",
         Command::Mode(_) => "mode",
+        Command::Secret(_) => "secret",
         Command::Memory(_) => "memory",
         Command::Link(_) => "link",
         Command::Workspace(_) => "workspace",

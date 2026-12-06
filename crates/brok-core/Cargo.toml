@@ -12,6 +12,7 @@ authors.workspace = true
 brok-sdk.workspace = true
 serde.workspace = true
 dirs.workspace = true
+chacha20poly1305.workspace = true
 getrandom.workspace = true
 globset.workspace = true
 hex.workspace = true
@@ -24,6 +25,17 @@ schemars.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 url.workspace = true
+
+# The OS keyring of `brok secret`: pure Rust on every platform (Secret Service
+# over zbus on Linux), so the lean build needs no C toolchain.
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { workspace = true, features = ["async-secret-service", "crypto-rust", "async-io"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { workspace = true, features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { workspace = true, features = ["windows-native"] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -352,6 +352,7 @@ llm:
 | `providers.<name>.base_url` | URL up to and including `/v1`. |
 | `providers.<name>.model` | Model name as the provider expects it. |
 | `providers.<name>.api_key_env` | **Name** of the environment variable holding the key. Keys never go in this file. |
+| `providers.<name>.api_key_secret` | **Name** of a secret stored with `brok secret set <name>`, used when `api_key_env` is unset or empty. The workspace's own secret wins over a global one. See [Secrets](#secrets). |
 | `providers.<name>.temperature` / `max_tokens` | Optional sampling settings. |
 | `providers.<name>.max_input_tokens` | Estimated tokens a prompt for this model may use. The smaller of this and `shards.brok-agent.settings.context.max_input_tokens` applies. |
 | `providers.<name>.kind` | `openai` (the default: an OpenAI-compatible endpoint) or `cli`: an installed agent CLI that brok runs as a subprocess. See [Agent CLIs as models](local-llm.md#agent-clis-as-models). |
@@ -396,6 +397,33 @@ llm:                                   # a hosted model for planning and synthes
 ```
 
 A brok older than the `fallback`, `max_input_tokens` and `roles` keys stops on them.
+
+### Secrets
+
+API keys can live in the local secret store instead of your shell profile:
+
+```sh
+brok secret set anthropic            # this workspace; the value is read from a hidden prompt
+brok secret set anthropic --global   # every workspace
+printf %s "$KEY" | brok secret set anthropic   # from stdin, for scripts (one final line break is dropped)
+brok secret list                     # names, scopes and store, never values (--json too)
+brok secret rm anthropic [--global]
+```
+
+```yaml
+llm:
+  providers:
+    anthropic: { base_url: https://api.anthropic.com/v1, model: claude-sonnet-5-5, api_key_secret: anthropic }
+```
+
+- **Where values go.** The OS keyring: macOS Keychain, Windows Credential Manager, the Secret Service on Linux. Where none answers (a headless Linux machine, CI), an encrypted file in the user configuration directory (`secrets/` under `$BROK_CONFIG_DIR` or the OS default), readable only by you. `BROK_SECRET_STORE=file` always uses the file. The file's key sits next to it: it keeps values out of plain-text backups and greps, not away from programs running as you.
+- **What is in the clear.** Only names, scopes and the store used (`secrets/index.json`). Values are never written to `brok.yml`, logs, memory or exports, and `brok secret` never prints them. Besides the usual pattern masking, any stored value brok has read is masked by value (6 characters or more) in memories, the shard activity log and `brok bug` reports. Values are never passed as arguments, so they stay out of your shell history.
+- **Order.** `api_key_env` first when that variable is set, then the workspace secret, then the global one.
+- **Consent.** A `brok.yml` that sends a secret to a server asks once in `brok trust`, even for a well-known server, because a global secret was not stored for that repository.
+- **Not used for requests yet.** brok-agent reads `api_key_secret` once secret grants land (#421); until then it sends only the key from `api_key_env`. So `brok doctor` and the readiness check report a provider that names only `api_key_secret` as missing its key, and say whether the secret is stored.
+- A value that should end in a line break cannot come from stdin: one final line break is dropped.
+- A keyring that does not answer within 10 seconds (for example a locked Secret Service over SSH) is skipped and the encrypted file is used.
+- brok never reads another tool's credential store.
 
 ## `sync`
 

@@ -146,7 +146,8 @@ pub enum ModelState {
     Unreachable,
     /// The server answers without the model.
     NotInstalled,
-    /// The variable that holds the API key is not set.
+    /// The variable that holds the API key is not set, or the provider names
+    /// only a secret, which brok-agent does not read yet (#421).
     MissingKey,
     /// `llm.default` names no provider.
     NotConfigured,
@@ -154,9 +155,9 @@ pub enum ModelState {
     Unchecked,
 }
 
-/// Whether the provider needs a key from a variable that is not set.
+/// Whether requests to the provider would go without the key it needs.
 pub fn missing_key(provider: &LlmProvider) -> bool {
-    provider.api_key_env.as_ref().is_some_and(|var| std::env::var_os(var).is_none())
+    provider.key_missing()
 }
 
 /// Checks the key variable, then asks the server for its models.
