@@ -156,7 +156,7 @@ Rules today: `secrets/credential-file`, `secrets/secret-value`, `secrets/private
 
 From [evaluation.md](evaluation.md#what-the-misses-are), each kept as a case in the corpus:
 
-- `token_type = "Bearer"`: any value of 6 or more characters assigned to a secret-like name is flagged.
+- A token type such as `Bearer` assigned to a name with `token` in it is flagged: any value of 6 or more characters assigned to a secret-like name is.
 - Short names (`pwd = "..."`) and encoded credentials (`Basic ...`) are not detected.
 - A public key in a `.pem` file is reported: credential files are known by name and never read.
 - `tests/source-without-test` fires on comment-only changes, and at a repository's top level any test change
