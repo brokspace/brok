@@ -121,6 +121,9 @@ pub async fn checks(cwd: &Path) -> Vec<Check> {
         );
     }
 
+    // Key variables do not depend on a workspace.
+    hosted_keys(&local_llm::detect_hosted(local_llm::env_set), &mut report);
+
     match Workspace::discover(cwd) {
         Ok(workspace) => check_workspace(&workspace, &mut report).await,
         Err(e) => report.line(Status::Fail, "workspace", &format!("{e}"), Some("run `brok init` in your project root")),
@@ -311,7 +314,6 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
     if let Some(fallback) = &config.llm.fallback {
         check_model(&config.llm, fallback, "llm fallback", report).await;
     }
-    hosted_keys(&local_llm::detect_hosted(local_llm::env_set), report);
 
     match Registry::new(workspace.paths()).get(SYSTEM_AGENT) {
         Ok(Some(agent)) if agent.is_runnable() => match brok_shard::install::check_compatible(&agent.manifest) {

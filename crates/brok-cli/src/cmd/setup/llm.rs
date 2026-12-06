@@ -12,7 +12,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use brok_core::Workspace;
-use brok_core::config::LlmProvider;
+use brok_core::config::{BrokConfig, LlmConfig, LlmProvider};
 use brok_core::isolation::Isolation;
 use dialoguer::{Confirm, Select};
 
@@ -53,7 +53,7 @@ pub async fn configure(workspace: &mut Workspace, args: &Args) -> Result<()> {
     }
 
     let hosted = local_llm::detect_hosted(local_llm::env_set);
-    offer_hosted(workspace, &hosted)?;
+    offer_hosted(workspace, &hosted, interactive)?;
 
     let hardware = local_llm::detect_hardware();
     let tier = local_llm::recommend(hardware);
@@ -150,10 +150,18 @@ fn no_server(workspace: &mut Workspace, tier: &Tier, hosted: &[Hosted], interact
         let index =
             Select::new().with_prompt("No local server found. Which model?").items(&labels).default(0).interact()?;
         if let Some(choice) = index.checked_sub(1).and_then(|i| hosted.get(i)) {
-            save(workspace, choice.provider, Some(choice.base_url), Some(choice.model))?;
+            // An entry the user already has keeps its base URL and model.
+            let (url, model) = if workspace.config().llm.providers.contains_key(choice.provider) {
+                (None, None)
+            } else {
+                (Some(choice.base_url), Some(choice.model))
+            };
+            save(workspace, choice.provider, url, model)?;
             ui::success(&format!(
                 "brok ask will use {} via {} (key from {})",
-                choice.model, choice.label, choice.api_key_env
+                workspace.config().llm.providers.get(choice.provider).map_or(choice.model, |p| p.model.as_str()),
+                choice.label,
+                choice.api_key_env
             ));
             return Ok(());
         }
@@ -173,28 +181,50 @@ fn no_server(workspace: &mut Workspace, tier: &Tier, hosted: &[Hosted], interact
     Ok(())
 }
 
-/// Adds a `brok.yml` entry for each detected hosted provider that has none,
-/// with `api_key_env` naming the variable, and says how to use it. The
-/// default provider does not change.
-fn offer_hosted(workspace: &mut Workspace, hosted: &[Hosted]) -> Result<()> {
-    if hosted.is_empty() {
-        return Ok(());
-    }
-    let mut config = workspace.config().clone();
-    let mut added = false;
+/// Offers a `brok.yml` entry for each detected hosted provider that has
+/// none, with `api_key_env` naming the variable. `brok.yml` is usually
+/// committed, so an entry is added only when the user agrees in a terminal;
+/// otherwise (`--yes`, no terminal) only hints are printed. The default
+/// provider does not change.
+fn offer_hosted(workspace: &mut Workspace, hosted: &[Hosted], interactive: bool) -> Result<()> {
+    let mut chosen = Vec::new();
     for h in hosted {
-        if !config.llm.providers.contains_key(h.provider) {
-            config.llm.providers.insert(h.provider.to_owned(), local_llm::hosted_entry(h));
-            added = true;
+        if workspace.config().llm.providers.contains_key(h.provider) {
+            ui::hint(&format!("{} is set: `brok ask -p {} \"...\"` uses {}", h.api_key_env, h.provider, h.label));
+        } else if interactive
+            && Confirm::new()
+                .with_prompt(format!(
+                    "{} is set. Add {} to brok.yml (shared with the repository; the key itself is never stored)?",
+                    h.api_key_env, h.label
+                ))
+                .default(false)
+                .interact()?
+        {
+            chosen.push(h);
+        } else {
+            ui::hint(&format!(
+                "{} is set: `brok setup llm --provider {}` adds {} to brok.yml",
+                h.api_key_env, h.provider, h.label
+            ));
         }
     }
-    if added {
-        workspace.save_config(config)?;
+    if chosen.is_empty() {
+        return Ok(());
     }
-    for h in hosted {
-        ui::hint(&format!("{} is set: `brok ask -p {} \"...\"` uses {}", h.api_key_env, h.provider, h.label));
+    let config = with_hosted(workspace.config().clone(), &chosen);
+    workspace.save_config(config)?;
+    for h in chosen {
+        ui::success(&format!("Added {}: `brok ask -p {} \"...\"` uses it", h.label, h.provider));
     }
     Ok(())
+}
+
+/// `config` with an entry for each of `hosted` that has none.
+fn with_hosted(mut config: BrokConfig, hosted: &[&Hosted]) -> BrokConfig {
+    for h in hosted {
+        config.llm.providers.entry(h.provider.to_owned()).or_insert_with(|| local_llm::hosted_entry(h));
+    }
+    config
 }
 
 fn size_of(tier: &Tier) -> &'static str {
@@ -208,7 +238,15 @@ fn size_of(tier: &Tier) -> &'static str {
 
 /// Makes `provider` the default, creating or updating its entry.
 fn save(workspace: &mut Workspace, provider: &str, base_url: Option<&str>, model: Option<&str>) -> Result<()> {
-    let mut config = workspace.config().clone();
+    let config = with_default(workspace.config().clone(), provider, base_url, model);
+    let llm = config.llm.clone();
+    workspace.save_config(config)?;
+    remember(workspace, provider, llm);
+    Ok(())
+}
+
+/// `config` with `provider` as the default, its entry created or updated.
+fn with_default(mut config: BrokConfig, provider: &str, base_url: Option<&str>, model: Option<&str>) -> BrokConfig {
     let known = local_llm::KNOWN.iter().find(|(name, _, _)| *name == provider).map(|(_, _, url)| *url);
     let hosted = local_llm::HOSTED.iter().find(|h| h.provider == provider);
     let entry = config.llm.providers.entry(provider.to_owned()).or_insert_with(|| match hosted {
@@ -229,14 +267,16 @@ fn save(workspace: &mut Workspace, provider: &str, base_url: Option<&str>, model
         entry.model = model.to_owned();
     }
     config.llm.default = provider.to_owned();
-    let mut llm = config.llm.clone();
-    workspace.save_config(config)?;
+    config
+}
 
+/// Remembers the choice as the user's default when it may be.
+fn remember(workspace: &Workspace, provider: &str, mut llm: LlmConfig) {
     // An isolated workspace's model is its own: it must not become the default
     // of the next one.
     if Isolation::read(workspace.paths(), workspace.config()).on() {
         ui::hint("this workspace is isolated: the choice stays here and is not your default for new workspaces");
-        return Ok(());
+        return;
     }
 
     // A server found on this machine needs no approval; one that only the
@@ -244,7 +284,7 @@ fn save(workspace: &mut Workspace, provider: &str, base_url: Option<&str>, model
     let approved = crate::cmd::trust::approved_llm(workspace);
     if !approved.providers.contains_key(provider) {
         crate::cmd::trust::warn_pending(workspace);
-        return Ok(());
+        return;
     }
     llm.providers = approved.providers;
 
@@ -255,5 +295,38 @@ fn save(workspace: &mut Workspace, provider: &str, base_url: Option<&str>, model
         Ok(path) => tracing::debug!(path = %path.display(), "saved user LLM defaults"),
         Err(e) => tracing::warn!(error = %e, "cannot save user LLM defaults"),
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hosted(provider: &str) -> &'static Hosted {
+        local_llm::HOSTED.iter().find(|h| h.provider == provider).unwrap()
+    }
+
+    #[test]
+    fn a_hosted_provider_is_written_by_variable_name_never_by_key() {
+        let config = with_hosted(BrokConfig::default(), &[hosted("openai")]);
+        let config = with_default(config, "groq", None, None);
+        let yaml = serde_yaml_ng::to_string(&config).unwrap();
+        for (name, variable) in [("openai", "OPENAI_API_KEY"), ("groq", "GROQ_API_KEY")] {
+            assert_eq!(config.llm.providers[name].api_key_env.as_deref(), Some(variable), "{name}");
+        }
+        assert_eq!(config.llm.default, "groq");
+        assert!(!yaml.contains("sk-"), "{yaml}");
+        assert!(!yaml.contains("api_key:"), "{yaml}");
+    }
+
+    #[test]
+    fn an_existing_entry_keeps_what_the_user_set() {
+        let mut config = BrokConfig::default();
+        let mut entry = local_llm::hosted_entry(hosted("openai"));
+        entry.base_url = "https://proxy.example/v1".to_owned();
+        entry.model = "my-model".to_owned();
+        config.llm.providers.insert("openai".to_owned(), entry);
+        let config = with_default(with_hosted(config, &[hosted("openai")]), "openai", None, None);
+        assert_eq!(config.llm.providers["openai"].base_url, "https://proxy.example/v1");
+        assert_eq!(config.llm.providers["openai"].model, "my-model");
+    }
 }

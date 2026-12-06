@@ -91,10 +91,14 @@ brok ask -p anthropic "explain the retry policy"
 ```
 
 `brok setup llm` looks for these key variables and, for each one that is
-set, adds the provider to `brok.yml` (with `api_key_env` naming the
-variable) and tells you how to use it. With no local server running, it also
+set, asks whether to add the provider to `brok.yml` (with `api_key_env`
+naming the variable). `brok.yml` is usually committed, so nothing is added
+without a yes; with `--yes` or without a terminal it only prints how to add
+it (`brok setup llm --provider <name>`). With no local server running, it also
 offers them as the default; local stays the default otherwise, and `--yes`
-never picks a hosted model. `brok doctor` lists them as `hosted llm`.
+never picks a hosted model. An entry you already edited keeps its base URL
+and model. `brok doctor` lists them as `hosted llm`, inside a workspace or
+not.
 
 | Variable | Provider | Base URL |
 |---|---|---|
@@ -107,8 +111,9 @@ never picks a hosted model. `brok doctor` lists them as `hosted llm`.
 | `MISTRAL_API_KEY` | `mistral` | `https://api.mistral.ai/v1` |
 
 Only environment variables are checked: brok never reads another tool's
-configuration or credential files. Keys are read from the environment, never stored in `brok.yml`, and secrets
-found in retrieved code are redacted before any prompt leaves your machine.
+configuration or credential files. Keys are never stored in `brok.yml`, and
+secrets found in retrieved code are redacted before any prompt leaves your
+machine.
 
 ## Using the same model elsewhere
 
