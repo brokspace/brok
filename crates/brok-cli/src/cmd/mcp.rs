@@ -43,16 +43,73 @@ freshness and links. Call brok_level at the start of a task to learn how much au
 const BROK_MODE_DEPRECATION: &str =
     "brok_mode is deprecated and will be removed in brok 0.23.0: call brok_level (collaboration modes became levels).";
 
-/// Arguments of `brok mcp`.
+/// Arguments of `brok mcp`. Without a subcommand it serves MCP on stdio.
 #[derive(Debug, clap::Args)]
-pub struct Args {}
+pub struct Args {
+    #[command(subcommand)]
+    command: Option<McpCommand>,
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum McpCommand {
+    /// Whether agents can start the brok MCP server, and the MCP servers
+    /// declared in this workspace's agent configs (no credential values).
+    Status {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// `brok mcp status`: brok MCP server readiness and declared servers.
+async fn status(cwd: &Path, json_out: bool) -> Result<()> {
+    let workspace = Workspace::discover(cwd).ok();
+    let root = workspace.as_ref().map_or_else(|| cwd.to_path_buf(), |w| w.root().to_path_buf());
+    let on_path = crate::integrations::on_path("brok");
+    let daemon = match &workspace {
+        Some(w) => crate::daemon::is_running(w).await,
+        None => false,
+    };
+    // A heuristic, nothing is started: agents run `brok mcp` by name, so it
+    // is startable when `brok` is on PATH and the folder is a workspace.
+    let startable = on_path && workspace.is_some();
+    let servers = crate::integrations::declared_servers(&root);
+    if json_out {
+        println!(
+            "{}",
+            json!({
+                "brok": {
+                    "startable": startable,
+                    "command": "brok mcp",
+                    "on_path": on_path,
+                    "workspace": workspace.is_some(),
+                    "daemon": daemon,
+                },
+                "servers": servers,
+            })
+        );
+        return Ok(());
+    }
+    let state = if startable { "startable" } else { "not startable" };
+    crate::ui::step(&format!("brok MCP server: {state} (brok on PATH: {on_path}, daemon running: {daemon})"));
+    if workspace.is_none() {
+        crate::ui::hint("Not a Brokspace workspace: run `brok init` first");
+    }
+    for server in servers {
+        crate::ui::hint(&format!("  {} [{}] in {}: {}", server.name, server.transport, server.source, server.status));
+    }
+    Ok(())
+}
 
 struct Server {
     workspace: Result<Workspace, String>,
     index: OnceCell<Result<Index, String>>,
 }
 
-pub async fn run(cwd: &Path, _args: Args) -> Result<()> {
+pub async fn run(cwd: &Path, args: Args) -> Result<()> {
+    if let Some(McpCommand::Status { json }) = args.command {
+        return status(cwd, json).await;
+    }
     let server = Server { workspace: Workspace::discover(cwd).map_err(|e| e.to_string()), index: OnceCell::new() };
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();

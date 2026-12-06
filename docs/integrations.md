@@ -26,6 +26,38 @@ brok setup agents            # detects your agents and asks which to connect
 brok setup agents -a claude -a cursor --yes
 ```
 
+### Status, enable and disable
+
+```sh
+brok setup agents --status [--json]       # per agent: detected, connected, MCP entry, skills
+brok setup agents --enable cursor [--json]
+brok setup agents --disable cursor [--json]
+brok mcp status [--json]                  # brok MCP server readiness and declared servers
+```
+
+`--status --json` prints `{"agents": [{id, name, detected, connected, config_path, mcp, skills_dir, skills}]}`
+for `claude`, `agents`, `cursor`, `vscode` and `codex` (Windsurf and other agents are not covered yet).
+`skills` counts the Quick Skills brok exported; the field names `skills` and `skills_dir` are a stable API.
+`connected` is `null` for Codex, which keeps MCP servers in `~/.codex/config.toml`: brok opens no file in your
+home directory (detection only checks whether `~/.claude`, `~/.cursor` and `~/.codex` exist).
+
+`--enable` and `--disable` are idempotent and cannot be combined with `-a/--agent`. Disabling removes only what
+brok added: the `brokspace` MCP entry (other servers and settings stay, and the file is kept even when no server is
+left) and Quick Skill folders carrying the `.brokspace-managed` marker. Quick Skills are removed from the agent's
+own folder only: `.agents/skills/` is shared by Cursor, VS Code and Codex, so it is cleared with
+`--disable agents`; `--disable cursor|vscode|codex --json` reports how many stay there as `removed.skills_left`.
+For Codex, `--enable codex --json` adds `manual: {file, snippet}` (the entry to add by hand) and
+`--disable codex --json` adds `manual: {file, remove}`; other agents report `manual: null`.
+
+`brok mcp status --json` prints `{"brok": {startable, command, on_path, workspace, daemon}, "servers": [...]}`.
+`startable` is a heuristic, nothing is started: `brok` is on `PATH` and the folder is a workspace, so agents can
+start `brok mcp` here; the daemon only makes search faster. Each declared server (from `.mcp.json`,
+`.cursor/mcp.json`, `.vscode/mcp.json`, JSONC accepted) lists `name`, `source`, `transport`, `brok` and `status`:
+`available` or `missing` for a stdio command (a command with a `/` is resolved from the workspace root),
+`unchecked` for remote servers, which are never contacted, and `unparsed` (with an empty `name`) for a file
+brok could not read. Only `type` and `command` are kept from each entry: `env`, `headers` and other values are
+never kept or reported.
+
 For each agent it does two things.
 
 **1. MCP server.** Registers `brok mcp` (a stdio
