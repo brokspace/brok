@@ -26,6 +26,30 @@ brok setup agents            # detects your agents and asks which to connect
 brok setup agents -a claude -a cursor --yes
 ```
 
+### Status, enable and disable
+
+```sh
+brok setup agents --status [--json]       # per agent: detected, connected, MCP entry, skills
+brok setup agents --enable cursor [--json]
+brok setup agents --disable cursor [--json]
+brok mcp status [--json]                  # brok MCP server readiness and declared servers
+```
+
+`--status --json` prints `{"agents": [{id, name, detected, connected, config_path, mcp, skills_dir, skills}]}`
+for `claude`, `agents`, `cursor`, `vscode` and `codex`. `connected` is `null` for Codex, which keeps MCP
+servers in `~/.codex/config.toml`: brok reads no file in your home directory.
+
+`--enable` and `--disable` are idempotent. Disabling removes only what brok added: the `brokspace` MCP entry
+(other servers and settings stay; a file left with no servers is deleted) and skill folders carrying the
+`.brokspace-managed` marker. Skills are removed from the agent's own folder only: `.agents/skills/` is shared by
+Cursor, VS Code and Codex, so it is cleared with `--disable agents`.
+
+`brok mcp status --json` prints `{"brok": {reachable, command, on_path, workspace, daemon}, "servers": [...]}`.
+`reachable` means agents can start `brok mcp` here (`brok` on `PATH`, inside a workspace); the daemon only makes
+search faster. Each declared server (from `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`) lists `name`,
+`source`, `transport`, `brok` and `status`: `available` or `missing` for a stdio command, `unchecked` for remote
+servers, which are never contacted. `env`, `headers` and other values are never read into the output.
+
 For each agent it does two things.
 
 **1. MCP server.** Registers `brok mcp` (a stdio

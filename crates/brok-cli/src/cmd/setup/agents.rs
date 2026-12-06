@@ -32,12 +32,77 @@ pub struct Args {
     /// Only list the files that would be written.
     #[arg(long)]
     pub dry_run: bool,
-    /// With `--dry-run`, print JSON.
-    #[arg(long, requires = "dry_run")]
+    /// With `--dry-run`, `--status`, `--enable` or `--disable`, print JSON.
+    #[arg(long)]
     pub json: bool,
+    /// Report, per agent, whether brok is connected (MCP entry and skills).
+    #[arg(long, conflicts_with_all = ["enable", "disable", "dry_run"])]
+    pub status: bool,
+    /// Connect one agent (skills and MCP), without asking. Idempotent.
+    #[arg(long, value_enum, value_name = "ID", conflicts_with_all = ["disable", "dry_run"])]
+    pub enable: Option<Agent>,
+    /// Disconnect one agent, removing only what brok added. Idempotent.
+    #[arg(long, value_enum, value_name = "ID", conflicts_with = "dry_run")]
+    pub disable: Option<Agent>,
 }
 
 pub async fn run(cwd: &Path, args: Args) -> Result<()> {
+    if args.json && !(args.dry_run || args.status || args.enable.is_some() || args.disable.is_some()) {
+        anyhow::bail!("--json goes with --dry-run, --status, --enable or --disable");
+    }
+    if args.status {
+        let root = brok_core::Workspace::discover(cwd).map_or_else(|_| cwd.to_path_buf(), |w| w.root().to_path_buf());
+        let agents = integrations::status(&root);
+        if args.json {
+            println!("{}", serde_json::json!({ "agents": agents }));
+        } else {
+            for a in agents {
+                let state = match a.connected {
+                    Some(true) => "connected",
+                    Some(false) => "not connected",
+                    None => "configured in user settings (not checked)",
+                };
+                let found = if a.detected { "detected" } else { "not detected" };
+                ui::step(&format!("{} ({}): {state}, {found}", a.name, a.id));
+            }
+        }
+        return Ok(());
+    }
+    if let Some(agent) = args.disable {
+        let workspace = crate::cmd::workspace(cwd)?;
+        let removed = integrations::disable(workspace.root(), agent)?;
+        if args.json {
+            println!("{}", serde_json::json!({ "id": agent.id(), "removed": removed }));
+        } else {
+            if let Some(file) = &removed.mcp {
+                ui::success(&format!("{}: MCP server removed from {file}", agent.label()));
+            }
+            if removed.skills > 0 {
+                ui::success(&format!("{}: {} skills removed", agent.label(), removed.skills));
+            }
+            if removed.mcp.is_none() && removed.skills == 0 {
+                ui::step(&format!("{}: nothing brok added was found", agent.label()));
+            }
+            if agent == Agent::Codex {
+                ui::hint(
+                    "Codex keeps MCP servers in ~/.codex/config.toml; remove [mcp_servers.brokspace] there by hand",
+                );
+            }
+        }
+        return Ok(());
+    }
+    if let Some(agent) = args.enable {
+        let workspace = crate::cmd::workspace(cwd)?;
+        let args = Args { agent: vec![agent], yes: true, enable: None, ..args };
+        if args.json {
+            // Keep stdout pure JSON: write, then report the resulting status.
+            write_quietly(&workspace, &args)?;
+            let status = integrations::status(workspace.root()).into_iter().find(|s| s.id == agent.id());
+            println!("{}", serde_json::json!({ "id": agent.id(), "status": status }));
+            return Ok(());
+        }
+        return configure(&workspace, &args);
+    }
     if args.dry_run {
         // Also answers before `brok init`, so a setup can ask first.
         let root = brok_core::Workspace::discover(cwd).map_or_else(|_| cwd.to_path_buf(), |w| w.root().to_path_buf());
@@ -57,6 +122,22 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     }
     let workspace = crate::cmd::workspace(cwd)?;
     configure(&workspace, &args)
+}
+
+/// Writes skills and the MCP entry for `args.agent` without printing.
+fn write_quietly(workspace: &Workspace, args: &Args) -> Result<()> {
+    let root = workspace.root();
+    if !args.no_skills {
+        let catalog = Catalog::load(workspace);
+        let dirs: Vec<_> = args.agent.iter().map(|a| a.skills_dir(root, false)).collect();
+        integrations::export_skills(&catalog, &dirs)?;
+    }
+    if !args.no_mcp {
+        for agent in &args.agent {
+            integrations::configure_mcp(root, *agent)?;
+        }
+    }
+    Ok(())
 }
 
 /// The reusable flow, also driven by `brok init`.
