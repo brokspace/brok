@@ -158,11 +158,16 @@ fn approved(trust: &Trust, root: &Path, shard: &InstalledShard) -> bool {
     shard.executable().is_some_and(|program| trust.shard(root, &shard.manifest.name, &shard.dir, &program))
 }
 
-/// Records a shard the user just installed, or one brok installed itself.
+/// Records a shard the user just installed, or one brok installed itself,
+/// with the secrets its manifest asks for: the user saw them listed when
+/// agreeing.
 pub fn approve_shard(root: &Path, shard: &InstalledShard) -> Result<()> {
     let Some(program) = shard.executable().filter(|program| program.is_file()) else { return Ok(()) };
     let trust = Trust::user().context("no configuration directory to record the approval in")?;
     trust.allow_shard(root, &shard.manifest.name, &shard.dir, &program)?;
+    for secret in &shard.secrets {
+        trust.allow_secret(root, &shard.manifest.name, secret)?;
+    }
     Ok(())
 }
 
@@ -180,6 +185,9 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
         println!("  from {}", shard.dir.display());
         for line in shard.manifest.capability_report() {
             println!("    {line}");
+        }
+        if !shard.secrets.is_empty() {
+            println!("    secrets:         {} (consent, not protection)", shard.secrets.join(", "));
         }
     }
     for used in &pending.keys {

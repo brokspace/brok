@@ -66,6 +66,23 @@ struct Granted {
     /// Folders outside the project, and local git repositories, brok may read.
     #[serde(default)]
     folders: BTreeSet<String>,
+    /// Program (a shard name, `brok-agent` among them) → names of the
+    /// secrets of the local store it may receive.
+    #[serde(default)]
+    secrets: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// A secret of the local store that a program may receive in one workspace.
+///
+/// A grant is consent, not protection: brok hands the value only to the
+/// programs the user agreed to, but a shard that can read files could still
+/// read the store itself until the OS enforces the sandbox (brok#6).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SecretGrant {
+    /// Who receives it: a shard name, `brok-agent` among them.
+    pub program: String,
+    /// The secret's name.
+    pub secret: String,
 }
 
 /// The user's record of what they agreed to.
@@ -171,6 +188,57 @@ impl Trust {
         self.update(root, |granted| {
             granted.folders.insert(source.to_owned());
         })
+    }
+
+    /// Whether `program` may receive the secret `secret` in the workspace at
+    /// `root`.
+    pub fn secret(&self, root: &Path, program: &str, secret: &str) -> bool {
+        self.read()
+            .workspaces
+            .get(&key(root))
+            .and_then(|granted| granted.secrets.get(program))
+            .is_some_and(|names| names.contains(secret))
+    }
+
+    /// Records that `program` may receive `secret` in the workspace at `root`.
+    pub fn allow_secret(&self, root: &Path, program: &str, secret: &str) -> Result<()> {
+        self.update(root, |granted| {
+            granted.secrets.entry(program.to_owned()).or_default().insert(secret.to_owned());
+        })
+    }
+
+    /// Takes back what `program` may receive: `secret` only, or every secret
+    /// with `None`. Says how many grants were removed.
+    pub fn revoke_secret(&self, root: &Path, program: &str, secret: Option<&str>) -> Result<usize> {
+        let mut removed = 0;
+        self.update(root, |granted| {
+            if let Some(names) = granted.secrets.get_mut(program) {
+                let before = names.len();
+                match secret {
+                    Some(secret) => {
+                        names.remove(secret);
+                    }
+                    None => names.clear(),
+                }
+                removed = before - names.len();
+                if names.is_empty() {
+                    granted.secrets.remove(program);
+                }
+            }
+        })?;
+        Ok(removed)
+    }
+
+    /// Every secret grant of the workspace at `root`, sorted by program.
+    pub fn secret_grants(&self, root: &Path) -> Vec<SecretGrant> {
+        let granted = self.read().workspaces.remove(&key(root)).unwrap_or_default();
+        granted
+            .secrets
+            .into_iter()
+            .flat_map(|(program, names)| {
+                names.into_iter().map(move |secret| SecretGrant { program: program.clone(), secret })
+            })
+            .collect()
     }
 
     fn update(&self, root: &Path, change: impl FnOnce(&mut Granted)) -> Result<()> {
@@ -307,6 +375,28 @@ fn key(root: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn secret_grants_are_per_workspace_and_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let trust = super::Trust::at(dir.path().join("trust.json"));
+        let (one, two) = (dir.path().join("one"), dir.path().join("two"));
+        std::fs::create_dir_all(&one).unwrap();
+        std::fs::create_dir_all(&two).unwrap();
+        assert!(!trust.secret(&one, "notes", "openai"));
+        trust.allow_secret(&one, "notes", "openai").unwrap();
+        trust.allow_secret(&one, "notes", "github").unwrap();
+        trust.allow_secret(&one, "brok-agent", "openai").unwrap();
+        assert!(trust.secret(&one, "notes", "openai"));
+        assert!(!trust.secret(&two, "notes", "openai"), "another workspace grants nothing");
+        assert!(!trust.secret(&one, "other", "openai"), "another program gets nothing");
+        assert_eq!(trust.secret_grants(&one).len(), 3);
+        assert_eq!(trust.revoke_secret(&one, "notes", Some("github")).unwrap(), 1);
+        assert_eq!(trust.revoke_secret(&one, "notes", Some("github")).unwrap(), 0);
+        assert_eq!(trust.revoke_secret(&one, "brok-agent", None).unwrap(), 1);
+        let left = trust.secret_grants(&one);
+        assert_eq!(left, vec![super::SecretGrant { program: "notes".into(), secret: "openai".into() }]);
+    }
+
     use super::*;
 
     fn llm(base_url: &str, variable: &str) -> LlmConfig {

@@ -102,6 +102,7 @@ shards:
 | `permissions.network` | | `false` by default |
 | `permissions.process` | | Bare program names the shard intends to run |
 | `permissions.env` | | Variables to pass through: exact names, `PREFIX_*` or `*_SUFFIX`. `BROK_*` is reserved |
+| `permissions.secrets` | | Names of secrets of the local store (`brok secret`) the shard asks for. See [Secrets](#secrets) |
 | `subscribes_to` / `publishes_to` | | Topic patterns; publishing to `system:*` (or `*`) is not allowed |
 | `build.command` | | Program + arguments, executed **without a shell** |
 | `releases.<os>-<arch>` | | `https://` URL and 64 hex SHA-256; keys use Rust's `std::env::consts` names (`linux-x86_64`, `macos-aarch64`, `windows-x86_64`, …) |
@@ -135,6 +136,7 @@ listed in [architecture.md](architecture.md#well-known-topics).
 | `BROK_WORKSPACE` | Absolute workspace root |
 | `BROK_FS_READ` / `BROK_FS_WRITE` | Declared paths, `;`-separated |
 | `BROK_NETWORK` | `1` or `0` |
+| `BROK_SECRET_<NAME>` | Each secret of `permissions.secrets` the user granted, name in capitals with `-` and `.` as `_` |
 
 - stdout and stderr are captured line by line, prefixed with the shard name in
   the `brok run` output and appended to `logs/<name>.log` in the workspace state. Log to
@@ -206,6 +208,49 @@ leaves your machine. The file rotates at 1 MB, three earlier ones are kept, and 
 It does **not** record which files a shard read or what it connected to: brok does not enforce those
 permissions ([ADR 0004](adr/0004-advisory-filesystem-and-network-sandbox.md)), so it cannot know. It is a
 debugging aid, not tamper-evident proof: anything running as you can change it.
+
+## Secrets
+
+A shard asks for secrets of the local store by name:
+
+```json
+"permissions": { "network": true, "secrets": ["github"] }
+```
+
+`brok shard install` (and `brok trust`) lists them with the other capabilities, and approving grants
+them for this workspace. At start the shard receives each granted secret that is stored in
+`BROK_SECRET_<NAME>`, and nothing else: a shard without a grant does not get the value, a grant for
+another shard does not count, and the variable is never inherited from your shell.
+
+Names that differ only in case or in `-`, `.` and `_` (`work.key`, `work-key`, `WORK_KEY`) share
+one variable, so a shard may ask for only one of them: `shard.json` is rejected otherwise, and
+`brok secret grant` refuses a second such name for the same program. If such grants exist anyway, the
+first name in sorted order is handed over and the others are withheld with a warning.
+
+The activity log records each hand-over at start (`secret_read`), not each time the shard reads the
+variable.
+
+```sh
+brok secret grants [--json]               # program, secret, whether it is stored: never values
+brok secret grant github --to my-shard    # grant one by hand
+brok secret revoke github --from my-shard # or --all --from my-shard
+```
+
+brok-agent follows the same rule: it receives the `api_key_secret` of a provider only after
+`brok secret grant <name> --to brok-agent`. Skills get no secrets of their own: they run through
+brok-agent (or the shard that ships them) and only see what it was granted. Removing a shard drops
+its grants.
+
+Every secret handed over is recorded in `audit/shards.jsonl` as a `secret_read` event with the
+program, the secret's name and its scope, even with `debug.shard_log` off. Never the value.
+
+**A grant is consent, not protection.** brok hands a value only to the programs you granted it to, but
+shards are not confined by the OS yet ([ADR 0004](adr/0004-advisory-filesystem-and-network-sandbox.md),
+brok#6): a shard that can read files as you could read the store itself. Grant secrets only to shards
+you trust.
+
+`brok-sdk` does not know `permissions.secrets` yet: brok reads it before handing the rest of the
+manifest to the SDK, so `brok shard check` and older brok versions may reject a manifest that uses it.
 
 ## Security
 

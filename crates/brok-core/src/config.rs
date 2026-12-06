@@ -597,7 +597,8 @@ pub struct LlmProvider {
     pub api_key_env: Option<String>,
     /// Name of the secret in the local store (`brok secret set <name>`)
     /// holding the API key, for when `api_key_env` is unset. Never the key.
-    /// brok-agent reads it once secret grants land (#421).
+    /// brok-agent receives it once `brok secret grant <name> --to brok-agent`
+    /// allows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_secret: Option<String>,
     /// Sampling temperature.
@@ -660,11 +661,10 @@ impl LlmProvider {
         }
     }
 
-    /// Whether a request to this provider would go without the key it
-    /// needs. brok-agent reads only `api_key_env` until secret grants land
-    /// (#421), so a provider that names only `api_key_secret` counts as
-    /// missing its key, stored or not. Reads only the variable, never the
-    /// secret store.
+    /// Whether the variable of `api_key_env` is unset or empty. A provider
+    /// that names only `api_key_secret` counts as missing its key here: this
+    /// reads only the environment, never the secret store or the grants
+    /// (brok-cli checks those, see `local_llm::missing_key`).
     pub fn key_missing(&self) -> bool {
         match &self.api_key_env {
             Some(var) => std::env::var_os(var).is_none_or(|v| v.is_empty()),
@@ -1282,11 +1282,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_provider_with_only_a_secret_is_missing_its_key_until_421() {
+    fn key_missing_reads_only_the_environment() {
         let mut provider = LlmConfig::default().providers.into_values().next().unwrap();
         assert!(!provider.key_missing(), "no key needed");
         provider.api_key_secret = Some("hosted".into());
-        assert!(provider.key_missing(), "brok-agent does not read secrets yet");
+        assert!(provider.key_missing(), "the store is checked by brok-cli");
         provider.api_key_env = Some("BROK_TEST_KEY_THAT_IS_NEVER_SET".into());
         assert!(provider.key_missing());
         provider.api_key_env = Some("PATH".into());

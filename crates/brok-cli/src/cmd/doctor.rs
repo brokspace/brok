@@ -160,22 +160,29 @@ async fn check_model(llm: &LlmConfig, root: &Path, name: &str, label: &str, repo
             Err(e) => report.line(Status::Warn, label, &format!("{name}: {e:#}"), Some("brok setup llm --detect")),
         },
         Some(provider) => {
-            if provider.key_missing() {
+            if local_llm::missing_key(provider, Some(root)) {
                 let (detail, fix) = match (&provider.api_key_env, &provider.api_key_secret) {
                     (Some(var), _) => (format!("{name}: {var} is not set"), format!("export {var}=...")),
                     (None, secret) => {
                         let secret = secret.as_deref().unwrap_or_default();
-                        let stored = match brok_core::secrets::SecretStore::open() {
+                        match brok_core::secrets::SecretStore::open() {
                             Ok(store) => match store.find(Some(root), secret) {
-                                Some(scope) => format!("secret `{secret}` is stored ({scope})"),
-                                None => format!("there is no secret `{secret}`"),
+                                Some(scope) => (
+                                    format!(
+                                        "{name}: secret `{secret}` is stored ({scope}), but brok-agent may not receive it"
+                                    ),
+                                    format!("brok secret grant {secret} --to brok-agent"),
+                                ),
+                                None => (
+                                    format!("{name}: there is no secret `{secret}`"),
+                                    format!("brok secret set {secret}"),
+                                ),
                             },
-                            Err(error) => format!("the secret store cannot be opened ({error})"),
-                        };
-                        (
-                            format!("{name}: {stored}, but brok-agent does not read secrets yet (#421)"),
-                            "also set api_key_env to a variable holding the key".to_owned(),
-                        )
+                            Err(error) => (
+                                format!("{name}: the secret store cannot be opened ({error})"),
+                                "set api_key_env to a variable holding the key".to_owned(),
+                            ),
+                        }
                     }
                 };
                 report.line(Status::Warn, label, &detail, Some(&fix));
