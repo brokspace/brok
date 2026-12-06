@@ -218,7 +218,8 @@ pub struct AgentStatus {
 }
 
 /// Status of every supported agent. Reads only the project MCP files brok
-/// writes; no file under the user's home directory is read.
+/// writes; in the home directory it only checks whether agent folders exist
+/// (in `detect`), and opens no file there.
 pub fn status(root: &Path) -> Vec<AgentStatus> {
     let detected = detect(root);
     let shown = |path: &Path| brok_core::fsutil::to_workspace_relative(root, path);
@@ -265,8 +266,11 @@ fn managed_skills(dir: &Path) -> Vec<PathBuf> {
 pub struct Removed {
     /// The MCP file the brokspace entry was removed from (workspace relative).
     pub mcp: Option<String>,
-    /// Number of brok-managed skill folders removed.
+    /// Number of brok-managed Quick Skill folders removed.
     pub skills: usize,
+    /// Brok-managed Quick Skills left in the shared `.agents/skills/` folder,
+    /// which Cursor, VS Code and Codex also read: `--disable agents` removes them.
+    pub skills_left: usize,
 }
 
 /// Disconnects brok from one agent, removing only what brok added: the
@@ -287,6 +291,8 @@ pub fn disable(root: &Path, agent: Agent) -> Result<Removed> {
             std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
             removed.skills += 1;
         }
+    } else {
+        removed.skills_left = managed_skills(&agent.skills_dir(root, false)).len();
     }
     Ok(removed)
 }
@@ -300,21 +306,18 @@ fn mcp_key(agent: Agent) -> Option<&'static str> {
 }
 
 /// Removes the `brokspace` entry under `key`. Returns whether it was there.
-/// A file left holding only an empty `key` object is deleted, so enable then
-/// disable leaves a project as it was.
+/// The file is kept even when no server is left: brok cannot tell a file it
+/// created from one the user had with an empty `key` object.
 fn remove_server(path: &Path, key: &str) -> Result<bool> {
     let Ok(text) = std::fs::read_to_string(path) else { return Ok(false) };
-    let mut document: Value = serde_json::from_str(&text)
-        .with_context(|| format!("{} is not valid JSON; remove the brokspace server by hand", path.display()))?;
+    let mut document: Value = serde_json::from_str(&text).with_context(|| {
+        format!("{} is not plain JSON (comments?); remove the brokspace server by hand", path.display())
+    })?;
     let Some(servers) = document.get_mut(key).and_then(Value::as_object_mut) else { return Ok(false) };
     if servers.remove("brokspace").is_none() {
         return Ok(false);
     }
-    if document == json!({ key: {} }) {
-        std::fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
-    } else {
-        brok_core::fsutil::write_atomic(path, format!("{}\n", serde_json::to_string_pretty(&document)?).as_bytes())?;
-    }
+    brok_core::fsutil::write_atomic(path, format!("{}\n", serde_json::to_string_pretty(&document)?).as_bytes())?;
     Ok(true)
 }
 
@@ -329,35 +332,47 @@ pub struct DeclaredServer {
     /// This is the brokspace server.
     pub brok: bool,
     /// `available` (stdio command found), `missing` (stdio command not
-    /// found) or `unchecked` (remote servers are not contacted).
+    /// found), `unchecked` (remote servers are not contacted) or `unparsed`
+    /// (the file could not be read as JSON or JSONC; `name` is empty).
     pub status: &'static str,
 }
 
+/// The only fields of a declared server brok deserializes: `env`, `headers`
+/// and other values that may carry credentials are skipped while parsing.
+#[derive(serde::Deserialize)]
+struct ServerFields {
+    #[serde(rename = "type")]
+    transport: Option<String>,
+    command: Option<String>,
+}
+
 /// MCP servers declared in the project MCP files of every agent. Only the
-/// names, transports and commands are read: `env`, `headers` and other
-/// values that may carry credentials are never read or reported.
+/// names, transports and commands are kept: `env`, `headers` and other
+/// values that may carry credentials are never kept or reported.
 pub fn declared_servers(root: &Path) -> Vec<DeclaredServer> {
     let mut found = Vec::new();
     for agent in [Agent::Claude, Agent::Cursor, Agent::Vscode] {
         let (Some(file), Some(key)) = (mcp_file(root, agent), mcp_key(agent)) else { continue };
         let Ok(text) = std::fs::read_to_string(&file) else { continue };
-        let Ok(value) = serde_json::from_str::<Value>(&text) else { continue };
-        let Some(servers) = value.get(key).and_then(Value::as_object) else { continue };
         let source = brok_core::fsutil::to_workspace_relative(root, &file).unwrap_or_default();
+        let parsed = parse_servers(&text, key).or_else(|| parse_servers(&strip_jsonc(&text), key));
+        let Some(servers) = parsed else {
+            found.push(DeclaredServer {
+                name: String::new(),
+                source,
+                transport: String::new(),
+                brok: false,
+                status: "unparsed",
+            });
+            continue;
+        };
         for (name, entry) in servers {
-            let command = entry.get("command").and_then(Value::as_str);
-            let transport = entry
-                .get("type")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .unwrap_or_else(|| if command.is_some() { "stdio" } else { "http" }.to_owned());
-            let status = match command {
-                Some(c) if Path::new(c).is_absolute() => {
-                    if Path::new(c).is_file() {
-                        "available"
-                    } else {
-                        "missing"
-                    }
+            let transport =
+                entry.transport.unwrap_or_else(|| if entry.command.is_some() { "stdio" } else { "http" }.to_owned());
+            let status = match entry.command.as_deref() {
+                // `./bin/server` or `node_modules/.bin/x`: relative to the workspace.
+                Some(c) if Path::new(c).is_absolute() || c.contains('/') || c.contains('\\') => {
+                    if root.join(c).is_file() { "available" } else { "missing" }
                 }
                 Some(c) => {
                     if on_path(c) {
@@ -368,16 +383,97 @@ pub fn declared_servers(root: &Path) -> Vec<DeclaredServer> {
                 }
                 None => "unchecked",
             };
-            found.push(DeclaredServer {
-                name: name.clone(),
-                source: source.clone(),
-                transport,
-                brok: name == "brokspace",
-                status,
-            });
+            found.push(DeclaredServer { brok: name == "brokspace", name, source: source.clone(), transport, status });
         }
     }
     found
+}
+
+/// The `key` object of an MCP file, keeping only [`ServerFields`]; every
+/// other field is skipped by the deserializer, never stored.
+fn parse_servers(text: &str, key: &str) -> Option<std::collections::BTreeMap<String, ServerFields>> {
+    #[derive(serde::Deserialize)]
+    struct McpFile {
+        #[serde(rename = "mcpServers")]
+        mcp_servers: Option<std::collections::BTreeMap<String, ServerFields>>,
+        servers: Option<std::collections::BTreeMap<String, ServerFields>>,
+    }
+    let file: McpFile = serde_json::from_str(text).ok()?;
+    if key == "servers" { file.servers } else { file.mcp_servers }
+}
+
+/// JSONC (comments, trailing commas) to JSON, leaving strings untouched.
+fn strip_jsonc(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        if in_string {
+            out.push(c);
+            if c == '\\' {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match (c, chars.peek()) {
+            ('"', _) => {
+                in_string = true;
+                out.push(c);
+            }
+            ('/', Some('/')) => {
+                while chars.peek().is_some_and(|&n| n != '\n') {
+                    chars.next();
+                }
+            }
+            ('/', Some('*')) => {
+                chars.next();
+                let mut last = ' ';
+                for n in chars.by_ref() {
+                    if last == '*' && n == '/' {
+                        break;
+                    }
+                    last = n;
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    drop_trailing_commas(&out)
+}
+
+/// Removes commas followed only by whitespace and `}` or `]`, outside strings.
+fn drop_trailing_commas(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut in_string = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_string {
+            if c == '\\' && i + 1 < chars.len() {
+                out.push(c);
+                i += 1;
+                out.push(chars[i]);
+            } else {
+                in_string = c != '"';
+                out.push(c);
+            }
+        } else if c == ',' {
+            let next = chars[i + 1..].iter().find(|n| !n.is_whitespace());
+            if !matches!(next, Some('}' | ']')) {
+                out.push(c);
+            }
+        } else {
+            in_string = c == '"';
+            out.push(c);
+        }
+        i += 1;
+    }
+    out
 }
 
 /// Whether an executable is reachable through `PATH`.
@@ -488,9 +584,46 @@ mod tests {
         assert!(!root.join(".claude/skills/tdd").exists());
 
         disable(root, Agent::Vscode).unwrap();
-        assert!(!root.join(".vscode/mcp.json").exists(), "a file brok alone filled is removed");
+        let vscode: Value =
+            serde_json::from_str(&std::fs::read_to_string(root.join(".vscode/mcp.json")).unwrap()).unwrap();
+        assert_eq!(vscode, json!({ "servers": {} }), "the user's file is kept");
         let after = status(root);
         assert_eq!(after.iter().find(|s| s.id == "claude").unwrap().connected, Some(false));
         assert_eq!(after.iter().find(|s| s.id == "codex").unwrap().connected, None);
+    }
+
+    #[test]
+    fn shared_skills_left_by_disable_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        export_skills(&Catalog::builtin(), &[Agent::Cursor.skills_dir(root, false)]).unwrap();
+        configure_mcp(root, Agent::Cursor).unwrap();
+        let removed = disable(root, Agent::Cursor).unwrap();
+        assert_eq!(removed.skills, 0);
+        assert!(removed.skills_left > 0);
+        assert_eq!(disable(root, Agent::Agents).unwrap().skills, removed.skills_left);
+    }
+
+    #[test]
+    fn declared_servers_handle_jsonc_relative_and_remote_servers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".vscode")).unwrap();
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(root.join("bin/server"), "").unwrap();
+        std::fs::write(
+            root.join(".vscode/mcp.json"),
+            "// servers\n{\"servers\": {\n  \"local\": {\"command\": \"./bin/server\"}, /* note */\n  \"gone\": {\"command\": \"bin/none\"},\n  \"remote\": {\"type\": \"sse\", \"url\": \"https://x//y\", \"headers\": {\"Authorization\": \"Bearer SECRET\"}},\n},}",
+        )
+        .unwrap();
+        std::fs::write(root.join(".mcp.json"), "{ not json").unwrap();
+        let servers = declared_servers(root);
+        let find = |name: &str| servers.iter().find(|s| s.name == name).unwrap();
+        assert_eq!(find("local").status, "available");
+        assert_eq!(find("gone").status, "missing");
+        assert_eq!((find("remote").transport.as_str(), find("remote").status), ("sse", "unchecked"));
+        assert!(servers.iter().any(|s| s.source == ".mcp.json" && s.status == "unparsed"));
+        assert!(!serde_json::to_string(&servers).unwrap().contains("SECRET"), "headers are never reported");
+        assert_eq!(strip_jsonc(r#"{"a": "b,}", "c": "//x",}"#), r#"{"a": "b,}", "c": "//x"}"#);
     }
 }

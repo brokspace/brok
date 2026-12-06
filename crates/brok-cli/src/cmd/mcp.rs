@@ -70,16 +70,16 @@ async fn status(cwd: &Path, json_out: bool) -> Result<()> {
         Some(w) => crate::daemon::is_running(w).await,
         None => false,
     };
-    // Agents start `brok mcp` by name, so it is reachable when `brok` is on
-    // PATH and the folder is a workspace; the daemon only makes search faster.
-    let reachable = on_path && workspace.is_some();
+    // A heuristic, nothing is started: agents run `brok mcp` by name, so it
+    // is startable when `brok` is on PATH and the folder is a workspace.
+    let startable = on_path && workspace.is_some();
     let servers = crate::integrations::declared_servers(&root);
     if json_out {
         println!(
             "{}",
             json!({
                 "brok": {
-                    "reachable": reachable,
+                    "startable": startable,
                     "command": "brok mcp",
                     "on_path": on_path,
                     "workspace": workspace.is_some(),
@@ -90,7 +90,7 @@ async fn status(cwd: &Path, json_out: bool) -> Result<()> {
         );
         return Ok(());
     }
-    let state = if reachable { "reachable" } else { "not reachable" };
+    let state = if startable { "startable" } else { "not startable" };
     crate::ui::step(&format!("brok MCP server: {state} (brok on PATH: {on_path}, daemon running: {daemon})"));
     if workspace.is_none() {
         crate::ui::hint("Not a Brokspace workspace: run `brok init` first");

@@ -1464,3 +1464,49 @@ fn secrets_are_stored_listed_and_removed_without_their_values() {
     assert!(brok(dir.path(), &["secret", "rm", "hosted", "--global"]).status.success());
     assert_eq!(json(&brok(dir.path(), &["secret", "list", "--json"])), serde_json::json!([]));
 }
+
+#[test]
+fn agent_status_enable_and_disable_print_pure_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let lone = brok(root, &["setup", "agents", "--json"]);
+    assert!(!lone.status.success(), "--json alone is refused");
+    let mixed = brok(root, &["setup", "agents", "--enable", "cursor", "-a", "claude"]);
+    assert!(!mixed.status.success(), "--enable conflicts with -a");
+
+    let outside = json(&brok(root, &["mcp", "status", "--json"]));
+    assert_eq!(outside["brok"]["workspace"], false);
+    assert_eq!(outside["brok"]["startable"], false);
+
+    std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+    let init =
+        brok(root, &["init", "--yes", "--no-agent", "--skip-model", "--no-llm", "--no-integrations", "--no-index"]);
+    assert!(init.status.success(), "{}", String::from_utf8_lossy(&init.stderr));
+    std::fs::write(
+        root.join(".mcp.json"),
+        r#"{"mcpServers":{"remote":{"type":"http","url":"https://example.invalid","headers":{"Authorization":"Bearer SECRET"}}}}"#,
+    )
+    .unwrap();
+
+    let enabled = json(&brok(root, &["setup", "agents", "--enable", "cursor", "--json"]));
+    assert_eq!(enabled["status"]["connected"], true);
+    assert!(enabled["manual"].is_null());
+    let codex = json(&brok(root, &["setup", "agents", "--enable", "codex", "--json"]));
+    assert_eq!(codex["manual"]["file"], "~/.codex/config.toml");
+    assert!(codex["manual"]["snippet"].as_str().unwrap().contains("[mcp_servers.brokspace]"));
+
+    let status = json(&brok(root, &["setup", "agents", "--status", "--json"]));
+    assert!(status["agents"].as_array().unwrap().iter().any(|a| a["id"] == "cursor" && a["connected"] == true));
+
+    let servers = brok(root, &["mcp", "status", "--json"]);
+    assert!(!String::from_utf8_lossy(&servers.stdout).contains("SECRET"), "headers are never reported");
+    let servers = json(&servers);
+    let remote = servers["servers"].as_array().unwrap().iter().find(|s| s["name"] == "remote").unwrap().clone();
+    assert_eq!((remote["transport"].as_str(), remote["status"].as_str()), (Some("http"), Some("unchecked")));
+
+    let disabled = json(&brok(root, &["setup", "agents", "--disable", "cursor", "--json"]));
+    assert_eq!(disabled["removed"]["mcp"], ".cursor/mcp.json");
+    assert!(disabled["removed"]["skills_left"].as_u64().unwrap() > 0);
+    let codex_off = json(&brok(root, &["setup", "agents", "--disable", "codex", "--json"]));
+    assert_eq!(codex_off["manual"]["remove"], "[mcp_servers.brokspace]");
+}

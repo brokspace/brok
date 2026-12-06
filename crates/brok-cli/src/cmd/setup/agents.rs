@@ -35,14 +35,14 @@ pub struct Args {
     /// With `--dry-run`, `--status`, `--enable` or `--disable`, print JSON.
     #[arg(long)]
     pub json: bool,
-    /// Report, per agent, whether brok is connected (MCP entry and skills).
+    /// Report, per agent, whether brok is connected (MCP entry and Quick Skills).
     #[arg(long, conflicts_with_all = ["enable", "disable", "dry_run"])]
     pub status: bool,
-    /// Connect one agent (skills and MCP), without asking. Idempotent.
-    #[arg(long, value_enum, value_name = "ID", conflicts_with_all = ["disable", "dry_run"])]
+    /// Connect one agent (Quick Skills and MCP), without asking. Idempotent.
+    #[arg(long, value_enum, value_name = "ID", conflicts_with_all = ["disable", "dry_run", "agent"])]
     pub enable: Option<Agent>,
     /// Disconnect one agent, removing only what brok added. Idempotent.
-    #[arg(long, value_enum, value_name = "ID", conflicts_with = "dry_run")]
+    #[arg(long, value_enum, value_name = "ID", conflicts_with_all = ["dry_run", "agent"])]
     pub disable: Option<Agent>,
 }
 
@@ -72,13 +72,21 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         let workspace = crate::cmd::workspace(cwd)?;
         let removed = integrations::disable(workspace.root(), agent)?;
         if args.json {
-            println!("{}", serde_json::json!({ "id": agent.id(), "removed": removed }));
+            let manual = (agent == Agent::Codex)
+                .then(|| serde_json::json!({ "file": "~/.codex/config.toml", "remove": "[mcp_servers.brokspace]" }));
+            println!("{}", serde_json::json!({ "id": agent.id(), "removed": removed, "manual": manual }));
         } else {
             if let Some(file) = &removed.mcp {
                 ui::success(&format!("{}: MCP server removed from {file}", agent.label()));
             }
             if removed.skills > 0 {
-                ui::success(&format!("{}: {} skills removed", agent.label(), removed.skills));
+                ui::success(&format!("{}: {} Quick Skills removed", agent.label(), removed.skills));
+            }
+            if removed.skills_left > 0 {
+                ui::hint(&format!(
+                    "{} Quick Skills stay in .agents/skills/, shared with other agents: run `brok setup agents --disable agents` to remove them",
+                    removed.skills_left
+                ));
             }
             if removed.mcp.is_none() && removed.skills == 0 {
                 ui::step(&format!("{}: nothing brok added was found", agent.label()));
@@ -96,9 +104,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         let args = Args { agent: vec![agent], yes: true, enable: None, ..args };
         if args.json {
             // Keep stdout pure JSON: write, then report the resulting status.
-            write_quietly(&workspace, &args)?;
+            let manual = write_quietly(&workspace, &args)?;
             let status = integrations::status(workspace.root()).into_iter().find(|s| s.id == agent.id());
-            println!("{}", serde_json::json!({ "id": agent.id(), "status": status }));
+            println!("{}", serde_json::json!({ "id": agent.id(), "status": status, "manual": manual }));
             return Ok(());
         }
         return configure(&workspace, &args);
@@ -124,9 +132,11 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     configure(&workspace, &args)
 }
 
-/// Writes skills and the MCP entry for `args.agent` without printing.
-fn write_quietly(workspace: &Workspace, args: &Args) -> Result<()> {
+/// Writes Quick Skills and the MCP entry for `args.agent` without printing.
+/// Returns `{file, snippet}` for an agent whose MCP entry is added by hand.
+fn write_quietly(workspace: &Workspace, args: &Args) -> Result<Option<serde_json::Value>> {
     let root = workspace.root();
+    let mut manual = None;
     if !args.no_skills {
         let catalog = Catalog::load(workspace);
         let dirs: Vec<_> = args.agent.iter().map(|a| a.skills_dir(root, false)).collect();
@@ -134,10 +144,12 @@ fn write_quietly(workspace: &Workspace, args: &Args) -> Result<()> {
     }
     if !args.no_mcp {
         for agent in &args.agent {
-            integrations::configure_mcp(root, *agent)?;
+            if let Some(integrations::McpSetup::Manual { file, snippet }) = integrations::configure_mcp(root, *agent)? {
+                manual = Some(serde_json::json!({ "file": file, "snippet": snippet }));
+            }
         }
     }
-    Ok(())
+    Ok(manual)
 }
 
 /// The reusable flow, also driven by `brok init`.
