@@ -81,8 +81,10 @@ jobs:
           mkdir -p "$out"
           # No --verify: it would run commands on the files on disk, and the head
           # is not on disk (it reports `verify` as unavailable). See the docs.
-          brok review --head "$HEAD_SHA" --report "$out/report.json" --format json
-          code=$?
+          # GitHub runs this step with `bash -e`: capture the exit code instead of
+          # letting a finding (exit 1) or an unavailable analyzer (3) stop the step.
+          code=0
+          brok review --head "$HEAD_SHA" --report "$out/report.json" --format json || code=$?
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           # 0, 1 (a finding reaches --fail-on) and 3 (an analyzer could not run)
           # write a report. Anything else is a broken run.
