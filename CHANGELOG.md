@@ -40,6 +40,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 - PR Intelligence user guide (`docs/pr-intelligence/README.md`): local review without a model, optional local or hosted model and what each mode sends, CI and GitHub pull request setup with permissions and fork rules, reading a report, exit codes, supported languages, known false positives and troubleshooting ([#177](https://github.com/brokspace/brok/issues/177)).
 
+### Fixed
+
+- The PR review workflow no longer fails the analysis job when a finding is reported: GitHub runs steps with `bash -e`, which stopped the step before the exit code was read, so no report was uploaded. Findings only fail the job with `BROK_REVIEW_GATE=true`, as documented.
+
 ## [0.21.0] - 2026-12-05
 
 ### Added
