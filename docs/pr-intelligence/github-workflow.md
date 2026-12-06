@@ -14,7 +14,8 @@ results as a comment and a Check Run is a separate workflow with its own permiss
 2. Fetches `refs/pull/<n>/head` (it exists in the base repository for fork PRs too) and checks that the
    head commit is there. Nothing of the head is checked out.
 3. Downloads a pinned brok release (`BROK_VERSION`) and checks it against the SHA-256 written in the
-   workflow (`BROK_SHA256`), not against a file that comes with the download.
+   workflow (`BROK_SHA256`), not against a file that comes with the download, then checks with
+   `gh attestation verify` that brokspace/brok's Release workflow built it from that tag.
 4. Runs `brok review --head <head sha> --report` (JSON, then SARIF and Markdown). The files of the head
    are read from git objects; `brok.yml` comes from the base.
 5. Checks that the report's `target.head` is the head SHA of the event and writes `metadata.json`.
@@ -55,6 +56,14 @@ model. Optional:
 - Set `BROK_REVIEW_GATE=true` (Settings, Secrets and variables, Actions, Variables) to gate merges on it.
 - Bump `BROK_VERSION` and `BROK_SHA256` together. Take the hash from the release's `brok-linux-x86_64.sha256`
   and check it against a second download (or `gh attestation verify --repo brokspace/brok`) before you commit.
+  `scripts/bump-review-pin.sh vX.Y.Z <sha256>` updates every workflow that pins them.
+
+In brokspace/brok itself the pin follows the releases: after every stable release, the `bump-review-pin` job
+of the Release workflow downloads the published `brok-linux-x86_64`, verifies its provenance, hashes it and
+opens a PR into `staging` that updates every workflow pinning `BROK_VERSION` and `BROK_SHA256`. Review it like
+any other change. It is opened with the brokspace-bot app token (`BROKSPACE_BOT_ID`, `BROKSPACE_BOT_KEY`),
+so CI runs on it; without those secrets it falls back to `GITHUB_TOKEN`, whose PRs start no CI: close and
+reopen the PR, or push a commit to it, to run the checks.
 
 Permissions: `contents: read` only, for the whole workflow. The token is used once, to fetch the head ref (so
 private repositories work) and is never stored. Fork PRs get the same read-only token GitHub gives every
@@ -75,6 +84,8 @@ messages, and any `brok.yml`, build script, git attribute or hook it adds.
 | git tricks: external diff or textconv drivers, colored output | brok runs git with `--no-ext-diff --no-textconv --no-color`; drivers come from the base's config anyway. |
 | Prompt injection | No model runs in this workflow (deterministic mode, no hosted model in brokspace CI). `--with-model` exists in the CLI but is not used here; if a model is added to this workflow, its findings are hypotheses checked against the diff, never actions. |
 | Tampered download or compromised action | The binary is checked against a pinned SHA-256; `actions/checkout` and `actions/upload-artifact` are pinned to full commit SHAs. |
+| Prompt injection | No model runs in this workflow (deterministic mode, no hosted model in brokspace CI). If a model is added later, its findings are hypotheses checked against the diff, never actions. |
+| Tampered download or compromised action | The binary is checked against a pinned SHA-256 and its build provenance attestation; `actions/checkout` and `actions/upload-artifact` are pinned to full commit SHAs. |
 | A stale report published for a newer head | The job checks `target.head` against the event; `metadata.json` carries repository, PR number and SHAs for #175 to compare with the API. A new push cancels the old run. |
 | Huge PRs exhausting the runner | Timeouts; brok skips files over 1 MiB or 10,000 changed lines. |
 

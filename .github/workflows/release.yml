@@ -175,3 +175,83 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+  # Opens a PR into staging that moves the brok pin of the PR review workflows
+  # (BROK_VERSION, BROK_SHA256) to this release. The hash is computed here from
+  # the published brok-linux-x86_64, the file those workflows download, after
+  # checking its build provenance; the .sha256 sidecar is not trusted for it.
+  # It runs in this workflow, not on `release: published`: the release is
+  # published with GITHUB_TOKEN, whose events start no workflows.
+  bump-review-pin:
+    needs: publish
+    # Stable releases only: a prerelease must not become the reviewer.
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      HAS_BOT: ${{ secrets.BROKSPACE_BOT_KEY != '' }}
+    steps:
+      # A PR opened with GITHUB_TOKEN starts no CI, so the brokspace-bot app
+      # (the one Promote uses) opens it when its secrets are available.
+      - name: Bot token
+        id: bot
+        if: env.HAS_BOT == 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.BROKSPACE_BOT_ID }}
+          private-key: ${{ secrets.BROKSPACE_BOT_KEY }}
+      - uses: actions/checkout@v7
+        with:
+          ref: staging
+          token: ${{ steps.bot.outputs.token || github.token }}
+      - name: Hash the published Linux x86_64 binary
+        id: hash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/pin"
+          mkdir -p "$dir"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern brok-linux-x86_64 --dir "$dir"
+          gh attestation verify "$dir/brok-linux-x86_64" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "refs/tags/$GITHUB_REF_NAME"
+          sha="$(sha256sum "$dir/brok-linux-x86_64" | cut -d' ' -f1)"
+          echo "sha256 of brok-linux-x86_64 $GITHUB_REF_NAME: $sha"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+      - name: Open the pin PR
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token || github.token }}
+          SHA256: ${{ steps.hash.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          changed="$(scripts/bump-review-pin.sh "$GITHUB_REF_NAME" "$SHA256")"
+          if [ -z "$changed" ]; then echo "The pin is already $GITHUB_REF_NAME."; exit 0; fi
+          branch="ci/review-pin-$GITHUB_REF_NAME"
+          if [ "$HAS_BOT" = "true" ]; then
+            name="${{ steps.bot.outputs.app-slug }}[bot]"
+          else
+            name="github-actions[bot]"
+          fi
+          git config user.name "$name"
+          git config user.email "${name}@users.noreply.github.com"
+          git switch -c "$branch"
+          # shellcheck disable=SC2086
+          git add $changed
+          git commit -m "ci(review): pin brok $GITHUB_REF_NAME in the PR review workflows"
+          git push --force origin "$branch"
+          if [ -n "$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json number --jq '.[]')" ]; then
+            echo "The PR for $branch is already open."; exit 0
+          fi
+          body="Moves \`BROK_VERSION\` and \`BROK_SHA256\` to $GITHUB_REF_NAME in: $(echo $changed | tr ' ' ',').
+
+          SHA-256 of \`brok-linux-x86_64\`, computed by the Release workflow from the published file after \`gh attestation verify\`: \`$SHA256\`. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if [ "$HAS_BOT" != "true" ]; then
+            body="$body
+
+          Opened with GITHUB_TOKEN, so CI did not start: close and reopen this PR, or push an empty commit, to run it."
+          fi
+          gh pr create --repo "$GITHUB_REPOSITORY" --base staging --head "$branch" \
+            --title "ci(review): pin brok $GITHUB_REF_NAME in the PR review workflows" --body "$body"

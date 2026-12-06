@@ -24,7 +24,7 @@ concurrency:
 
 env:
   # The brok release that reviews, and the SHA-256 of its Linux x86_64 binary.
-  # Bump both together, from the release's own .sha256 file after checking it.
+  # The Release workflow opens a PR that bumps both (scripts/bump-review-pin.sh).
   BROK_VERSION: v0.21.0
   BROK_SHA256: 91a4110708180cb2dde37dd775277ba473a6e47b378c58ff8eb6b9f24e849bc0
 
@@ -59,6 +59,9 @@ jobs:
 
       - name: Install brok ${{ env.BROK_VERSION }}
         timeout-minutes: 3
+        env:
+          # Read-only; gh needs a token to read the public attestations.
+          TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/brok-bin"
@@ -67,6 +70,10 @@ jobs:
             -o "$dir/brok" \
             "https://github.com/brokspace/brok/releases/download/${BROK_VERSION}/brok-linux-x86_64"
           echo "${BROK_SHA256}  $dir/brok" | sha256sum --check --strict
+          # And that brokspace/brok's Release workflow built it from that tag.
+          GH_TOKEN="$TOKEN" gh attestation verify "$dir/brok" --repo brokspace/brok \
+            --signer-workflow brokspace/brok/.github/workflows/release.yml \
+            --source-ref "refs/tags/${BROK_VERSION}"
           chmod +x "$dir/brok"
           echo "$dir" >> "$GITHUB_PATH"
 
