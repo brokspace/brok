@@ -25,7 +25,11 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     if args.json {
         let status = match Workspace::discover(cwd) {
             Ok(workspace) => json_status(&workspace).await?,
-            Err(_) => json!({ "version": env!("CARGO_PKG_VERSION"), "initialized": false }),
+            Err(_) => json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "initialized": false,
+                "ask_events": [super::ask::EVENTS_V1],
+            }),
         };
         println!("{status}");
         return Ok(());
@@ -222,6 +226,8 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
     let mut status = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "initialized": true,
+        // Versions of the `--events` schema of `brok ask --json` (brok#152).
+        "ask_events": [super::ask::EVENTS_V1],
         "root": workspace.root(),
         "daemon": { "running": daemon::is_running(workspace).await },
         "backends": brok_index::compiled_features(),

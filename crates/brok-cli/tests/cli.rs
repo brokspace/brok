@@ -1510,3 +1510,172 @@ fn agent_status_enable_and_disable_print_pure_json() {
     let codex_off = json(&brok(root, &["setup", "agents", "--disable", "codex", "--json"]));
     assert_eq!(codex_off["manual"]["remove"], "[mcp_servers.brokspace]");
 }
+
+/// A workspace whose default provider is a fake agent CLI that answers, and
+/// whose `broken` provider is one that fails; both approved by the user.
+#[cfg(unix)]
+fn workspace_with_agent_clis(root: &Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let ws = root.join("ws");
+    workspace_with(&ws, "billing.rs", "fn compute_invoice_total() { /* invoice total */ }\n");
+    let cli = |dir: &str, body: &str| {
+        let path = root.join(dir).join("claude");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, format!("#!/bin/sh\ncat >/dev/null\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let (good, broken) = (cli("good", "printf 'see billing.rs'"), cli("broken", "echo 'out of quota' >&2; exit 3"));
+    std::fs::write(
+        ws.join(".brokspace/brok.yml"),
+        format!(
+            "version: 1\nembeddings:\n  enabled: false\nllm:\n  default: good\n  providers:\n    good: {{ kind: cli, command: claude, path: '{good}', model: '' }}\n    broken: {{ kind: cli, command: claude, path: '{broken}', model: '' }}\n"
+        ),
+    )
+    .unwrap();
+    let trusted = brok(&ws, &["trust", "--yes"]);
+    assert!(trusted.status.success(), "{}", String::from_utf8_lossy(&trusted.stderr));
+    ws
+}
+
+/// The `type` of each line of an NDJSON stream, with the `state` of steps.
+fn stream_shape(stdout: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(stdout)
+        .lines()
+        .map(|line| {
+            let event: Value = serde_json::from_str(line).expect("one JSON event per line");
+            match event["type"].as_str().unwrap() {
+                "step" => format!("step {} {}", event["id"].as_str().unwrap(), event["state"].as_str().unwrap()),
+                other => other.to_owned(),
+            }
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn ask_events_v1_streams_steps_and_announces_the_run_on_the_bus() {
+    use std::time::{Duration, Instant};
+
+    use brok_sdk::{BrokClient, ConnectOptions, TopicPattern};
+
+    struct Stop<'a>(&'a Path);
+    impl Drop for Stop<'_> {
+        fn drop(&mut self) {
+            let _ = brok(self.0, &["stop"]);
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let ws = workspace_with_agent_clis(root.path());
+    let _stop = Stop(&ws);
+    let started = brok(&ws, &["start"]);
+    assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
+
+    let workspace = brok_core::Workspace::open(&ws).unwrap();
+    let runtime = // Two workers keep the client reading while the commands run.
+    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let (mut inbox, _client) = runtime.block_on(async {
+        let token = std::fs::read_to_string(workspace.paths().operator_token()).expect("the operator token");
+        let options = ConnectOptions::new("test", "0.0.0", token.trim());
+        let (client, inbox) = BrokClient::connect(&workspace.endpoint(), options).await.expect("connects");
+        client.subscribe([TopicPattern::new("brok:run.event").unwrap()]).await.unwrap();
+        (inbox, client)
+    });
+
+    // Without --events the stream is the one older clients read: chunks, then done.
+    let plain = brok(&ws, &["ask", "--json", "where are invoices?"]);
+    assert!(plain.status.success(), "{}", String::from_utf8_lossy(&plain.stderr));
+    assert_eq!(stream_shape(&plain.stdout), ["chunk", "done"], "{}", String::from_utf8_lossy(&plain.stdout));
+
+    for command in [
+        &["ask", "--json", "--events", "v1", "where are invoices?"][..],
+        &["skill", "run", "tdd", "--json", "--events", "v1", "x"],
+    ] {
+        let out = brok(&ws, command);
+        assert!(out.status.success(), "{command:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(
+            stream_shape(&out.stdout),
+            ["step search running", "step search done", "step model running", "chunk", "step model done", "done"],
+            "{command:?}"
+        );
+        let first: Value = serde_json::from_slice(out.stdout.split(|b| *b == b'\n').next().unwrap()).unwrap();
+        assert_eq!(
+            (first["kind"].as_str(), first["label"].as_str()),
+            (Some("read"), Some("Search the workspace index"))
+        );
+        assert!(
+            !String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter(|l| l.contains("\"step\""))
+                .any(|l| l.contains("invoices")),
+            "never the question"
+        );
+    }
+
+    let failed = brok(&ws, &["ask", "--json", "--events", "v1", "--provider", "broken", "where are invoices?"]);
+    assert!(!failed.status.success());
+    assert_eq!(
+        stream_shape(&failed.stdout),
+        ["step search running", "step search done", "step model running", "step model failed"]
+    );
+    let last: Value = serde_json::from_str(String::from_utf8_lossy(&failed.stdout).lines().last().unwrap()).unwrap();
+    assert!(last["detail"].as_str().unwrap().contains("out of quota"), "{last}");
+
+    // On the bus: the four runs above, each started, its steps, then finished or failed.
+    let events = runtime.block_on(async {
+        let mut events = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while events.iter().filter(|e: &&Value| e["type"] == "run" && e["event"] != "started").count() < 4 {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match tokio::time::timeout(left, inbox.recv()).await {
+                Ok(Some(event)) => events.push(event.payload),
+                _ => panic!("missing run events: {events:?}"),
+            }
+        }
+        events
+    });
+    let runs: Vec<String> = events
+        .iter()
+        .filter(|e| e["type"] == "run")
+        .map(|e| format!("{} {}", e["run"]["name"].as_str().unwrap(), e["event"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            "ask started",
+            "ask finished",
+            "ask started",
+            "ask finished",
+            "tdd started",
+            "tdd finished",
+            "ask started",
+            "ask failed"
+        ],
+        "{events:?}"
+    );
+    let failure = events.iter().rfind(|e| e["event"] == "failed").unwrap();
+    assert!(failure["run"]["error"].as_str().unwrap().contains("out of quota"), "{failure}");
+    assert_eq!(failure["run"]["step"]["state"], "failed");
+    assert!(failure["run"]["step"].get("detail").is_none(), "the error once, in run.error: {failure}");
+    let steps = events.iter().filter(|e| e["type"] == "step").count();
+    assert_eq!(steps, 4 * 4, "search and model, running and ended, for each run: {events:?}");
+    assert!(events.iter().filter(|e| e["type"] == "step").all(|e| e["run_id"].is_string()));
+}
+
+#[test]
+fn events_need_json_and_a_known_version() {
+    let dir = tempfile::tempdir().unwrap();
+    for args in [
+        &["ask", "--events", "v1", "q"][..],
+        &["ask", "--json", "--events", "v2", "q"],
+        &["skill", "run", "tdd", "--events", "v1"],
+        &["skill", "run", "tdd", "--json", "--events", "v2"],
+    ] {
+        assert_eq!(brok(dir.path(), args).status.code(), Some(2), "{args:?}");
+    }
+    let outside = json(&brok(dir.path(), &["status", "--json"]));
+    assert_eq!(outside["ask_events"], serde_json::json!(["v1"]));
+    workspace_with(dir.path(), "main.rs", "fn main() {}\n");
+    let inside = json(&brok(dir.path(), &["status", "--json"]));
+    assert_eq!(inside["ask_events"], serde_json::json!(["v1"]));
+}

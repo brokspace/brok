@@ -7,6 +7,7 @@ mod integrations;
 mod local_llm;
 mod metrics;
 mod readiness;
+mod run_events;
 mod skill_export;
 mod ui;
 
