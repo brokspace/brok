@@ -13,6 +13,7 @@ pub mod init;
 pub mod isolate;
 pub mod level;
 pub mod link;
+pub mod llm;
 pub mod mcp;
 pub mod memory;
 pub mod migrate;

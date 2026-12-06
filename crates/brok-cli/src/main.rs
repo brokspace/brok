@@ -123,6 +123,9 @@ enum Command {
     /// Manage the local embedding model.
     #[command(subcommand)]
     Model(cmd::model::Command),
+    /// List the models of the configured LLM providers and check that they answer.
+    #[command(subcommand)]
+    Llm(cmd::llm::Command),
     /// Inspect and drive the event bus (debugging and shard development).
     #[command(subcommand)]
     Bus(cmd::bus::Command),
@@ -241,6 +244,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Command::Shard(command) => cmd::shard::run(&cwd, command).await,
         Command::Model(command) => cmd::model::run(&cwd, command).await,
+        Command::Llm(command) => cmd::llm::run(&cwd, command).await,
         Command::Bus(command) => cmd::bus::run(&cwd, command).await,
     };
     done.map(|()| ExitCode::SUCCESS)
@@ -285,6 +289,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Completions { .. } => "completions",
         Command::Shard(_) => "shard",
         Command::Model(_) => "model",
+        Command::Llm(_) => "llm",
         Command::Bus(_) => "bus",
     }
 }
