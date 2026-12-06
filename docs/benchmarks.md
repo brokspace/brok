@@ -33,7 +33,7 @@ workspace** in a temporary directory, with its own user configuration (your
 | `multi-repo` | the first index of a workspace with 3 nested repositories and 1 submodule |
 | `multi-workspace-idle` | 3 workspaces running their daemons at once |
 | `model-cache` | size of the embedding model cache shared by all workspaces, as `brok storage` reports it |
-| `llm-answer` | **skipped**: needs a configured LLM, and provider-reported token usage needs a usage field in brok-sdk's `AskDone` (not released yet) |
+| `llm-answer` | one `brok ask --json` with a fixed question; `input_tokens` and `output_tokens` are the counts the provider reported. Runs only with `--llm` (skipped otherwise, as in CI) |
 
 The default mode is **text only** (`embeddings.enabled: false`): it is
 offline and reproducible. `--semantic` also downloads the embedding model once
@@ -43,6 +43,19 @@ offline and reproducible. `--semantic` also downloads the embedding model once
 you measure a local build. `--set key=value` (repeatable) applies a `brok.yml`
 key after `init`, for A/B runs such as
 `--set shards.brok-agent.settings.watch=polling`.
+
+`llm-answer` needs a model, so it runs only with `--llm`, together with
+`--with-agent` and a provider set through `--set`, for example a local Ollama:
+
+```sh
+brok-bench run --with-agent --llm --only init,llm-answer \
+  --set llm.default=local \
+  --set llm.providers.local.base_url=http://localhost:11434/v1 \
+  --set llm.providers.local.model=qwen2.5-coder:7b
+```
+
+The report holds only the counts, never the question or the answer. A
+provider that does not report usage leaves them out and says so in `reason`.
 
 ### Fixtures
 
@@ -199,7 +212,7 @@ What the numbers say:
 
 Not measured here: semantic mode and other platforms, which come from CI
 runners ([Platform and semantic baselines](#platform-and-semantic-baselines)),
-and LLM answers, whose token use needs provider-reported usage in `AskDone`.
+and LLM answers, which need a model (`--llm`).
 
 ## Embedding batch size
 

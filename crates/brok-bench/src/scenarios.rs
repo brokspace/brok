@@ -43,6 +43,8 @@ pub struct Options {
     pub idle_secs: u64,
     /// Let `brok init` install the default `brok-agent` shard (network).
     pub with_agent: bool,
+    /// Run `llm-answer`: needs `with_agent` and an LLM provider (from `config`).
+    pub llm: bool,
     /// `brok.yml` keys to set after `init` (`brok config set key value`).
     pub config: Vec<(String, String)>,
     /// Run only these scenarios (empty: all).
@@ -203,10 +205,15 @@ pub fn run(opts: &Options) -> Result<Report> {
         scenarios.push(if init_ok { model_cache(&ctx, &ws)? } else { skip_rest("model-cache") });
     }
     if wanted(opts, "llm-answer") {
-        scenarios.push(Scenario::skipped(
-            "llm-answer",
-            "needs a configured LLM provider; provider-reported token usage needs a usage field in brok-sdk `AskDone` (not released yet)",
-        ));
+        scenarios.push(if !opts.llm {
+            Scenario::skipped("llm-answer", "needs a configured LLM provider (`--llm`)")
+        } else if !opts.with_agent {
+            Scenario::skipped("llm-answer", "needs brok-agent (`--with-agent`)")
+        } else if !init_ok {
+            skip_rest("llm-answer")
+        } else {
+            llm_answer(&ctx, &ws, base.path())?
+        });
     }
 
     let mut system = sysinfo::System::new();
@@ -305,6 +312,51 @@ fn review(ctx: &Ctx<'_>, ws: &Path, out: &Path) -> Result<Scenario> {
     s.extra.insert("p95_ms".into(), percentile(&times, 95) as f64);
     s.reason = failed.then(|| "a review exited with an error".to_owned());
     Ok(s)
+}
+
+/// The question of `llm-answer`: fixed, so runs compare.
+const LLM_QUESTION: &str = "Which function handles the request, and what does it return?";
+
+/// One `brok ask --json` with the token usage its provider reported. Only
+/// the counts go into the report, never the question or the answer.
+fn llm_answer(ctx: &Ctx<'_>, ws: &Path, out: &Path) -> Result<Scenario> {
+    let events = out.join("llm-answer.jsonl");
+    let before = ctx.sandbox.git_calls();
+    let m = measure::run_to_completion_into(&mut ctx.brok(ws, &["ask", "--json", LLM_QUESTION]), Some(&events))?;
+    let git_calls = ctx.sandbox.git_calls().zip(before).map(|(a, b)| a - b);
+    let text = std::fs::read_to_string(&events).unwrap_or_default();
+    let _ = std::fs::remove_file(&events);
+    let mut s = Scenario::new("llm-answer", if m.success { Status::Passed } else { Status::Failed });
+    let wall = m.wall.as_millis() as u64;
+    s.wall_ms = Some(wall);
+    s.cpu_ms = Some(m.cpu_ms);
+    s.cpu_percent = Some(if wall == 0 { 0.0 } else { (m.cpu_ms as f64 / wall as f64 * 1000.0).round() / 10.0 });
+    s.peak_rss_bytes = Some(m.peak_rss);
+    s.io_read_bytes = Some(m.read_bytes);
+    s.io_write_bytes = Some(m.write_bytes);
+    s.git_subprocesses = git_calls;
+    if !m.success {
+        s.reason = Some("`brok ask --json` exited with an error".into());
+    } else if let Some((input, output)) = token_usage(&text) {
+        s.extra.insert("input_tokens".into(), input as f64);
+        s.extra.insert("output_tokens".into(), output as f64);
+    } else {
+        s.reason = Some("the provider reported no token usage".into());
+    }
+    Ok(s)
+}
+
+/// `usage` of the `done` event in `brok ask --json` output, as
+/// `(input_tokens, output_tokens)`.
+fn token_usage(events: &str) -> Option<(u64, u64)> {
+    events.lines().rev().find_map(|line| {
+        let event: serde_json::Value = serde_json::from_str(line).ok()?;
+        if event.get("type")?.as_str()? != "done" {
+            return None;
+        }
+        let usage = event.get("usage")?;
+        Some((usage.get("input_tokens")?.as_u64()?, usage.get("output_tokens")?.as_u64()?))
+    })
 }
 
 fn percentile(sorted: &[u64], p: usize) -> u64 {
@@ -416,6 +468,18 @@ mod tests {
         let v: Vec<u64> = (1..=20).collect();
         assert_eq!(percentile(&v, 50), 10);
         assert_eq!(percentile(&v, 95), 19);
+    }
+
+    #[test]
+    fn token_usage_comes_from_the_done_event() {
+        let events = concat!(
+            "{\"type\":\"chunk\",\"text\":\"usage\"}\n",
+            "{\"type\":\"done\",\"provider\":\"p\",\"model\":\"m\",\"sources\":[],",
+            "\"usage\":{\"input_tokens\":120,\"output_tokens\":30}}\n",
+        );
+        assert_eq!(token_usage(events), Some((120, 30)));
+        assert_eq!(token_usage("{\"type\":\"done\",\"provider\":\"p\"}"), None, "not reported");
+        assert_eq!(token_usage(""), None);
     }
 
     #[test]

@@ -231,14 +231,30 @@ pub(crate) fn quiet(cmd: &mut Command) -> &mut Command {
 /// Runs `cmd` until it exits and measures it, exactly when `/usr/bin/time`
 /// can report for it, by sampling otherwise.
 pub fn run_to_completion(cmd: &mut Command) -> Result<Measured> {
+    run_to_completion_into(cmd, None)
+}
+
+/// [`run_to_completion`], with the standard output of `cmd` written to
+/// `stdout` when given (for commands whose output carries a figure).
+pub fn run_to_completion_into(cmd: &mut Command, stdout: Option<&Path>) -> Result<Measured> {
     match exact::flavor() {
-        Some(flavor) => exact::run(cmd, flavor),
-        None => sample_to_completion(cmd),
+        Some(flavor) => exact::run(cmd, flavor, stdout),
+        None => sample_to_completion(cmd, stdout),
     }
 }
 
-fn sample_to_completion(cmd: &mut Command) -> Result<Measured> {
+/// Silences `cmd`, except for its standard output when `stdout` is given.
+fn quiet_into(cmd: &mut Command, stdout: Option<&Path>) -> Result<()> {
     quiet(cmd);
+    if let Some(path) = stdout {
+        let file = std::fs::File::create(path).with_context(|| format!("create {}", path.display()))?;
+        cmd.stdout(file);
+    }
+    Ok(())
+}
+
+fn sample_to_completion(cmd: &mut Command, stdout: Option<&Path>) -> Result<Measured> {
+    quiet_into(cmd, stdout)?;
     let started = Instant::now();
     let mut child = cmd.spawn().with_context(|| format!("start {:?}", cmd.get_program()))?;
     let mut sampler = Sampler::new(child.id());
@@ -253,7 +269,7 @@ fn sample_to_completion(cmd: &mut Command) -> Result<Measured> {
 
 /// Exact figures from the system `time` command (Unix).
 mod exact {
-    use super::{Measured, quiet};
+    use super::{Measured, quiet, quiet_into};
     use anyhow::{Context, Result, bail};
     use std::process::Command;
     use std::sync::OnceLock;
@@ -340,7 +356,7 @@ mod exact {
         }
     }
 
-    pub fn run(cmd: &mut Command, flavor: Flavor) -> Result<Measured> {
+    pub fn run(cmd: &mut Command, flavor: Flavor, stdout: Option<&std::path::Path>) -> Result<Measured> {
         let dir = tempfile::tempdir().context("temporary file for `time`")?;
         let out = dir.path().join("time.txt");
         let mut wrapped = wrapper(flavor, &out);
@@ -354,7 +370,7 @@ mod exact {
                 None => wrapped.env_remove(key),
             };
         }
-        quiet(&mut wrapped);
+        quiet_into(&mut wrapped, stdout)?;
         let started = Instant::now();
         let status = wrapped.status().with_context(|| format!("start {:?}", cmd.get_program()))?;
         let wall: Duration = started.elapsed();
@@ -401,9 +417,21 @@ mod exact {
             let Some(flavor) = flavor() else { return }; // no /usr/bin/time here
             let mut cmd = Command::new("sh");
             cmd.args(["-c", "echo hi"]);
-            let m = run(&mut cmd, flavor).unwrap();
+            let m = run(&mut cmd, flavor, None).unwrap();
             assert!(m.success);
             assert!(m.peak_rss > 0, "{m:?}");
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn standard_output_can_be_kept() {
+            let dir = tempfile::tempdir().unwrap();
+            let out = dir.path().join("out.txt");
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", "echo hi"]);
+            let m = super::super::run_to_completion_into(&mut cmd, Some(&out)).unwrap();
+            assert!(m.success);
+            assert_eq!(std::fs::read_to_string(&out).unwrap(), "hi\n");
         }
 
         #[cfg(unix)]
@@ -412,7 +440,7 @@ mod exact {
             let Some(flavor) = flavor() else { return };
             let mut cmd = Command::new("sh");
             cmd.args(["-c", "test \"$BENCH_PROBE\" = yes && exit 3"]).env("BENCH_PROBE", "yes");
-            let m = run(&mut cmd, flavor).unwrap();
+            let m = run(&mut cmd, flavor, None).unwrap();
             assert!(!m.success);
         }
     }
@@ -576,7 +604,7 @@ mod tests {
         let script = "import threading, time\nblock = bytearray(64 * 1024 * 1024)\nfor i in range(0, len(block), 4096): block[i] = 1\nfor _ in range(16): threading.Thread(target=time.sleep, args=(2,)).start()\ntime.sleep(2)";
         let mut cmd = Command::new("python3");
         cmd.args(["-c", script]);
-        let Ok(m) = sample_to_completion(&mut cmd) else { return }; // no python3 here
+        let Ok(m) = sample_to_completion(&mut cmd, None) else { return }; // no python3 here
         if !m.success {
             return;
         }

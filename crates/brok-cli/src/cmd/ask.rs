@@ -78,7 +78,8 @@ pub enum Output {
     Terminal,
     /// JSON events on stdout, one per line: `{"type":"chunk","text":...}`
     /// while the answer streams, then `{"type":"done","provider":...,
-    /// "model":...,"sources":[...]}` (and `"steps"` when a workflow answered). Failures exit non-zero, message on stderr.
+    /// "model":...,"sources":[...]}` (and `"steps"` when a workflow answered,
+    /// `"usage"` when the provider reported token counts). Failures exit non-zero, message on stderr.
     Json,
     /// Only collected.
     Silent,
@@ -185,18 +186,10 @@ async fn receive(
                 Output::Terminal => {
                     print_sources(&done);
                     print_steps(&done);
+                    print_usage(&done);
                 }
                 Output::Json => {
-                    let mut event = json!({
-                        "type": "done", "provider": done.provider, "model": done.model, "sources": done.sources,
-                    });
-                    if let Some(asked) = replaced {
-                        event["fallback_from"] = json!(asked);
-                    }
-                    if !done.steps.is_empty() {
-                        event["steps"] = json!(done.steps);
-                    }
-                    writeln!(stdout, "{event}")?;
+                    writeln!(stdout, "{}", done_event(&done, replaced))?;
                     stdout.flush()?;
                 }
                 Output::Silent => {}
@@ -212,6 +205,31 @@ async fn receive(
 /// instead. `fallback` is `(asked, fallback)`.
 fn replaced_provider<'a>(fallback: Option<(&'a str, &str)>, answered: &str) -> Option<&'a str> {
     fallback.filter(|(asked, fallback)| *fallback == answered && *asked != answered).map(|(asked, _)| asked)
+}
+
+/// The `done` event of `--json`. `usage` is there only when the provider
+/// reported it.
+fn done_event(done: &AskDone, replaced: Option<&str>) -> serde_json::Value {
+    let mut event = json!({
+        "type": "done", "provider": done.provider, "model": done.model, "sources": done.sources,
+    });
+    if let Some(asked) = replaced {
+        event["fallback_from"] = json!(asked);
+    }
+    if !done.steps.is_empty() {
+        event["steps"] = json!(done.steps);
+    }
+    if let Some(usage) = &done.usage {
+        event["usage"] = json!(usage);
+    }
+    event
+}
+
+/// Tokens the provider reported, on stderr like the sources.
+fn print_usage(done: &AskDone) {
+    if let Some(usage) = &done.usage {
+        eprintln!("{}", style(format!("Tokens: {} in, {} out", usage.input_tokens, usage.output_tokens)).dim());
+    }
 }
 
 /// The model calls of a workflow, on stderr like the sources.
@@ -240,6 +258,18 @@ fn print_sources(done: &AskDone) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_done_event_carries_usage_only_when_reported() {
+        use brok_sdk::payload::TokenUsage;
+        let mut done = AskDone { provider: "p".into(), model: "m".into(), ..Default::default() };
+        assert!(done_event(&done, None).get("usage").is_none());
+        done.usage = Some(TokenUsage { input_tokens: 1200, output_tokens: 80 });
+        let event = done_event(&done, Some("hosted"));
+        assert_eq!(event["usage"], json!({ "input_tokens": 1200, "output_tokens": 80 }));
+        assert_eq!(event["fallback_from"], "hosted");
+        assert_eq!(event["type"], "done");
+    }
 
     #[test]
     fn the_fallback_is_named_only_when_it_took_over() {
