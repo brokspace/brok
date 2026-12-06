@@ -73,7 +73,7 @@ messages, and any `brok.yml`, build script, git attribute or hook it adds.
 | Write access abused | `contents: read` only. The job never comments, approves, merges, pushes or changes the source. |
 | Malicious file names or contents in the summary or report (Markdown injection, a fake "approved") | brok escapes every string in the Markdown report; the summary is cut at 900 KB. Readers of the JSON must still escape it (#175 does). |
 | git tricks: external diff or textconv drivers, colored output | brok runs git with `--no-ext-diff --no-textconv --no-color`; drivers come from the base's config anyway. |
-| Prompt injection | No model runs in this workflow (deterministic mode, no hosted model in brokspace CI). If a model is added later, its findings are hypotheses checked against the diff, never actions. |
+| Prompt injection | No model runs in this workflow (deterministic mode, no hosted model in brokspace CI). `--with-model` exists in the CLI but is not used here; if a model is added to this workflow, its findings are hypotheses checked against the diff, never actions. |
 | Tampered download or compromised action | The binary is checked against a pinned SHA-256; `actions/checkout` and `actions/upload-artifact` are pinned to full commit SHAs. |
 | A stale report published for a newer head | The job checks `target.head` against the event; `metadata.json` carries repository, PR number and SHAs for #175 to compare with the API. A new push cancels the old run. |
 | Huge PRs exhausting the runner | Timeouts; brok skips files over 1 MiB or 10,000 changed lines. |

@@ -2,8 +2,13 @@
 
 Brokspace stays small and plugs into the tools you already use.
 
+LLMs are reached through the OpenAI-compatible API only; native vendor
+clients, LLM CLIs as backends and reading other tools' credential files are
+[out of scope](../.out-of-scope/), with the reasons.
+
 | Integration | How | Setup |
 |---|---|---|
+| Editors: VS Code, and Cursor, Windsurf and other VS Code based editors through Open VSX | The [Brokspace extension](https://github.com/brokspace/vscode) (sidebar chat, memory, skills, shards, level) | install the extension |
 | Coding agents (Claude Code, Cursor, VS Code / Copilot, Codex) | MCP tools + skills | `brok setup agents` |
 | Local LLMs (Ollama, LM Studio) | OpenAI-compatible API | `brok setup llm` |
 | Hosted LLMs (Anthropic, DeepSeek, any OpenAI-compatible) | `llm.providers` in `brok.yml` | export the API key |

@@ -107,6 +107,10 @@ _Avoid_: connector, adapter (in prose)
 An OpenAI-compatible chat completions endpoint configured under `llm.providers` in `brok.yml`: Ollama, LM Studio, Anthropic, DeepSeek, and others.
 _Avoid_: model (a provider serves models), backend, vendor
 
+**Level**:
+How much autonomy the developer gives agents: Level 1 `guided`, Level 2 `copilot` or Level 3 `autonomous`, with an optional focus domain; no level is the default. Set with `brok level`. A level changes the collaboration policy only, never security rules or permissions.
+_Avoid_: mode, collaboration mode (the 0.21.0 name), role
+
 **MCP server**:
 `brok mcp`, the stdio Model Context Protocol server that exposes **Hybrid search** and workspace status to coding agents as tools.
 
@@ -125,4 +129,6 @@ _Avoid_: model (a provider serves models), backend, vendor
 - "shard" was once used for slices of the index. Resolved: a slice of the index is a **Partition**; **Shard** always means a process on the **Bus**.
 - "agent" means three different things in the wild: the **System shard** (`brok-agent`), a coding agent (Claude Code, Codex, Cursor, Copilot) and an LLM. Resolved: say **System shard**, "coding agent" or **Provider** / model explicitly.
 - "plugin" is avoided: Brokspace extensions are **Shards** (processes) or **Skills** (instructions), and the distinction matters for security and installation.
+- "mode" was the 0.21.0 name (junior, pleno, senior, specialist) for what is now a **Level**. Resolved: say **Level**; `brok mode` and `--mode` remain hidden aliases.
+- "connector" is avoided for a link to an outside tool. Resolved: say **Integration**.
 - "semantic search" is only the vector half of **Hybrid search**; use "hybrid search" for what `brok search` does.

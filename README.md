@@ -24,11 +24,26 @@ $ brok search "where do we validate jwt tokens"
 0.97 services/auth/src/jwt.rs:42-77 function validate_token
 ```
 
+## Where to start: your editor
+
+Brokspace is meant to be used from your editor. The
+[Brokspace extension](https://github.com/brokspace/vscode) runs in VS Code and,
+through Open VSX, in Cursor, Windsurf and other VS Code based editors: the
+**Brokspace** button opens the sidebar with chat, memory, skills, shards, the
+level menu and a getting-started checklist, and it offers to download `brok`
+when it is missing. The `brok` CLI below is optional: use it if you live in a
+terminal, or to wire Brokspace into scripts, CI and other tools.
+
+Shard Hub, Brokspace Desktop and a floating app are planned
+([Hub](https://github.com/brokspace/brok/issues/83),
+[Desktop and floating launcher](https://github.com/brokspace/brok/issues/376));
+they are not available yet.
+
 ## What you get
 
 - **Search that understands code.** Functions, classes and sections are
-  indexed whole (tree-sitter), found by meaning or by name, across every
-  git submodule. Works offline; works without any LLM.
+  indexed whole (tree-sitter: Rust, Python, JavaScript, TypeScript, Go, Java
+  and C#), found by meaning or by name, across every git submodule. Works offline; works without any LLM.
 - **Your coding agent, Brokspace-aware.** `brok setup agents` gives Claude
   Code, Cursor, VS Code / Copilot and Codex `brok_search` and memory tools
   (MCP) and a set of proven engineering **skills**.
@@ -47,6 +62,12 @@ $ brok search "where do we validate jwt tokens"
   out of quota the local one can answer instead.
 - **Checks you approve.** `brok verify` runs your project's own format, lint
   and test commands, on everything or on what changed.
+- **Reviews you can gate on.** `brok review --report` writes a deterministic
+  report (JSON, Markdown or SARIF) for people, scripts and CI, optionally with
+  your model's findings as hypotheses.
+- **Levels.** Tell agents how much autonomy they get: Guided, Copilot or
+  Autonomous ([levels](docs/levels.md)). A level never relaxes security or
+  grants permissions.
 - **Shards: build your own integrations.** Small event-driven programs that
   react to your workspace (a change, a question, a review) with only the
   permissions they declare. Scaffold one with `brok shard new`.
@@ -223,8 +244,9 @@ searches favour the code you are working in. Details in
 The bus is local-only and token-authenticated; every shard is limited to the
 event topics its manifest declares, starts with a scrubbed environment, and
 its requested permissions are shown before install. File system and network
-permissions are not yet enforced by the OS (on the roadmap), so install
-shards you trust.
+permissions are declared but not yet enforced by the OS (planned, see
+[ADR 0004](docs/adr/0004-advisory-filesystem-and-network-sandbox.md)), so
+install shards you trust.
 
 A cloned repository brings its own `.brokspace/`. Its shards do not run, its servers get no key or question,
 and folders outside it are not read until you approve them with
