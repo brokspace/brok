@@ -10,6 +10,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use brok_core::Workspace;
+use brok_core::level::deprecated::parse_level_or_mode;
 use brok_core::level::{self, Choice, Focus, Level, Selected, Source};
 use brok_core::user::UserConfig;
 use brok_sdk::payload::SkillInvocation;
@@ -39,6 +40,7 @@ pub enum Command {
     /// Set the level for this workspace on this machine (or, with `--user`, your default).
     Set {
         /// guided, copilot or autonomous (or 1, 2, 3; Portuguese: guiado, copiloto, autônomo).
+        #[arg(value_parser = parse_level_or_mode)]
         level: Level,
         /// A domain to look at more closely: security, performance, distributed-systems, databases,
         /// cloud, observability or architecture.
@@ -60,18 +62,33 @@ pub enum Command {
 #[derive(Debug, Clone, Default, clap::Args)]
 pub struct Override {
     /// Level for this request only: guided, copilot or autonomous (or 1, 2, 3).
-    #[arg(long, value_name = "LEVEL")]
+    #[arg(long, value_name = "LEVEL", value_parser = parse_level_or_mode)]
     pub level: Option<Level>,
+    /// Deprecated alias of `--level` (brok 0.21.0); removed in 0.23.0.
+    #[arg(long, value_name = "LEVEL", hide = true, conflicts_with = "level", value_parser = parse_level_or_mode)]
+    pub mode: Option<Level>,
     /// A domain to look at more closely in this request (with `--level`).
-    #[arg(long, requires = "level")]
+    #[arg(long)]
     pub focus: Option<Focus>,
 }
 
 impl Override {
-    /// The override, if any.
-    pub fn choice(&self) -> Option<Choice> {
-        self.level.map(|level| Choice::new(level, self.focus))
+    /// The override, if any. `--mode` prints a deprecation note.
+    pub fn choice(&self) -> Result<Option<Choice>> {
+        if self.mode.is_some() {
+            eprintln!("{}", deprecation("--mode", "--level"));
+        }
+        let level = self.level.or(self.mode);
+        if self.focus.is_some() && level.is_none() {
+            bail!("--focus needs --level");
+        }
+        Ok(level.map(|level| Choice::new(level, self.focus)))
     }
+}
+
+/// The one-line note the deprecated `mode` spellings print on stderr.
+pub fn deprecation(old: &str, new: &str) -> String {
+    format!("warning: `{old}` is deprecated and will be removed in brok 0.23.0; use `{new}` (modes became levels)")
 }
 
 /// Adds the policy of the level in effect to a request's skill: appended to

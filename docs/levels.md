@@ -94,3 +94,34 @@ brok skill new level     # then write copilot.md, rules.md, ...
 
 A file your version leaves out comes from the built-in skill, so you can
 rewrite one level and keep the others.
+
+## Migrating from collaboration modes (brok 0.21.0)
+
+brok 0.21.0 shipped collaboration modes (`junior`, `pleno`, `senior`,
+`specialist`). Levels replace them in 0.22.0. For one release, until brok
+0.23.0, the old spellings keep working and map to levels:
+
+| 0.21.0 mode | Level |
+| --- | --- |
+| `junior` | `guided` (1) |
+| `pleno` | `copilot` (2) |
+| `senior` | `autonomous` (3) |
+| `specialist` (with a focus) | `autonomous`, keeping the focus |
+
+- `brok mode list | current | set | clear` is a hidden alias of
+  `brok level ...` and prints a one-line deprecation note on stderr. The old
+  mode names are accepted wherever a level is.
+- `--mode` is a hidden alias of `--level` (with the same note); `/mode` in
+  `brok chat` is an alias of `/level`.
+- The `brok_mode` MCP tool answers like `brok_level`, with a `deprecation`
+  field and the note at the top of its text.
+- A mode stored by 0.21.0 (the `collaboration:` key, `mode:` and `focus:`
+  inside it, in `.brokspace/local.yml` or the user `config.yml`) is read as
+  the matching level. brok writes only the `level` key: the next
+  `brok level set` or `clear`, or any other write to the same file such as
+  `brok isolate`, replaces the old key and keeps the other settings.
+- The `collaboration-mode` skill is a thin deprecated skill that points to
+  `level`, so agents and prompts written for 0.21.0 still find it.
+
+Nothing needs to be done by hand. To migrate now, run
+`brok level set <level>` (add `--user` for your default).

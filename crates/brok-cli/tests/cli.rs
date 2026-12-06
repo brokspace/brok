@@ -1383,3 +1383,25 @@ fn the_level_is_personal_layered_and_reaches_coding_agents() {
     assert!(!dir.path().join(".brokspace/local.yml").exists());
     assert_eq!(current(dir.path())["source"], "user", "back to the user's default");
 }
+
+#[test]
+fn deprecated_mode_spellings_still_work_for_one_release() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with(dir.path(), "main.rs", "fn main() {}\n");
+    let local = dir.path().join(".brokspace/local.yml");
+    std::fs::write(&local, "isolated: true\ncollaboration:\n  mode: pleno\n").unwrap();
+    let current = json(&brok(dir.path(), &["level", "current", "--json"]));
+    assert_eq!((current["level"].as_str(), current["source"].as_str()), (Some("copilot"), Some("workspace")));
+
+    let old = brok(dir.path(), &["mode", "set", "senior"]);
+    assert!(old.status.success(), "{}", String::from_utf8_lossy(&old.stderr));
+    let warning = String::from_utf8_lossy(&old.stderr);
+    assert_eq!(warning.lines().filter(|l| l.contains("deprecated")).count(), 1, "{warning}");
+    assert!(warning.contains("brok level"), "{warning}");
+    let text = std::fs::read_to_string(&local).unwrap();
+    assert!(text.contains("level: autonomous") && text.contains("isolated: true"), "{text}");
+    assert!(!text.contains("collaboration"), "only the new key is written: {text}");
+
+    let help = String::from_utf8_lossy(&brok(dir.path(), &["--help"]).stdout).into_owned();
+    assert!(help.contains("level") && !help.contains(" mode "), "the alias is hidden: {help}");
+}

@@ -1,0 +1,3 @@
+interface:
+  display_name: "Collaboration mode (deprecated)"
+  short_description: "Deprecated: use the level skill"

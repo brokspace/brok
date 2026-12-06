@@ -76,6 +76,9 @@ enum Command {
     /// Level (guided, copilot, autonomous): how much agents explain, ask and do on their own.
     #[command(subcommand)]
     Level(cmd::level::Command),
+    /// Deprecated alias of `brok level` (brok 0.21.0); removed in 0.23.0.
+    #[command(subcommand, hide = true)]
+    Mode(cmd::level::Command),
     /// What Brokspace remembers between sessions: decisions, facts, notes, chat sessions.
     #[command(subcommand)]
     Memory(cmd::memory::Command),
@@ -206,6 +209,10 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Config(command) => cmd::config::run(&cwd, command).await,
         Command::Isolate(args) => cmd::isolate::run(&cwd, &args),
         Command::Level(command) => cmd::level::run(&cwd, command),
+        Command::Mode(command) => {
+            eprintln!("{}", cmd::level::deprecation("brok mode", "brok level"));
+            cmd::level::run(&cwd, command)
+        }
         Command::Trust(args) => cmd::trust::run(&cwd, &args),
         Command::Memory(command) => cmd::memory::run(&cwd, command).await,
         Command::Link(command) => cmd::link::run(&cwd, command).await,
@@ -256,6 +263,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Config(_) => "config",
         Command::Isolate(_) => "isolate",
         Command::Level(_) => "level",
+        Command::Mode(_) => "mode",
         Command::Memory(_) => "memory",
         Command::Link(_) => "link",
         Command::Workspace(_) => "workspace",

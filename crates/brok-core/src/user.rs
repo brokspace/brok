@@ -45,6 +45,10 @@ pub struct UserConfig {
     /// Level chosen with `brok level set --user`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<Choice>,
+    /// Deprecated 0.21.0 `collaboration` key, read only: folded into `level`
+    /// on load and dropped on the next save.
+    #[serde(default, skip_serializing)]
+    pub collaboration: Option<crate::level::deprecated::Collaboration>,
 }
 
 impl UserConfig {
@@ -62,10 +66,14 @@ impl UserConfig {
     /// Loads from an explicit file.
     pub fn load_from(path: &std::path::Path) -> Self {
         let Ok(text) = std::fs::read_to_string(path) else { return Self::default() };
-        serde_yaml_ng::from_str(&text).unwrap_or_else(|e| {
+        let mut config: Self = serde_yaml_ng::from_str(&text).unwrap_or_else(|e| {
             tracing::warn!(path = %path.display(), error = %e, "ignoring unreadable user configuration");
             Self::default()
-        })
+        });
+        if let Some(old) = config.collaboration.take() {
+            config.level = config.level.or(Some(old.choice()));
+        }
+        config
     }
 
     /// Persists the user configuration.
@@ -94,9 +102,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("config.yml");
         assert_eq!(UserConfig::load_from(&path), UserConfig::default());
-        let config = UserConfig { llm: Some(LlmConfig::default()), level: None };
+        let config = UserConfig { llm: Some(LlmConfig::default()), ..UserConfig::default() };
         config.save_to(&path).unwrap();
         assert_eq!(UserConfig::load_from(&path), config);
+        std::fs::write(&path, "collaboration:\n  mode: junior\n").unwrap();
+        let old = UserConfig::load_from(&path);
+        assert_eq!(old.level, Some(crate::level::Choice::new(crate::level::Level::Guided, None)), "0.21.0 mode read");
+        old.save_to(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("level: guided") && !text.contains("collaboration"), "{text}");
         std::fs::write(&path, "nope: [").unwrap();
         assert_eq!(UserConfig::load_from(&path), UserConfig::default(), "corrupt files fall back to defaults");
     }

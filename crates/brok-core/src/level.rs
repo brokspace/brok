@@ -264,6 +264,78 @@ pub fn set_workspace(paths: &WorkspacePaths, choice: Option<Choice>) -> Result<(
     crate::isolation::write_local(paths, &file)
 }
 
+/// Deprecated: the collaboration modes of brok 0.21.0, read only so that a
+/// stored mode keeps working for one release (brokspace/brok#428). brok 0.21.0
+/// wrote `collaboration: {mode: senior, focus: security}` to `local.yml` and the
+/// user `config.yml`; it is read as the matching level and replaced by the
+/// `level` key on the next write. Remove in 0.23.0.
+pub mod deprecated {
+    use serde::Deserialize;
+
+    use super::{Choice, Focus, Level};
+
+    /// A 0.21.0 collaboration mode.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+    #[serde(rename_all = "lowercase")]
+    pub enum Mode {
+        /// Maps to `guided`.
+        Junior,
+        /// Maps to `copilot`.
+        Pleno,
+        /// Maps to `autonomous`.
+        Senior,
+        /// Maps to `autonomous`, keeping its focus.
+        Specialist,
+    }
+
+    impl Mode {
+        /// The level that replaces this mode.
+        pub fn level(self) -> Level {
+            match self {
+                Mode::Junior => Level::Guided,
+                Mode::Pleno => Level::Copilot,
+                Mode::Senior | Mode::Specialist => Level::Autonomous,
+            }
+        }
+    }
+
+    impl std::str::FromStr for Mode {
+        type Err = String;
+
+        fn from_str(name: &str) -> std::result::Result<Self, Self::Err> {
+            match name.trim().to_lowercase().as_str() {
+                "junior" | "júnior" => Ok(Mode::Junior),
+                "pleno" | "mid" | "mid-level" => Ok(Mode::Pleno),
+                "senior" | "sênior" => Ok(Mode::Senior),
+                "specialist" | "especialista" => Ok(Mode::Specialist),
+                other => Err(format!("unknown mode `{other}`")),
+            }
+        }
+    }
+
+    /// Parses a level name, or a 0.21.0 mode name mapped to its level.
+    pub fn parse_level_or_mode(name: &str) -> std::result::Result<Level, String> {
+        name.parse::<Level>().or_else(|error| name.parse::<Mode>().map(Mode::level).map_err(|_| error))
+    }
+
+    /// The 0.21.0 `collaboration` key.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+    pub struct Collaboration {
+        /// The mode.
+        pub mode: Mode,
+        /// The specialist's domain.
+        #[serde(default)]
+        pub focus: Option<Focus>,
+    }
+
+    impl Collaboration {
+        /// The level (and focus) that replaces this mode.
+        pub fn choice(self) -> Choice {
+            Choice::new(self.mode.level(), self.focus)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,5 +418,41 @@ mod tests {
         std::fs::write(local_file(paths), "level: lead\n").unwrap();
         assert!(set_workspace(paths, Some(focused())).unwrap_err().to_string().contains("local.yml"));
         assert!(workspace(paths).is_err(), "an unreadable level is an error, not another level");
+    }
+
+    #[test]
+    fn deprecated_modes_map_to_levels() {
+        use deprecated::parse_level_or_mode;
+        for (name, level) in [
+            ("junior", Level::Guided),
+            ("pleno", Level::Copilot),
+            ("senior", Level::Autonomous),
+            ("specialist", Level::Autonomous),
+            ("copilot", Level::Copilot),
+        ] {
+            assert_eq!(parse_level_or_mode(name), Ok(level), "{name}");
+        }
+        assert!(parse_level_or_mode("lead").unwrap_err().contains("guided, copilot or autonomous"));
+    }
+
+    #[test]
+    fn a_deprecated_mode_in_local_yml_is_read_and_migrated_on_the_next_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = init_workspace(dir.path(), InitOptions::default()).unwrap().workspace;
+        let paths = ws.paths();
+        std::fs::write(local_file(paths), "isolated: true\ncollaboration:\n  mode: specialist\n  focus: security\n")
+            .unwrap();
+        assert_eq!(workspace(paths).unwrap(), Some(focused()), "specialist keeps its focus");
+
+        set_local(paths, true).unwrap();
+        let text = std::fs::read_to_string(local_file(paths)).unwrap();
+        assert!(!text.contains("collaboration") && text.contains("level:"), "{text}");
+        assert_eq!(workspace(paths).unwrap(), Some(focused()), "any write keeps the level");
+
+        std::fs::write(local_file(paths), "isolated: true\ncollaboration:\n  mode: pleno\n").unwrap();
+        set_workspace(paths, None).unwrap();
+        let text = std::fs::read_to_string(local_file(paths)).unwrap();
+        assert!(!text.contains("collaboration") && !text.contains("level:"), "{text}");
+        assert!(Isolation::read(paths, ws.config()).by_local, "clearing keeps isolation");
     }
 }

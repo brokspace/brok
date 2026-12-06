@@ -58,7 +58,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         None => Vec::new(),
     };
     let catalog = brok_skills::Catalog::load(&workspace);
-    let skill = super::level::attach(&workspace, &catalog, args.level.choice(), None)?;
+    let skill = super::level::attach(&workspace, &catalog, args.level.choice()?, None)?;
     let (client, _inbox) = daemon::connect_or_start(&workspace).await?;
     let request = AskRequest {
         prompt: args.prompt.join(" "),

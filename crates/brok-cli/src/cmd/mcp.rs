@@ -39,6 +39,10 @@ or stop with work left, save it with brok_memory_save (one memory per fact, neve
 freshness and links. Call brok_level at the start of a task to learn how much autonomy the developer gives you \
 (guided, copilot or autonomous) and follow its policy.";
 
+/// Note carried by the deprecated `brok_mode` tool.
+const BROK_MODE_DEPRECATION: &str =
+    "brok_mode is deprecated and will be removed in brok 0.23.0: call brok_level (collaboration modes became levels).";
+
 /// Arguments of `brok mcp`.
 #[derive(Debug, clap::Args)]
 pub struct Args {}
@@ -105,6 +109,20 @@ impl Server {
             "brok_memory_recent" => self.memory_recent(&arguments),
             "brok_level" => {
                 super::level::describe_for_agent(self.workspace.as_ref().ok()).map_err(|e| format!("{e:#}"))
+            }
+            // Deprecated alias of brok_level kept for one release (0.21.0 shipped it). Remove in 0.23.0.
+            "brok_mode" => {
+                return match super::level::describe_for_agent(self.workspace.as_ref().ok()) {
+                    Ok(text) => json!({
+                        "content": [{ "type": "text", "text": format!("{BROK_MODE_DEPRECATION}\n\n{text}") }],
+                        "deprecation": BROK_MODE_DEPRECATION,
+                    }),
+                    Err(e) => json!({
+                        "content": [{ "type": "text", "text": format!("{e:#}") }],
+                        "isError": true,
+                        "deprecation": BROK_MODE_DEPRECATION,
+                    }),
+                };
             }
             other => Err(format!("unknown tool `{other}`")),
         };
@@ -368,6 +386,12 @@ fn tools() -> Value {
     a task. A level the developer names in the request overrides it for that task. Every level keeps the same safety, \
     permission and validation rules.",
             "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "brok_mode",
+            "description": "Deprecated: use brok_level. Answers like brok_level, with a deprecation note. Removed in \
+    brok 0.23.0.",
+            "inputSchema": { "type": "object", "properties": {} }
         }
     ])
 }
@@ -434,9 +458,24 @@ mod tests {
                 "brok_memory_save",
                 "brok_memory_search",
                 "brok_memory_recent",
-                "brok_level"
+                "brok_level",
+                "brok_mode"
             ]
         );
+
+        let level = s
+            .handle(json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"brok_level"}}))
+            .await
+            .unwrap();
+        let mode = s
+            .handle(json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"brok_mode"}}))
+            .await
+            .unwrap();
+        assert!(level["result"].get("deprecation").is_none());
+        assert_eq!(mode["result"]["deprecation"], BROK_MODE_DEPRECATION, "the deprecated alias says so");
+        let text = mode["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with(BROK_MODE_DEPRECATION), "{text}");
+        assert!(text.ends_with(level["result"]["content"][0]["text"].as_str().unwrap()), "answers like brok_level");
 
         let unknown = s.handle(json!({"jsonrpc":"2.0","id":3,"method":"nope"})).await.unwrap();
         assert_eq!(unknown["error"]["code"], -32601);

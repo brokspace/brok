@@ -45,6 +45,9 @@ pub(crate) struct LocalFile {
     pub(crate) isolated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) level: Option<Choice>,
+    /// Deprecated 0.21.0 key, read only: folded into `level` when read.
+    #[serde(default, skip_serializing)]
+    pub(crate) collaboration: Option<crate::level::deprecated::Collaboration>,
 }
 
 /// The only key read here: the rest of `brok.yml` is not this module's.
@@ -127,7 +130,12 @@ fn parse_local(paths: &WorkspacePaths) -> std::result::Result<Option<LocalFile>,
     let file = parse::<Option<LocalFile>>(&local_file(paths))?;
     match file {
         Some(None) => Err(format!("{LOCAL_FILE} is empty")),
-        Some(Some(file)) => Ok(Some(file)),
+        Some(Some(mut file)) => {
+            if let Some(old) = file.collaboration.take() {
+                file.level = file.level.or(Some(old.choice()));
+            }
+            Ok(Some(file))
+        }
         None => Ok(None),
     }
 }

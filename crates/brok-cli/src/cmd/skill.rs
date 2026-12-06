@@ -110,7 +110,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             let skill = catalog.require(&name)?;
             let invocation =
                 SkillInvocation { name: skill.name.clone(), instructions: skill.instructions_with_references()? };
-            let invocation = super::level::attach(&workspace, &catalog, level.choice(), Some(invocation))?;
+            let invocation = super::level::attach(&workspace, &catalog, level.choice()?, Some(invocation))?;
             let (client, _inbox) = daemon::connect_or_start(&workspace).await?;
             let prompt = if input.is_empty() {
                 "Apply this skill to the current workspace. Start with the first step.".to_owned()

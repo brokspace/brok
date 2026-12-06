@@ -71,7 +71,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let mut skill = args.skill.as_deref().map(|name| load_skill(&catalog, name)).transpose()?;
     let mut history = History::default();
     // `--level` or `/level` for this conversation; none: the stored level.
-    let mut level = args.level.choice();
+    let mut level = args.level.choice()?;
 
     ui::header("brok chat");
     ui::hint("Ask about your code; follow-ups keep the context. /help for commands, /exit to leave.");
@@ -101,8 +101,8 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
                 ui::step("conversation cleared");
                 continue;
             }
-            _ if line == "/level" || line.starts_with("/level ") => {
-                match parse_level(line.trim_start_matches("/level")) {
+            _ if command_argument(line).is_some() => {
+                match parse_level(command_argument(line).unwrap_or_default()) {
                     Ok(chosen) => {
                         level = chosen;
                         match level {
@@ -156,11 +156,19 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     Ok(())
 }
 
+/// The argument of `/level`, or of `/mode`, its deprecated alias (brok 0.21.0).
+fn command_argument(line: &str) -> Option<&str> {
+    ["/level", "/mode"].into_iter().find_map(|command| {
+        let rest = line.strip_prefix(command)?;
+        (rest.is_empty() || rest.starts_with(' ')).then_some(rest)
+    })
+}
+
 /// The argument of `/level`: `<level> [focus]`, or `default` (or nothing) for the stored level.
 fn parse_level(argument: &str) -> Result<Option<Choice>, String> {
     let mut words = argument.split_whitespace();
     let Some(name) = words.next().filter(|name| *name != "default") else { return Ok(None) };
-    let level: Level = name.parse()?;
+    let level: Level = brok_core::level::deprecated::parse_level_or_mode(name)?;
     let focus = words.next().map(str::parse::<Focus>).transpose()?;
     Ok(Some(Choice::new(level, focus)))
 }
@@ -182,6 +190,10 @@ mod tests {
         assert_eq!(parse_level(" 3 databases"), Ok(Some(Choice::new(Level::Autonomous, Some(Focus::Databases)))));
         assert!(parse_level(" guided nope").is_err());
         assert!(parse_level(" lead").is_err());
+        assert_eq!(command_argument("/mode senior"), Some(" senior"), "deprecated alias");
+        assert_eq!(command_argument("/level"), Some(""));
+        assert_eq!(command_argument("/levels"), None);
+        assert_eq!(parse_level(" senior"), Ok(Some(Choice::new(Level::Autonomous, None))), "old names map");
     }
 
     #[test]
