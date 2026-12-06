@@ -27,6 +27,101 @@ pub struct Server {
 pub const KNOWN: [(&str, &str, &str); 2] =
     [("ollama", "Ollama", "http://localhost:11434/v1"), ("lmstudio", "LM Studio", "http://localhost:1234/v1")];
 
+/// A hosted OpenAI-compatible provider whose key lives in an environment
+/// variable. Only the variable's name is ever read into the configuration,
+/// never its value, and no other tool's credential files are consulted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hosted {
+    /// Provider key in `brok.yml`.
+    pub provider: &'static str,
+    /// Human name.
+    pub label: &'static str,
+    /// Variable that holds the API key.
+    pub variable: &'static str,
+    /// OpenAI-compatible base URL.
+    pub base_url: &'static str,
+    /// Model offered by default.
+    pub model: &'static str,
+}
+
+/// Hosted providers detected from their key variable.
+pub const HOSTED: [Hosted; 7] = [
+    Hosted {
+        provider: "openai",
+        label: "OpenAI",
+        variable: "OPENAI_API_KEY",
+        base_url: "https://api.openai.com/v1",
+        model: "gpt-4.1-mini",
+    },
+    Hosted {
+        provider: "anthropic",
+        label: "Anthropic",
+        variable: "ANTHROPIC_API_KEY",
+        base_url: "https://api.anthropic.com/v1",
+        model: "claude-sonnet-5-5",
+    },
+    Hosted {
+        provider: "deepseek",
+        label: "DeepSeek",
+        variable: "DEEPSEEK_API_KEY",
+        base_url: "https://api.deepseek.com/v1",
+        model: "deepseek-chat",
+    },
+    Hosted {
+        provider: "groq",
+        label: "Groq",
+        variable: "GROQ_API_KEY",
+        base_url: "https://api.groq.com/openai/v1",
+        model: "llama-3.3-70b-versatile",
+    },
+    Hosted {
+        provider: "openrouter",
+        label: "OpenRouter",
+        variable: "OPENROUTER_API_KEY",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "openrouter/auto",
+    },
+    Hosted {
+        provider: "gemini",
+        label: "Gemini",
+        variable: "GEMINI_API_KEY",
+        base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+        model: "gemini-2.5-flash",
+    },
+    Hosted {
+        provider: "mistral",
+        label: "Mistral",
+        variable: "MISTRAL_API_KEY",
+        base_url: "https://api.mistral.ai/v1",
+        model: "codestral-latest",
+    },
+];
+
+/// The hosted providers whose key variable is set and not empty, checked
+/// through `is_set` so tests need not touch the process environment.
+pub fn detect_hosted(is_set: impl Fn(&str) -> bool) -> Vec<Hosted> {
+    HOSTED.into_iter().filter(|h| is_set(h.variable)).collect()
+}
+
+/// Whether the variable is set to a non-empty value (the value is dropped
+/// right away).
+pub fn env_set(var: &str) -> bool {
+    std::env::var_os(var).is_some_and(|v| !v.is_empty())
+}
+
+/// The entry `brok.yml` gets for a hosted provider: the variable's name,
+/// never the key.
+pub fn hosted_entry(hosted: &Hosted) -> LlmProvider {
+    LlmProvider {
+        base_url: hosted.base_url.to_owned(),
+        model: hosted.model.to_owned(),
+        api_key_env: Some(hosted.variable.to_owned()),
+        temperature: None,
+        max_tokens: None,
+        max_input_tokens: None,
+    }
+}
+
 #[derive(Deserialize)]
 struct ModelList {
     data: Vec<ModelEntry>,
@@ -234,6 +329,31 @@ mod tests {
 
     fn hw(ram_gb: u64, vram_gb: Option<u64>) -> Hardware {
         Hardware { ram_gb, vram_gb, apple_silicon: false }
+    }
+
+    #[test]
+    fn detects_each_hosted_key_variable() {
+        for hosted in HOSTED {
+            let found = detect_hosted(|var| var == hosted.variable);
+            assert_eq!(found, vec![hosted], "{}", hosted.variable);
+            let entry = hosted_entry(&hosted);
+            assert_eq!(entry.api_key_env.as_deref(), Some(hosted.variable));
+            assert!(entry.base_url.starts_with("https://"), "{}", entry.base_url);
+        }
+        assert!(detect_hosted(|_| false).is_empty());
+        let vars: Vec<_> = detect_hosted(|_| true).iter().map(|h| h.variable).collect();
+        for var in ["OPENAI", "ANTHROPIC", "DEEPSEEK", "GROQ", "OPENROUTER", "GEMINI", "MISTRAL"] {
+            assert!(vars.contains(&format!("{var}_API_KEY").as_str()), "{var}");
+        }
+    }
+
+    #[test]
+    fn hosted_keys_go_to_their_own_owner_without_asking() {
+        for hosted in HOSTED {
+            let key =
+                brok_core::trust::KeyUse { variable: hosted.variable.to_owned(), base_url: hosted.base_url.to_owned() };
+            assert!(brok_core::trust::is_expected(&key), "{}", hosted.provider);
+        }
     }
 
     #[test]

@@ -209,7 +209,7 @@ fn is_loopback(host: &str) -> bool {
 
 /// A key staying on this machine, or going to the company that issued it. The
 /// host has to be exactly the one expected.
-fn is_expected(used: &KeyUse) -> bool {
+pub fn is_expected(used: &KeyUse) -> bool {
     let Some((scheme, host, port)) = address(&used.base_url) else { return false };
     if matches!(scheme, "http" | "https") && is_loopback(&host) {
         return true;
