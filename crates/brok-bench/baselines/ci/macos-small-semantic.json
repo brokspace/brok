@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "brok_version": "brok 0.21.0",
+  "environment": {
+    "os": "macos",
+    "arch": "aarch64",
+    "cpus": 3,
+    "total_memory_mb": 7168
+  },
+  "fixture": {
+    "size": "small",
+    "files": 50,
+    "bytes": 68151,
+    "repositories": 1
+  },
+  "mode": "semantic",
+  "scenarios": [
+    {
+      "name": "init",
+      "status": "passed",
+      "wall_ms": 79,
+      "cpu_ms": 10,
+      "cpu_percent": 12.6,
+      "peak_rss_bytes": 13238272,
+      "io_read_bytes": 0,
+      "io_write_bytes": 0,
+      "git_subprocesses": 0,
+      "index_bytes": 0,
+      "workspace_state_bytes": 5141
+    },
+    {
+      "name": "index-initial",
+      "status": "passed",
+      "wall_ms": 83,
+      "cpu_ms": 40,
+      "cpu_percent": 47.9,
+      "peak_rss_bytes": 20299776,
+      "io_read_bytes": 0,
+      "io_write_bytes": 0,
+      "git_subprocesses": 0,
+      "index_bytes": 176740,
+      "workspace_state_bytes": 182017
+    },
+    {
+      "name": "index-noop",
+      "status": "passed",
+      "wall_ms": 35,
+      "cpu_ms": 0,
+      "cpu_percent": 0.0,
+      "peak_rss_bytes": 16269312,
+      "io_read_bytes": 0,
+      "io_write_bytes": 0,
+      "git_subprocesses": 0,
+      "index_bytes": 176740,
+      "workspace_state_bytes": 182149
+    },
+    {
+      "name": "index-incremental",
+      "status": "passed",
+      "wall_ms": 28,
+      "cpu_ms": 10,
+      "cpu_percent": 34.6,
+      "peak_rss_bytes": 17940480,
+      "io_read_bytes": 0,
+      "io_write_bytes": 0,
+      "git_subprocesses": 0,
+      "index_bytes": 185265,
+      "workspace_state_bytes": 190807
+    },
+    {
+      "name": "search",
+      "status": "passed",
+      "wall_ms": 488,
+      "cpu_ms": 20,
+      "cpu_percent": 4.1,
+      "peak_rss_bytes": 15958016,
+      "io_read_bytes": 0,
+      "io_write_bytes": 0,
+      "git_subprocesses": 0,
+      "extra": {
+        "p50_ms": 24.0,
+        "p95_ms": 30.0,
+        "runs": 20.0
+      }
+    },
+    {
+      "name": "idle-daemon",
+      "status": "passed",
+      "wall_ms": 10023,
+      "cpu_ms": 2,
+      "cpu_percent": 0.0,
+      "peak_rss_bytes": 17252352,
+      "io_read_bytes": 0,
+      "io_write_bytes": 0,
+      "git_subprocesses": 0,
+      "index_bytes": 185265,
+      "workspace_state_bytes": 193049,
+      "extra": {
+        "steady_rss_bytes": 17219584.0,
+        "window_secs": 10.0
+      }
+    },
+    {
+      "name": "review",
+      "status": "passed",
+      "wall_ms": 722,
+      "cpu_ms": 490,
+      "cpu_percent": 67.9,
+      "peak_rss_bytes": 16990208,
+      "io_read_bytes": 0,
+      "io_write_bytes": 0,
+      "git_subprocesses": 30,
+      "extra": {
+        "p50_ms": 70.0,
+        "p95_ms": 91.0,
+        "runs": 10.0
+      }
+    },
+    {
+      "name": "multi-repo",
+      "status": "passed",
+      "wall_ms": 84700,
+      "cpu_ms": 123960,
+      "cpu_percent": 146.4,
+      "peak_rss_bytes": 1998520320,
+      "io_read_bytes": 0,
+      "io_write_bytes": 0,
+      "git_subprocesses": 1,
+      "index_bytes": 1024614,
+      "workspace_state_bytes": 1029797,
+      "extra": {
+        "files": 90.0,
+        "repositories": 5.0
+      }
+    },
+    {
+      "name": "multi-workspace-idle",
+      "status": "passed",
+      "wall_ms": 9971,
+      "cpu_ms": 1,
+      "cpu_percent": 0.0,
+      "peak_rss_bytes": 748814336,
+      "io_read_bytes": 3014656,
+      "io_write_bytes": 9904128,
+      "extra": {
+        "steady_rss_bytes": 748519424.0,
+        "window_secs": 10.0,
+        "workspaces": 3.0
+      }
+    },
+    {
+      "name": "model-cache",
+      "status": "passed",
+      "model_cache_bytes": 138007688
+    },
+    {
+      "name": "llm-answer",
+      "status": "skipped",
+      "reason": "needs a configured LLM provider; provider-reported token usage needs a usage field in brok-sdk `AskDone` (not released yet)"
+    }
+  ]
+}

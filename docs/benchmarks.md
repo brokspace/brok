@@ -149,6 +149,21 @@ runner hardware changes, so only the Linux `small-text.json` gates pull
 requests. Windows reports have no `git` process counts (no shim there), and
 times come from sampling.
 
+First CI baselines, brok 0.21.0, `small` fixture, Bench run 47597450229 on
+2026-12-05 (`ubuntu-latest` and `windows-latest` 4 CPUs, `macos-latest` 3 CPUs):
+
+| platform | mode | `index-initial` wall | peak memory | index | `search` p50 / p95 | idle daemon (steady) | model cache |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Linux | text | 10 ms | 15.0 MiB | 0.10 MiB | 4 / 5 ms | 15.6 MiB | 0 |
+| Linux | semantic | 18 ms | 26.1 MiB | 0.17 MiB | 6 / 7 ms | 22.5 MiB | 132 MiB |
+| macOS | text | 69 ms | 13.7 MiB | 0.10 MiB | 22 / 33 ms | 14.1 MiB | 0 |
+| macOS | semantic | 83 ms | 19.4 MiB | 0.17 MiB | 24 / 30 ms | 16.4 MiB | 132 MiB |
+| Windows | text | 67 ms | 12.8 MiB | 0.10 MiB | 38 / 39 ms | 13.0 MiB | 0 |
+| Windows | semantic | 99 ms | 17.5 MiB | 0.17 MiB | 40 / 43 ms | 15.5 MiB | 132 MiB |
+
+Every scenario passed on all three (`llm-answer` skipped). The search times
+include process startup, which costs more on macOS and Windows runners.
+
 ## Baseline (text mode, brok 0.4.1)
 
 Measured on Linux x86_64, Intel i9-10900KF (20 logical CPUs), 32 GB RAM, lean
