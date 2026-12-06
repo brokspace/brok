@@ -148,7 +148,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             workflow: None,
         };
         println!();
-        match super::ask::stream(&client, &request, &workspace.config().llm).await {
+        match super::ask::stream(&client, &request, &workspace).await {
             Ok(answer) => history.push(line, answer),
             Err(e) => ui::warn(&format!("{e:#}")),
         }

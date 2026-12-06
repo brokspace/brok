@@ -13,7 +13,7 @@ Providers without an OpenAI-compatible endpoint can still be used:
 
 ### LLM CLIs are not covered by this entry
 
-Using an installed agent CLI (Claude Code, Codex, Gemini CLI and similar) as a model is **wanted** and no longer out of scope (maintainer decision, 2026-12-06). It is a separate provider type, not a native API client: `brok` and `brok-agent` detect the CLI on `PATH` or at a path the user gives, run it as a subprocess under the same trust and consent rules as any other process they start, and let the CLI handle its own login flow. Brokspace never reads that CLI's credential files ([reading-other-tools-credential-files.md](./reading-other-tools-credential-files.md) still applies). Tracked in [#426](https://github.com/brokspace/brok/issues/426).
+Using an installed agent CLI (Claude Code, Codex, Gemini CLI and similar) as a model is **wanted** and no longer out of scope (maintainer decision, 2026-12-06). It is a separate provider type, not a native API client: `brok` and `brok-agent` detect the CLI on `PATH` or at a path the user gives, run it as a subprocess under the same trust and consent rules as any other process they start, and let the CLI handle its own login flow. Brokspace never reads that CLI's credential files ([reading-other-tools-credential-files.md](./reading-other-tools-credential-files.md) still applies). Tracked in [#426](https://github.com/brokspace/brok/issues/426) and shipped as `kind: cli` ([#441](https://github.com/brokspace/brok/issues/441), see [docs/local-llm.md](../docs/local-llm.md#agent-clis-as-models)).
 
 ## Prior requests
 

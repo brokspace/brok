@@ -112,14 +112,7 @@ pub fn env_set(var: &str) -> bool {
 /// The entry `brok.yml` gets for a hosted provider: the variable's name,
 /// never the key.
 pub fn hosted_entry(hosted: &Hosted) -> LlmProvider {
-    LlmProvider {
-        base_url: hosted.base_url.to_owned(),
-        model: hosted.model.to_owned(),
-        api_key_env: Some(hosted.variable.to_owned()),
-        temperature: None,
-        max_tokens: None,
-        max_input_tokens: None,
-    }
+    LlmProvider { api_key_env: Some(hosted.variable.to_owned()), ..LlmProvider::openai(hosted.base_url, hosted.model) }
 }
 
 #[derive(Deserialize)]

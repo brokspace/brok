@@ -188,7 +188,10 @@ async fn use_user_llm(workspace: &mut Workspace, llm: brok_core::config::LlmConf
         "Using your default LLM: {} via {} (change it with `brok setup llm`)",
         provider.model, llm.default
     ));
-    if crate::local_llm::list_models(&provider.base_url).await.is_none() && provider.api_key_env.is_none() {
+    if !provider.is_cli()
+        && crate::local_llm::list_models(&provider.base_url).await.is_none()
+        && provider.api_key_env.is_none()
+    {
         ui::warn(&format!(
             "{} is not reachable at {} right now; start it before `brok ask`",
             llm.default, provider.base_url

@@ -135,7 +135,13 @@ pub async fn report(cwd: &Path, context: Option<&str>) -> String {
             "- LLM: {} ({}, {})",
             llm.map_or("none", |p| p.model.as_str()),
             config.llm.default,
-            llm.map_or("-", |p| if is_local(&p.base_url) { "local" } else { "hosted" })
+            llm.map_or("-", |p| if p.is_cli() {
+                "agent CLI"
+            } else if is_local(&p.base_url) {
+                "local"
+            } else {
+                "hosted"
+            })
         );
         let _ = writeln!(
             out,

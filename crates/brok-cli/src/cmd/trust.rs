@@ -70,10 +70,12 @@ impl Pending {
                 used.variable, used.base_url
             )
         });
-        let servers = self
-            .servers
-            .iter()
-            .map(|url| format!("the model server {url} is not used: you have not approved it on this machine"));
+        let servers = self.servers.iter().map(|url| match url.strip_prefix("cli:") {
+            Some(command) => {
+                format!("the agent CLI `{command}` is not started: you have not approved it on this machine")
+            }
+            None => format!("the model server {url} is not used: you have not approved it on this machine"),
+        });
         let folders = self
             .folders
             .iter()
@@ -103,7 +105,16 @@ fn pending_folders(workspace: &Workspace) -> Vec<(String, String)> {
 pub fn approved_llm(workspace: &Workspace) -> LlmConfig {
     let pending = pending_servers(workspace);
     let mut llm = workspace.config().llm.clone();
-    llm.providers.retain(|_, provider| !pending.contains(&provider.base_url));
+    llm.providers.retain(|_, provider| !pending.contains(&provider.endpoint()));
+    llm
+}
+
+/// `llm` as shards receive it: the approved providers, without agent CLIs.
+/// brok runs those itself (`brok ask`); an agent that reads `llm` expects
+/// every provider to have a `base_url`.
+pub fn shard_llm(workspace: &Workspace) -> LlmConfig {
+    let mut llm = approved_llm(workspace);
+    llm.providers.retain(|_, provider| !provider.is_cli());
     llm
 }
 
@@ -157,12 +168,18 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
         println!("\n  send your {} to {}", style(&used.variable).cyan().bold(), style(&used.base_url).bold());
     }
     for url in &pending.servers {
-        println!("\n  send your questions, with what brok read, to {}", style(url).bold());
+        match url.strip_prefix("cli:") {
+            Some(command) => println!(
+                "\n  run the agent CLI {} with your questions and what brok read",
+                style(command).cyan().bold()
+            ),
+            None => println!("\n  send your questions, with what brok read, to {}", style(url).bold()),
+        }
     }
     for (asked, source) in &pending.folders {
         println!("\n  read {} ({asked})", style(source).bold());
     }
-    println!("\nA shard is a program that runs as you. Approve only what you trust.");
+    println!("\nA shard or an agent CLI is a program that runs as you. Approve only what you trust.");
     if !args.yes {
         if !ui::interactive() {
             bail!("not a terminal: pass --yes to approve what is listed above");

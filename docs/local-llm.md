@@ -115,6 +115,32 @@ configuration or credential files. Keys are never stored in `brok.yml`, and
 secrets found in retrieved code are redacted before any prompt leaves your
 machine.
 
+## Agent CLIs as models
+
+An agent CLI you already use and are logged in to (Claude Code, Codex, Gemini CLI, Qwen Code) can answer `brok ask`, `brok chat` and Quick Skills (`brok skill run`):
+
+```sh
+brok setup llm --detect              # lists the CLIs on PATH, their version and how to log in
+brok setup llm --detect --json       # [{id, name, path, version, models, login, login_command}]
+brok setup llm --cli claude          # makes it the default (add --model sonnet, or --path <executable>)
+```
+
+```yaml
+llm:
+  default: claude
+  providers:
+    claude: { kind: cli, command: claude, model: sonnet }
+    codex:  { kind: cli, command: codex, model: "", path: /opt/codex/bin/codex }
+```
+
+How it works and what it never does:
+
+- brok runs the CLI as a subprocess in the workspace root, with the question, the retrieved context and the Quick Skill instructions on stdin, and streams what it prints (`brok ask --json` emits the usual `chunk` and `done` events). It stops a CLI that writes nothing for 10 minutes, or goes silent for 3 minutes once answering.
+- **The CLI handles its own login.** brok never opens its credential or configuration files, and does not pass it an API key. `login` in `--detect` is `ok` or `needed` only when the CLI can say so itself (`codex login status`); otherwise it is `unknown`, and a failed answer names the login command.
+- The CLI sends your question to its own vendor: it is a hosted model, so it can never be `llm.fallback`.
+- A CLI provider that only the repository's `brok.yml` names is a program brok would start: like a shard, it waits for `brok trust`, and changing its `command`, `path` or `args` asks again. `brok setup llm --cli` records your approval.
+- An empty `model` (or `default`) keeps the CLI's own default model. Workflows (`--workflow review|panel`) and brok-agent do not use CLI providers yet: brok answers with them itself.
+
 ## Using the same model elsewhere
 
 - **Aider**: `aider --model ollama/qwen2.5-coder:7b` inside your git
