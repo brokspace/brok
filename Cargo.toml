@@ -57,6 +57,7 @@ ignore = "0.4"
 rayon = "1.11"
 memmap2 = "0.9"
 libc = "0.2"
+windows-sys = { version = "0.101", features = ["Win32_System_Threading"] }
 tempfile = "3.20"
 # Only to generate the published JSON Schemas in tests.
 schemars = "1.2"

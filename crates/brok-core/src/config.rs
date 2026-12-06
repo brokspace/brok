@@ -377,6 +377,8 @@ pub struct IndexConfig {
     pub max_chunk_lines: usize,
     /// Chunk store backend.
     pub store: StoreBackend,
+    /// Runs background indexing at low OS priority (brokspace/brok#425).
+    pub low_priority: bool,
 }
 
 impl Default for IndexConfig {
@@ -402,6 +404,7 @@ impl Default for IndexConfig {
             max_file_kb: 512,
             max_chunk_lines: 120,
             store: StoreBackend::Auto,
+            low_priority: true,
         }
     }
 }
@@ -1117,6 +1120,15 @@ fn inline_comment_start(line: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn low_priority_indexing_is_on_by_default_and_can_be_turned_off() {
+        let config = BrokConfig::from_yaml(DEFAULT_TEMPLATE).unwrap();
+        assert!(config.index.low_priority);
+        let off = DEFAULT_TEMPLATE.replace("index:\n", "index:\n  low_priority: false\n");
+        assert_ne!(off, DEFAULT_TEMPLATE);
+        assert!(!BrokConfig::from_yaml(&off).unwrap().index.low_priority);
+    }
 
     #[test]
     fn save_preserves_existing_comments_and_key_order() {
