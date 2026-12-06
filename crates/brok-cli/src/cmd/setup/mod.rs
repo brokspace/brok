@@ -21,7 +21,7 @@ pub struct Args {
 
 #[derive(Debug, clap::Subcommand)]
 enum Command {
-    /// Detect Ollama / LM Studio and pick a model that fits this machine.
+    /// Detect Ollama / LM Studio and pick a model that fits this machine, or use an agent CLI.
     Llm(llm::Args),
     /// Connect coding agents (Claude Code, Cursor, VS Code, Codex): skills + MCP.
     Agents(agents::Args),

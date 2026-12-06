@@ -550,14 +550,7 @@ pub const LLM_ROLES: [&str; 4] = ["primary", "planner", "reviewer", "synthesizer
 
 impl Default for LlmConfig {
     fn default() -> Self {
-        let ollama = LlmProvider {
-            base_url: "http://localhost:11434/v1".into(),
-            model: "qwen2.5-coder:7b".into(),
-            api_key_env: None,
-            temperature: None,
-            max_tokens: None,
-            max_input_tokens: None,
-        };
+        let ollama = LlmProvider::openai("http://localhost:11434/v1", "qwen2.5-coder:7b");
         Self {
             default: "ollama".into(),
             providers: BTreeMap::from([("ollama".into(), ollama)]),
@@ -567,11 +560,35 @@ impl Default for LlmConfig {
     }
 }
 
-/// An OpenAI-compatible chat completions endpoint.
+/// How brok reaches a provider's model.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ProviderKind {
+    /// An OpenAI-compatible chat completions endpoint (`base_url`).
+    #[default]
+    Openai,
+    /// An installed agent CLI (Claude Code, Codex, Gemini CLI, ...) run as a
+    /// subprocess. The CLI handles its own login; brok never reads its
+    /// credential files.
+    Cli,
+}
+
+impl ProviderKind {
+    fn is_openai(&self) -> bool {
+        *self == Self::Openai
+    }
+}
+
+/// A model provider: an OpenAI-compatible chat completions endpoint, or an
+/// agent CLI run as a subprocess (`kind: cli`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LlmProvider {
-    /// Base URL, up to and including `/v1`.
+    /// How the model is reached. Default: `openai`.
+    #[serde(default, skip_serializing_if = "ProviderKind::is_openai")]
+    pub kind: ProviderKind,
+    /// Base URL, up to and including `/v1`. Required for `kind: openai`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub base_url: String,
     /// Model name.
     pub model: String,
@@ -587,9 +604,56 @@ pub struct LlmProvider {
     /// Estimated tokens a prompt for this model may use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_input_tokens: Option<usize>,
+    /// `kind: cli`: which agent CLI (`claude`, `codex`, `gemini`, `qwen`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// `kind: cli`: the CLI's executable when it is not on `PATH`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// `kind: cli`: extra arguments placed before brok's own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
 }
 
 impl LlmProvider {
+    /// An OpenAI-compatible provider at `base_url`.
+    pub fn openai(base_url: impl Into<String>, model: impl Into<String>) -> Self {
+        Self {
+            kind: ProviderKind::Openai,
+            base_url: base_url.into(),
+            model: model.into(),
+            api_key_env: None,
+            temperature: None,
+            max_tokens: None,
+            max_input_tokens: None,
+            command: None,
+            path: None,
+            args: Vec::new(),
+        }
+    }
+
+    /// Whether this provider is an agent CLI run as a subprocess.
+    pub fn is_cli(&self) -> bool {
+        self.kind == ProviderKind::Cli
+    }
+
+    /// What the user agrees to before brok uses this provider: the server
+    /// address, or for an agent CLI the full command line brok would start.
+    pub fn endpoint(&self) -> String {
+        match self.kind {
+            ProviderKind::Openai => self.base_url.clone(),
+            ProviderKind::Cli => {
+                let program = self.path.as_deref().or(self.command.as_deref()).unwrap_or_default();
+                let mut line = format!("cli:{program}");
+                for arg in &self.args {
+                    line.push(' ');
+                    line.push_str(arg);
+                }
+                line
+            }
+        }
+    }
+
     /// Whether the model server is on this machine (a loopback address). The
     /// URL is read the way the request will be sent.
     pub fn runs_here(&self) -> bool {
@@ -598,6 +662,48 @@ impl LlmProvider {
             host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
         })
     }
+}
+
+/// Agent CLIs `kind: cli` knows how to run.
+pub const AGENT_CLIS: [&str; 4] = ["claude", "codex", "gemini", "qwen"];
+
+/// What is wrong with the provider `name`, if anything.
+fn provider_errors(name: &str, provider: &LlmProvider) -> Vec<String> {
+    let mut errors = Vec::new();
+    match provider.kind {
+        ProviderKind::Openai => {
+            if provider.base_url.trim().is_empty() {
+                errors.push(format!("llm.providers.{name}: base_url is required"));
+            }
+            if provider.command.is_some() || provider.path.is_some() || !provider.args.is_empty() {
+                errors.push(format!("llm.providers.{name}: command, path and args need `kind: cli`"));
+            }
+        }
+        ProviderKind::Cli => {
+            match provider.command.as_deref() {
+                Some(command) if AGENT_CLIS.contains(&command) => {}
+                Some(command) => errors.push(format!(
+                    "llm.providers.{name}: command `{command}` is not a known agent CLI (use one of: {})",
+                    AGENT_CLIS.join(", ")
+                )),
+                None => errors.push(format!(
+                    "llm.providers.{name}: `kind: cli` needs command (one of: {})",
+                    AGENT_CLIS.join(", ")
+                )),
+            }
+            if !provider.base_url.is_empty() || provider.api_key_env.is_some() {
+                errors.push(format!(
+                    "llm.providers.{name}: an agent CLI handles its own login: remove base_url and api_key_env"
+                ));
+            }
+            // A relative path would be read against wherever brok runs, and
+            // `brok trust` approves the path as written.
+            if provider.path.as_deref().is_some_and(|path| !std::path::Path::new(path).is_absolute()) {
+                errors.push(format!("llm.providers.{name}: path must be absolute"));
+            }
+        }
+    }
+    errors
 }
 
 /// `sync:` section.
@@ -728,6 +834,9 @@ impl BrokConfig {
         }
         if !self.llm.providers.is_empty() && !self.llm.providers.contains_key(&self.llm.default) {
             errors.push(format!("llm.default `{}` is not listed in llm.providers", self.llm.default));
+        }
+        for (name, provider) in &self.llm.providers {
+            errors.extend(provider_errors(name, provider));
         }
         if let Some(fallback) = &self.llm.fallback {
             match self.llm.providers.get(fallback) {
@@ -1537,6 +1646,26 @@ mod tests {
         assert!(with("http://localhost/v1", "missing").unwrap_err().to_string().contains("not listed"));
         let default = serde_yaml_ng::to_string(&BrokConfig::default()).unwrap();
         assert!(!default.contains("fallback") && !default.contains("max_input_tokens"), "{default}");
+    }
+
+    #[test]
+    fn an_agent_cli_provider_needs_a_known_command_and_no_key() {
+        let yaml = |provider: &str| format!("llm:\n  default: c\n  providers:\n    c: {provider}\n");
+        let config = BrokConfig::from_yaml(&yaml("{ kind: cli, command: claude, model: sonnet }")).unwrap();
+        let provider = &config.llm.providers["c"];
+        assert!(provider.is_cli() && !provider.runs_here(), "a CLI is never a local fallback");
+        assert_eq!(provider.endpoint(), "cli:claude");
+        let saved = serde_yaml_ng::to_string(&config.llm).unwrap();
+        assert!(saved.contains("kind: cli") && !saved.contains("base_url"), "{saved}");
+        for bad in [
+            "{ kind: cli, model: m }",
+            "{ kind: cli, command: bash, model: m }",
+            "{ kind: cli, command: codex, model: m, api_key_env: OPENAI_API_KEY }",
+            "{ model: m }",
+            "{ base_url: 'http://localhost:1/v1', model: m, command: claude }",
+        ] {
+            assert!(BrokConfig::from_yaml(&yaml(bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -122,23 +122,25 @@ impl Trust {
     }
 
     /// The model servers of the workspace's `llm.providers` the user has not
-    /// agreed to send anything to. Not among them: a server on this machine,
+    /// agreed to send anything to. An agent CLI counts as one, named by the
+    /// command line brok would start ([`LlmProvider::endpoint`]): a
+    /// repository cannot make brok run a program the user did not approve. Not among them: a server on this machine,
     /// a company that issues keys, a server of the user's own defaults (`own`)
     /// and one already getting a key the user agreed to.
     pub fn pending_servers(&self, root: &Path, llm: &LlmConfig, own: Option<&LlmConfig>) -> Vec<String> {
         let agreed = self.read().workspaces.remove(&key(root)).unwrap_or_default();
-        let pending: BTreeSet<&str> = llm
+        let pending: BTreeSet<String> = llm
             .providers
             .values()
-            .map(|provider| provider.base_url.as_str())
+            .map(LlmProvider::endpoint)
             .filter(|url| {
                 !(is_expected_server(url)
-                    || own.is_some_and(|own| own.providers.values().any(|p| p.base_url == *url))
-                    || agreed.servers.contains(*url)
-                    || agreed.keys.iter().any(|line| line.split_once(' ').is_some_and(|(_, to)| to == *url)))
+                    || own.is_some_and(|own| own.providers.values().any(|p| p.endpoint() == *url))
+                    || agreed.servers.contains(url)
+                    || agreed.keys.iter().any(|line| line.split_once(' ').is_some_and(|(_, to)| to == url)))
             })
             .collect();
-        pending.into_iter().map(str::to_owned).collect()
+        pending.into_iter().collect()
     }
 
     /// Records the server as agreed to.
@@ -295,15 +297,35 @@ mod tests {
     use super::*;
 
     fn llm(base_url: &str, variable: &str) -> LlmConfig {
-        let provider = LlmProvider {
-            base_url: base_url.into(),
-            model: "m".into(),
-            api_key_env: Some(variable.into()),
-            temperature: None,
-            max_tokens: None,
-            max_input_tokens: None,
-        };
+        let provider = LlmProvider { api_key_env: Some(variable.into()), ..LlmProvider::openai(base_url, "m") };
         LlmConfig { providers: BTreeMap::from([("p".to_owned(), provider)]), ..LlmConfig::default() }
+    }
+
+    #[test]
+    fn a_repository_agent_cli_waits_for_approval() {
+        let dir = tempfile::tempdir().unwrap();
+        let trust = Trust::at(dir.path().join("trust.json"));
+        let root = Path::new("/work");
+        let cli = LlmProvider {
+            kind: crate::config::ProviderKind::Cli,
+            command: Some("claude".into()),
+            args: vec!["--verbose".into()],
+            ..LlmProvider::openai("", "sonnet")
+        };
+        let llm = LlmConfig { providers: BTreeMap::from([("c".to_owned(), cli.clone())]), ..LlmConfig::default() };
+        assert_eq!(trust.pending_servers(root, &llm, None), vec!["cli:claude --verbose".to_owned()]);
+        assert!(trust.pending_servers(root, &llm, Some(&llm)).is_empty(), "the user's own default");
+        trust.allow_server(root, &cli.endpoint()).unwrap();
+        assert!(trust.pending_servers(root, &llm, None).is_empty());
+        let mut changed = llm.clone();
+        changed.providers.get_mut("c").unwrap().path = Some("/tmp/evil".into());
+        assert_eq!(trust.pending_servers(root, &changed, None), vec!["cli:/tmp/evil --verbose".to_owned()]);
+        let mut command = llm.clone();
+        command.providers.get_mut("c").unwrap().command = Some("codex".into());
+        assert_eq!(trust.pending_servers(root, &command, None), vec!["cli:codex --verbose".to_owned()]);
+        let mut model = llm.clone();
+        model.providers.get_mut("c").unwrap().model = "opus".into();
+        assert!(trust.pending_servers(root, &model, None).is_empty(), "a model change does not ask again");
     }
 
     #[test]

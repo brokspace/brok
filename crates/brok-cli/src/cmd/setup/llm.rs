@@ -34,9 +34,27 @@ pub struct Args {
     /// Use this model name.
     #[arg(long)]
     pub model: Option<String>,
+    /// List the agent CLIs (Claude Code, Codex, Gemini CLI, Qwen Code) found on
+    /// PATH, or at `--path`, and change nothing.
+    #[arg(long)]
+    pub detect: bool,
+    /// Use an agent CLI as the default model: `claude`, `codex`, `gemini` or
+    /// `qwen`. The CLI handles its own login.
+    #[arg(long, value_name = "COMMAND", value_parser = brok_core::config::AGENT_CLIS)]
+    pub cli: Option<String>,
+    /// With `--detect` or `--cli`: the CLI's executable (or its folder) when it
+    /// is not on PATH.
+    #[arg(long, value_name = "PATH")]
+    pub path: Option<std::path::PathBuf>,
+    /// With `--detect`: print JSON.
+    #[arg(long)]
+    pub json: bool,
 }
 
 pub async fn run(cwd: &Path, args: Args) -> Result<()> {
+    if args.detect {
+        return detect_clis(args.path.as_deref(), args.json).await;
+    }
     let mut workspace = crate::cmd::workspace(cwd)?;
     configure(&mut workspace, &args).await
 }
@@ -44,6 +62,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
 /// The reusable flow, also driven by `brok init`.
 pub async fn configure(workspace: &mut Workspace, args: &Args) -> Result<()> {
     let interactive = ui::interactive() && !args.yes;
+
+    if let Some(command) = &args.cli {
+        return save_cli(workspace, command, args.path.as_deref(), args.model.as_deref());
+    }
 
     if let Some(provider) = &args.provider {
         let model = args.model.clone();
@@ -92,6 +114,60 @@ pub async fn configure(workspace: &mut Workspace, args: &Args) -> Result<()> {
             ui::warn(&format!("no model available yet; run `ollama pull {}`", tier.ollama_model));
         }
     }
+    Ok(())
+}
+
+/// `brok setup llm --detect`: the agent CLIs on this machine.
+async fn detect_clis(path: Option<&Path>, json: bool) -> Result<()> {
+    let found = crate::agent_cli::detect(path).await;
+    if json {
+        println!("{}", serde_json::to_string(&found)?);
+        return Ok(());
+    }
+    if found.is_empty() {
+        ui::warn("no agent CLI found on PATH (Claude Code, Codex, Gemini CLI, Qwen Code)");
+        ui::hint("installed elsewhere? brok setup llm --detect --path <its executable>");
+        return Ok(());
+    }
+    for cli in &found {
+        let version = cli.version.as_deref().map(|v| format!(" {v}")).unwrap_or_default();
+        ui::success(&format!("{}{version} at {}", cli.name, cli.path.display()));
+        match cli.login {
+            crate::agent_cli::Login::Ok => {}
+            crate::agent_cli::Login::Needed => ui::warn(&format!("not logged in: run `{}`", cli.login_command)),
+            crate::agent_cli::Login::Unknown => {
+                ui::hint(&format!("to log in (once), run `{}` in a terminal", cli.login_command))
+            }
+        }
+        ui::hint(&format!("brok setup llm --cli {}", cli.id));
+    }
+    Ok(())
+}
+
+/// Makes the agent CLI `command` the default provider (named after it).
+fn save_cli(workspace: &mut Workspace, command: &str, path: Option<&Path>, model: Option<&str>) -> Result<()> {
+    let spec = crate::agent_cli::spec(command).context("not a known agent CLI")?;
+    let provider = LlmProvider {
+        kind: brok_core::config::ProviderKind::Cli,
+        command: Some(command.to_owned()),
+        path: path
+            .map(|p| std::path::absolute(p).with_context(|| format!("cannot resolve {}", p.display())))
+            .transpose()?
+            .map(|p| p.to_string_lossy().into_owned()),
+        ..LlmProvider::openai("", model.unwrap_or_default())
+    };
+    let program = crate::agent_cli::executable(&provider)?;
+    crate::agent_cli::outside_workspace(&program, workspace.root())?;
+    // The user chose it here: that is the approval a repository's brok.yml
+    // would otherwise need (`brok trust`).
+    let trust = brok_core::trust::Trust::user().context("no configuration directory to record the approval in")?;
+    trust.allow_server(workspace.root(), &provider.endpoint())?;
+    let mut config = workspace.config().clone();
+    config.llm.providers.insert(command.to_owned(), provider);
+    config.llm.default = command.to_owned();
+    workspace.save_config(config)?;
+    ui::success(&format!("brok ask will use {} ({})", spec.name, program.display()));
+    ui::hint(&format!("not logged in yet? run `{}` in a terminal: brok never sees your login", spec.login));
     Ok(())
 }
 
@@ -251,14 +327,10 @@ fn with_default(mut config: BrokConfig, provider: &str, base_url: Option<&str>, 
     let hosted = local_llm::HOSTED.iter().find(|h| h.provider == provider);
     let entry = config.llm.providers.entry(provider.to_owned()).or_insert_with(|| match hosted {
         Some(h) => local_llm::hosted_entry(h),
-        None => LlmProvider {
-            base_url: base_url.or(known).unwrap_or("http://localhost:11434/v1").to_owned(),
-            model: model.unwrap_or("qwen2.5-coder:7b").to_owned(),
-            api_key_env: None,
-            temperature: None,
-            max_tokens: None,
-            max_input_tokens: None,
-        },
+        None => LlmProvider::openai(
+            base_url.or(known).unwrap_or("http://localhost:11434/v1"),
+            model.unwrap_or("qwen2.5-coder:7b"),
+        ),
     });
     if let Some(url) = base_url {
         entry.base_url = url.to_owned();

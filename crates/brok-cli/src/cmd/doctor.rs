@@ -148,6 +148,17 @@ fn hosted_keys(hosted: &[local_llm::Hosted], report: &mut Report) {
 /// Whether the provider `name` can answer.
 async fn check_model(llm: &LlmConfig, name: &str, label: &str, report: &mut Report) {
     match llm.providers.get(name) {
+        Some(provider) if provider.is_cli() => match crate::agent_cli::executable(provider) {
+            Ok(program) => {
+                let login = provider
+                    .command
+                    .as_deref()
+                    .and_then(crate::agent_cli::spec)
+                    .map_or_else(String::new, |spec| format!("; its own login: `{}`", spec.login));
+                report.line(Status::Ok, label, &format!("{name}: agent CLI {}{login}", program.display()), None);
+            }
+            Err(e) => report.line(Status::Warn, label, &format!("{name}: {e:#}"), Some("brok setup llm --detect")),
+        },
         Some(provider) => {
             let missing_key = provider.api_key_env.as_ref().filter(|var| std::env::var_os(var).is_none());
             if let Some(var) = missing_key {

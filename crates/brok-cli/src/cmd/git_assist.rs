@@ -140,7 +140,7 @@ async fn ask_model(cwd: &Path, args: ReviewArgs) -> Result<()> {
         history: Vec::new(),
         workflow: None,
     };
-    ask::answer(&client, &request, Output::text_or_json(args.json), &workspace.config().llm).await.map(drop)
+    ask::answer(&client, &request, Output::text_or_json(args.json), &workspace).await.map(drop)
 }
 
 /// The `git diff` to review and how to call it, or what to do first when
@@ -200,7 +200,7 @@ pub async fn commit(cwd: &Path, args: CommitArgs) -> Result<()> {
         workflow: None,
     };
     let spinner = ui::spinner("Writing the commit message");
-    let answer = ask::answer(&client, &request, Output::Silent, &workspace.config().llm).await;
+    let answer = ask::answer(&client, &request, Output::Silent, &workspace).await;
     spinner.finish_and_clear();
     let message = clean_message(&answer?);
     if message.is_empty() {

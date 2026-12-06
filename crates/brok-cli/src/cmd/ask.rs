@@ -5,8 +5,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use brok_core::config::LlmConfig;
-use brok_sdk::payload::{AskChunk, AskDone, AskFailed, AskRequest};
+use brok_core::Workspace;
+use brok_core::config::LlmProvider;
+use brok_core::memory::mask_secrets;
+use brok_sdk::payload::{AskChunk, AskDone, AskFailed, AskRequest, ChatRole, SearchRequest, SearchResults, SourceRef};
 use brok_sdk::{BrokClient, Event};
 use console::style;
 use serde_json::json;
@@ -68,7 +70,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         history,
         workflow: args.workflow,
     };
-    answer(&client, &request, Output::text_or_json(args.json), &workspace.config().llm).await.map(drop)
+    answer(&client, &request, Output::text_or_json(args.json), &workspace).await.map(drop)
 }
 
 /// Where answer fragments go.
@@ -94,13 +96,18 @@ impl Output {
 
 /// Sends `request` to the agent and streams the answer to stdout (sources
 /// go to stderr so the answer can be piped). Returns the full answer.
-pub async fn stream(client: &BrokClient, request: &AskRequest, llm: &LlmConfig) -> Result<String> {
-    answer(client, request, Output::Terminal, llm).await
+pub async fn stream(client: &BrokClient, request: &AskRequest, workspace: &Workspace) -> Result<String> {
+    answer(client, request, Output::Terminal, workspace).await
 }
 
 /// Sends `request` and returns the full answer text.
-pub async fn answer(client: &BrokClient, request: &AskRequest, output: Output, llm: &LlmConfig) -> Result<String> {
-    answer_done(client, request, output, llm).await.map(|(text, _)| text)
+pub async fn answer(
+    client: &BrokClient,
+    request: &AskRequest,
+    output: Output,
+    workspace: &Workspace,
+) -> Result<String> {
+    answer_done(client, request, output, workspace).await.map(|(text, _)| text)
 }
 
 /// Sends `request` and returns the full answer text and who answered it.
@@ -108,15 +115,21 @@ pub async fn answer_done(
     client: &BrokClient,
     request: &AskRequest,
     output: Output,
-    llm: &LlmConfig,
+    workspace: &Workspace,
 ) -> Result<(String, AskDone)> {
+    let llm = &workspace.config().llm;
     let mut waiting = (output == Output::Terminal && ui::interactive())
         .then(|| ui::spinner("Thinking (a local model on a CPU can take a minute or more)"));
     let started = Instant::now();
     let mut first_token = None;
     let asked = request.provider.as_deref().unwrap_or(&llm.default);
     let fallback = llm.fallback.as_deref().map(|fallback| (asked, fallback));
-    let result = receive(client, request, output, fallback, &mut waiting, &mut first_token).await;
+    let result = match llm.providers.get(asked).filter(|provider| provider.is_cli()) {
+        Some(provider) => {
+            answer_with_cli(client, workspace, request, (asked, provider), output, &mut waiting, &mut first_token).await
+        }
+        None => receive(client, request, output, fallback, &mut waiting, &mut first_token).await,
+    };
     if let Some(spinner) = waiting {
         spinner.finish_and_clear();
     }
@@ -201,6 +214,127 @@ async fn receive(
     }
 }
 
+/// Answers with an agent CLI (`kind: cli`) run by brok itself as a
+/// subprocess: context comes from the index service, the prompt goes to the
+/// CLI on stdin, and its output streams as `chunk` events and ends with
+/// `done`, like an answer of the agent.
+async fn answer_with_cli(
+    client: &BrokClient,
+    workspace: &Workspace,
+    request: &AskRequest,
+    (name, provider): (&str, &LlmProvider),
+    output: Output,
+    waiting: &mut Option<indicatif::ProgressBar>,
+    first_token: &mut Option<Instant>,
+) -> Result<(String, AskDone)> {
+    // Same consent as a model server: a command line that only the
+    // repository's brok.yml names is not started.
+    let approved = super::trust::approved_llm(workspace);
+    if !approved.providers.contains_key(name) {
+        bail!(
+            "the agent CLI of provider `{name}` ({}) is not used: you have not approved it on this machine. Run `brok trust`",
+            provider.endpoint()
+        );
+    }
+    if request.workflow.as_deref().is_some_and(|w| w != "single") {
+        bail!("an agent CLI answers alone: workflows need the agent (drop --workflow, or choose another provider)");
+    }
+    let limit = request.context_chunks.unwrap_or(workspace.config().search.limit);
+    let hits = if limit == 0 {
+        Vec::new()
+    } else {
+        let search = SearchRequest::new(request.prompt.clone()).limit(limit);
+        match client.call::<SearchRequest, SearchResults>(&search, Duration::from_secs(60)).await {
+            Ok(results) => results.hits,
+            Err(e) => {
+                ui::warn(&format!("answering without workspace context: {e}"));
+                Vec::new()
+            }
+        }
+    };
+    let prompt = cli_prompt(request, &hits);
+    let sources = hits
+        .iter()
+        .map(|hit| SourceRef {
+            path: hit.path.clone(),
+            start_line: hit.start_line,
+            end_line: hit.end_line,
+            symbol: hit.symbol.clone(),
+        })
+        .collect();
+
+    let mut stdout = std::io::stdout().lock();
+    let limits = crate::agent_cli::Limits { first_output: FIRST_TOKEN_TIMEOUT, idle: IDLE_TIMEOUT };
+    let text = crate::agent_cli::run(provider, workspace.root(), &prompt, limits, |piece| {
+        if let Some(spinner) = waiting.take() {
+            spinner.finish_and_clear();
+        }
+        first_token.get_or_insert_with(Instant::now);
+        match output {
+            Output::Terminal => stdout.write_all(piece.as_bytes())?,
+            Output::Json => writeln!(stdout, "{}", json!({ "type": "chunk", "text": piece }))?,
+            Output::Silent => {}
+        }
+        stdout.flush()?;
+        Ok(())
+    })
+    .await?;
+    let done = AskDone { provider: name.to_owned(), model: provider.model.clone(), sources, ..Default::default() };
+    match output {
+        Output::Terminal => {
+            if !text.ends_with('\n') {
+                writeln!(stdout)?;
+            }
+            print_sources(&done);
+        }
+        Output::Json => {
+            writeln!(stdout, "{}", done_event(&done, None))?;
+            stdout.flush()?;
+        }
+        Output::Silent => {}
+    }
+    Ok((text, done))
+}
+
+/// One prompt for an agent CLI: Quick Skill instructions, workspace context,
+/// earlier turns, then the question. Secrets in the instructions, the context
+/// and the earlier turns are masked first, as the agent does before a prompt
+/// leaves the machine: the CLI sends it to its vendor.
+fn cli_prompt(request: &AskRequest, hits: &[brok_sdk::payload::SearchHit]) -> String {
+    let mut prompt = String::new();
+    if let Some(skill) = &request.skill {
+        prompt.push_str(&format!(
+            "Follow these instructions ({}):\n\n{}\n\n",
+            skill.name,
+            mask_secrets(&skill.instructions)
+        ));
+    }
+    if !hits.is_empty() {
+        prompt.push_str("Context from the workspace:\n\n");
+        for hit in hits {
+            prompt.push_str(&format!(
+                "--- {}:{}-{}\n{}\n\n",
+                hit.path,
+                hit.start_line,
+                hit.end_line,
+                mask_secrets(&hit.content)
+            ));
+        }
+    }
+    if !request.history.is_empty() {
+        prompt.push_str("Conversation so far:\n\n");
+        for turn in &request.history {
+            let who = match turn.role {
+                ChatRole::User => "User",
+                ChatRole::Assistant => "Assistant",
+            };
+            prompt.push_str(&format!("{who}: {}\n\n", mask_secrets(&turn.content)));
+        }
+    }
+    prompt.push_str(&request.prompt);
+    prompt
+}
+
 /// The provider that was asked, when the answer came from the fallback
 /// instead. `fallback` is `(asked, fallback)`.
 fn replaced_provider<'a>(fallback: Option<(&'a str, &str)>, answered: &str) -> Option<&'a str> {
@@ -258,6 +392,26 @@ fn print_sources(done: &AskDone) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cli_prompt_masks_secrets() {
+        let secret = "sk-abcdefghijklmnopqrstuvwxyz123456";
+        let request: AskRequest = serde_json::from_value(json!({
+            "prompt": "what does it do?",
+            "history": [{ "role": "user", "content": format!("my key is {secret}") }],
+            "skill": { "name": "s", "instructions": format!("api_key = \"{secret}\"") },
+        }))
+        .unwrap();
+        let hit: brok_sdk::payload::SearchHit = serde_json::from_value(json!({
+            "chunk_id": "c", "partition": "p", "path": "src/a.rs", "language": "rust", "kind": "function",
+            "start_line": 1, "end_line": 2, "score": 1.0,
+            "content": format!("let token = \"{secret}\";"),
+        }))
+        .unwrap();
+        let prompt = cli_prompt(&request, &[hit]);
+        assert!(!prompt.contains("abcdefghij"), "{prompt}");
+        assert!(prompt.contains("src/a.rs:1-2") && prompt.ends_with("what does it do?"), "{prompt}");
+    }
 
     #[test]
     fn the_done_event_carries_usage_only_when_reported() {

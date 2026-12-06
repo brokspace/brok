@@ -70,10 +70,12 @@ impl Pending {
                 used.variable, used.base_url
             )
         });
-        let servers = self
-            .servers
-            .iter()
-            .map(|url| format!("the model server {url} is not used: you have not approved it on this machine"));
+        let servers = self.servers.iter().map(|url| match url.strip_prefix("cli:") {
+            Some(command) => {
+                format!("the agent CLI `{command}` is not started: you have not approved it on this machine")
+            }
+            None => format!("the model server {url} is not used: you have not approved it on this machine"),
+        });
         let folders = self
             .folders
             .iter()
@@ -103,7 +105,34 @@ fn pending_folders(workspace: &Workspace) -> Vec<(String, String)> {
 pub fn approved_llm(workspace: &Workspace) -> LlmConfig {
     let pending = pending_servers(workspace);
     let mut llm = workspace.config().llm.clone();
-    llm.providers.retain(|_, provider| !pending.contains(&provider.base_url));
+    llm.providers.retain(|_, provider| !pending.contains(&provider.endpoint()));
+    llm
+}
+
+/// `llm` as shards receive it: the approved providers, without agent CLIs.
+/// brok runs those itself (`brok ask`); an agent that reads `llm` expects
+/// every provider to have a `base_url`.
+pub fn shard_llm(workspace: &Workspace) -> LlmConfig {
+    without_cli(approved_llm(workspace))
+}
+
+/// `llm` without its agent CLIs, and without names that pointed at them: a
+/// `default` that named one becomes the fallback, `ollama` or the first
+/// provider left (empty when none is), and such roles and fallback are
+/// dropped, so a shard never asks for a provider it was not given.
+fn without_cli(mut llm: LlmConfig) -> LlmConfig {
+    llm.providers.retain(|_, provider| !provider.is_cli());
+    let known = |name: &str| llm.providers.contains_key(name);
+    let fallback = llm.fallback.take().filter(|name| known(name));
+    llm.roles.retain(|_, name| known(name));
+    if !known(&llm.default) {
+        llm.default = fallback
+            .clone()
+            .or_else(|| known("ollama").then(|| "ollama".to_owned()))
+            .or_else(|| llm.providers.keys().next().cloned())
+            .unwrap_or_default();
+    }
+    llm.fallback = fallback;
     llm
 }
 
@@ -157,12 +186,18 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
         println!("\n  send your {} to {}", style(&used.variable).cyan().bold(), style(&used.base_url).bold());
     }
     for url in &pending.servers {
-        println!("\n  send your questions, with what brok read, to {}", style(url).bold());
+        match url.strip_prefix("cli:") {
+            Some(command) => println!(
+                "\n  run the agent CLI {} with your questions and what brok read",
+                style(command).cyan().bold()
+            ),
+            None => println!("\n  send your questions, with what brok read, to {}", style(url).bold()),
+        }
     }
     for (asked, source) in &pending.folders {
         println!("\n  read {} ({asked})", style(source).bold());
     }
-    println!("\nA shard is a program that runs as you. Approve only what you trust.");
+    println!("\nA shard or an agent CLI is a program that runs as you. Approve only what you trust.");
     if !args.yes {
         if !ui::interactive() {
             bail!("not a terminal: pass --yes to approve what is listed above");
@@ -186,4 +221,37 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
     }
     ui::success("Approved. Run `brok restart` to apply it.");
     Ok(())
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+    use brok_core::config::{LlmProvider, ProviderKind};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn shards_never_get_names_of_agent_clis() {
+        let cli = LlmProvider {
+            kind: ProviderKind::Cli,
+            command: Some("claude".into()),
+            ..LlmProvider::openai("", "sonnet")
+        };
+        let local = LlmProvider::openai("http://localhost:1234/v1", "m");
+        let llm = LlmConfig {
+            default: "claude".into(),
+            providers: BTreeMap::from([("claude".into(), cli), ("lm".into(), local)]),
+            fallback: Some("claude".into()),
+            roles: BTreeMap::from([("reviewer".into(), "claude".into()), ("planner".into(), "lm".into())]),
+        };
+        let shard = without_cli(llm.clone());
+        assert_eq!(shard.default, "lm");
+        assert_eq!(shard.fallback, None);
+        assert_eq!(shard.roles, BTreeMap::from([("planner".into(), "lm".into())]));
+        assert!(!shard.providers.contains_key("claude"));
+
+        let mut only_cli = llm;
+        only_cli.providers.remove("lm");
+        let shard = without_cli(only_cli);
+        assert!(shard.providers.is_empty() && shard.default.is_empty() && shard.roles.is_empty());
+    }
 }

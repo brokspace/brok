@@ -225,7 +225,7 @@
     },
     "LlmProvider": {
       "additionalProperties": false,
-      "description": "An OpenAI-compatible chat completions endpoint.",
+      "description": "A model provider: an OpenAI-compatible chat completions endpoint, or an\nagent CLI run as a subprocess (`kind: cli`).",
       "properties": {
         "api_key_env": {
           "description": "Environment variable holding the API key (never the key itself).",
@@ -234,9 +234,27 @@
             "null"
           ]
         },
+        "args": {
+          "description": "`kind: cli`: extra arguments placed before brok's own.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "base_url": {
-          "description": "Base URL, up to and including `/v1`.",
+          "description": "Base URL, up to and including `/v1`. Required for `kind: openai`.",
           "type": "string"
+        },
+        "command": {
+          "description": "`kind: cli`: which agent CLI (`claude`, `codex`, `gemini`, `qwen`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/ProviderKind",
+          "description": "How the model is reached. Default: `openai`."
         },
         "max_input_tokens": {
           "description": "Estimated tokens a prompt for this model may use.",
@@ -260,6 +278,13 @@
           "description": "Model name.",
           "type": "string"
         },
+        "path": {
+          "description": "`kind: cli`: the CLI's executable when it is not on `PATH`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "temperature": {
           "description": "Sampling temperature.",
           "format": "float",
@@ -270,7 +295,6 @@
         }
       },
       "required": [
-        "base_url",
         "model"
       ],
       "type": "object"
@@ -449,6 +473,21 @@
         {
           "const": "vault",
           "description": "Every Markdown note of the vault, read only.",
+          "type": "string"
+        }
+      ]
+    },
+    "ProviderKind": {
+      "description": "How brok reaches a provider's model.",
+      "oneOf": [
+        {
+          "const": "openai",
+          "description": "An OpenAI-compatible chat completions endpoint (`base_url`).",
+          "type": "string"
+        },
+        {
+          "const": "cli",
+          "description": "An installed agent CLI (Claude Code, Codex, Gemini CLI, ...) run as a\nsubprocess. The CLI handles its own login; brok never reads its\ncredential files.",
           "type": "string"
         }
       ]

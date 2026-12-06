@@ -109,7 +109,7 @@ async fn ask(cwd: &Path, provider: Option<&str>, request: &ModelRequest) -> Mode
     };
     let timeout = Duration::from_secs(config.review.model.timeout_secs.max(1));
     let spinner = ui::interactive().then(|| ui::spinner("Waiting for the model's review"));
-    let answer = tokio::time::timeout(timeout, ask::answer_done(&client, &ask, Output::Silent, llm)).await;
+    let answer = tokio::time::timeout(timeout, ask::answer_done(&client, &ask, Output::Silent, &workspace)).await;
     if let Some(spinner) = spinner {
         spinner.finish_and_clear();
     }

@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Agent CLIs as models: a provider with `kind: cli` (`command: claude | codex | gemini | qwen`, optional `path`, `model` and `args`) is run by brok as a subprocess for `brok ask`, `brok chat`, Quick Skills and commit messages, with the prompt on stdin and its output streamed as the usual `chunk` and `done` events. `brok setup llm --detect [--json] [--path <executable>]` lists the CLIs found with their version and login command, and `brok setup llm --cli <command>` makes one the default. The CLI handles its own login: brok never reads its credential files (a test checks the sources). A CLI that only a repository's `brok.yml` names waits for `brok trust` like a shard; secrets in the context, earlier turns and Quick Skill instructions are masked before the prompt reaches the CLI; `path` must be absolute and outside the workspace; shards and brok-agent do not receive CLI providers yet, and a `default`, role or fallback naming one is dropped from what they get ([#441](https://github.com/brokspace/brok/issues/441)).
+
 - `brok ask --json` reports the provider's token counts in the `done` event
   (`"usage": {"input_tokens", "output_tokens"}`), and plain `brok ask` prints
   them after the sources. The `llm-answer` benchmark records them with
