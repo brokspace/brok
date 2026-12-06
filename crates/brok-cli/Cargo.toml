@@ -54,6 +54,7 @@ serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
 sysinfo.workspace = true
+futures.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true

@@ -93,6 +93,9 @@ pub struct Check {
     /// What is wrong and what to do.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// A caveat when `ok` is true, such as `login not verified` for an agent CLI.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 pub async fn run(cwd: &Path, command: Command) -> Result<()> {
@@ -124,7 +127,10 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             for c in &checks {
                 let latency = c.latency_ms.map(|ms| format!(" ({ms} ms)")).unwrap_or_default();
                 match &c.error {
-                    None => ui::success(&format!("{}{latency}", c.id)),
+                    None => {
+                        let note = c.note.as_deref().map(|n| format!(" ({n})")).unwrap_or_default();
+                        ui::success(&format!("{}{latency}{note}", c.id));
+                    }
                     Some(error) => ui::warn(&format!("{}: {error}", c.id)),
                 }
             }
@@ -165,33 +171,34 @@ pub async fn models(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Cat
         bail!("no provider `{name}` in llm.providers (brok llm models lists them)");
     }
     let pending = pending(workspace);
-    let mut out = Vec::new();
-    for (id, provider) in &llm.providers {
-        if only.is_some_and(|name| name != id) {
-            continue;
-        }
-        let (reported, error) = match blocked(provider, &pending) {
-            Some(error) => (None, Some(error)),
-            None if provider.is_cli() => (None, None),
-            None => match list(provider).await {
-                Ok(models) => (Some(models), None),
-                Err(error) => (None, Some(error)),
-            },
-        };
-        let (source, models) = match reported {
-            Some(models) => (Source::Reported, models),
-            None => (Source::Suggested, suggestions(id, provider)),
-        };
-        out.push(Catalog {
-            id: id.clone(),
-            kind: kind_of(provider),
-            default: *id == llm.default,
-            model: provider.model.clone(),
-            source,
-            models,
-            error,
+    let catalogs =
+        llm.providers.iter().filter(|(id, _)| only.is_none_or(|name| name == id.as_str())).map(|(id, provider)| {
+            let pending = &pending;
+            async move {
+                let (reported, error) = match blocked(provider, pending) {
+                    Some(error) => (None, Some(error)),
+                    None if provider.is_cli() => (None, None),
+                    None => match list(provider).await {
+                        Ok(models) => (Some(models), None),
+                        Err(error) => (None, Some(error)),
+                    },
+                };
+                let (source, models) = match reported {
+                    Some(models) => (Source::Reported, models),
+                    None => (Source::Suggested, suggestions(id, provider)),
+                };
+                Catalog {
+                    id: id.clone(),
+                    kind: kind_of(provider),
+                    default: *id == llm.default,
+                    model: provider.model.clone(),
+                    source,
+                    models,
+                    error,
+                }
+            }
         });
-    }
+    let out = futures::future::join_all(catalogs).await;
     Ok(out)
 }
 
@@ -265,7 +272,7 @@ fn host(base_url: &str) -> String {
     reqwest::Url::parse(base_url)
         .ok()
         .and_then(|u| u.host_str().map(|h| u.port().map(|p| format!("{h}:{p}")).unwrap_or_else(|| h.to_owned())))
-        .unwrap_or_else(|| base_url.to_owned())
+        .unwrap_or_else(|| "the provider (base_url is not a URL)".to_owned())
 }
 
 fn unreachable_message(base_url: &str, error: &reqwest::Error) -> String {
@@ -280,17 +287,27 @@ fn unreachable_message(base_url: &str, error: &reqwest::Error) -> String {
 /// One result per configured provider.
 pub async fn check(workspace: &Workspace) -> Vec<Check> {
     let pending = pending(workspace);
-    let mut out = Vec::new();
-    for (id, provider) in &workspace.config().llm.providers {
+    let checks = workspace.config().llm.providers.iter().map(|(id, provider)| {
+        let pending = &pending;
+        async move { check_one(workspace, id, provider, pending).await }
+    });
+    futures::future::join_all(checks).await
+}
+
+async fn check_one(workspace: &Workspace, id: &str, provider: &LlmProvider, pending: &[String]) -> Check {
+    {
         let kind = kind_of(provider);
-        let result = if let Some(error) = blocked(provider, &pending) {
-            Check { id: id.clone(), kind, ok: false, latency_ms: None, error: Some(error) }
+        if let Some(error) = blocked(provider, pending) {
+            Check { id: id.to_owned(), kind, ok: false, latency_ms: None, error: Some(error), note: None }
         } else if provider.is_cli() {
             let error = agent_cli::executable(provider)
                 .and_then(|program| agent_cli::outside_workspace(&program, workspace.root()))
                 .err()
                 .map(|e| e.to_string());
-            Check { id: id.clone(), kind, ok: error.is_none(), latency_ms: None, error }
+            // Only the executable is found; the CLI is not started, so the
+            // login is not verified.
+            let note = error.is_none().then(|| "login not verified".to_owned());
+            Check { id: id.to_owned(), kind, ok: error.is_none(), latency_ms: None, error, note }
         } else {
             let started = Instant::now();
             match list(provider).await {
@@ -300,14 +317,14 @@ pub async fn check(workspace: &Workspace) -> Vec<Check> {
                         && !provider.model.is_empty()
                         && !local_llm::has_model(&models, &provider.model);
                     let error = missing.then(|| format!("the server has no model `{}`", provider.model));
-                    Check { id: id.clone(), kind, ok: error.is_none(), latency_ms, error }
+                    Check { id: id.to_owned(), kind, ok: error.is_none(), latency_ms, error, note: None }
                 }
-                Err(error) => Check { id: id.clone(), kind, ok: false, latency_ms: None, error: Some(error) },
+                Err(error) => {
+                    Check { id: id.to_owned(), kind, ok: false, latency_ms: None, error: Some(error), note: None }
+                }
             }
-        };
-        out.push(result);
+        }
     }
-    out
 }
 
 #[cfg(test)]
@@ -331,7 +348,8 @@ mod tests {
 
     #[test]
     fn json_fields_match_the_documented_shape() {
-        let check = Check { id: "ollama".into(), kind: Kind::Api, ok: true, latency_ms: Some(3), error: None };
+        let check =
+            Check { id: "ollama".into(), kind: Kind::Api, ok: true, latency_ms: Some(3), error: None, note: None };
         assert_eq!(serde_json::to_string(&check).unwrap(), r#"{"id":"ollama","kind":"api","ok":true,"latency_ms":3}"#);
     }
 
@@ -339,5 +357,66 @@ mod tests {
     fn host_never_shows_a_path_or_query() {
         assert_eq!(host("https://api.example.com/v1?key=x"), "api.example.com");
         assert_eq!(host("http://localhost:11434/v1"), "localhost:11434");
+        assert!(!host("not a url secret-token").contains("secret-token"));
+    }
+
+    /// Serves one canned HTTP response on a local port and returns its base URL.
+    async fn serve_once(status: &'static str, body: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            let reply = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(reply.as_bytes()).await;
+        });
+        format!("http://{addr}/v1")
+    }
+
+    fn api(base_url: &str, key_env: Option<&str>) -> LlmProvider {
+        LlmProvider { api_key_env: key_env.map(str::to_owned), ..LlmProvider::openai(base_url, "m1") }
+    }
+
+    #[tokio::test]
+    async fn list_reads_and_sorts_the_model_list() {
+        let base = serve_once("200 OK", r#"{"data":[{"id":"m2"},{"id":"m1"},{"id":"m1"}]}"#).await;
+        assert_eq!(list(&api(&base, None)).await.unwrap(), ["m1", "m2"]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_key_is_named_but_never_shown() {
+        // PATH is always set, so it stands in for a key without touching the environment.
+        let key = std::env::var("PATH").unwrap();
+        let base = serve_once("401 Unauthorized", "{}").await;
+        let error = list(&api(&base, Some("PATH"))).await.unwrap_err();
+        assert!(error.contains("refused the API key"), "{error}");
+        assert!(!error.contains(&key), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_missing_key_variable_is_named() {
+        let error = list(&api("http://127.0.0.1:9/v1", Some("BROK_TEST_LLM_KEY_UNSET"))).await.unwrap_err();
+        assert!(error.contains("BROK_TEST_LLM_KEY_UNSET"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_server_says_so() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let error = list(&api(&format!("http://{addr}/v1"), None)).await.unwrap_err();
+        assert!(error.contains("does not answer") || error.contains("did not answer"), "{error}");
+    }
+
+    #[test]
+    fn a_pending_provider_is_blocked() {
+        let provider = api("http://127.0.0.1:9/v1", None);
+        assert!(blocked(&provider, &[provider.endpoint()]).unwrap().contains("brok trust"));
+        assert!(blocked(&provider, &[]).is_none());
     }
 }

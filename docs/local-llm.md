@@ -119,10 +119,10 @@ machine.
 
 ```sh
 brok llm models --json [--provider <id>]   # [{id, kind, default, model, source, models, error?}]
-brok llm check --json                      # [{id, kind: "api"|"cli", ok, latency_ms?, error?}]
+brok llm check --json                      # [{id, kind: "api"|"cli", ok, latency_ms?, error?, note?}]
 ```
 
-`brok llm models` asks each configured provider for its models (`GET /models`: Ollama lists its pulled tags this way). When a provider cannot list them, `source` is `suggested` and `models` holds the configured model plus the names brok knows for that hosted provider or agent CLI; any other name may be typed in. `brok llm check` reports whether each provider answers and how fast; for an agent CLI it only finds the executable and never starts it or reads its login.
+`brok llm models` asks each configured provider for its models (`GET /models`: Ollama lists its pulled tags this way). When a provider cannot list them, `source` is `suggested` and `models` holds the configured model plus the names brok knows for that hosted provider or agent CLI; any other name may be typed in. `brok llm check` reports whether each provider answers and how fast; Providers are queried at the same time, each with a 5 second limit. For an agent CLI it only finds the executable and never starts it or reads its login, so `ok` comes with `note: "login not verified"`; its `models` are always suggestions, by design, since listing them would mean starting the CLI. `default` only says which provider `llm.default` names: check `error` to see whether it can be used (for example while it awaits `brok trust`). With `--json`, failures before any provider is queried (an unknown `--provider`, a workspace that does not load) exit non-zero with a plain message on stderr.
 
 API keys are read only from the variable named in `api_key_env`, sent only to that provider's server and never printed. A provider that only the repository's `brok.yml` names is not contacted until `brok trust` approves it. Local providers work offline.
 

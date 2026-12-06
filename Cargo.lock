@@ -724,6 +724,7 @@ dependencies = [
  "console",
  "dialoguer",
  "embed-manifest",
+ "futures",
  "indicatif",
  "openssl",
  "reqwest 0.13.5",
