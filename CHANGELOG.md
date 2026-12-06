@@ -21,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Documentation
 
+- The out-of-scope entry on non OpenAI-compatible APIs no longer covers LLM CLIs: using an installed agent CLI as a model, run as a subprocess with its own login and without reading its credential files, is now planned. The glossary records that skills are shown as **Quick Skills** in user-facing text.
 - README, getting started and integrations lead with the editor extension (VS Code, and Cursor, Windsurf and other VS Code based editors through Open VSX) and present the CLI as optional; Shard Hub and Brokspace Desktop are marked planned with their issues. Concepts and the glossary gain **Level**, the README lists C# chunking, review reports and levels, `brok chat` documents the note for dropped turns, and stale "later" statements in PR Intelligence are corrected. New `.out-of-scope` entries record why higher levels never get more permissions, why other tools' credential files are not read, why the fallback model stays local and why brok-agent does not execute shard work; LLM CLIs as backends extend the OpenAI-compatible entry.
 
 - `docs/shards.md` no longer uses an em-dash, so the website docs sync stops copying one.

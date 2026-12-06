@@ -11,10 +11,10 @@ Providers without an OpenAI-compatible endpoint can still be used:
 - through a local proxy that speaks the OpenAI API (LiteLLM and similar), configured as a normal provider in `brok.yml`;
 - through a shard that subscribes to `agent:ask` itself and talks to whatever API it likes.
 
-### LLM CLIs as backends
+### LLM CLIs are not covered by this entry
 
-The same applies to using another tool's command-line client (an agent CLI or a vendor CLI) as an LLM backend of the core. It is a second code path with its own output format, auth and failure modes, and it depends on another tool's release cycle. A community shard that subscribes to `agent:ask` and calls such a CLI can do this outside the core.
+Using an installed agent CLI (Claude Code, Codex, Gemini CLI and similar) as a model is **wanted** and no longer out of scope (maintainer decision, 2026-12-06). It is a separate provider type, not a native API client: `brok` and `brok-agent` detect the CLI on `PATH` or at a path the user gives, run it as a subprocess under the same trust and consent rules as any other process they start, and let the CLI handle its own login flow. Brokspace never reads that CLI's credential files ([reading-other-tools-credential-files.md](./reading-other-tools-credential-files.md) still applies). Tracked in [#426](https://github.com/brokspace/brok/issues/426).
 
 ## Prior requests
 
-- Concepts review, 2026-12: LLM CLIs as backends ([#426](https://github.com/brokspace/brok/issues/426)).
+- Concepts review, 2026-12: LLM CLIs as backends ([#426](https://github.com/brokspace/brok/issues/426)); reversed on 2026-12-06, see above.
