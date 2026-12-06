@@ -30,6 +30,17 @@ pub struct Destination {
     pub outside: bool,
     /// Why nothing may be written there, when that is the case.
     pub blocked: Option<String>,
+    /// Named by the user on the command line (`--dir`), not by `brok.yml`.
+    /// Kept apart from `agent` so a custom agent id can never pass as consent.
+    pub user_chosen: bool,
+}
+
+impl Destination {
+    /// A folder `brok.yml` chose outside the workspace: the user has to agree
+    /// before anything is written there (unless `--global` asked for it).
+    pub fn needs_consent(&self) -> bool {
+        self.outside && !self.user_chosen
+    }
 }
 
 /// One line of `brok skill export --json`.
@@ -153,7 +164,7 @@ pub fn destinations(
             },
         };
         let outside = !inside(&dir);
-        out.push(Destination { agent: id, dir, outside, blocked: None });
+        out.push(Destination { agent: id, dir, outside, blocked: None, user_chosen: false });
     }
     Ok(out)
 }
@@ -238,6 +249,9 @@ fn export_one(
 }
 
 /// Whether the deepest existing ancestor of `dir`, links resolved, is in `root`.
+// Check-then-act: the folder is checked here and created and written later.
+// A racing local process could swap a link in between; acceptable for a CLI
+// run by the user in their own workspace.
 fn really_inside(root: &Path, dir: &Path) -> bool {
     let Ok(root) = std::fs::canonicalize(root) else { return false };
     let mut existing = dir;
@@ -329,6 +343,21 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_agent_named_dir_still_needs_consent() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("ws");
+        std::fs::create_dir_all(&root).unwrap();
+        let outside = dir.path().join("elsewhere").display().to_string();
+        let dests =
+            destinations(&root, &config(&[("dir", outside.as_str())]), &["dir".to_owned()], &[], false, None).unwrap();
+        assert_eq!(dests[0].agent, "dir");
+        assert!(dests[0].outside && !dests[0].user_chosen);
+        assert!(dests[0].needs_consent(), "brok.yml chose it, so the user must agree");
+        let flag = Destination { user_chosen: true, ..dests[0].clone() };
+        assert!(!flag.needs_consent(), "--dir is the user's own choice");
+    }
+
+    #[test]
     fn blocked_and_linked_folders_get_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("ws");
@@ -341,6 +370,7 @@ mod tests {
             dir: outside.clone(),
             outside: true,
             blocked: Some("not confirmed".into()),
+            user_chosen: false,
         };
         let summaries = export(&root, &catalog, &[blocked], |_| {});
         assert_eq!(summaries[0].errors[0].skill, None);

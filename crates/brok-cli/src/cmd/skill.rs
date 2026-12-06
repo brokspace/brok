@@ -91,7 +91,7 @@ pub enum Command {
         /// Export into this directory instead.
         #[arg(long, conflicts_with_all = ["agent", "global"])]
         dir: Option<PathBuf>,
-        /// Agree to write into the configured folders outside the workspace (remembered on this machine).
+        /// Agree to write into every configured folder outside the workspace for this run (remembered on this machine for each of them).
         #[arg(long)]
         allow_outside: bool,
         /// Stream JSON events, one per line: `progress` {agent, skill, index, total}, then one `summary`
@@ -171,7 +171,13 @@ fn export(
         Some(dir) => {
             let dir = if dir.is_absolute() { dir } else { std::env::current_dir()?.join(dir) };
             // Named on the command line: the user chose it.
-            vec![Destination { agent: "dir".into(), outside: !dir.starts_with(root), dir, blocked: None }]
+            vec![Destination {
+                agent: "dir".into(),
+                outside: !dir.starts_with(root),
+                dir,
+                blocked: None,
+                user_chosen: true,
+            }]
         }
         None => {
             let detected = if agents.is_empty() { integrations::detect(root) } else { Vec::new() };
@@ -182,7 +188,7 @@ fn export(
     if !global {
         // Folders from brok.yml outside the workspace: the repository chose them, the user has to agree.
         let trust = brok_core::trust::Trust::user();
-        for destination in destinations.iter_mut().filter(|d| d.outside && d.agent != "dir") {
+        for destination in destinations.iter_mut().filter(|d| d.needs_consent()) {
             let shown = destination.dir.display().to_string();
             let granted = trust.as_ref().is_some_and(|t| t.folder(root, &shown));
             let agreed = granted
