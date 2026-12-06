@@ -184,7 +184,7 @@ passed.
 
 ## Context
 
-The code a reviewer (or a model, later) needs next to the diff, looked up in the existing index of the
+The code a reviewer (or the model of `--with-model`) needs next to the diff, looked up in the existing index of the
 working tree: no second index, no model, no network, and nothing outside the workspace (no linked
 workspace, no memory). There is no call graph ([ADR 0024](../adr/0024-pr-intelligence-boundaries.md)):
 for each symbol in `files[].symbols`, brok finds every indexed chunk whose text holds the name as a whole

@@ -3,6 +3,13 @@
 From zero to a productive workspace in about 15 minutes. Each step is short;
 skip what you do not need.
 
+**Prefer a visual interface?** Most people start in the editor: install the
+Brokspace extension from the VS Code Marketplace, or from Open VSX in Cursor,
+Windsurf and other VS Code based editors, then click the **Brokspace** button.
+The sidebar walks you through the same steps with a checklist, downloads `brok`
+if needed, and has chat, memory, **Import Skill**, shards and the level menu.
+Everything below is the CLI path, which the extension uses under the hood.
+
 1. [Install brok](#1-install-brok)
 2. [Get a local LLM (optional)](#2-get-a-local-llm-optional)
 3. [Set up your first workspace](#3-set-up-your-first-workspace)
@@ -220,7 +227,11 @@ or a hosted one for that run: `brok review -p anthropic` (see
 [Configure](#6-configure) for API keys).
 
 Inside `brok chat`: `/skill grill-me` applies a skill to the conversation,
-`/clear` forgets it, `/exit` leaves.
+`/clear` forgets it, `/level` changes the [level](levels.md) for this
+conversation, `/exit` leaves. Only the latest 12 turns are sent with each
+question; once older ones are dropped, the first turn sent starts with a note
+such as `[4 earlier turns not included]`, so the agent knows the conversation
+started earlier.
 
 ---
 
