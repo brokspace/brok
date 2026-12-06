@@ -97,6 +97,9 @@ pub struct InstalledShard {
     pub dir: PathBuf,
     /// Provenance, when recorded.
     pub lock: Option<LockEntry>,
+    /// Secrets of the local store it asks for (`permissions.secrets`). It
+    /// receives only those the user granted.
+    pub secrets: Vec<String>,
 }
 
 impl InstalledShard {
@@ -150,12 +153,12 @@ impl Registry {
             if !dir.is_dir() || name.starts_with('.') {
                 continue;
             }
-            match ShardManifest::load_from_dir(&dir) {
-                Ok(manifest) => {
+            match crate::manifest::load(&dir) {
+                Ok((manifest, secrets)) => {
                     let lock = lock.shards.get(&manifest.name).cloned();
-                    shards.push(InstalledShard { manifest, dir, lock });
+                    shards.push(InstalledShard { manifest, dir, lock, secrets });
                 }
-                Err(e) => tracing::warn!(shard = %name, error = %e, "ignoring broken shard"),
+                Err(e) => tracing::warn!(shard = %name, error = format!("{e:#}"), "ignoring broken shard"),
             }
         }
         shards.sort_by(|a, b| a.manifest.name.cmp(&b.manifest.name));
@@ -184,7 +187,13 @@ impl Registry {
     }
 
     /// Moves a fully prepared shard directory into place and records it.
-    pub(crate) fn commit(&self, prepared: &Path, manifest: ShardManifest, entry: LockEntry) -> Result<InstalledShard> {
+    pub(crate) fn commit(
+        &self,
+        prepared: &Path,
+        manifest: ShardManifest,
+        secrets: Vec<String>,
+        entry: LockEntry,
+    ) -> Result<InstalledShard> {
         // Read the lock first: a lock that cannot be read or written back
         // safely must stop the install before anything is replaced.
         let mut lock = self.read_lock()?;
@@ -196,7 +205,7 @@ impl Registry {
             .with_context(|| format!("installing into {}", target.display()))?;
         lock.shards.insert(manifest.name.clone(), entry.clone());
         self.write_lock(&lock)?;
-        Ok(InstalledShard { manifest, dir: target, lock: Some(entry) })
+        Ok(InstalledShard { manifest, dir: target, lock: Some(entry), secrets })
     }
 
     pub(crate) fn staging_dir(&self) -> PathBuf {

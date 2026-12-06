@@ -37,6 +37,12 @@ impl ActivityLog {
         Self { dir: config.debug.shard_log.then(|| log_dir(paths)) }
     }
 
+    /// The log of a workspace whatever `debug.shard_log` says: for the
+    /// audit of secret reads, which hold names only and are always kept.
+    pub fn always(paths: &WorkspacePaths) -> Self {
+        Self { dir: Some(log_dir(paths)) }
+    }
+
     /// A log that writes nothing.
     pub fn off() -> Self {
         Self::default()

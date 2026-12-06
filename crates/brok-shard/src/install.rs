@@ -134,7 +134,7 @@ pub async fn install(
         }
     };
 
-    let manifest = ShardManifest::load_from_dir(&src)?;
+    let (manifest, secrets) = crate::manifest::load(&src)?;
     check_compatible(&manifest)?;
 
     let existing = registry.get(&manifest.name)?;
@@ -152,6 +152,12 @@ pub async fn install(
 
     let plan = plan(&manifest, &src);
     let mut report = manifest.capability_report();
+    if !secrets.is_empty() {
+        report.push(format!(
+            "secrets:         {} (approving grants them; consent, not protection: see `brok secret grants`)",
+            secrets.join(", ")
+        ));
+    }
     report.push(match &plan {
         Plan::Release(asset) => format!("will download:   {}", asset.url),
         Plan::Build(command) => format!("will run:        {} (in {})", command.join(" "), src.display()),
@@ -211,7 +217,7 @@ pub async fn install(
         None => content_hash(&prepared)?,
     };
     let entry = LockEntry::new(manifest.version.clone(), provenance, sha256);
-    let shard = registry.commit(&prepared, manifest, entry)?;
+    let shard = registry.commit(&prepared, manifest, secrets, entry)?;
     Ok(InstallOutcome { shard, replaced: existing.map(|e| e.manifest.version), method })
 }
 
@@ -263,7 +269,7 @@ pub fn install_builtin(registry: &Registry, manifest: ShardManifest, binary: &Pa
     make_executable(&executable)?;
     let sha256 = hex::encode(Sha256::digest(std::fs::read(&executable)?));
     let entry = LockEntry::new(manifest.version.clone(), ShardSource::Builtin, sha256);
-    registry.commit(&prepared, manifest, entry)
+    registry.commit(&prepared, manifest, Vec::new(), entry)
 }
 
 enum Plan<'m> {

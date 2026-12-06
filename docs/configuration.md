@@ -420,7 +420,7 @@ llm:
 - **What is in the clear.** Only names, scopes and the store used (`secrets/index.json`). Values are never written to `brok.yml`, logs, memory or exports, and `brok secret` never prints them. Besides the usual pattern masking, any stored value brok has read is masked by value (6 characters or more) in memories, the shard activity log and `brok bug` reports. Values are never passed as arguments, so they stay out of your shell history.
 - **Order.** `api_key_env` first when that variable is set, then the workspace secret, then the global one.
 - **Consent.** A `brok.yml` that sends a secret to a server asks once in `brok trust`, even for a well-known server, because a global secret was not stored for that repository.
-- **Not used for requests yet.** brok-agent reads `api_key_secret` once secret grants land (#421); until then it sends only the key from `api_key_env`. So `brok doctor` and the readiness check report a provider that names only `api_key_secret` as missing its key, and say whether the secret is stored.
+- **Grant it to brok-agent.** brok-agent receives the secret only after `brok secret grant <name> --to brok-agent` in that workspace (`brok secret grants` lists grants, `brok secret revoke` takes one back), then `brok restart`. Until then `brok doctor` and the readiness check report the provider as missing its key and say which command fixes it. A grant is consent, not protection: see [Secrets in shards.md](shards.md#secrets).
 - A value that should end in a line break cannot come from stdin: one final line break is dropped.
 - A keyring that does not answer within 10 seconds (for example a locked Secret Service over SSH) is skipped and the encrypted file is used.
 - brok never reads another tool's credential store.

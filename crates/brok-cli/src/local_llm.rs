@@ -147,7 +147,7 @@ pub enum ModelState {
     /// The server answers without the model.
     NotInstalled,
     /// The variable that holds the API key is not set, or the provider names
-    /// only a secret, which brok-agent does not read yet (#421).
+    /// only a secret that is not stored or not granted to brok-agent.
     MissingKey,
     /// `llm.default` names no provider.
     NotConfigured,
@@ -155,14 +155,27 @@ pub enum ModelState {
     Unchecked,
 }
 
-/// Whether requests to the provider would go without the key it needs.
-pub fn missing_key(provider: &LlmProvider) -> bool {
-    provider.key_missing()
+/// Whether requests to the provider would go without the key it needs. A
+/// provider that names only `api_key_secret` has its key when the secret is
+/// stored for the workspace at `root` (or globally) and granted to
+/// brok-agent there.
+pub fn missing_key(provider: &LlmProvider, root: Option<&std::path::Path>) -> bool {
+    match (&provider.api_key_env, &provider.api_key_secret, root) {
+        (None, Some(secret), Some(root)) => !secret_ready(root, secret),
+        _ => provider.key_missing(),
+    }
+}
+
+/// Whether brok-agent of the workspace at `root` receives the secret `name`:
+/// stored and granted. Reads the index and the grants, never the value.
+pub fn secret_ready(root: &std::path::Path, name: &str) -> bool {
+    let stored = brok_core::secrets::SecretStore::open().is_ok_and(|store| store.find(Some(root), name).is_some());
+    stored && brok_core::trust::Trust::user().is_some_and(|trust| trust.secret(root, brok_shard::SYSTEM_AGENT, name))
 }
 
 /// Checks the key variable, then asks the server for its models.
-pub async fn check(provider: &LlmProvider) -> ModelState {
-    if missing_key(provider) {
+pub async fn check(provider: &LlmProvider, root: Option<&std::path::Path>) -> ModelState {
+    if missing_key(provider, root) {
         return ModelState::MissingKey;
     }
     match list_models(&provider.base_url).await {

@@ -107,6 +107,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                     "source": outcome.shard.lock.as_ref().map(|l| l.source.to_string()),
                     "approval": approval,
                     "permissions": manifest.capability_report(),
+                    "secrets": outcome.shard.secrets,
                 }),
             );
             let how = match outcome.method {
@@ -166,6 +167,10 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         Command::Remove { name } => {
             if registry.remove(&name)? {
                 activity.record("removed", &name, json!({}));
+                // A shard installed again later asks for its secrets again.
+                if let Some(trust) = brok_core::trust::Trust::user() {
+                    trust.revoke_secret(workspace.root(), &name, None)?;
+                }
                 ui::success(&format!("Removed {name}"));
             } else {
                 bail!("shard `{name}` is not installed");
@@ -260,7 +265,7 @@ Offline? `brok shard new {name} --skills-only` needs no network.",
     let _ = std::fs::remove_file(target.join(".github").join("CODEOWNERS"));
     rename_in_tree(target, name)?;
     let _ = tokio::process::Command::new("git").arg("init").arg("--quiet").arg(target).status().await;
-    ShardManifest::load_from_dir(target)?;
+    brok_shard::manifest::load(target)?;
     ui::success(&format!("Created shard {}", target.display()));
     ui::hint("Implement your handler in src/main.rs, declare topics and permissions in shard.json, then:");
     ui::hint(&format!("brok shard install {}   &&   brok restart   &&   brok bus tail", target.display()));
