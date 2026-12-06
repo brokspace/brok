@@ -117,6 +117,16 @@ impl<'a> RunTracker<'a> {
         }
         let event = run_event(self, change, error.map(error_text).as_deref());
         self.publish(event).await;
+        if change != RunChange::Started && self.output != Output::Silent {
+            // `publish` only queues the event, and the command exits right
+            // after the answer: one round trip on the same connection sends
+            // what is queued before it.
+            let flush = crate::daemon::DaemonStatus {};
+            let _ = self
+                .client
+                .call::<_, crate::daemon::DaemonStatusReply>(&flush, std::time::Duration::from_secs(2))
+                .await;
+        }
     }
 
     /// Starts a step.
