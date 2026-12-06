@@ -7,7 +7,8 @@ use brok_sdk::payload::{AskRequest, SkillInvocation};
 use brok_skills::{Catalog, Skill};
 use console::style;
 
-use crate::integrations::{self, Agent};
+use crate::integrations;
+use crate::skill_export::{self, Destination};
 use crate::{daemon, ui};
 
 /// `brok skill` subcommands.
@@ -74,17 +75,29 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Install the skills into coding agents' skill folders.
+    /// Install the Quick Skills into coding agents' skill folders.
+    ///
+    /// Each agent gets its known skills folder, or the one `skills.export.<agent>` in brok.yml names (custom
+    /// agents included). Nothing is written outside the chosen folders, and a folder brok did not create is
+    /// never replaced.
     Export {
-        /// Target agents (default: detected agents plus `.agents/skills`).
-        #[arg(short, long, value_enum)]
-        agent: Vec<Agent>,
-        /// Install into your home directory instead of this workspace.
+        /// Target agents: claude, agents, cursor, vscode, codex or a custom agent from `skills.export`
+        /// (default: detected agents, `.agents/skills` and every agent in `skills.export`).
+        #[arg(short, long, value_name = "ID")]
+        agent: Vec<String>,
+        /// Install into your home directory instead of this workspace (ignores `skills.export`).
         #[arg(long)]
         global: bool,
         /// Export into this directory instead.
         #[arg(long, conflicts_with_all = ["agent", "global"])]
         dir: Option<PathBuf>,
+        /// Agree to write into every configured folder outside the workspace for this run (remembered on this machine for each of them).
+        #[arg(long)]
+        allow_outside: bool,
+        /// Stream JSON events, one per line: `progress` {agent, skill, index, total}, then one `summary`
+        /// {agent, dir, exported, skipped, errors} per agent.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -135,24 +148,109 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         Command::Import { source, skills, all, force, yes, json } => {
             import(&workspace, &source, &skills, all, force, yes, json)
         }
-        Command::Export { agent, global, dir } => {
-            let dirs = match dir {
-                Some(dir) => vec![dir],
-                None => {
-                    let agents = if agent.is_empty() { integrations::detect(workspace.root()) } else { agent };
-                    agents.iter().map(|a| a.skills_dir(workspace.root(), global)).collect()
-                }
-            };
-            if catalog.is_empty() {
-                bail!("no skills to export");
-            }
-            for (dir, count) in integrations::export_skills(&catalog, &dirs)? {
-                ui::success(&format!("Exported {count} skills to {}", dir.display()));
-            }
-            ui::hint("Re-run after `brok` upgrades or skill changes; folders brok did not create are never touched.");
-            Ok(())
+        Command::Export { agent, global, dir, allow_outside, json } => {
+            export(&workspace, &catalog, &agent, global, dir, allow_outside, json)
         }
     }
+}
+
+fn export(
+    workspace: &brok_core::Workspace,
+    catalog: &Catalog,
+    agents: &[String],
+    global: bool,
+    dir: Option<PathBuf>,
+    allow_outside: bool,
+    json: bool,
+) -> Result<()> {
+    let root = workspace.root();
+    if catalog.is_empty() {
+        bail!("no Quick Skills to export");
+    }
+    let mut destinations = match dir {
+        Some(dir) => {
+            let dir = if dir.is_absolute() { dir } else { std::env::current_dir()?.join(dir) };
+            // Named on the command line: the user chose it.
+            vec![Destination {
+                agent: "dir".into(),
+                outside: !dir.starts_with(root),
+                dir,
+                blocked: None,
+                user_chosen: true,
+            }]
+        }
+        None => {
+            let detected = if agents.is_empty() { integrations::detect(root) } else { Vec::new() };
+            let home = integrations::home();
+            skill_export::destinations(root, &workspace.config().skills, agents, &detected, global, home.as_deref())?
+        }
+    };
+    if !global {
+        // Folders from brok.yml outside the workspace: the repository chose them, the user has to agree.
+        let trust = brok_core::trust::Trust::user();
+        for destination in destinations.iter_mut().filter(|d| d.needs_consent()) {
+            let shown = destination.dir.display().to_string();
+            let granted = trust.as_ref().is_some_and(|t| t.folder(root, &shown));
+            let agreed = granted
+                || allow_outside
+                || (!json
+                    && ui::interactive()
+                    && dialoguer::Confirm::new()
+                        .with_prompt(format!(
+                            "brok.yml sends {}'s Quick Skills to {shown}, outside this workspace. Write there?",
+                            destination.agent
+                        ))
+                        .default(false)
+                        .interact()?);
+            if agreed {
+                if !granted && let Some(trust) = &trust {
+                    trust.allow_folder(root, &shown)?;
+                }
+            } else {
+                destination.blocked = Some(format!(
+                    "{shown} is outside the workspace; agree with `brok skill export --allow-outside` or in a terminal"
+                ));
+            }
+        }
+    }
+    let summaries = skill_export::export(root, catalog, &destinations, |event| {
+        if json && let Ok(line) = serde_json::to_string(event) {
+            println!("{line}");
+        }
+    });
+    let failed = summaries.iter().any(|s| !s.errors.is_empty());
+    if !json {
+        let mut reported = std::collections::BTreeSet::new();
+        for summary in &summaries {
+            if !reported.insert(summary.dir.as_str()) {
+                continue; // reported with the first agent of the folder
+            }
+            let mut agents = vec![summary.agent.clone()];
+            agents.extend(summary.shared_with.iter().cloned());
+            if !summary.exported.is_empty() {
+                ui::success(&format!(
+                    "Exported {} Quick Skills to {} ({})",
+                    summary.exported.len(),
+                    summary.dir,
+                    agents.join(", ")
+                ));
+            }
+            for skipped in &summary.skipped {
+                ui::warn(&format!("{}: skipped {}: {}", summary.dir, skipped.skill, skipped.reason));
+            }
+            for error in &summary.errors {
+                match &error.skill {
+                    Some(skill) => ui::warn(&format!("{}: {skill}: {}", summary.dir, error.error)),
+                    None => ui::warn(&format!("{}: {}", summary.dir, error.error)),
+                }
+            }
+        }
+        ui::hint("Re-run after `brok` upgrades or Quick Skill changes; folders brok did not create are never touched.");
+    }
+    if failed {
+        bail!("some Quick Skills were not exported");
+    }
+    Ok(())
 }
 
 fn new_skill(parent: &Path, name: &str, user_invoked: bool) -> Result<()> {

@@ -737,6 +737,21 @@
       },
       "type": "object"
     },
+    "SkillsConfig": {
+      "additionalProperties": false,
+      "description": "`skills:` section: Quick Skills settings.",
+      "properties": {
+        "export": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Where `brok skill export` writes Quick Skills, per code agent:\n`claude`, `agents`, `cursor`, `vscode`, `codex`, or the id of a custom\nagent (lowercase, dashes) mapped to its folder. A folder is relative\nto the workspace, absolute or `~/...`; one outside the workspace is\nused only after the user confirms it once on this machine. Agents\nleft out use their known skills folder.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "StorageConfig": {
       "additionalProperties": false,
       "description": "`storage:` section: thresholds of the disk warnings shown by `brok doctor`\nand `brok storage`. 0 turns a warning off.",
@@ -1052,6 +1067,10 @@
       "default": {},
       "description": "Per-shard switches and settings, keyed by shard name.",
       "type": "object"
+    },
+    "skills": {
+      "$ref": "#/$defs/SkillsConfig",
+      "description": "Quick Skills settings. Absent when they are the defaults."
     },
     "storage": {
       "$ref": "#/$defs/StorageConfig",

@@ -61,6 +61,9 @@ pub struct BrokConfig {
     pub search: SearchConfig,
     /// Memories kept between sessions.
     pub memory: MemoryConfig,
+    /// Quick Skills settings. Absent when they are the defaults.
+    #[serde(skip_serializing_if = "SkillsConfig::is_default")]
+    pub skills: SkillsConfig,
     /// Local usage metrics (`brok stats`).
     pub metrics: MetricsConfig,
     /// When `brok doctor` and `brok storage` warn about disk use. Absent
@@ -94,6 +97,7 @@ impl Default for BrokConfig {
             embeddings: EmbeddingsConfig::default(),
             search: SearchConfig::default(),
             memory: MemoryConfig::default(),
+            skills: SkillsConfig::default(),
             metrics: MetricsConfig::default(),
             storage: StorageConfig::default(),
             validation: ValidationConfig::default(),
@@ -291,6 +295,25 @@ impl Default for StorageConfig {
 impl StorageConfig {
     fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+}
+
+/// `skills:` section: Quick Skills settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct SkillsConfig {
+    /// Where `brok skill export` writes Quick Skills, per code agent:
+    /// `claude`, `agents`, `cursor`, `vscode`, `codex`, or the id of a custom
+    /// agent (lowercase, dashes) mapped to its folder. A folder is relative
+    /// to the workspace, absolute or `~/...`; one outside the workspace is
+    /// used only after the user confirms it once on this machine. Agents
+    /// left out use their known skills folder.
+    pub export: BTreeMap<String, String>,
+}
+
+impl SkillsConfig {
+    fn is_default(&self) -> bool {
+        self.export.is_empty()
     }
 }
 
