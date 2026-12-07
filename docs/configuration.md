@@ -188,10 +188,11 @@ validation:
 |---|---|
 | `profiles.<name>.steps` | Checks, run in order. `default` is used when no profile is named. |
 | `name` | Name shown in results, unique in its profile. |
-| `command` / `args` | One program and its arguments. There is no shell: no pipes, `&&` or variable expansion. |
+| `command` / `args` | One program and its arguments. There is no shell: no pipes, `&&` or variable expansion. A `command` ending in `.wasm` is a [WebAssembly module](#webassembly-steps). |
 | `paths` | Globs relative to the workspace that make the step apply when only changed or staged files are checked. Empty: it always applies. |
 | `timeout_secs` | Default 600, at most 86400. |
 | `required` | Default `true`. An optional step never changes the overall result. |
+| `profiles.<name>.confine` | Optional. Asks to [limit what the steps may write](#confinement): `{}`, or `{write: [folders]}`. |
 
 A brok older than this section stops on it as an unknown key.
 
@@ -205,22 +206,24 @@ brok verify --staged             # only steps whose paths match what is staged
 brok verify --list               # show the commands, run nothing
 brok verify --yes                # for CI: approve this run only
 brok verify --yes --json         # the result as JSON
+brok verify --confine            # limit what native commands may write (Linux)
+brok verify --require-confinement   # and run none that cannot be limited
 ```
 
 `brok.yml` comes with the repository, so `brok verify` shows the commands and asks before it runs them.
 Your answer is kept in your user configuration directory (`approvals.json`) for that folder and that
 profile, until the profile changes. Without a terminal, unapproved commands do not run.
 
-Approval is not a sandbox: the checks run with your permissions and environment, and approving
-`./scripts/test.sh` approves that command line, not what the script contains. Read them before you
-approve a repository you do not trust.
+Approval is not a sandbox: unless a [limit](#confinement) says otherwise, the checks run with your permissions and
+environment, and approving `./scripts/test.sh` approves that command line, not what the script contains. Read them
+before you approve a repository you do not trust.
 
 | Result | Meaning | Exit code |
 |---|---|---:|
 | passed | every required step passed | 0 |
 | partial | all that applied passed, and some steps were skipped | 0 |
 | failed | a required step failed or ran out of time | 1 |
-| incomplete | a required step could not start, or did not run | 3 |
+| incomplete | a required step could not start, or did not run; or `--require-confinement` held a step back | 3 |
 
 With `--changed` or `--staged` (both need Git), a step with `paths` runs only when one of them matches a
 changed path; `*` stays inside a folder and `**` crosses folders. Deleted files and both names of a
@@ -231,6 +234,93 @@ brok says so when those differ from what is staged.
 Every step that applies runs, in order, even after one fails. When a step runs out of time, or you press Ctrl+C, the
 step and the processes it started are ended. The end of a failed step's output is shown, with what
 looks like a secret masked. On Windows, commands such as `npm` are found as `npm.cmd`.
+
+### Confinement
+
+Optional ([ADR 0025](adr/0025-optional-confinement-for-verify.md)). What it can do depends on what a step runs and
+where:
+
+| Step | Platform | Writing | Reading | Network |
+|---|---|---|---|---|
+| Native command | Linux 6.2 or newer with Landlock | limited, when asked | not limited | not limited |
+| Native command | older Linux, macOS, Windows | `unsupported` | not limited | not limited |
+| [`.wasm` module](#webassembly-steps) | Linux, macOS, Windows | limited, always | limited, always | none, always |
+
+`brok review --report --verify` runs the checks under the same limits and says so on standard error; its report
+does not carry the per-step status.
+
+#### Write limit for native commands
+
+Ask for it with `--confine`, or in the profile, where it is part of what you approve:
+
+```yaml
+validation:
+  profiles:
+    default:
+      confine:                 # `confine: {}` asks without adding folders
+        write: [~/.cargo]      # absolute, or starting with ~/
+      steps:
+        - name: tests
+          command: cargo
+          args: [test]
+```
+
+A limited command, and everything it starts, may write only to:
+
+- the workspace;
+- a temporary folder made for the run, set as `TMPDIR` and removed afterwards;
+- `/dev`;
+- your cache folder (`XDG_CACHE_HOME`, else `~/.cache`);
+- the folders in `confine.write` that exist.
+
+Toolchains write elsewhere too: list their folders (`~/.cargo`, `~/.npm`). A denied write shows as "permission
+denied" in the step's output. Tools that write to `/tmp` instead of `TMPDIR`, and `sudo` or other setuid programs,
+fail in a limited step.
+
+**This is a write limit, not a sandbox.** It guards against a check, or a dependency's script, that writes where it
+should not. It does not make code you do not trust safe to run:
+
+- the command can read everything you can read (SSH keys, tokens, other repositories), send it over the network, and
+  gets your environment with any key in it;
+- it can talk to local sockets, and through them get out: the Docker socket, or systemd over D-Bus;
+- it can change anything in the workspace, including scripts that run later and `.git` hooks;
+- permissions, owners and timestamps of your files are not covered.
+
+Where the limit cannot be applied (macOS, Windows, Linux older than 6.2 or without Landlock) the commands run with
+your permissions and the output says `unsupported`. `--require-confinement` does not run them instead, and the
+result is `incomplete`.
+
+#### WebAssembly steps
+
+A step whose `command` ends in `.wasm` is a WASI preview 1 module (what `wasm32-wasip1`, TinyGo or the WASI SDK
+build), run by brok's own runtime on every platform:
+
+```yaml
+        - name: licenses
+          command: tools/check-licenses.wasm   # relative to the workspace
+          args: [--report, /brok-tmp/licenses.txt]
+```
+
+It is always sandboxed, with or without `--confine`. It can read **and write** these folders and no others:
+
+| In the module | On your machine |
+|---|---|
+| relative paths | the workspace |
+| `/brok-tmp` (`TMPDIR`) | the temporary folder of the run |
+| `/brok-cache` (`XDG_CACHE_HOME`) | a folder of its own for this workspace, under `brokspace/wasm/` in your cache folder |
+| `/brok-write/0`, `/brok-write/1`, ... | the folders of `confine.write`, in the order listed |
+
+It has no network, cannot start programs, and gets none of your environment variables. `..` and links that lead out
+of these folders are refused, and no path names anything outside them. It may use at most 1 GiB of memory and a module file of 128 MiB;
+`timeout_secs` applies, compilation included.
+
+The limits of the sandbox: the module can read anything in the workspace (a `.env` file too) and print it; what it
+writes in the workspace, such as a script or a `.git` hook, may be run later without limits; and the sandbox is only
+as good as the runtime, so keep brok up to date. As with a script, you approve the command line, not the module's
+contents.
+
+A component (`wasm32-wasip2`), or a module that needs anything but WASI preview 1, is `unavailable`. So is every
+module in a brok built without the `wasm` feature.
 
 ### JSON output
 
@@ -267,6 +357,14 @@ profile, invalid `brok.yml`, `--changed` outside Git) prints an error and no doc
 | `result` | `passed`, `partial`, `failed`, `incomplete` |
 | `steps[].status` | `passed`, `failed`, `skipped`, `unavailable`, `not_run` |
 | `steps[].output` | The last 16 KB the step printed, secrets masked; for `unavailable`, why |
+| `steps[].confinement` | Only for a `.wasm` step, or when confinement was asked for, and only when the step ran or was held back for want of it |
+
+```json
+"confinement": { "mechanism": "landlock", "write": "enforced", "read": "not_enforced", "network": "not_enforced" }
+```
+
+`mechanism` is `landlock`, `wasi` or `null`; `write`, `read` and `network` are `enforced`, `not_enforced` (brok does
+not limit it) or `unsupported` (asked for, and this platform, kernel or build cannot).
 
 Later versions add fields; any other change raises `schema_version`. Masking is a precaution, not a
 guarantee: treat a saved report like the build log it came from.

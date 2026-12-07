@@ -61,7 +61,9 @@ they are not available yet.
   and wires up Ollama or LM Studio. Hosted models work too, and when one runs
   out of quota the local one can answer instead.
 - **Checks you approve.** `brok verify` runs your project's own format, lint
-  and test commands, on everything or on what changed.
+  and test commands, on everything or on what changed. WebAssembly checks run
+  sandboxed; native ones can have their writes limited on Linux
+  ([what that covers](docs/configuration.md#confinement)).
 - **Reviews you can gate on.** `brok review --report` writes a deterministic
   report (JSON, Markdown or SARIF) for people, scripts and CI, optionally with
   your model's findings as hypotheses.

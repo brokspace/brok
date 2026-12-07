@@ -1,6 +1,7 @@
 //! Running one step: no shell, a time limit that ends the whole process
 //! tree, and the end of its output with secrets masked.
 
+use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -12,6 +13,7 @@ use process_wrap::std::{ChildWrapper, CommandWrap};
 use serde::Serialize;
 
 use crate::validation::ValidationStep;
+use crate::verify::Confinement;
 
 /// How much of the end of a step's output is kept.
 const OUTPUT_LIMIT: usize = 16 * 1024;
@@ -53,6 +55,25 @@ pub struct StepResult {
     pub duration: Duration,
     /// The end of what it printed, secrets masked; or why it could not start.
     pub output: String,
+    /// What was limited, when it is worth saying.
+    pub confinement: Option<Confinement>,
+    /// Not run because the confinement asked for could not be applied.
+    pub refused: bool,
+}
+
+/// A program that confines a step and then runs it. It is started in the
+/// step's place, with `args`, then the step's program and its arguments.
+#[derive(Debug, Clone)]
+pub struct Wrapper {
+    /// The program to start.
+    pub program: PathBuf,
+    /// Its own arguments, before the step's.
+    pub args: Vec<OsString>,
+    /// Variables added to its environment.
+    pub env: Vec<(OsString, OsString)>,
+    /// A file it writes the reason to when it could not start the step. The
+    /// step is then `unavailable`.
+    pub setup_error: PathBuf,
 }
 
 impl StepResult {
@@ -71,6 +92,8 @@ impl StepResult {
             timed_out: false,
             duration: Duration::ZERO,
             output: String::new(),
+            confinement: None,
+            refused: false,
         }
     }
 }
@@ -78,12 +101,18 @@ impl StepResult {
 /// Runs `step` in `root` and waits for it. Setting `cancel` ends it. The
 /// caller must have the user's approval.
 pub fn run_step(root: &Path, step: &ValidationStep, cancel: &AtomicBool) -> StepResult {
+    run_step_with(root, step, None, cancel)
+}
+
+/// As [`run_step`], started by `wrapper` when there is one. A WebAssembly
+/// module needs one: without it the step is `unavailable`.
+pub fn run_step_with(root: &Path, step: &ValidationStep, wrapper: Option<&Wrapper>, cancel: &AtomicBool) -> StepResult {
     let mut result = StepResult::not_run(step);
     if cancel.load(Ordering::Relaxed) {
         return result;
     }
     let started = Instant::now();
-    let mut child = match spawn(root, step) {
+    let mut child = match spawn(root, step, wrapper) {
         Ok(child) => child,
         Err(reason) => {
             result.status = StepStatus::Unavailable;
@@ -126,6 +155,13 @@ pub fn run_step(root: &Path, step: &ValidationStep, cancel: &AtomicBool) -> Step
     }
     result.duration = started.elapsed();
 
+    let setup = wrapper.and_then(|wrapper| std::fs::read(&wrapper.setup_error).ok()).unwrap_or_default();
+    if !setup.is_empty() {
+        result.status = StepStatus::Unavailable;
+        result.output = crate::memory::mask_secrets(&String::from_utf8_lossy(&setup));
+        return result;
+    }
+
     let deadline = Instant::now() + DRAIN;
     for _ in 0..readers {
         if drained.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_err() {
@@ -145,9 +181,25 @@ pub fn run_step(root: &Path, step: &ValidationStep, cancel: &AtomicBool) -> Step
     result
 }
 
-fn spawn(root: &Path, step: &ValidationStep) -> Result<Box<dyn ChildWrapper>, String> {
-    let program = find_program(root, &step.command).ok_or_else(|| format!("`{}` was not found", step.command))?;
-    let mut command = Command::new(program);
+fn spawn(root: &Path, step: &ValidationStep, wrapper: Option<&Wrapper>) -> Result<Box<dyn ChildWrapper>, String> {
+    // A module is a file of its own, never looked up on `PATH`.
+    let program = if step.is_wasm() {
+        Some(root.join(&step.command)).filter(|path| path.is_file())
+    } else {
+        find_program(root, &step.command)
+    };
+    let program = program.ok_or_else(|| format!("`{}` was not found", step.command))?;
+    let mut command = match wrapper {
+        Some(wrapper) => {
+            let mut command = Command::new(&wrapper.program);
+            command.args(&wrapper.args).arg(program).envs(wrapper.env.iter().map(|(key, value)| (key, value)));
+            command
+        }
+        None if step.is_wasm() => {
+            return Err(format!("`{}` is a WebAssembly module and there is no runtime for it", step.command));
+        }
+        None => Command::new(program),
+    };
     command.args(&step.args).current_dir(root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut wrapped = CommandWrap::from(command);
     #[cfg(unix)]
@@ -308,6 +360,24 @@ mod tests {
         let result = run_step(dir.path(), &step, &cancel);
         assert_eq!((result.status, result.timed_out), (StepStatus::NotRun, false));
         assert!(result.duration < Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_module_is_never_started_as_a_program() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("check.wasm"), "#!/bin/sh\necho ran natively\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(dir.path().join("check.wasm"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut step = script(dir.path(), "echo", 30);
+        for command in ["./check.wasm", "check.wasm"] {
+            step.command = command.into();
+            let result = run(dir.path(), &step);
+            assert_eq!(result.status, StepStatus::Unavailable, "{}", result.output);
+            assert!(result.output.contains("WebAssembly"), "{}", result.output);
+        }
     }
 
     #[cfg(unix)]

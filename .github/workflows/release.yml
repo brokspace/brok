@@ -37,7 +37,7 @@ jobs:
           - { platform: linux-aarch64, os: ubuntu-24.04-arm, max_glibc: "2.39", deb_arch: arm64, deb_min_glibc: "2.39", deb_depends: "libgcc-s1, libstdc++6, libssl3t64 | libssl3", target: aarch64-unknown-linux-gnu }
           - { platform: macos-aarch64, os: macos-latest, target: aarch64-apple-darwin }
           # ONNX Runtime ships no prebuilt binaries for Intel Macs: text search there.
-          - { platform: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin, features: "--no-default-features --features ast" }
+          - { platform: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin, features: "--no-default-features --features ast,wasm" }
           - { platform: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, ext: .exe }
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}

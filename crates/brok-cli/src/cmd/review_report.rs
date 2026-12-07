@@ -244,16 +244,24 @@ async fn checks(
     let remembered = approvals.as_ref().is_some_and(|a| a.approved(root, name, profile));
     let mut approved = !needed || yes || remembered;
     let shown = visible(name);
+    let confiner = std::sync::Arc::new(super::verify::confiner(root, profile, false, false)?);
     if needed {
         eprintln!("Checks of profile `{shown}` (from brok.yml in this folder):");
         for (step, &applies) in profile.steps.iter().zip(&selected) {
             let skipped = if applies { "" } else { "  (skipped: no matching change)" };
             eprintln!("  {}  {}{skipped}", visible(&step.name), display_command(step));
         }
+        for line in confiner.describe(&profile.steps) {
+            ui::note(&line);
+        }
     }
     if !approved && console::user_attended_stderr() && console::Term::stderr().is_term() {
         approved = dialoguer::Confirm::new()
-            .with_prompt("They run with your permissions. Run them?")
+            .with_prompt(if confiner.describe(&profile.steps).is_empty() {
+                "They run with your permissions. Run them?"
+            } else {
+                "They run as described above. Run them?"
+            })
             .default(false)
             .interact_on(&console::Term::stderr())?;
         if approved && let Some(approvals) = &approvals {
@@ -262,7 +270,7 @@ async fn checks(
     }
     let started = Instant::now();
     let results = if approved {
-        super::verify::execute(root, profile, &selected, true).await
+        super::verify::execute(profile, &selected, true, confiner).await
     } else {
         profile.steps.iter().zip(&selected).map(|(step, &applies)| super::verify::waiting(step, applies)).collect()
     };

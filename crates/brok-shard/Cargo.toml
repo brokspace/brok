@@ -8,11 +8,16 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+# Runs `.wasm` verify steps in Wasmtime (ADR 0025). Needs a C compiler.
+wasm = ["dep:wasmtime", "dep:wasmtime-wasi"]
+
 [dependencies]
 brok-core.workspace = true
 brok-sdk.workspace = true
 
 anyhow.workspace = true
+dirs.workspace = true
 futures.workspace = true
 hex.workspace = true
 reqwest.workspace = true
@@ -20,10 +25,16 @@ semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+wasmtime = { workspace = true, optional = true }
+wasmtime-wasi = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock.workspace = true
 
 [dev-dependencies]
 semver.workspace = true

@@ -89,6 +89,7 @@ mod tests {
                 timeout_secs: 600,
                 required: true,
             }],
+            confine: None,
         }
     }
 
@@ -107,9 +108,26 @@ mod tests {
         assert!(!approvals.approved(&one, "release", &profile("cargo")), "another profile");
         assert!(!approvals.approved(&other, "default", &profile("cargo")), "another workspace");
 
+        let mut confined = profile("cargo");
+        confined.confine = Some(Default::default());
+        assert!(!approvals.approved(&one, "default", &confined), "confinement settings are part of it");
+        approvals.approve(&one, "default", &confined).unwrap();
+        let mut wider = confined.clone();
+        wider.confine = Some(crate::validation::ConfineConfig { write: vec!["~/.cargo".into()] });
+        assert!(!approvals.approved(&one, "default", &wider), "an added folder");
+        approvals.approve(&one, "default", &profile("cargo")).unwrap();
+
         let mut slower = profile("cargo");
         slower.steps[0].timeout_secs = 900;
         assert!(!approvals.approved(&one, "default", &slower), "any change");
+    }
+
+    /// A profile without `confine` keeps the hash it had before the key
+    /// existed, so approvals given to an older brok still hold.
+    #[test]
+    fn a_profile_without_confinement_hashes_as_before() {
+        let json = serde_json::to_string(&profile("cargo")).unwrap();
+        assert_eq!(json, r#"{"steps":[{"name":"tests","command":"cargo","timeout_secs":600,"required":true}]}"#);
     }
 
     #[test]
