@@ -41,6 +41,24 @@ pub fn header(title: &str) {
     println!("{}", style(title).bold().underlined());
 }
 
+/// `text` without control characters, for text a stranger wrote: an escape
+/// sequence could repaint the terminal.
+pub fn printable(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
+/// Prints the result of the static checks of `what`.
+pub fn validation(what: &str, report: &brok_skills::check::Report) {
+    println!("Checked {} (nothing was run):", printable(what));
+    for check in &report.checks {
+        let mark = if check.ok { style("✓").green() } else { style("✗").red() };
+        println!("  {mark} {}: {}", check.id, printable(&check.detail));
+        if let Some(next) = &check.next_step {
+            hint(&format!("  next: {}", printable(next)));
+        }
+    }
+}
+
 /// Whether stdin and stdout are interactive terminals.
 pub fn interactive() -> bool {
     console::user_attended() && console::Term::stdout().is_term()

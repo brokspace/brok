@@ -157,6 +157,22 @@ choose into `.brokspace/skills/<name>/`, with a `.brokspace-source` file saying 
 - Sources are folders and `https://`, `ssh://` or `git@` URLs (a shallow clone in a temporary folder).
 - A repository that is a skill shard is better installed with `brok shard install`, which keeps it up to date.
 
+### Checks after an import
+
+Each imported skill is checked, and the result is printed:
+
+| Check | Passes when |
+| --- | --- |
+| `frontmatter` | `SKILL.md` has a `name` that matches its folder and a `description` that is not empty |
+| `references` | every file the body of `SKILL.md` links to exists inside the skill folder |
+
+The checks only read files: nothing in the skill is run, links on disk are not followed and a path that leaves the
+folder is reported without being opened. Web addresses, anchors and links inside code are not checked. A finding does
+not undo the import: fix the skill, or remove its folder.
+
+With `--skill` or `--all`, `--json` prints `{imported: [{name, dir, validation}], failed: [{name, error}], rejected,
+skill_shard}`, where `validation` is `{ok, checks: [{id, ok, detail, next_step?}]}`.
+
 ## Sharing skills: skill shards
 
 A **skill shard** is a shard with no process, just skills. Publish it as a

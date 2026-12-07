@@ -998,6 +998,7 @@ version = "0.21.0"
 dependencies = [
  "anyhow",
  "brok-core",
+ "brok-sdk",
  "brok-shard",
  "ignore",
  "include_dir",

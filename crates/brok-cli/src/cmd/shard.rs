@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use brok_core::activity::ActivityLog;
 use brok_sdk::ShardManifest;
 use brok_shard::{AutoApprove, Consent, InstallMethod, InstallOptions, InstallSource, Registry};
+use brok_skills::check;
 use console::style;
 use serde_json::json;
 
@@ -24,6 +25,12 @@ pub enum Command {
         /// Directory to create (default: ./<name>).
         #[arg(long)]
         dir: Option<std::path::PathBuf>,
+        /// One line saying what the shard does (asked in a terminal when left out).
+        #[arg(long)]
+        description: Option<String>,
+        /// Print the result, with the checks, as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Install a shard from a git repository or a local directory.
     Install {
@@ -75,9 +82,9 @@ impl Consent for Prompt {
 }
 
 pub async fn run(cwd: &Path, command: Command) -> Result<()> {
-    if let Command::New { name, skills_only, dir } = command {
+    if let Command::New { name, skills_only, dir, description, json } = command {
         let target = dir.unwrap_or_else(|| cwd.join(&name));
-        return if skills_only { new_skill_shard(&name, &target) } else { new_process_shard(&name, &target).await };
+        return new_shard(&name, &target, skills_only, description, json).await;
     }
     let workspace = super::workspace(cwd)?;
     let registry = Registry::new(workspace.paths());
@@ -150,6 +157,10 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         Command::Info { name } => {
             let Some(shard) = registry.get(&name)? else { bail!("shard `{name}` is not installed") };
             println!("{}", shard.manifest.to_json_pretty());
+            if let Some(purpose) = brok_shard::manifest::purpose(&shard.dir) {
+                println!();
+                println!("purpose: {}", ui::printable(&purpose));
+            }
             if let Some(lock) = &shard.lock {
                 println!();
                 println!("source:  {}", lock.source);
@@ -192,15 +203,64 @@ fn check_new_target(name: &str, target: &Path) -> Result<()> {
     Ok(())
 }
 
-/// A shard that only ships agent skills: no build, no process.
-fn new_skill_shard(name: &str, target: &Path) -> Result<()> {
+/// Creates a shard, then checks what was created (brokspace/brok#417).
+async fn new_shard(name: &str, target: &Path, skills_only: bool, given: Option<String>, json: bool) -> Result<()> {
     check_new_target(name, target)?;
+    let description = match given {
+        Some(text) => {
+            if let Some(why) = check::description_problem(&text, name, None) {
+                bail!("{why}: pass --description with one line saying what `{name}` does");
+            }
+            Some(text)
+        }
+        None if !json && ui::interactive() => {
+            let text: String = dialoguer::Input::new()
+                .with_prompt("One line: what does this shard do?")
+                .allow_empty(true)
+                .interact_text()?;
+            Some(text).filter(|text| !text.trim().is_empty())
+        }
+        None => None,
+    };
+    let description = description.as_deref().map(str::trim);
+    let template = if skills_only {
+        new_skill_shard(name, target, description)?;
+        None
+    } else {
+        new_process_shard(name, target, description, json).await?
+    };
+    let report = check::shard(target, template.as_deref());
+    if json {
+        let result = json!({ "name": name, "dir": target, "validation": report });
+        println!("{}", serde_json::to_string_pretty(&result)?);
+    } else {
+        let kind = if skills_only { "skill shard" } else { "shard" };
+        ui::success(&format!("Created {kind} {}", target.display()));
+        ui::validation("the new shard", &report);
+    }
+    if !report.ok {
+        let next: Vec<_> = report.checks.iter().filter_map(|c| c.next_step.as_deref()).collect();
+        bail!("{} was created but did not pass its checks. {}", target.display(), ui::printable(&next.join(". ")));
+    }
+    if !json {
+        if skills_only {
+            ui::hint(&format!("Edit skills/example/SKILL.md, then: brok shard install {}", target.display()));
+        } else {
+            ui::hint("Implement your handler in src/main.rs, declare topics and permissions in shard.json, then:");
+            ui::hint(&format!("brok shard install {}   &&   brok restart   &&   brok bus tail", target.display()));
+        }
+    }
+    Ok(())
+}
+
+/// A shard that only ships agent skills: no build, no process.
+fn new_skill_shard(name: &str, target: &Path, description: Option<&str>) -> Result<()> {
     std::fs::create_dir_all(target)?;
     let manifest = serde_json::json!({
         "$schema": "https://raw.githubusercontent.com/brokspace/brok-sdk/main/shard.schema.json",
         "name": name,
         "version": "0.1.0",
-        "description": format!("Agent skills from {name}"),
+        "description": description.map_or_else(|| check::default_skill_shard_description(name), str::to_owned),
         "license": "MIT",
         "brok": ">=0.1.0",
         "skills": ["skills"],
@@ -239,15 +299,15 @@ brok skill new my-skill --dir skills   # add a skill
 "
         ),
     )?;
-    ui::success(&format!("Created skill shard {}", target.display()));
-    ui::hint(&format!("Edit skills/example/SKILL.md, then: brok shard install {}", target.display()));
     Ok(())
 }
 
-/// A shard with a process, copied from the official template.
-async fn new_process_shard(name: &str, target: &Path) -> Result<()> {
-    check_new_target(name, target)?;
-    ui::step(&format!("Cloning {TEMPLATE_URL}"));
+/// A shard with a process, copied from the official template. Returns the
+/// template's own description, which is not one for the new shard.
+async fn new_process_shard(name: &str, target: &Path, description: Option<&str>, json: bool) -> Result<Option<String>> {
+    if !json {
+        ui::step(&format!("Cloning {TEMPLATE_URL}"));
+    }
     let output = tokio::process::Command::new("git")
         .args(["clone", "--depth", "1", "--quiet", TEMPLATE_URL])
         .arg(target)
@@ -264,11 +324,24 @@ Offline? `brok shard new {name} --skills-only` needs no network.",
     std::fs::remove_dir_all(target.join(".git"))?;
     let _ = std::fs::remove_file(target.join(".github").join("CODEOWNERS"));
     rename_in_tree(target, name)?;
+    let template = brok_shard::manifest::load(target).ok().map(|(manifest, _)| manifest.description);
+    if let (Some(new), Some(old)) = (description, template.as_deref()) {
+        set_description(target, old, new)?;
+    }
     let _ = tokio::process::Command::new("git").arg("init").arg("--quiet").arg(target).status().await;
-    brok_shard::manifest::load(target)?;
-    ui::success(&format!("Created shard {}", target.display()));
-    ui::hint("Implement your handler in src/main.rs, declare topics and permissions in shard.json, then:");
-    ui::hint(&format!("brok shard install {}   &&   brok restart   &&   brok bus tail", target.display()));
+    Ok(template)
+}
+
+/// Writes `new` over the description of the copied `shard.json`, leaving the
+/// rest of the file as it is.
+fn set_description(target: &Path, old: &str, new: &str) -> Result<()> {
+    let path = target.join(brok_sdk::manifest::MANIFEST_FILE);
+    let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    let field = format!("\"description\": {}", serde_json::to_string(old)?);
+    if text.contains(&field) {
+        let field_new = format!("\"description\": {}", serde_json::to_string(new)?);
+        std::fs::write(&path, text.replacen(&field, &field_new, 1))?;
+    }
     Ok(())
 }
 

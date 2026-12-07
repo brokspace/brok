@@ -22,6 +22,7 @@ use brok_core::Workspace;
 use brok_core::level::Choice;
 use include_dir::{Dir, include_dir};
 
+pub mod check;
 pub mod import;
 pub use skill::{SKILL_FILE, Skill, SkillSource, is_valid_name};
 
@@ -221,7 +222,7 @@ pub fn scaffold(parent: &Path, name: &str, user_invoked: bool) -> Result<PathBuf
          3. How to know you are done.\n\n\
          ## Rules\n\n\
          - Keep instructions short and explicit; small local models follow them too.\n\
-         - Put long reference material in a sibling file and link it, e.g. [REFERENCE.md](REFERENCE.md).\n"
+         - Put long reference material in a sibling file and link it, e.g. `[REFERENCE.md](REFERENCE.md)`.\n"
     );
     std::fs::write(dir.join(SKILL_FILE), skill)?;
     let mut openai =
