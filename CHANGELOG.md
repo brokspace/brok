@@ -61,6 +61,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `brok shard new` leaves the template's Python, TypeScript and Java variants out of the new Rust shard: `variants/`, `.github/workflows/variants.yml` and what its `README.md` and `AGENTS.md` say about them. An existing directory is still refused and nothing in it is touched ([#462](https://github.com/brokspace/brok/issues/462)).
 - Tests that run a fake program write it from a child process, so they no longer fail now and then with "Text file busy" when another test starts a process at the same moment.
 - The PR review publisher tries a read again when GitHub or the artifact storage answers 500, 502, 503 or 504, so one such answer no longer leaves a pull request without its review. CI now tests the publisher: reruns, a force push, stale and mismatched reports, the gate and the report fixtures (#178).
 - `brok review --report` no longer reports code that holds no value as `secrets/secret-value`: paths such as `a::b` and type annotations in source files (kept in comments and when the line also has a string or ends with `=`), the name of an environment variable under a key ending in `_env`, a workflow that passes its secrets on with `inherit`, and `${NAME:?message}` in shell. Masking is unchanged. On brok's own tree the errors drop from 127 to 77; most of the rest are made-up values in tests (#178).
