@@ -63,6 +63,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 - Tests that run a fake program write it from a child process, so they no longer fail now and then with "Text file busy" when another test starts a process at the same moment.
 - The PR review publisher tries a read again when GitHub or the artifact storage answers 500, 502, 503 or 504, so one such answer no longer leaves a pull request without its review. CI now tests the publisher: reruns, a force push, stale and mismatched reports, the gate and the report fixtures (#178).
+- `brok review --report` no longer reports code that holds no value as `secrets/secret-value`: paths such as `a::b` and type annotations in source files (kept in comments and when the line also has a string or ends with `=`), the name of an environment variable under a key ending in `_env`, a workflow that passes its secrets on with `inherit`, and `${NAME:?message}` in shell. Masking is unchanged. On brok's own tree the errors drop from 127 to 77; most of the rest are made-up values in tests (#178).
 - The PR review workflow no longer fails the analysis job when a finding is reported: GitHub runs steps with `bash -e`, which stopped the step before the exit code was read, so no report was uploaded. Findings only fail the job with `BROK_REVIEW_GATE=true`, as documented.
 ### Documentation
 
