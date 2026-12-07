@@ -3,7 +3,7 @@
 //! environment, no other program.
 
 use std::ffi::OsString;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
 
 use wasmtime::{Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, Trap};
@@ -41,11 +41,14 @@ fn execute(folders: &[(PathBuf, String)], path: &std::path::Path, args: Vec<OsSt
     let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
     let cannot = |what: &dyn std::fmt::Display| format!("cannot run the module `{name}`: {what}");
 
-    let size = std::fs::metadata(path).map_err(|e| cannot(&e))?.len();
-    if size > MAX_MODULE_BYTES {
+    // Counted while reading: some files do not say how large they are.
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_MODULE_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|e| cannot(&e))?;
+    if bytes.len() as u64 > MAX_MODULE_BYTES {
         return Err(cannot(&format!("it is larger than {} MiB", MAX_MODULE_BYTES >> 20)));
     }
-    let bytes = std::fs::read(path).map_err(|e| cannot(&e))?;
     let engine = Engine::new(&Config::new()).map_err(|e| cannot(&format!("{e:#}")))?;
     let module = Module::from_binary(&engine, &bytes).map_err(|e| cannot(&format!("{e:#}")))?;
 

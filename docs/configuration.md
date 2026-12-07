@@ -223,7 +223,7 @@ before you approve a repository you do not trust.
 | passed | every required step passed | 0 |
 | partial | all that applied passed, and some steps were skipped | 0 |
 | failed | a required step failed or ran out of time | 1 |
-| incomplete | a required step could not start, or did not run | 3 |
+| incomplete | a required step could not start, or did not run; or `--require-confinement` held a step back | 3 |
 
 With `--changed` or `--staged` (both need Git), a step with `paths` runs only when one of them matches a
 changed path; `*` stays inside a folder and `**` crosses folders. Deleted files and both names of a

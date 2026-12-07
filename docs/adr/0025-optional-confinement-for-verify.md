@@ -92,7 +92,8 @@ really enforced.
 ## How it is built
 
 - brok starts a confined step as `brok __step`, which limits its own process and then becomes the program, or runs
-  the module. The hidden subcommand refuses to run outside `brok verify`. No `unsafe` code and no external tool.
+  the module. The hidden subcommand refuses to run unless brok set it up, so that a rule allowing `brok` commands does
+  not allow any program with them; it is not a security boundary. No `unsafe` code and no external tool.
 - The code is in `brok-shard` (`confine`), where brokspace/brok#6 can reuse the Landlock part.
 - Wasmtime sits behind the `wasm` cargo feature, which is on by default
   ([0002](0002-native-backends-behind-cargo-features.md)): it needs a C compiler. The `landlock` crate is a
