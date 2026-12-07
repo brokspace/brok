@@ -54,6 +54,28 @@ createOrder can be retried safely: it returns the existing order for a cart.
 A Markdown file without front matter works too: its first heading becomes
 the title.
 
+### What a rewrite keeps
+
+Replacing a memory (`brok memory add --id <id>`, or `brok_memory_save` with
+`id`) sets the title, body, kind, tags, source and update time from what you
+pass. The creation time stays, and so does every other key of the front
+matter, in all four scopes: yours, another tool's or one a newer brok wrote.
+In the `obsidian` scope brok also owns `id`, `related` and `files`, and keeps
+your `aliases`.
+
+- **Kinds.** A `kind` brok does not know reads as `note`. It stays in the file
+  unless you choose a kind (`--kind`, or `kind` over MCP).
+- **Not kept:** comments, the order of the keys and the YAML formatting. brok
+  writes the values again in its own style, so quote a value that must stay
+  text, such as `"1.10"`.
+- **Invalid YAML.** A front matter that does not parse (a typo, git conflict
+  markers) is replaced by a new one: fix the file before replacing the memory.
+- **Copies.** `brok memory export --obsidian` copies the keys of brok only.
+  Properties already in the vault note stay.
+
+Versions up to 0.21 delete unknown keys when they replace a `private`,
+`shared` or `global` memory.
+
 ### How memories are captured
 
 - **By you**, with `brok memory add` or in your editor.

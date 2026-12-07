@@ -270,7 +270,7 @@ mod tests {
                 id: None,
                 title: "x".into(),
                 body: String::new(),
-                kind: crate::memory::Kind::Note,
+                kind: Some(crate::memory::Kind::Note),
                 tags: Vec::new(),
                 source: None,
             };

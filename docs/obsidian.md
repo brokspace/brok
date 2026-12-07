@@ -73,7 +73,7 @@ memory:
     names: title          # id (default) or title
 ```
 
-With `names: title` a new note is `Use Redis.md` instead of `20261122-use-redis.md`. Characters that a system or Obsidian refuse are removed, and a taken name gets a number. The memory keeps its id in the `id` property (and in `aliases`, so `[[20261122-use-redis]]` still resolves), so you can **rename or retitle the file** and brok keeps updating the same note. Existing notes are not renamed, and properties you add are kept when brok rewrites a note.
+With `names: title` a new note is `Use Redis.md` instead of `20261122-use-redis.md`. Characters that a system or Obsidian refuse are removed, and a taken name gets a number. The memory keeps its id in the `id` property (and in `aliases`, so `[[20261122-use-redis]]` still resolves), so you can **rename or retitle the file** and brok keeps updating the same note. Existing notes are not renamed, and properties you add are kept when brok rewrites a note ([what a rewrite keeps](memory.md#what-a-rewrite-keeps)).
 
 Every note brok writes to the vault also gets, when there is something to say:
 

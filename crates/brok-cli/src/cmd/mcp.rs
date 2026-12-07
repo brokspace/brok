@@ -281,10 +281,7 @@ impl Server {
         let (_, dirs) = self.memory_dirs()?;
         let text = |key: &str| arguments.get(key).and_then(Value::as_str).map(str::to_owned);
         let title = text("title").filter(|t| !t.trim().is_empty()).ok_or("`title` is required")?;
-        let kind = match text("kind") {
-            Some(kind) => kind.parse::<Kind>()?,
-            None => Kind::Note,
-        };
+        let kind = text("kind").map(|kind| kind.parse::<Kind>()).transpose()?;
         let scope = match text("scope") {
             Some(scope) => scope.parse::<Scope>()?,
             None => Scope::Private,

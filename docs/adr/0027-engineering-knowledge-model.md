@@ -1,15 +1,19 @@
 # 0027. Engineering knowledge: prefixed front matter on memory files, and a file can only lower its own standing
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-07
 - Issue: brokspace/brok#369 (epic brokspace/brok#365; related: brokspace/brok#370 to brokspace/brok#375,
   brokspace/vscode#142)
 
+**Accepted.** The maintainer approved this record as proposed on 2026-12-07. It is built in steps: first only the
+rewrite rule of decision 9 (every scope keeps unknown keys, and an unknown `kind` when the write sets none), which
+ships in a release of its own. Nothing writes a key of this record before that release is out. The context below
+describes the code before that first step.
+
 ## Context
 
 brokspace/brok#369 asks for a versioned, backward-compatible knowledge model on top of the memory front matter, and
-for this record first. It is a design only: nothing here is built. The maintainer allowed writing it while
-brokspace/brok#178 is open.
+for this record first. The maintainer allowed writing it while brokspace/brok#178 is open.
 
 ### What the code does today
 
@@ -294,7 +298,9 @@ fixtures.
 - **Maps in `brok_evidence`**: easier to extend, but Obsidian does not edit them.
 - **A sidecar file or a database for the metadata**: ruled out by the epic.
 
-## Decisions for the maintainer to approve
+## Maintainer decisions (2026-12-07)
+
+All approved as proposed.
 
 1. **Version**: `brok_schema: 1`, written only with other new keys; a newer version is read and never rewritten.
 2. **Names**: all new keys start with `brok_` (this differs from the issue).

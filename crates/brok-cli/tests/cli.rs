@@ -1850,3 +1850,45 @@ fn events_need_json_and_a_known_version() {
     let inside = json(&brok(dir.path(), &["status", "--json"]));
     assert_eq!(inside["ask_events"], serde_json::json!(["v1"]));
 }
+
+#[test]
+fn replacing_a_memory_keeps_what_brok_does_not_know() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    workspace_with(root, "main.rs", "fn main() {}\n");
+    let file = root.join(".brokspace-memory/item.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "---\r\ntitle: Old\r\nkind: constraint\r\nreviewers:\r\n- ana\r\n---\r\n\r\nbody\r\n")
+        .unwrap();
+    let kept = |kind: &str| {
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains(&format!("kind: {kind}\n")) && text.contains("reviewers:\n- ana\n"), "{text}");
+    };
+
+    // Neither the CLI nor an agent chooses a kind: the file keeps its own.
+    let saved = json(&brok(root, &["memory", "add", "--json", "--scope", "shared", "--id", "item", "New"]));
+    assert_eq!(saved["kind"], "note");
+    kept("constraint");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_brok"))
+        .arg("mcp")
+        .current_dir(root)
+        .env("BROK_MODELS_DIR", root.join(".models"))
+        .env("BROKSPACE_HOME", home())
+        .env("BROK_CONFIG_DIR", root.join(".config"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"brok_memory_save","arguments":{"title":"Newer","scope":"shared","id":"item"}}}"#;
+    child.stdin.take().unwrap().write_all(format!("{request}\n").as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Saved memory `Newer`"), "{out:?}");
+    kept("constraint");
+
+    json(&brok(root, &["memory", "add", "--json", "--scope", "shared", "--id", "item", "--kind", "fact", "New"]));
+    kept("fact");
+}
