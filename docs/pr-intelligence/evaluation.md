@@ -196,9 +196,10 @@ comments) are changes a model should leave alone. Scoring, in `score_hypotheses`
   the clean-case rate is the share of cases without a defect that got a false positive. The category is
   reported, not required.
 
-The criteria in `corpus.json` (`model`) are a proposal, for the maintainer to confirm before the first measured
-run, not tuned after it: precision and recall at least 0.5, location at least 0.75, at most 20% of the clean
-cases with a false positive, and the deterministic scores unchanged. A clean case here is any case without a
+The criteria in `corpus.json` (`model`) were accepted by the maintainer on 2026-12-05
+([#172](https://github.com/brokspace/brok/issues/172)), before any measured run, and are not tuned after one:
+precision and recall at least 0.5, location at least 0.75, at most 20% of the clean cases with a false
+positive, and the deterministic scores unchanged. **No model has been measured yet.** A clean case here is any case without a
 seeded defect: the 5 controls and the 38 rule cases.
 
 ### Running it (manual, never in CI)
