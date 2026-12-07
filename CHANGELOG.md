@@ -58,6 +58,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Tests that run a fake program write it from a child process, so they no longer fail now and then with "Text file busy" when another test starts a process at the same moment.
 - The PR review workflow no longer fails the analysis job when a finding is reported: GitHub runs steps with `bash -e`, which stopped the step before the exit code was read, so no report was uploaded. Findings only fail the job with `BROK_REVIEW_GATE=true`, as documented.
 ### Documentation
 
