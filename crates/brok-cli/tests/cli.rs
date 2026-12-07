@@ -6,6 +6,10 @@ use std::process::Command;
 
 use serde_json::Value;
 
+#[cfg(unix)]
+#[path = "support/script.rs"]
+mod script;
+
 /// The Brokspace home every test brok uses (`.cargo/config.toml` points it into
 /// `target/`), so the machine-local state of the test workspaces never reaches
 /// the user's own. The test process itself uses the same one.
@@ -145,12 +149,10 @@ fn what_a_repository_brings_waits_for_approval() {
     .unwrap();
     // The program, under the name each platform looks for.
     for name in ["probe", "probe.exe"] {
-        std::fs::write(shard.join(name), "#!/bin/sh\necho ran > probe-ran\n").unwrap();
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(shard.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        script::write(&shard.join(name), "#!/bin/sh\necho ran > probe-ran\n");
+        #[cfg(not(unix))]
+        std::fs::write(shard.join(name), "#!/bin/sh\necho ran > probe-ran\n").unwrap();
     }
     std::fs::write(
         source.join(".brokspace/brok.yml"),
@@ -1616,14 +1618,12 @@ fn agent_status_enable_and_disable_print_pure_json() {
 /// whose `broken` provider is one that fails; both approved by the user.
 #[cfg(unix)]
 fn workspace_with_agent_clis(root: &Path) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let ws = root.join("ws");
     workspace_with(&ws, "billing.rs", "fn compute_invoice_total() { /* invoice total */ }\n");
     let cli = |dir: &str, body: &str| {
         let path = root.join(dir).join("claude");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, format!("#!/bin/sh\ncat >/dev/null\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script::write(&path, &format!("#!/bin/sh\ncat >/dev/null\n{body}\n"));
         path.to_string_lossy().into_owned()
     };
     let (good, broken) = (cli("good", "printf 'see billing.rs'"), cli("broken", "echo 'out of quota' >&2; exit 3"));
