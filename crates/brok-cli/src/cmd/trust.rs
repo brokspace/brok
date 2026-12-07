@@ -8,7 +8,7 @@ use brok_core::members::Member;
 use brok_core::trust::{KeyUse, Trust};
 use brok_core::user::UserConfig;
 use brok_core::{Link, Workspace};
-use brok_shard::{InstalledShard, Registry};
+use brok_shard::{InstalledShard, Registry, SYSTEM_AGENT};
 use console::style;
 
 use crate::ui;
@@ -109,11 +109,19 @@ pub fn approved_llm(workspace: &Workspace) -> LlmConfig {
     llm
 }
 
-/// `llm` as shards receive it: the approved providers, without agent CLIs.
-/// brok runs those itself (`brok ask`); an agent that reads `llm` expects
-/// every provider to have a `base_url`.
-pub fn shard_llm(workspace: &Workspace) -> LlmConfig {
-    without_cli(approved_llm(workspace))
+/// The first brok-agent that runs agent CLIs itself.
+const AGENT_RUNS_CLIS: semver::Version = semver::Version::new(0, 10, 0);
+
+/// `llm` as `shard` receives it, from the `approved` providers. brok-agent,
+/// which runs agent CLIs, gets them all; any other shard, and an older agent,
+/// gets them without the CLIs, since it expects every provider to have a
+/// `base_url`.
+pub fn llm_for(shard: &InstalledShard, approved: &LlmConfig) -> LlmConfig {
+    if shard.manifest.name == SYSTEM_AGENT && shard.manifest.version >= AGENT_RUNS_CLIS {
+        approved.clone()
+    } else {
+        without_cli(approved.clone())
+    }
 }
 
 /// `llm` as the JSON a shard receives. `fallback` stays one name, the first,
@@ -132,7 +140,7 @@ pub fn shard_llm_value(llm: &LlmConfig) -> serde_json::Result<serde_json::Value>
 /// `default` that named one becomes the first fallback, `ollama` or the first
 /// provider left (empty when none is), and such roles and fallbacks are
 /// dropped, so a shard never asks for a provider it was not given.
-fn without_cli(mut llm: LlmConfig) -> LlmConfig {
+pub fn without_cli(mut llm: LlmConfig) -> LlmConfig {
     llm.providers.retain(|_, provider| !provider.is_cli());
     let known = |name: &str| llm.providers.contains_key(name);
     llm.fallback.retain(|name| known(name));
@@ -249,6 +257,41 @@ mod cli_tests {
     use super::*;
     use brok_core::config::{LlmProvider, ProviderKind};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn only_a_brok_agent_that_runs_agent_clis_gets_them() {
+        let cli = LlmProvider {
+            kind: ProviderKind::Cli,
+            command: Some("claude".into()),
+            ..LlmProvider::openai("", "sonnet")
+        };
+        let llm = LlmConfig {
+            default: "claude".into(),
+            providers: BTreeMap::from([
+                ("claude".into(), cli),
+                ("lm".into(), LlmProvider::openai("http://localhost:1234/v1", "m")),
+            ]),
+            fallback: Vec::new(),
+            roles: BTreeMap::from([("shard:acme".into(), "claude".into())]),
+        };
+        let given = llm_for(&installed(SYSTEM_AGENT, "0.10.0"), &llm);
+        assert_eq!(given, llm, "default and shard role included");
+        for other in [installed(SYSTEM_AGENT, "0.9.0"), installed("acme", "1.0.0")] {
+            let given = llm_for(&other, &llm);
+            assert_eq!(given.providers.keys().collect::<Vec<_>>(), ["lm"], "{}", other.manifest.name);
+            assert!(given.roles.is_empty() && given.default == "lm");
+        }
+    }
+
+    fn installed(name: &str, version: &str) -> InstalledShard {
+        let json = serde_json::json!({ "name": name, "version": version, "entrypoint": "bin/x" });
+        InstalledShard {
+            manifest: brok_sdk::ShardManifest::from_json(&json.to_string()).unwrap(),
+            dir: std::path::PathBuf::new(),
+            lock: None,
+            secrets: Vec::new(),
+        }
+    }
 
     #[test]
     fn shards_never_get_names_of_agent_clis() {

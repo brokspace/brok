@@ -45,11 +45,11 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let bus_shutdown = CancellationToken::new();
     let bus = Bus::start(endpoint.clone(), bus_shutdown.clone()).context("starting the event bus")?;
     let paths = workspace.paths().clone();
-    let shard_llm = super::trust::shard_llm(&workspace);
+    let approved_llm = super::trust::approved_llm(&workspace);
     let base_context = ShardContext {
         workspace_root: workspace.root().to_path_buf(),
         settings: serde_json::Value::Null,
-        llm: super::trust::shard_llm_value(&shard_llm)?,
+        llm: super::trust::shard_llm_value(&super::trust::without_cli(approved_llm.clone()))?,
         members: brok_core::members::Member::all(&workspace).iter().filter_map(|m| m.info(&workspace)).collect(),
     };
 
@@ -122,12 +122,13 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             env.withhold(pending.keys.iter().map(|used| used.variable.as_str()));
             let activity = brok_core::activity::ActivityLog::new(&paths, workspace.config());
             let audit = brok_core::activity::ActivityLog::always(&paths);
-            let llm = super::secret::hand_over(&workspace, &shard, &shard_llm, &pending.keys, &mut env, &audit);
-            let mut context =
-                ShardContext { settings: workspace.config().shard_settings(&name), ..base_context.clone() };
-            if let Some(llm) = llm {
-                context.llm = super::trust::shard_llm_value(&llm)?;
-            }
+            let given = super::trust::llm_for(&shard, &approved_llm);
+            let llm = super::secret::hand_over(&workspace, &shard, &given, &pending.keys, &mut env, &audit);
+            let context = ShardContext {
+                settings: workspace.config().shard_settings(&name),
+                llm: super::trust::shard_llm_value(llm.as_ref().unwrap_or(&given))?,
+                ..base_context.clone()
+            };
             let token = bus.authenticator().issue(Grant::for_shard(&shard.manifest, context));
             env.set_token(token.expose());
             let cwd = workspace.root().to_path_buf();

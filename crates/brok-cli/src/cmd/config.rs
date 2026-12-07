@@ -173,6 +173,11 @@ mod tests {
         assert!(edit(&config, "search.nope", Some(Value::from(1))).unwrap_err().to_string().contains("nope"));
         assert!(edit(&config, "search.cold_weight", Some(Value::from(3))).is_err());
         assert!(edit(&config, "llm.default", Some(Value::from("missing"))).is_err());
+        // What the editor runs for a shard's model.
+        let changed = edit(&config, "llm.roles.shard:acme-triage", Some(Value::from("ollama"))).unwrap();
+        assert_eq!(changed.llm.roles["shard:acme-triage"], "ollama");
+        assert!(edit(&changed, "llm.roles.shard:acme-triage", None).unwrap().llm.roles.is_empty());
+
         let value = tidy(serde_json::to_value(&config).unwrap());
         assert_eq!(lookup(&value, "memory.enabled").unwrap(), &Value::Bool(true));
         assert_eq!(lookup(&value, "search.cold_weight").unwrap().to_string(), "0.85");

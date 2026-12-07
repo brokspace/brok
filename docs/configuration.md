@@ -362,6 +362,7 @@ llm:
 | `fallback` | Provider **on this machine**, or an ordered list of them, that answers when the provider asked is out of quota or rate limited, unreachable or too slow to respond. Off unless set. See [Switching to a local model](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out). |
 
 | `roles.<role>` | Names the provider a model workflow uses for a role: `primary`, `planner`, `reviewer` or `synthesizer` ([ADR 0022](adr/0022-orchestration-boundary.md)). A role is only an alias for an entry of `providers`; one that is not set uses `default`. brok-agent 0.7 or newer reads roles when its orchestration is on ([several models for one answer](local-llm.md#several-models-for-one-answer)); `brok config set llm.roles.reviewer ollama` checks the name and the provider. |
+| `roles.shard:<name>` | Names the provider, an agent CLI included, that answers the questions one shard asks (`agent:ask`) and the named runs it starts, whether orchestration is on or not. See [A model per shard](shards.md#a-model-per-shard). |
 
 ### Where your keys, questions and files may go
 
