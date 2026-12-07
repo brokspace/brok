@@ -59,7 +59,7 @@ line (or about the file when that is expected). A row with nothing to count scor
 
 ## Baseline (2026-12-05, report version 1)
 
-63 cases: 20 expect findings, 42 are guards (`must_not_find`), 13 carry a known limit, 20 seed defects for
+64 cases: 20 expect findings, 43 are guards (`must_not_find`), 13 carry a known limit, 20 seed defects for
 models and 5 are clean controls (brokspace/brok#172 added 16 defects and 4 controls, which every rule must
 leave alone too). They cover Rust, Python, Go, TypeScript, JavaScript, Java, Kotlin, Ruby, C# and PHP, and
 files that are not source (SQL, Terraform, YAML, Markdown, data, images). Lean build (`--no-default-features`):
