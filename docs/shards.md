@@ -33,6 +33,13 @@ brok bus tail 'license:*'                # watch what it publishes
 brok shard remove brok-license-check
 ```
 
+`brok shard new` asks, in a terminal, for one line saying what the shard does (`--description` gives it up front) and
+then checks what it created, without running anything from it: `shard.json` matches the manifest schema, the
+`description` is not empty or the default one, and the skills it ships are [valid](skills.md#checks-after-an-import).
+A failed check names the next step and ends with a non-zero exit status; the files stay, ready to edit. Without a
+terminal, pass `--description`. `--json` prints `{name, dir, validation: {ok, checks: [{id, ok, detail,
+next_step?}]}}`.
+
 To trigger your shard by hand, publish the event it listens to:
 `brok bus emit file:changed '{"changed":["src/main.rs"],"deleted":[]}'`.
 Windows PowerShell 5.1 drops the inner double quotes when it calls a
@@ -94,6 +101,8 @@ shards:
 |---|---|---|
 | `name` | ✓ | `^[a-z][a-z0-9-]{1,63}$`, unique in the workspace |
 | `version` | ✓ | SemVer |
+| `description` | | One line saying what the shard does; shown when it is installed |
+| `purpose` | | Why the shard exists, in a few sentences. See the note below the table |
 | `entrypoint` | ✓¹ | Relative path inside the shard directory; `.exe` is appended on Windows |
 | `skills` | ✓¹ | Directories whose subfolders each hold a `SKILL.md` ([skills](skills.md)) |
 | `brok` | | SemVer requirement on the runtime version |
@@ -106,6 +115,10 @@ shards:
 | `subscribes_to` / `publishes_to` | | Topic patterns; publishing to `system:*` (or `*`) is not allowed |
 | `build.command` | | Program + arguments, executed **without a shell** |
 | `releases.<os>-<arch>` | | `https://` URL and 64 hex SHA-256; keys use Rust's `std::env::consts` names (`linux-x86_64`, `macos-aarch64`, `windows-x86_64`, …) |
+
+`purpose` is optional, and `brok shard info` shows it. brok 0.21 and older refuse a manifest that has it, and so does
+the published `shard.schema.json` (your editor flags it) until `brok-sdk` carries the field. Leave it out of a shard
+that should install on those versions, or require a newer one in `brok`.
 
 ¹ A shard needs an `entrypoint`, `skills`, or both. Skill-only shards run no
 process, so they cannot declare topics, `build` or `releases`.

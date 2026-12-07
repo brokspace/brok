@@ -4,6 +4,9 @@
 //! for (see `brok secret`). The manifest type of `brok-sdk` rejects unknown
 //! fields, so brok takes that list out of the JSON before handing the rest to
 //! the SDK. Once the SDK carries the field, this module reads it from there.
+//!
+//! The optional `purpose` (why a shard exists, in a few sentences) is read the
+//! same way.
 
 use std::path::Path;
 
@@ -23,6 +26,11 @@ pub fn load(dir: &Path) -> Result<(ShardManifest, Vec<String>)> {
 /// without duplicates.
 pub fn parse(json: &str) -> Result<(ShardManifest, Vec<String>)> {
     let mut value: Value = serde_json::from_str(json.trim_start_matches('\u{feff}'))?;
+    match value.as_object_mut().and_then(|m| m.remove("purpose")) {
+        None | Some(Value::Null) => {}
+        Some(Value::String(text)) if !text.trim().is_empty() => {}
+        Some(_) => bail!("purpose must be text that is not empty; leave it out otherwise"),
+    }
     let secrets = match value.get_mut("permissions").and_then(Value::as_object_mut).and_then(|p| p.remove("secrets")) {
         None => Vec::new(),
         Some(Value::Array(items)) => {
@@ -49,6 +57,13 @@ pub fn parse(json: &str) -> Result<(ShardManifest, Vec<String>)> {
     };
     let manifest = ShardManifest::from_json(&value.to_string())?;
     Ok((manifest, secrets))
+}
+
+/// The `purpose` of the manifest in `dir`, when it declares one.
+pub fn purpose(dir: &Path) -> Option<String> {
+    let json = std::fs::read_to_string(dir.join(MANIFEST_FILE)).ok()?;
+    let value: Value = serde_json::from_str(json.trim_start_matches('\u{feff}')).ok()?;
+    value.get("purpose")?.as_str().map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned)
 }
 
 /// The variable a granted secret reaches a shard in: `BROK_SECRET_` and the
@@ -99,6 +114,22 @@ mod tests {
         assert_eq!(manifest.name, "demo-shard");
         assert!(manifest.permissions.network);
         assert_eq!(secrets, ["github", "openai"]);
+    }
+
+    #[test]
+    fn purpose_is_optional_and_never_empty() {
+        let with = |purpose: Value| {
+            serde_json::json!({"name":"demo-shard","version":"0.1.0","entrypoint":"bin/demo","purpose":purpose})
+                .to_string()
+        };
+        assert!(parse(&with("Keep licenses in order".into())).is_ok());
+        assert!(parse(&with(Value::Null)).is_ok());
+        assert!(parse(&with(" ".into())).is_err());
+        assert!(parse(&with(1.into())).is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(MANIFEST_FILE), with(" Keep licenses in order ".into())).unwrap();
+        assert_eq!(purpose(dir.path()).as_deref(), Some("Keep licenses in order"));
     }
 
     #[test]

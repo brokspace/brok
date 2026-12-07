@@ -1231,6 +1231,75 @@ fn skills_are_imported_from_a_folder_only_when_chosen_and_never_over_an_existing
     assert!(!imported.join("mine.md").exists());
 }
 
+#[test]
+fn shard_new_rejects_a_default_description_and_checks_what_it_creates() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // A description that says nothing is refused before anything is written.
+    for bad in ["", "Agent skills from notes-pack."] {
+        let refused = brok(dir.path(), &["shard", "new", "notes-pack", "--skills-only", "--description", bad]);
+        assert!(!refused.status.success(), "{refused:?}");
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("--description"), "{refused:?}");
+        assert!(!dir.path().join("notes-pack").exists());
+    }
+
+    // Without one and without a terminal, the project is created and its default description fails.
+    let missing = brok(dir.path(), &["shard", "new", "notes-pack", "--skills-only", "--json"]);
+    assert!(!missing.status.success());
+    let result: Value = serde_json::from_slice(&missing.stdout).expect("stdout is one JSON document");
+    assert_eq!(result["validation"]["ok"], false, "{result}");
+    let failed: Vec<&Value> =
+        result["validation"]["checks"].as_array().unwrap().iter().filter(|c| c["ok"] == false).collect();
+    assert_eq!(failed.len(), 1, "{result}");
+    assert_eq!(failed[0]["id"], "description");
+    assert!(failed[0]["next_step"].as_str().unwrap().contains("shard.json"), "{result}");
+    assert!(dir.path().join("notes-pack/shard.json").is_file());
+
+    let args = ["shard", "new", "tidy-pack", "--skills-only", "--description", "Tidies meeting notes", "--json"];
+    let result = json(&brok(dir.path(), &args));
+    assert_eq!(result["validation"]["ok"], true, "{result}");
+    let manifest = std::fs::read_to_string(dir.path().join("tidy-pack/shard.json")).unwrap();
+    assert!(manifest.contains("Tidies meeting notes"), "{manifest}");
+
+    let shown = brok(dir.path(), &["shard", "new", "more-pack", "--skills-only", "--description", "Sorts the inbox"]);
+    assert!(shown.status.success(), "{shown:?}");
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("nothing was run"), "{shown:?}");
+}
+
+#[test]
+fn skill_import_reports_the_checks_of_what_it_copied() {
+    let source = tempfile::tempdir().unwrap();
+    skill_folder(source.path(), "skills/alpha", "alpha");
+    skill_folder(source.path(), "skills/beta", "beta");
+    std::fs::write(
+        source.path().join("skills/beta/SKILL.md"),
+        "---\nname: beta\ndescription: Does beta.\n---\n\nRead [the guide](GUIDE.md) and [this](../alpha/SKILL.md).\n",
+    )
+    .unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    assert!(
+        brok(ws.path(), &["init", "--yes", "--skip-model", "--no-agent", "--no-llm", "--no-integrations"])
+            .status
+            .success()
+    );
+    let from = source.path().to_str().unwrap();
+
+    let result = json(&brok(ws.path(), &["skill", "import", from, "--all", "--yes", "--json"]));
+    let imported = result["imported"].as_array().unwrap();
+    assert_eq!(imported.len(), 2, "{result}");
+    assert_eq!(imported[0]["validation"]["ok"], true, "{result}");
+    assert_eq!(imported[1]["validation"]["ok"], false, "{result}");
+    let detail = imported[1]["validation"]["checks"][1]["detail"].as_str().unwrap();
+    assert!(detail.contains("GUIDE.md: missing") && detail.contains("outside"), "{detail}");
+
+    // In words: the findings are shown and the skill stays imported.
+    let shown = brok(ws.path(), &["skill", "import", from, "--skill", "beta", "--force", "--yes"]);
+    assert!(shown.status.success(), "{shown:?}");
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains("references") && text.contains("GUIDE.md"), "{text}");
+    assert!(ws.path().join(".brokspace/skills/beta/SKILL.md").is_file());
+}
+
 /// Brok 0.17 and earlier made indexes with LanceDB; a build without it must
 /// say so, and convert the ones it keeps for members (brokspace/brok#335).
 #[cfg(not(feature = "lancedb"))]

@@ -74,7 +74,8 @@ pub enum Command {
         /// Do not ask for confirmation.
         #[arg(short, long)]
         yes: bool,
-        /// List what was found as JSON and import nothing (unless `--skill` or `--all` is given).
+        /// List what was found as JSON and import nothing; with `--skill` or `--all`, import and print the
+        /// result with the checks of each skill as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -365,12 +366,10 @@ fn import(
                 })
             })
             .collect();
-        let rejected: Vec<_> =
-            scan.rejected.iter().map(|(l, why)| serde_json::json!({"location": l, "reason": why})).collect();
         println!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
-                "skills": rows, "rejected": rejected, "skill_shard": scan.is_shard,
+                "skills": rows, "rejected": rejected(&scan), "skill_shard": scan.is_shard,
             }))?
         );
         return Ok(());
@@ -382,19 +381,27 @@ fn import(
         }
         bail!("no skills found in {source}");
     }
-    ui::header(&format!("Skills in {source}"));
-    for c in &scan.candidates {
-        let note = if exists(&c.name) { style(" (exists)").yellow().to_string() } else { String::new() };
-        println!("  {:<24} {:>3} files {:>9}  {}{note}", style(&c.name).cyan(), c.files, human(c.bytes), c.description);
-    }
-    for (location, why) in &scan.rejected {
-        ui::warn(&format!("not importable, {location}: {why}"));
-    }
-    for name in &scan.duplicates {
-        ui::hint(&format!("{name} appears more than once; the first one is used"));
-    }
-    if scan.is_shard {
-        ui::hint("This repository is a skill shard: `brok shard install` installs it and keeps it up to date.");
+    if !json {
+        ui::header(&format!("Skills in {source}"));
+        for c in &scan.candidates {
+            let note = if exists(&c.name) { style(" (exists)").yellow().to_string() } else { String::new() };
+            println!(
+                "  {:<24} {:>3} files {:>9}  {}{note}",
+                style(&c.name).cyan(),
+                c.files,
+                human(c.bytes),
+                c.description
+            );
+        }
+        for (location, why) in &scan.rejected {
+            ui::warn(&format!("not importable, {location}: {why}"));
+        }
+        for name in &scan.duplicates {
+            ui::hint(&format!("{name} appears more than once; the first one is used"));
+        }
+        if scan.is_shard {
+            ui::hint("This repository is a skill shard: `brok shard install` installs it and keeps it up to date.");
+        }
     }
 
     let names: Vec<&str> = if all {
@@ -436,19 +443,36 @@ fn import(
         }
     }
     std::fs::create_dir_all(&skills_dir)?;
-    let mut done = 0;
+    let (mut imported, mut failed) = (Vec::new(), Vec::new());
     for name in names {
         let Some(candidate) = scan.candidates.iter().find(|c| c.name == name) else { continue };
         match brok_skills::import::import(candidate, &skills_dir, source, force) {
             Ok(target) => {
-                done += 1;
-                ui::success(&format!("Imported {name} to {}", target.display()));
+                // What is checked is the copy the agent will read.
+                let report = brok_skills::check::skill(&target);
+                if !json {
+                    ui::success(&format!("Imported {name} to {}", target.display()));
+                    ui::validation(name, &report);
+                }
+                imported.push(serde_json::json!({ "name": name, "dir": target, "validation": report }));
             }
-            Err(e) => ui::warn(&format!("{name}: {e}")),
+            Err(e) => {
+                ui::warn(&format!("{name}: {e}"));
+                failed.push(serde_json::json!({ "name": name, "error": format!("{e:#}") }));
+            }
         }
     }
-    if done > 0 {
+    if json {
+        let result = serde_json::json!({
+            "imported": imported, "failed": failed, "rejected": rejected(&scan), "skill_shard": scan.is_shard,
+        });
+        println!("{}", serde_json::to_string_pretty(&result)?);
+    } else if !imported.is_empty() {
         ui::hint("Try `brok skill list`; `brok skill export` makes them available to your coding agent.");
     }
     Ok(())
+}
+
+fn rejected(scan: &brok_skills::import::Scan) -> Vec<serde_json::Value> {
+    scan.rejected.iter().map(|(l, why)| serde_json::json!({"location": l, "reason": why})).collect()
 }
