@@ -194,11 +194,15 @@
           "type": "string"
         },
         "fallback": {
-          "description": "Provider on this machine that answers when another one is out of quota\nor rate limited. Unset: no switching.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OneOrMany"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Providers on this machine that answer, in this order, when another one\nis out of quota or rate limited, cannot be reached or does not respond\nin time. One name or a list. Unset: no switching."
         },
         "providers": {
           "additionalProperties": {
@@ -483,6 +487,20 @@
           "type": "string"
         }
       ]
+    },
+    "OneOrMany": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "`llm.fallback` as written: one provider name, or the names in order."
     },
     "ProviderKind": {
       "description": "How brok reaches a provider's model.",

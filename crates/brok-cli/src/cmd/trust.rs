@@ -116,23 +116,36 @@ pub fn shard_llm(workspace: &Workspace) -> LlmConfig {
     without_cli(approved_llm(workspace))
 }
 
+/// `llm` as the JSON a shard receives. `fallback` stays one name, the first,
+/// so a shard built before the chain still reads the section; with more than
+/// one, `fallback_chain` carries them all, in order.
+pub fn shard_llm_value(llm: &LlmConfig) -> serde_json::Result<serde_json::Value> {
+    let mut value = serde_json::to_value(llm)?;
+    if llm.fallback.len() > 1 {
+        value["fallback"] = serde_json::json!(llm.fallback[0]);
+        value["fallback_chain"] = serde_json::json!(llm.fallback);
+    }
+    Ok(value)
+}
+
 /// `llm` without its agent CLIs, and without names that pointed at them: a
-/// `default` that named one becomes the fallback, `ollama` or the first
-/// provider left (empty when none is), and such roles and fallback are
+/// `default` that named one becomes the first fallback, `ollama` or the first
+/// provider left (empty when none is), and such roles and fallbacks are
 /// dropped, so a shard never asks for a provider it was not given.
 fn without_cli(mut llm: LlmConfig) -> LlmConfig {
     llm.providers.retain(|_, provider| !provider.is_cli());
     let known = |name: &str| llm.providers.contains_key(name);
-    let fallback = llm.fallback.take().filter(|name| known(name));
+    llm.fallback.retain(|name| known(name));
     llm.roles.retain(|_, name| known(name));
     if !known(&llm.default) {
-        llm.default = fallback
-            .clone()
+        llm.default = llm
+            .fallback
+            .first()
+            .cloned()
             .or_else(|| known("ollama").then(|| "ollama".to_owned()))
             .or_else(|| llm.providers.keys().next().cloned())
             .unwrap_or_default();
     }
-    llm.fallback = fallback;
     llm
 }
 
@@ -248,14 +261,30 @@ mod cli_tests {
         let llm = LlmConfig {
             default: "claude".into(),
             providers: BTreeMap::from([("claude".into(), cli), ("lm".into(), local)]),
-            fallback: Some("claude".into()),
+            fallback: vec!["claude".into()],
             roles: BTreeMap::from([("reviewer".into(), "claude".into()), ("planner".into(), "lm".into())]),
         };
         let shard = without_cli(llm.clone());
         assert_eq!(shard.default, "lm");
-        assert_eq!(shard.fallback, None);
+        assert!(shard.fallback.is_empty());
         assert_eq!(shard.roles, BTreeMap::from([("planner".into(), "lm".into())]));
         assert!(!shard.providers.contains_key("claude"));
+
+        // A chain keeps its other entries, in order.
+        let mut chained = llm.clone();
+        chained.providers.insert("other".into(), LlmProvider::openai("http://localhost:1/v1", "m"));
+        chained.fallback = vec!["other".into(), "claude".into(), "lm".into()];
+        let shard = without_cli(chained);
+        assert_eq!(shard.fallback, ["other", "lm"]);
+        assert_eq!(shard.default, "other");
+        let sent = shard_llm_value(&shard).unwrap();
+        assert_eq!(sent["fallback"], "other", "one name, as shards built before the chain expect");
+        assert_eq!(sent["fallback_chain"], serde_json::json!(["other", "lm"]));
+        let mut single = shard;
+        single.fallback.truncate(1);
+        let sent = shard_llm_value(&single).unwrap();
+        assert_eq!(sent["fallback"], "other");
+        assert!(sent.get("fallback_chain").is_none());
 
         let mut only_cli = llm;
         only_cli.providers.remove("lm");

@@ -558,14 +558,40 @@ pub struct LlmConfig {
     pub default: String,
     /// Providers keyed by name.
     pub providers: BTreeMap<String, LlmProvider>,
-    /// Provider on this machine that answers when another one is out of quota
-    /// or rate limited. Unset: no switching.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fallback: Option<String>,
+    /// Providers on this machine that answer, in this order, when another one
+    /// is out of quota or rate limited, cannot be reached or does not respond
+    /// in time. One name or a list. Unset: no switching.
+    #[serde(deserialize_with = "one_or_many", serialize_with = "one_or_list", skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Option<OneOrMany>")]
+    pub fallback: Vec<String>,
     /// Roles a model workflow can ask for, each naming a provider of
     /// `providers` (ADR 0022). A role that is not set uses `default`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub roles: BTreeMap<String, String>,
+}
+
+/// `llm.fallback` as written: one provider name, or the names in order.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(untagged, expecting = "llm.fallback must be a provider name or a list of provider names")]
+enum OneOrMany {
+    One(String),
+    Many(Vec<String>),
+}
+
+fn one_or_many<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Vec<String>, D::Error> {
+    Ok(match Option::<OneOrMany>::deserialize(deserializer)? {
+        None => Vec::new(),
+        Some(OneOrMany::One(name)) => vec![name],
+        Some(OneOrMany::Many(names)) => names,
+    })
+}
+
+/// One name is written as before, so older versions of brok still read it.
+fn one_or_list<S: serde::Serializer>(names: &[String], serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    match names {
+        [name] => serializer.serialize_str(name),
+        names => names.serialize(serializer),
+    }
 }
 
 /// The roles `llm.roles` accepts.
@@ -577,7 +603,7 @@ impl Default for LlmConfig {
         Self {
             default: "ollama".into(),
             providers: BTreeMap::from([("ollama".into(), ollama)]),
-            fallback: None,
+            fallback: Vec::new(),
             roles: BTreeMap::new(),
         }
     }
@@ -879,7 +905,11 @@ impl BrokConfig {
         for (name, provider) in &self.llm.providers {
             errors.extend(provider_errors(name, provider));
         }
-        if let Some(fallback) = &self.llm.fallback {
+        for (position, fallback) in self.llm.fallback.iter().enumerate() {
+            if self.llm.fallback[..position].contains(fallback) {
+                errors.push(format!("llm.fallback lists `{fallback}` more than once"));
+                continue;
+            }
             match self.llm.providers.get(fallback) {
                 None => errors.push(format!("llm.fallback `{fallback}` is not listed in llm.providers")),
                 Some(provider) if !provider.runs_here() => errors.push(format!(
@@ -1706,6 +1736,55 @@ mod tests {
         assert!(with("http://localhost/v1", "missing").unwrap_err().to_string().contains("not listed"));
         let default = serde_yaml_ng::to_string(&BrokConfig::default()).unwrap();
         assert!(!default.contains("fallback") && !default.contains("max_input_tokens"), "{default}");
+    }
+
+    #[test]
+    fn the_fallback_is_one_provider_or_an_ordered_list() {
+        let yaml = |fallback: &str| {
+            format!(
+                "llm:\n  default: hosted\n{fallback}  providers:\n    hosted: {{ base_url: 'https://api.example.com/v1', model: m }}\n    a: {{ base_url: 'http://localhost:1/v1', model: m }}\n    b: {{ base_url: 'http://127.0.0.1:2/v1', model: m }}\n    far: {{ base_url: 'https://llm.example.com/v1', model: m }}\n    c: {{ kind: cli, command: claude, model: m }}\n"
+            )
+        };
+        let parse = |fallback: &str| BrokConfig::from_yaml(&yaml(fallback));
+        for (written, names) in [
+            ("", vec![]),
+            ("  fallback:\n", vec![]),
+            ("  fallback: []\n", vec![]),
+            ("  fallback: b\n", vec!["b"]),
+            ("  fallback: [b]\n", vec!["b"]),
+            ("  fallback: [b, a]\n", vec!["b", "a"]),
+            ("  fallback:\n    - a\n    - b\n", vec!["a", "b"]),
+        ] {
+            let config = parse(written).unwrap_or_else(|e| panic!("{written:?}: {e}"));
+            assert_eq!(config.llm.fallback, names, "{written:?}");
+            let saved = serde_yaml_ng::to_string(&config).unwrap();
+            assert_eq!(BrokConfig::from_yaml(&saved).unwrap(), config, "{saved}");
+        }
+        // One name is saved as a string, which older versions read.
+        let one = serde_json::to_value(&parse("  fallback: [b]\n").unwrap().llm).unwrap();
+        assert_eq!(one["fallback"], "b");
+
+        for (written, why) in [
+            ("  fallback: [a, far]\n", "llm.fallback `far` must run on this machine"),
+            ("  fallback: [a, c]\n", "llm.fallback `c` must run on this machine"),
+            ("  fallback: [a, nowhere]\n", "llm.fallback `nowhere` is not listed"),
+            ("  fallback: [a, b, a]\n", "lists `a` more than once"),
+            ("  fallback: { a: 1 }\n", "a provider name or a list"),
+        ] {
+            let error = parse(written).unwrap_err().to_string();
+            assert!(error.contains(why), "{written:?}: {error}");
+        }
+
+        // Saving keeps the file readable when the value changes shape.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("brok.yml");
+        std::fs::write(&path, yaml("  fallback: a # local\n")).unwrap();
+        let mut config = BrokConfig::load(&path).unwrap();
+        for names in [vec!["a", "b"], vec!["b"], vec![]] {
+            config.llm.fallback = names.iter().map(|&name| name.to_owned()).collect();
+            config.save(&path).unwrap();
+            assert_eq!(BrokConfig::load(&path).unwrap(), config, "{}", std::fs::read_to_string(&path).unwrap());
+        }
     }
 
     #[test]
