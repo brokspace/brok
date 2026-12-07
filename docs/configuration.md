@@ -246,6 +246,9 @@ where:
 | Native command | older Linux, macOS, Windows | `unsupported` | not limited | not limited |
 | [`.wasm` module](#webassembly-steps) | Linux, macOS, Windows | limited, always | limited, always | none, always |
 
+`brok review --report --verify` runs the checks under the same limits and says so on standard error; its report
+does not carry the per-step status.
+
 #### Write limit for native commands
 
 Ask for it with `--confine`, or in the profile, where it is part of what you approve:
