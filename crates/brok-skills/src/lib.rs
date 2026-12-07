@@ -281,6 +281,30 @@ mod tests {
     }
 
     #[test]
+    fn work_numbers_acceptance_criteria_and_reports_each_as_met_or_not_met() {
+        let catalog = Catalog::builtin();
+        let work = catalog.get("work").expect("built-in `work`");
+        let section = |from: &str, to: &str| {
+            let rest = work.body.split_once(from).unwrap_or_else(|| panic!("`{from}` missing")).1;
+            let part = rest.split_once(to).map_or(rest, |(part, _)| part);
+            part.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let specify = section("## 3. Specify", "## 4. Plan");
+        assert!(specify.contains("**acceptance criteria** as a numbered list"), "{specify}");
+        let summarize = section("## 8. Summarize", "\n## ");
+        for text in ["repeats every acceptance criterion", "`met` or `not met`", "evidence"] {
+            assert!(summarize.contains(text), "step 8 lacks `{text}`: {summarize}");
+        }
+        let instructions = work.instructions_with_references().unwrap();
+        let report = instructions.split_once("## Reference: report.md").expect("report format").1;
+        // Compared word by word: a Windows checkout wraps lines with CRLF.
+        let report = report.split_whitespace().collect::<Vec<_>>().join(" ");
+        for text in ["## Acceptance criteria", "1. met:", "2. not met:", "none left out"] {
+            assert!(report.contains(text), "report.md lacks `{text}`");
+        }
+    }
+
+    #[test]
     fn built_in_skills_only_call_model_invoked_skills_that_exist() {
         let catalog = Catalog::builtin();
         let mut checked = 0;

@@ -24,7 +24,8 @@ Three rules hold in every step and every mode:
   "not run", never "passed".
 - **No tools?** If you cannot run commands or edit files (for example under
   `brok skill run`), do steps 1 to 4, then hand the developer the plan and
-  the commands of steps 6 and 7 to run, and mark steps 5 to 7 as not done.
+  the commands of steps 6 and 7 to run, and mark steps 5 to 7 as not done
+  and every acceptance criterion as `not met`.
 
 ## 1. Understand
 
@@ -48,6 +49,12 @@ List the functional requirements (observable behaviour, edge cases, errors)
 and the technical ones (interfaces, compatibility, performance, security),
 each testable. Mark what is out of scope. If the task needs several pull
 requests, say so and suggest the developer run `/to-spec` and `/to-tickets`.
+
+Then write the **acceptance criteria** as a numbered list: one observable
+outcome per number, each naming how you will check it (a test, a command, a
+file). The plan covers every number. Keep the numbers to the end: do not
+drop, merge or soften a criterion without the developer's agreement.
+Output: the requirements and the numbered acceptance criteria.
 
 ## 4. Plan
 
@@ -94,7 +101,11 @@ Fix every must-fix and every error-level finding, then repeat step 6.
 
 ## 8. Summarize
 
-Write the report in [report.md](report.md). If the developer then asks for
+Write the report in [report.md](report.md). It repeats every acceptance
+criterion of step 3 with its number, marked `met` or `not met`, with the
+evidence: a test name, command output, or file and line. `met` needs evidence
+you saw after the last change; anything partly done or not checked is
+`not met`, stated plainly with the reason. If the developer then asks for
 a commit, call the Skill tool with "commit-message"; for a pull request,
 call the Skill tool with "pr". To continue in another session, suggest
 `/handoff`.
