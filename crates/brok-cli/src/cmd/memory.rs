@@ -46,9 +46,9 @@ pub struct AddArgs {
     /// Read the details from stdin.
     #[arg(long)]
     stdin: bool,
-    /// note, decision, fact, session or handoff.
-    #[arg(short, long, default_value = "note")]
-    kind: Kind,
+    /// note (the default), decision, fact, session or handoff.
+    #[arg(short, long)]
+    kind: Option<Kind>,
     /// Labels (repeat or separate with commas).
     #[arg(short, long = "tag", value_delimiter = ',')]
     tags: Vec<String>,
@@ -170,7 +170,7 @@ fn add(workspace: &Workspace, dirs: &MemoryDirs, args: AddArgs) -> Result<()> {
     if !config.enabled {
         bail!("memory is off in this workspace (memory.enabled in brok.yml)");
     }
-    if args.kind == Kind::Session && !config.sessions {
+    if args.kind == Some(Kind::Session) && !config.sessions {
         // Not an error: editors save sessions unless told not to.
         if args.json {
             println!("{}", json!({ "saved": false, "reason": "memory.sessions is off" }));

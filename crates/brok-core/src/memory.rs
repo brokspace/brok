@@ -3,6 +3,8 @@
 //! A memory is a Markdown file with a YAML front matter (title, kind, tags,
 //! dates, source), so it can be read, edited and reviewed like any other
 //! note. The files are the source of truth; search indexes them on the fly.
+//! Replacing a memory changes the keys brok owns and carries every other one
+//! over (ADR 0027), so a newer brok, Obsidian or a person can add their own.
 //!
 //! ```text
 //! <state>/memory/<id>.md            private: this workspace, never committed
@@ -179,20 +181,21 @@ pub struct NewMemory {
     pub title: String,
     /// Markdown body.
     pub body: String,
-    /// What it records.
-    pub kind: Kind,
+    /// What it records. `None` means the caller did not choose: a note, or
+    /// the kind of the replaced memory when it is one brok does not know.
+    pub kind: Option<Kind>,
     /// Free-form labels.
     pub tags: Vec<String>,
     /// Who writes it.
     pub source: Option<String>,
 }
 
-/// Front matter as stored.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
+/// Front matter as brok writes it.
+#[derive(Debug, Serialize)]
 struct Front {
     title: String,
-    kind: Kind,
+    /// A [`Kind`], or a value brok does not know, carried over.
+    kind: serde_yaml_ng::Value,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tags: Vec<String>,
     created: String,
@@ -211,9 +214,40 @@ struct Front {
     /// Workspace files the note mentions.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     files: Vec<String>,
-    /// Properties the user added: kept when brok rewrites the note.
+    /// Keys brok does not own in this scope: kept when it rewrites the file.
     #[serde(flatten)]
     extra: BTreeMap<String, serde_yaml_ng::Value>,
+}
+
+/// The front matter keys brok reads. The others are skipped, so no value of
+/// theirs can make it ignore these.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Known {
+    title: String,
+    #[serde(deserialize_with = "kind_or_note")]
+    kind: Kind,
+    tags: Vec<String>,
+    created: String,
+    updated: String,
+    source: Option<String>,
+    /// Only meant in Obsidian notes; elsewhere it is the user's, in any shape.
+    #[serde(deserialize_with = "text_or_none")]
+    id: Option<String>,
+}
+
+/// A kind brok does not know reads as a note.
+fn kind_or_note<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Kind, D::Error> {
+    Ok(Kind::deserialize(serde_yaml_ng::Value::deserialize(deserializer)?).unwrap_or_default())
+}
+
+fn text_or_none<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Option<String>, D::Error> {
+    use serde_yaml_ng::Value;
+    Ok(match Value::deserialize(deserializer)? {
+        Value::String(text) => Some(text),
+        Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    })
 }
 
 /// The memory folders of a workspace.
@@ -309,7 +343,8 @@ impl MemoryDirs {
     }
 
     /// Saves a memory in `scope`: a new one, or a replacement when `new.id`
-    /// names an existing one.
+    /// names an existing one. A replacement keeps the front matter keys brok
+    /// does not own (not their comments or order).
     pub fn save(&self, scope: Scope, new: NewMemory) -> Result<Memory> {
         self.write(scope, new, None)
     }
@@ -367,11 +402,35 @@ impl MemoryDirs {
         let mut tags: Vec<String> = new.tags.iter().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).collect();
         tags.sort();
         tags.dedup();
-        let mut front = Front { title, kind: new.kind, tags, created, updated, source: new.source, ..Front::default() };
+        let mut extra = existing.as_ref().map(|m| read_front(&m.path)).unwrap_or_default();
+        // The keys brok owns are written anew; every other one is carried over.
+        let old_kind = extra.remove("kind");
+        for key in ["title", "tags", "created", "updated", "source"] {
+            extra.remove(key);
+        }
+        let unknown_kind = old_kind.filter(|kind| !kind.is_null() && Kind::deserialize(kind.clone()).is_err());
+        let kind = match (new.kind, unknown_kind) {
+            (None, Some(unknown)) => unknown,
+            (chosen, _) => chosen.unwrap_or_default().as_str().into(),
+        };
+        let mut front = Front {
+            title,
+            kind,
+            tags,
+            created,
+            updated,
+            source: new.source,
+            id: None,
+            aliases: serde_yaml_ng::Value::Null,
+            related: Vec::new(),
+            files: Vec::new(),
+            extra,
+        };
         if scope == Scope::Obsidian {
-            if let Some(old) = existing.as_ref().and_then(|m| read_front(&m.path)) {
-                front.aliases = old.aliases;
-                front.extra = old.extra;
+            // Only in the vault are these brok's too.
+            front.aliases = front.extra.remove("aliases").unwrap_or_default();
+            for key in ["id", "related", "files"] {
+                front.extra.remove(key);
             }
             front.id = Some(id.clone());
             let file_stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(&id);
@@ -408,7 +467,7 @@ impl MemoryDirs {
                 id: Some(memory.id),
                 title: memory.title,
                 body: memory.body,
-                kind: memory.kind,
+                kind: Some(memory.kind),
                 tags: memory.tags,
                 source: memory.source,
             };
@@ -547,8 +606,8 @@ pub fn read(path: &Path, scope: Scope) -> Option<Memory> {
     let text = std::fs::read_to_string(path).ok()?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text).replace("\r\n", "\n");
     let (front, body) = match split_front_matter(&text) {
-        Some((yaml, body)) => (serde_yaml_ng::from_str::<Front>(yaml).unwrap_or_default(), body),
-        None => (Front::default(), text.as_str()),
+        Some((yaml, body)) => (serde_yaml_ng::from_str::<Known>(yaml).unwrap_or_default(), body),
+        None => (Known::default(), text.as_str()),
     };
     let body = body.trim().to_owned();
     // An Obsidian note keeps its id when the user (or `names: title`) names the file otherwise.
@@ -602,10 +661,12 @@ fn find_in(dir: &Path, scope: Scope, id: &str) -> Option<Memory> {
         .or_else(|| (scope == Scope::Obsidian).then(|| load_dir(dir, scope).into_iter().find(|m| m.id == id)).flatten())
 }
 
-fn read_front(path: &Path) -> Option<Front> {
-    let text = std::fs::read_to_string(path).ok()?.replace("\r\n", "\n");
-    let (yaml, _) = split_front_matter(text.strip_prefix('\u{feff}').unwrap_or(&text))?;
-    serde_yaml_ng::from_str(yaml).ok()
+/// Every front matter key of the file, whatever the types of the ones brok
+/// owns. Empty when there is no front matter or it is not a YAML mapping.
+fn read_front(path: &Path) -> BTreeMap<String, serde_yaml_ng::Value> {
+    let Ok(text) = std::fs::read_to_string(path) else { return BTreeMap::new() };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text).replace("\r\n", "\n");
+    split_front_matter(&text).and_then(|(yaml, _)| serde_yaml_ng::from_str(yaml).ok()).unwrap_or_default()
 }
 
 /// A file name for `title` that every system and Obsidian accept, numbered
@@ -872,7 +933,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dirs = dirs(tmp.path());
         let decision = NewMemory {
-            kind: Kind::Decision,
+            kind: Some(Kind::Decision),
             tags: vec!["deploy".into(), "deploy".into(), " ".into()],
             ..note("Use pnpm 10 on Hostinger", "Corepack cannot start pnpm 12.")
         };
@@ -910,8 +971,9 @@ mod tests {
         .unwrap();
         let dirs = MemoryDirs { obsidian: Some(vault.join("Brokspace")), ..dirs(tmp.path()) };
 
-        let saved =
-            dirs.save(Scope::Obsidian, NewMemory { kind: Kind::Decision, ..note("Use Redis", "ttl 5m") }).unwrap();
+        let saved = dirs
+            .save(Scope::Obsidian, NewMemory { kind: Some(Kind::Decision), ..note("Use Redis", "ttl 5m") })
+            .unwrap();
         assert_eq!(saved.scope, Scope::Obsidian);
         assert_eq!(saved.path.parent().unwrap(), vault.join("Brokspace"));
         assert_eq!(dirs.find("idea", None).unwrap().title, "Cache plan");
@@ -1000,7 +1062,7 @@ mod tests {
         let dirs = vault_dirs(tmp.path(), ObsidianNames::Title);
         let private = dirs.save(Scope::Private, note("Use Redis", "ttl 5m")).unwrap();
         dirs.save(Scope::Shared, note("API is versioned", "v1")).unwrap();
-        dirs.save(Scope::Private, NewMemory { kind: Kind::Session, ..note("chat", "x") }).unwrap();
+        dirs.save(Scope::Private, NewMemory { kind: Some(Kind::Session), ..note("chat", "x") }).unwrap();
         assert_eq!(dirs.export_to_obsidian().unwrap(), Export { written: 2, unchanged: 0 });
         assert_eq!(dirs.export_to_obsidian().unwrap(), Export { written: 0, unchanged: 2 });
         let copy = dirs.find(&private.id, Some(Scope::Obsidian)).unwrap();
@@ -1085,5 +1147,168 @@ mod tests {
     fn dates() {
         assert_eq!(rfc3339_at(UNIX_EPOCH), "1970-01-01T00:00:00Z");
         assert_eq!(rfc3339_at(UNIX_EPOCH + std::time::Duration::from_secs(1_793_619_890)), "2026-11-02T11:44:50Z");
+    }
+
+    /// Keys brok does not own, in the shapes a newer brok or a person may use.
+    const OTHERS: &str = "\
+# written by hand
+status: accepted # trailing
+rating: 3
+empty:
+brok_schema: 2
+brok_origin: inferred
+brok_evidence:
+- file:src/orders.rs#L10-40
+- commit:1a2b3c4
+nested:
+  deeper:
+    list: [1, two, {three: 3}]
+  text: |-
+    first
+    ---
+    last
+people:
+- name: Ana
+  roles: [dev]
+2026: a number as a key
+tagged: !custom value
+";
+
+    fn front_of(path: &Path) -> BTreeMap<String, serde_yaml_ng::Value> {
+        let text = std::fs::read_to_string(path).unwrap();
+        let (yaml, _) = split_front_matter(&text).expect("front matter");
+        serde_yaml_ng::from_str(yaml).unwrap()
+    }
+
+    fn write_file(path: &Path, front: &str, crlf: bool) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = format!("---\n{front}---\n\nold body\n");
+        let text = if crlf { format!("\u{feff}{}", text.replace('\n', "\r\n")) } else { text };
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn replace(dirs: &MemoryDirs, scope: Scope, id: &str, kind: Option<Kind>) -> Memory {
+        let new = NewMemory {
+            id: Some(id.into()),
+            kind,
+            tags: vec!["new".into()],
+            source: Some("cli".into()),
+            ..note("New title", "new body")
+        };
+        dirs.save(scope, new).unwrap()
+    }
+
+    const SCOPES: [Scope; 4] = [Scope::Private, Scope::Shared, Scope::Global, Scope::Obsidian];
+
+    #[test]
+    fn a_rewrite_keeps_the_keys_brok_does_not_own_in_every_scope() {
+        let known = "title: Old\nkind: fact\ntags: [old]\ncreated: 2026-01-02T03:04:05Z\nsource: mcp\n";
+        let others: BTreeMap<String, serde_yaml_ng::Value> = serde_yaml_ng::from_str(OTHERS).unwrap();
+        for scope in SCOPES {
+            for crlf in [false, true] {
+                let case = format!("{} crlf={crlf}", scope.as_str());
+                let tmp = tempfile::tempdir().unwrap();
+                let dirs = vault_dirs(tmp.path(), ObsidianNames::Id);
+                let path = dirs.dir(scope).unwrap().join("item.md");
+                write_file(&path, &format!("{known}{OTHERS}"), crlf);
+
+                // Twice: what brok wrote is rewritten as safely as what a person wrote.
+                for _ in 0..2 {
+                    let saved = replace(&dirs, scope, "item", Some(Kind::Decision));
+                    assert_eq!(
+                        (saved.title.as_str(), saved.kind, saved.created.as_str(), saved.source.as_deref()),
+                        ("New title", Kind::Decision, "2026-01-02T03:04:05Z", Some("cli")),
+                        "{case}"
+                    );
+                    assert_eq!((saved.tags, saved.body.as_str()), (vec!["new".to_owned()], "new body"), "{case}");
+                    let mut front = front_of(&path);
+                    for key in ["title", "kind", "tags", "created", "updated", "source", "id"] {
+                        front.remove(key);
+                    }
+                    assert_eq!(front, others, "{case}");
+                }
+                // Comments are not kept (ADR 0027).
+                let text = std::fs::read_to_string(&path).unwrap();
+                assert!(!text.contains("written by hand") && !text.contains("trailing"), "{case}: {text}");
+                assert!(!text.contains('\r'), "{case}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn vault_properties_are_the_users_outside_the_vault() {
+        // `id`, `aliases`, `related` and `files` are brok's only in the vault.
+        let front = "title: Old\nid: [not, an, id]\naliases: {a: b}\nrelated: just text\nfiles:\n  src: [a.rs]\n";
+        for scope in [Scope::Private, Scope::Shared, Scope::Global] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dirs = dirs(tmp.path());
+            let path = dirs.dir(scope).unwrap().join("item.md");
+            write_file(&path, front, false);
+            let before = front_of(&path);
+            assert_eq!(dirs.find("item", Some(scope)).unwrap().title, "Old", "{}", scope.as_str());
+            let saved = replace(&dirs, scope, "item", None);
+            assert_eq!(saved.title, "New title", "still readable: {}", scope.as_str());
+            let after = front_of(&path);
+            for key in ["id", "aliases", "related", "files"] {
+                assert_eq!(after.get(key), before.get(key), "{} {key}", scope.as_str());
+            }
+        }
+    }
+
+    #[test]
+    fn a_kind_brok_does_not_know_is_kept_unless_one_is_chosen() {
+        for scope in SCOPES {
+            for crlf in [false, true] {
+                let case = format!("{} crlf={crlf}", scope.as_str());
+                let tmp = tempfile::tempdir().unwrap();
+                let dirs = vault_dirs(tmp.path(), ObsidianNames::Title);
+                // In the vault the file may have any name: the id is a property.
+                let (name, id) = match scope {
+                    Scope::Obsidian => ("Some title.md", "id: item\n"),
+                    _ => ("item.md", ""),
+                };
+                let path = dirs.dir(scope).unwrap().join(name);
+                let front =
+                    format!("{id}title: Old\nkind: constraint\ncreated: 2026-01-02T03:04:05Z\nbrok_schema: 2\n");
+                write_file(&path, &front, crlf);
+                let read = dirs.find("item", Some(scope)).expect("found");
+                assert_eq!((read.kind, read.title.as_str()), (Kind::Note, "Old"), "{case}");
+
+                let saved = replace(&dirs, scope, "item", None);
+                assert_eq!((&saved.path, saved.created.as_str()), (&path, "2026-01-02T03:04:05Z"), "{case}");
+                assert_eq!(front_of(&path)["kind"], serde_yaml_ng::Value::from("constraint"), "{case}");
+                assert_eq!(front_of(&path)["brok_schema"], serde_yaml_ng::Value::from(2), "{case}");
+
+                replace(&dirs, scope, "item", Some(Kind::Fact));
+                assert_eq!(front_of(&path)["kind"], serde_yaml_ng::Value::from("fact"), "{case}");
+                // A known kind is replaced as before when none is chosen.
+                replace(&dirs, scope, "item", None);
+                assert_eq!(front_of(&path)["kind"], serde_yaml_ng::Value::from("note"), "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_known_key_of_the_wrong_type_does_not_cost_the_others() {
+        for scope in SCOPES {
+            let tmp = tempfile::tempdir().unwrap();
+            let dirs = vault_dirs(tmp.path(), ObsidianNames::Id);
+            let path = dirs.dir(scope).unwrap().join("item.md");
+            write_file(&path, "title: Old\ntags: a, b\nstatus: accepted\naliases: [Other]\n", true);
+            replace(&dirs, scope, "item", None);
+            let front = front_of(&path);
+            assert_eq!(front["status"], serde_yaml_ng::Value::from("accepted"), "{}", scope.as_str());
+            assert_eq!(front["aliases"][0], serde_yaml_ng::Value::from("Other"), "{}", scope.as_str());
+            assert_eq!(front["tags"][0], serde_yaml_ng::Value::from("new"), "{}", scope.as_str());
+        }
+    }
+
+    #[test]
+    fn a_new_memory_gets_only_the_keys_of_brok() {
+        let tmp = tempfile::tempdir().unwrap();
+        let saved = dirs(tmp.path()).save(Scope::Private, note("Plain", "x")).unwrap();
+        assert_eq!(front_of(&saved.path).keys().collect::<Vec<_>>(), ["created", "kind", "title", "updated"]);
+        let text = std::fs::read_to_string(saved.path).unwrap();
+        assert!(text.starts_with("---\ntitle: Plain\nkind: note\ncreated: "), "{text}");
     }
 }

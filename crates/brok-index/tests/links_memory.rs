@@ -89,7 +89,7 @@ async fn searches_linked_workspaces_and_memories() {
         NewMemory {
             title: "Profiles are cached for 5 minutes".into(),
             body: "loadProfile goes through the Redis cache.".into(),
-            kind: Kind::Decision,
+            kind: Some(Kind::Decision),
             ..NewMemory::default()
         },
     )
