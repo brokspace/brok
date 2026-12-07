@@ -1,8 +1,13 @@
 # 0026. Optional Qdrant backend: a search replica of the local index, connected per machine
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-07
 - Issue: brokspace/brok#368 (related: brokspace/brok#367, brokspace/vscode#141)
+
+**Accepted as a design, not to be built yet.** The maintainer approved this record as proposed on 2026-12-07. Nothing
+here is to be implemented until someone reports a large workspace (above the 100 000 chunks that
+[0021](0021-default-chunk-store.md) supports) and its owner wants Qdrant. brokspace/brok#367, a vector index with no
+server, comes first. brokspace/brok#368 stays open, blocked on such a report.
 
 ## Context
 
@@ -32,8 +37,8 @@ What the code does today:
 
 ## Whether to build it now
 
-**Recommendation: no.** Accept the design, keep brokspace/brok#368 open, and build it when someone reports a workspace
-above the supported size and wants the server they already run.
+**No.** The design is accepted and brokspace/brok#368 stays open; it is built when someone reports a workspace above
+the supported size and wants the server they already run.
 
 | | Built-in, exact | LanceDB build | Qdrant (this record) |
 |---|---|---|---|
@@ -258,9 +263,11 @@ search clearly, it is not shipped.
 - **One collection shared by a team**: needs one agreed state of the code (a CI-built index of a branch) and a
   different consistency model. A separate record if someone asks.
 - **A brok-defined vector API** that any database implements through a proxy: rejected in decision 10.
-- **Do nothing**: LanceDB builds today, brokspace/brok#367 later. This is the recommendation until there is a report.
+- **Do nothing**: LanceDB builds today, brokspace/brok#367 later. This is what happens until there is a report.
 
-## Decisions for the maintainer to approve
+## Maintainer decisions (2026-12-07)
+
+All approved as proposed.
 
 1. **Timing**: accept the design, build only after a report of a workspace above 100 000 chunks whose owner wants
    Qdrant; brokspace/brok#367 comes first.
