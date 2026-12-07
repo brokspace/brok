@@ -340,7 +340,7 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
     }
 
     check_model(&config.llm, workspace.root(), &config.llm.default, "llm", report).await;
-    if let Some(fallback) = &config.llm.fallback {
+    for fallback in &config.llm.fallback {
         check_model(&config.llm, workspace.root(), fallback, "llm fallback", report).await;
     }
 

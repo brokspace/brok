@@ -49,7 +49,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let base_context = ShardContext {
         workspace_root: workspace.root().to_path_buf(),
         settings: serde_json::Value::Null,
-        llm: serde_json::to_value(&shard_llm)?,
+        llm: super::trust::shard_llm_value(&shard_llm)?,
         members: brok_core::members::Member::all(&workspace).iter().filter_map(|m| m.info(&workspace)).collect(),
     };
 
@@ -126,7 +126,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             let mut context =
                 ShardContext { settings: workspace.config().shard_settings(&name), ..base_context.clone() };
             if let Some(llm) = llm {
-                context.llm = serde_json::to_value(&llm)?;
+                context.llm = super::trust::shard_llm_value(&llm)?;
             }
             let token = bus.authenticator().issue(Grant::for_shard(&shard.manifest, context));
             env.set_token(token.expose());

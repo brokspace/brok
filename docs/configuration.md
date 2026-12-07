@@ -359,7 +359,7 @@ llm:
 | `providers.<name>.command` | `kind: cli`: `claude` (Claude Code), `codex`, `gemini` (Gemini CLI) or `qwen` (Qwen Code). |
 | `providers.<name>.path` | `kind: cli`: the absolute path of the executable (or its folder) when it is not on `PATH`, outside the workspace. |
 | `providers.<name>.args` | `kind: cli`: extra arguments placed before brok's own. |
-| `fallback` | Provider **on this machine** that answers when another is out of quota or rate limited. Off unless set. See [Switching to a local model](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out). |
+| `fallback` | Provider **on this machine**, or an ordered list of them, that answers when the provider asked is out of quota or rate limited, unreachable or too slow to respond. Off unless set. See [Switching to a local model](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out). |
 
 | `roles.<role>` | Names the provider a model workflow uses for a role: `primary`, `planner`, `reviewer` or `synthesizer` ([ADR 0022](adr/0022-orchestration-boundary.md)). A role is only an alias for an entry of `providers`; one that is not set uses `default`. brok-agent 0.7 or newer reads roles when its orchestration is on ([several models for one answer](local-llm.md#several-models-for-one-answer)); `brok config set llm.roles.reviewer ollama` checks the name and the provider. |
 
@@ -396,7 +396,8 @@ llm:                                   # a hosted model for planning and synthes
   roles: { planner: hosted, reviewer: ollama, synthesizer: hosted }
 ```
 
-A brok older than the `fallback`, `max_input_tokens` and `roles` keys stops on them.
+A brok older than the `fallback`, `max_input_tokens` and `roles` keys stops on them, and one without the
+fallback list stops on a list (one name is read by both).
 
 ### Secrets
 

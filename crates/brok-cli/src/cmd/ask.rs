@@ -140,7 +140,7 @@ pub async fn answer_done(
     let started = Instant::now();
     let mut first_token = None;
     let asked = request.provider.as_deref().unwrap_or(&llm.default);
-    let fallback = llm.fallback.as_deref().map(|fallback| (asked, fallback));
+    let fallback = (asked, llm.fallback.as_slice());
     let mut tracker = RunTracker::new(client, output, request);
     tracker.run(RunChange::Started, None).await;
     let result = match llm.providers.get(asked).filter(|provider| provider.is_cli()) {
@@ -187,7 +187,7 @@ async fn receive(
     client: &BrokClient,
     request: &AskRequest,
     output: Output,
-    fallback: Option<(&str, &str)>,
+    fallback: (&str, &[String]),
     waiting: &mut Option<indicatif::ProgressBar>,
     first_token: &mut Option<Instant>,
 ) -> Result<(String, AskDone)> {
@@ -225,7 +225,8 @@ async fn receive(
             // On stderr, so the answer (or a commit message) stays as it is.
             if let Some(asked) = replaced {
                 ui::warn(&format!(
-                    "Answered by the fallback `{}` ({}): `{asked}` is out of quota or rate limited",
+                    "Answered by the fallback `{}` ({}): `{asked}` did not answer (out of quota, rate limited, \
+                     unreachable or timed out)",
                     done.provider, done.model
                 ));
             }
@@ -381,10 +382,10 @@ fn cli_prompt(request: &AskRequest, hits: &[brok_sdk::payload::SearchHit]) -> St
     prompt
 }
 
-/// The provider that was asked, when the answer came from the fallback
-/// instead. `fallback` is `(asked, fallback)`.
-fn replaced_provider<'a>(fallback: Option<(&'a str, &str)>, answered: &str) -> Option<&'a str> {
-    fallback.filter(|(asked, fallback)| *fallback == answered && *asked != answered).map(|(asked, _)| asked)
+/// The provider that was asked, when the answer came from a fallback instead.
+/// `fallback` is `(asked, llm.fallback)`.
+fn replaced_provider<'a>((asked, chain): (&'a str, &[String]), answered: &str) -> Option<&'a str> {
+    (asked != answered && chain.iter().any(|name| name == answered)).then_some(asked)
 }
 
 /// The `done` event of `--json`. `usage` is there only when the provider
@@ -473,10 +474,12 @@ mod tests {
 
     #[test]
     fn the_fallback_is_named_only_when_it_took_over() {
-        let configured = Some(("hosted", "local"));
+        let chain = ["local".to_owned(), "other".to_owned()];
+        let configured = ("hosted", chain.as_slice());
         assert_eq!(replaced_provider(configured, "local"), Some("hosted"));
+        assert_eq!(replaced_provider(configured, "other"), Some("hosted"), "any entry of the chain");
         assert_eq!(replaced_provider(configured, "hosted"), None);
-        assert_eq!(replaced_provider(Some(("local", "local")), "local"), None, "asked for it");
-        assert_eq!(replaced_provider(None, "local"), None);
+        assert_eq!(replaced_provider(("local", chain.as_slice()), "local"), None, "asked for it");
+        assert_eq!(replaced_provider(("hosted", &[]), "local"), None);
     }
 }

@@ -277,20 +277,39 @@ brok config set llm.providers.ollama.max_input_tokens 6000   # optional
 brok restart
 ```
 
-When another provider refuses a question with a quota or rate limit error (HTTP 429 or 402, or an "out of
-credit" message), the fallback answers it and brok says so:
+Or name several, tried in order. Each one is a provider of `llm.providers` on a loopback address:
 
-```text
-Answered by the fallback `ollama` (qwen2.5-coder:7b): `anthropic` is out of quota or rate limited
+```yaml
+llm:
+  default: anthropic
+  fallback: [lmstudio, ollama]
 ```
 
-`--json` adds `"fallback_from": "anthropic"` to the `done` event.
+The next model of the list is asked when the one before it, before its answer starts:
 
-- It is off until you set it, and only a provider on a loopback address can be the fallback: brok never sends
+| It | Means |
+|---|---|
+| is out of quota or rate limited | HTTP 429 or 402, or an "out of credit" or "rate limit" message |
+| cannot be reached | The connection fails or closes without a response, or HTTP 502 or 503 |
+| times out | The server sends nothing for 120 seconds, or HTTP 408 or 504 |
+
+Any other error (a wrong key, a model that is not installed, HTTP 500) is reported and ends the question. The
+last model of the list is waited for as long as before. When a fallback answers, brok says so:
+
+```text
+Answered by the fallback `ollama` (qwen2.5-coder:7b): `anthropic` did not answer (out of quota, rate limited, unreachable or timed out)
+```
+
+`--json` adds `"fallback_from": "anthropic"` to the `done` event. `brok doctor` checks that each fallback can
+be reached and has its model.
+
+The list, and switching on an unreachable or slow server, need a brok-agent newer than 0.10.0. An older one
+uses the first name only, and only on quota and rate limit errors.
+
+- It is off until you set it, and only providers on a loopback address can be fallbacks: brok never sends
   your question to another hosted service on its own.
-- Other errors are reported as before, and an answer that already started is not restarted.
+- An answer that already started is not restarted.
 - The prompt is rebuilt to fit the local model: `max_input_tokens` of the provider, or 6000 estimated tokens.
   Match it to the context your model server actually uses.
 - It covers brok's own answers (`ask`, `chat`, `review`, `commit`, skills and the editor), not the models used
-  by coding agents or other tools.
-
+  by coding agents or other tools. [Workflows](#several-models-for-one-answer) and agent CLIs do not switch.
