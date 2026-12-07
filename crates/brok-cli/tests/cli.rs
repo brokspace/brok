@@ -1269,6 +1269,74 @@ fn shard_new_rejects_a_default_description_and_checks_what_it_creates() {
 }
 
 #[test]
+fn shard_new_leaves_the_templates_language_variants_out() {
+    let root = tempfile::tempdir().unwrap();
+    // A stand-in for the template, which git is told to clone in its place.
+    let template = root.path().join("template");
+    let manifest = serde_json::json!({
+        "name": "brok-shard-template",
+        "version": "0.1.0",
+        "description": "Reports TODO, FIXME and HACK markers found in changed files",
+        "entrypoint": "bin/brok-shard-template",
+    });
+    let readme = "# brok-shard-template\n\n## Pick a language\n\n| Python | `variants/python` |\n\n\
+        ```sh\ncp -r variants/python x\n```\n\n## Build\n\nStart here.\n\n\
+        See [Pick a language](#pick-a-language).\n\n| File | Change |\n";
+    for (file, body) in [
+        ("shard.json", serde_json::to_string_pretty(&manifest).unwrap().as_str()),
+        ("README.md", readme),
+        (
+            "AGENTS.md",
+            "shard.json     manifest\nvariants/      hello shards\ncargo test\npython3 variants/check.py x\n",
+        ),
+        (".github/workflows/ci.yml", "name: CI\n"),
+        (".github/workflows/variants.yml", "name: Variants\n"),
+        ("variants/check.py", "\n"),
+        ("variants/python/shard.json", "{}\n"),
+    ] {
+        let path = template.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+    git_repo_with(&template, "Cargo.toml", "[package]\nname = \"brok-shard-template\"\n");
+    let url = format!("file:///{}", template.display().to_string().replace('\\', "/").trim_start_matches('/'));
+    let home_dir = root.path().join("home");
+    std::fs::create_dir_all(&home_dir).unwrap();
+    std::fs::write(
+        home_dir.join(".gitconfig"),
+        format!("[url \"{url}\"]\n\tinsteadOf = https://github.com/brokspace/brok-shard-template\n"),
+    )
+    .unwrap();
+    let shard_new = || {
+        Command::new(env!("CARGO_BIN_EXE_brok"))
+            .args(["shard", "new", "my-shard", "--description", "Watches the build", "--json"])
+            .current_dir(root.path())
+            .env("HOME", &home_dir)
+            .env("BROKSPACE_HOME", home())
+            .env("BROK_CONFIG_DIR", root.path().join(".config"))
+            .output()
+            .expect("brok runs")
+    };
+
+    let result = json(&shard_new());
+    assert_eq!(result["validation"]["ok"], true, "{result}");
+    let shard = root.path().join("my-shard");
+    let read = |file: &str| std::fs::read_to_string(shard.join(file)).unwrap();
+    assert!(read("Cargo.toml").contains("my-shard"));
+    assert!(!shard.join("variants").exists());
+    assert!(!shard.join(".github/workflows/variants.yml").exists());
+    assert!(shard.join(".github/workflows/ci.yml").is_file());
+    assert_eq!(read("README.md"), "# my-shard\n\n## Build\n\nStart here.\n\n| File | Change |\n");
+    assert_eq!(read("AGENTS.md"), "shard.json     manifest\ncargo test\n");
+
+    // A directory that is already there is refused and left as it is.
+    std::fs::create_dir(shard.join("variants")).unwrap();
+    std::fs::write(shard.join("variants/mine.txt"), "mine").unwrap();
+    assert!(!shard_new().status.success());
+    assert_eq!(read("variants/mine.txt"), "mine");
+}
+
+#[test]
 fn skill_import_reports_the_checks_of_what_it_copied() {
     let source = tempfile::tempdir().unwrap();
     skill_folder(source.path(), "skills/alpha", "alpha");

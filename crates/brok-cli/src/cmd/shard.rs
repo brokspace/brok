@@ -384,6 +384,7 @@ Offline? `brok shard new {name} --skills-only` needs no network.",
     }
     std::fs::remove_dir_all(target.join(".git"))?;
     let _ = std::fs::remove_file(target.join(".github").join("CODEOWNERS"));
+    strip_variants(target)?;
     rename_in_tree(target, name)?;
     let template = brok_shard::manifest::load(target).ok().map(|(manifest, _)| manifest.description);
     if let (Some(new), Some(old)) = (description, template.as_deref()) {
@@ -391,6 +392,49 @@ Offline? `brok shard new {name} --skills-only` needs no network.",
     }
     let _ = tokio::process::Command::new("git").arg("init").arg("--quiet").arg(target).status().await;
     Ok(template)
+}
+
+/// Removes from the fresh copy what the template ships for its Python,
+/// TypeScript and Java variants (brokspace/brok#462): the new shard is Rust.
+fn strip_variants(target: &Path) -> Result<()> {
+    let workflow = target.join(".github").join("workflows").join("variants.yml");
+    for (path, removed) in [
+        (target.join("variants"), std::fs::remove_dir_all(target.join("variants"))),
+        (workflow.clone(), std::fs::remove_file(&workflow)),
+    ] {
+        match removed {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("removing {}", path.display()));
+            }
+            _ => {}
+        }
+    }
+    // What the docs say about them would point at nothing.
+    edit_if_present(&target.join("README.md"), |text| {
+        let mut in_section = false;
+        let kept = text.split("\n\n").filter(|block| {
+            if block.starts_with("## ") {
+                in_section = block.starts_with("## Pick a language");
+            }
+            !in_section && !block.contains("](#pick-a-language)")
+        });
+        kept.collect::<Vec<_>>().join("\n\n")
+    })?;
+    edit_if_present(&target.join("AGENTS.md"), |text| {
+        text.split_inclusive('\n')
+            .filter(|line| !line.starts_with("variants/") && !line.starts_with("python3 variants/"))
+            .collect()
+    })
+}
+
+/// Rewrites a text file of the copy, if it is there and `edit` changes it.
+fn edit_if_present(path: &Path, edit: impl FnOnce(&str) -> String) -> Result<()> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Ok(()) };
+    let edited = edit(&text);
+    if edited != text {
+        std::fs::write(path, edited).with_context(|| format!("writing {}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// Writes `new` over the description of the copied `shard.json`, leaving the
