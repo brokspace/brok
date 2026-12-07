@@ -29,3 +29,4 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0022](0022-orchestration-boundary.md) | Model orchestration lives in brok-agent, bounded and off by default | Accepted |
 | [0023](0023-workspace-state-in-the-user-home.md) | Machine-local workspace state lives in the user home, not in the project | Accepted |
 | [0024](0024-pr-intelligence-boundaries.md) | PR Intelligence: a deterministic review in `brok review`, published by a separate trusted job | Accepted |
+| [0025](0025-optional-confinement-for-verify.md) | Optional OS confinement for `brok verify`: write limits with Landlock on Linux | Proposed |
