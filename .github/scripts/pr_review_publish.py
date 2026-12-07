@@ -6,7 +6,8 @@ memory, validated with the rules of `brok_core::review::Report::from_json`,
 checked against what the GitHub API says now, escaped and capped. Nothing in
 it is executed, written to disk or used as a URL.
 
-Standard library only. Run with `python3 -I`.
+Standard library only. Run with `python3 -I`. Tests (run in CI):
+`python3 -I .github/scripts/test_pr_review_publish.py`.
 
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_API_URL, RUN_ID (the
 analysis run), RUN_HEAD_SHA (its head SHA), RUN_HEAD_REPOSITORY, GATE
@@ -20,6 +21,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -39,6 +41,7 @@ MAX_ANNOTATIONS = 50  # GitHub's limit per request; we send one request
 MAX_SUMMARY = 60000  # GitHub caps a Check Run summary at 65535 characters
 MAX_COMMENT = 20000  # GitHub caps a comment at 65536; keep it short
 COMMENT_ROWS = 20
+RETRIES = 3  # tries of a read that answers 5xx
 SEVERITIES = ("error", "warning", "note")
 CONFIDENCES = ("high", "medium", "low")
 KINDS = ("observed", "hypothesis")
@@ -398,8 +401,18 @@ class GitHub:
         req.add_header("X-GitHub-Api-Version", "2022-11-28")
         if data is not None:
             req.add_header("Content-Type", "application/json")
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            payload = resp.read(MAX_ARCHIVE + 1)
+        # Reads are tried again: the artifact's blob storage sometimes answers
+        # 503. Writes are not, so a comment or a check is never made twice.
+        tries = RETRIES if method == "GET" else 1
+        for attempt in range(1, tries + 1):
+            try:
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    payload = resp.read(MAX_ARCHIVE + 1)
+                break
+            except urllib.error.HTTPError as error:
+                if attempt == tries or error.code not in (500, 502, 503, 504):
+                    raise
+                time.sleep(2**attempt)
         if raw:
             return payload
         return json.loads(payload) if payload else None
