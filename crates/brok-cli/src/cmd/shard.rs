@@ -4,10 +4,12 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use brok_core::activity::ActivityLog;
-use brok_sdk::ShardManifest;
-use brok_shard::{AutoApprove, Consent, InstallMethod, InstallOptions, InstallSource, Registry};
+use brok_core::config::{LlmConfig, shard_role};
+use brok_sdk::{ShardManifest, Topic};
+use brok_shard::{AutoApprove, Consent, InstallMethod, InstallOptions, InstallSource, Registry, SYSTEM_AGENT};
 use brok_skills::check;
 use console::style;
+use semver::Version;
 use serde_json::json;
 
 use crate::ui;
@@ -170,6 +172,22 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 Some(path) => println!("binary:  {}", path.display()),
                 None => println!("binary:  none (skill-only shard)"),
             }
+            if shard.executable().is_some() {
+                let agent = registry.get(SYSTEM_AGENT)?;
+                let approved = super::trust::approved_llm(&workspace);
+                let given = agent.as_ref().map(|agent| super::trust::llm_for(agent, &approved));
+                let orchestration = workspace.config().shard_settings(SYSTEM_AGENT)["orchestration"]["enabled"] == true;
+                if let Some(line) = model_line(
+                    &name,
+                    can_ask(&shard.manifest),
+                    &workspace.config().llm,
+                    given.as_ref().unwrap_or(&approved),
+                    agent.as_ref().map(|agent| &agent.manifest.version),
+                    orchestration,
+                ) {
+                    println!("model:   {}", ui::printable(&line));
+                }
+            }
             for dir in shard.skill_dirs() {
                 println!("skills:  {}", dir.display());
             }
@@ -192,6 +210,49 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
 }
 
 const TEMPLATE_URL: &str = "https://github.com/brokspace/brok-shard-template";
+
+/// The last brok-agent that ignores the `shard:<name>` roles.
+const AGENT_IGNORES_SHARD_ROLES: Version = Version::new(0, 10, 0);
+
+/// Whether the manifest lets the shard ask brok-agent a question.
+fn can_ask(manifest: &ShardManifest) -> bool {
+    ["agent:ask", "agent:run"].iter().any(|topic| {
+        Topic::new(*topic).is_ok_and(|topic| manifest.publishes_to.iter().any(|pattern| pattern.matches(&topic)))
+    })
+}
+
+/// Which provider answers the questions of the shard `name`, for
+/// `brok shard info`; nothing for one that asks none and has no model named.
+/// `configured` is `llm` as written, `given` what brok-agent receives of it
+/// and `agent` its version, if installed. A request that names a provider
+/// keeps it, whatever is said here.
+fn model_line(
+    name: &str,
+    asks: bool,
+    configured: &LlmConfig,
+    given: &LlmConfig,
+    agent: Option<&Version>,
+    orchestration: bool,
+) -> Option<String> {
+    let role = shard_role(name);
+    let mapped = configured.roles.get(&role);
+    if !asks {
+        return mapped.map(|_| format!("llm.roles.{role} has no effect: the shard does not publish agent:ask"));
+    }
+    let default = if given.default.is_empty() { "none" } else { &given.default };
+    let rules = if orchestration { ", unless an orchestration rule picks another" } else { "" };
+    Some(match (mapped, agent) {
+        (None, _) => format!("{default} (llm.default{rules})"),
+        (Some(_), Some(version)) if *version <= AGENT_IGNORES_SHARD_ROLES => {
+            format!("{default} (llm.default{rules}): brok-agent {version} ignores llm.roles.{role}, upgrade it")
+        }
+        (Some(provider), None) => format!("{provider} (llm.roles.{role}), once brok-agent is installed"),
+        (Some(provider), Some(_)) if !given.providers.contains_key(provider) => format!(
+            "{provider} (llm.roles.{role}) waits for your approval (`brok trust`): its questions fail until then"
+        ),
+        (Some(provider), Some(_)) => format!("{provider} (llm.roles.{role})"),
+    })
+}
 
 fn check_new_target(name: &str, target: &Path) -> Result<()> {
     if !brok_sdk::manifest::is_valid_name(name) {
@@ -365,4 +426,49 @@ fn rename_in_tree(dir: &Path, name: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use brok_core::config::LlmProvider;
+
+    use super::*;
+
+    #[test]
+    fn shard_info_names_the_model_a_shard_gets() {
+        let mut llm = LlmConfig::default();
+        llm.providers.insert("hosted".into(), LlmProvider::openai("https://llm.example.com/v1", "m"));
+        llm.roles.insert(shard_role("acme"), "hosted".into());
+        let new = Version::new(0, 11, 0);
+        let line = |name: &str, given: &LlmConfig, agent: Option<&Version>, rules: bool| {
+            model_line(name, true, &llm, given, agent, rules).unwrap()
+        };
+
+        assert_eq!(line("acme", &llm, Some(&new), false), "hosted (llm.roles.shard:acme)");
+        assert_eq!(line("billing", &llm, Some(&new), false), "ollama (llm.default)");
+        assert!(line("billing", &llm, Some(&new), true).contains("orchestration rule"));
+
+        let old = line("acme", &llm, Some(&Version::new(0, 10, 0)), false);
+        assert!(old.starts_with("ollama (llm.default)") && old.contains("upgrade"), "{old}");
+        let mut given = llm.clone();
+        given.providers.remove("hosted");
+        let waiting = line("acme", &given, Some(&new), false);
+        assert!(waiting.starts_with("hosted ") && waiting.contains("brok trust"), "{waiting}");
+        assert!(line("acme", &llm, None, false).contains("once brok-agent is installed"));
+
+        // A shard that cannot ask, brok-agent among them.
+        assert_eq!(model_line("quiet", false, &llm, &llm, Some(&new), false), None);
+        let unused = model_line("acme", false, &llm, &llm, Some(&new), false).unwrap();
+        assert!(unused.contains("no effect"), "{unused}");
+        let manifest = |publishes: &str| {
+            let json = serde_json::json!({
+                "name": "acme", "version": "1.0.0", "entrypoint": "bin/x", "publishes_to": [publishes]
+            });
+            ShardManifest::from_json(&json.to_string()).unwrap()
+        };
+        for asking in ["agent:ask", "agent:run", "agent:*"] {
+            assert!(can_ask(&manifest(asking)), "{asking}");
+        }
+        assert!(!can_ask(&manifest("agent:ask.*")), "answering is not asking");
+    }
 }

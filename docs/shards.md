@@ -201,6 +201,29 @@ socket / named pipe and exchange length-prefixed JSON frames works. See
 [shards in Python, TypeScript and Java](shards-other-languages.md) for the
 protocol, working examples and packaging.
 
+## A model per shard
+
+A shard asks a model through brok-agent (`agent:ask`) and, unless its request names a provider, gets
+`llm.default`. `llm.roles` can name another one for one shard, an agent CLI included:
+
+```sh
+brok config set llm.roles.shard:acme-triage ollama
+brok config unset llm.roles.shard:acme-triage      # back to llm.default
+brok shard info acme-triage                        # the `model:` line
+brok restart
+```
+
+- It applies to that shard's questions and the named runs it starts, never to yours. The bus names the sender, so a
+  shard cannot pass for another. The shard need not be installed for the key to be accepted.
+- It is a default, not a restriction: a request that names a provider keeps it.
+- With orchestration on, it counts as a named provider: rules and `local_only_roles` do not change it, and in a
+  `review` or `panel` workflow it serves the first step while the other roles keep their own models.
+- A provider that waits for `brok trust` is not replaced by another: the question fails.
+- It only picks a model. brok-agent runs nothing of the shard and the shard gets no permission.
+
+It needs a brok-agent newer than 0.10.0; older ones ignore the key. brok 0.21 and older refuse a `brok.yml` that
+has it.
+
 ## Activity log (debugging)
 
 When something goes wrong with a shard, turn on a record of what brok did with it. It is **off by

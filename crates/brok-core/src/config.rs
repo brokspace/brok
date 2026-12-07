@@ -566,6 +566,7 @@ pub struct LlmConfig {
     pub fallback: Vec<String>,
     /// Roles a model workflow can ask for, each naming a provider of
     /// `providers` (ADR 0022). A role that is not set uses `default`.
+    /// `shard:<name>` names the model that answers the questions of one shard.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub roles: BTreeMap<String, String>,
 }
@@ -594,8 +595,21 @@ fn one_or_list<S: serde::Serializer>(names: &[String], serializer: S) -> std::re
     }
 }
 
-/// The roles `llm.roles` accepts.
+/// The workflow roles `llm.roles` accepts, besides `shard:<name>`.
 pub const LLM_ROLES: [&str; 4] = ["primary", "planner", "reviewer", "synthesizer"];
+
+/// Starts the `llm.roles` key naming the model that answers one shard.
+pub const SHARD_ROLE_PREFIX: &str = "shard:";
+
+/// The `llm.roles` key of the shard called `shard`.
+pub fn shard_role(shard: &str) -> String {
+    format!("{SHARD_ROLE_PREFIX}{shard}")
+}
+
+fn is_llm_role(role: &str) -> bool {
+    // The shard need not be installed: a repository may name one you add later.
+    LLM_ROLES.contains(&role) || role.strip_prefix(SHARD_ROLE_PREFIX).is_some_and(brok_sdk::manifest::is_valid_name)
+}
 
 impl Default for LlmConfig {
     fn default() -> Self {
@@ -920,8 +934,11 @@ impl BrokConfig {
             }
         }
         for (role, provider) in &self.llm.roles {
-            if !LLM_ROLES.contains(&role.as_str()) {
-                errors.push(format!("llm.roles.{role} is not a role (use one of: {})", LLM_ROLES.join(", ")));
+            if !is_llm_role(role) {
+                errors.push(format!(
+                    "llm.roles.{role} is not a role (use one of: {}, or {SHARD_ROLE_PREFIX}<shard name>)",
+                    LLM_ROLES.join(", ")
+                ));
             } else if !self.llm.providers.contains_key(provider) {
                 errors.push(format!("llm.roles.{role} `{provider}` is not listed in llm.providers"));
             }
@@ -1806,6 +1823,30 @@ mod tests {
         ] {
             assert!(BrokConfig::from_yaml(&yaml(bad)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_shard_role_names_the_model_of_one_shard() {
+        let yaml = |roles: &str| {
+            format!(
+                "llm:\n  default: ollama\n  providers:\n    ollama: {{ base_url: 'http://localhost:11434/v1', model: m }}\n    claude: {{ kind: cli, command: claude, model: '' }}\n{roles}"
+            )
+        };
+        let ok =
+            BrokConfig::from_yaml(&yaml("  roles:\n    shard:acme-triage: claude\n    shard:not-installed: ollama\n"))
+                .unwrap();
+        assert_eq!(ok.llm.roles.get(&shard_role("acme-triage")).map(String::as_str), Some("claude"));
+        // What is written is read back.
+        let written = serde_yaml_ng::to_string(&ok).unwrap();
+        assert_eq!(BrokConfig::from_yaml(&written).unwrap().llm.roles, ok.llm.roles, "{written}");
+
+        for bad in ["'shard:'", "'shard:Acme'", "'shard:a b'", "'shard:../x'", "'shards:acme'"] {
+            let error =
+                BrokConfig::from_yaml(&yaml(&format!("  roles:\n    {bad}: ollama\n"))).unwrap_err().to_string();
+            assert!(error.contains("is not a role") && error.contains("shard:<shard name>"), "{bad}: {error}");
+        }
+        let missing = BrokConfig::from_yaml(&yaml("  roles:\n    shard:acme: nowhere\n")).unwrap_err().to_string();
+        assert!(missing.contains("llm.roles.shard:acme `nowhere` is not listed in llm.providers"), "{missing}");
     }
 
     #[test]

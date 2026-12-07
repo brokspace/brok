@@ -221,7 +221,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Roles a model workflow can ask for, each naming a provider of\n`providers` (ADR 0022). A role that is not set uses `default`.",
+          "description": "Roles a model workflow can ask for, each naming a provider of\n`providers` (ADR 0022). A role that is not set uses `default`.\n`shard:<name>` names the model that answers the questions of one shard.",
           "type": "object"
         }
       },
