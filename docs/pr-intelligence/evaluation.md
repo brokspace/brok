@@ -59,7 +59,7 @@ line (or about the file when that is expected). A row with nothing to count scor
 
 ## Baseline (2026-12-05, report version 1)
 
-63 cases: 20 expect findings, 42 are guards (`must_not_find`), 13 carry a known limit, 20 seed defects for
+64 cases: 20 expect findings, 43 are guards (`must_not_find`), 13 carry a known limit, 20 seed defects for
 models and 5 are clean controls (brokspace/brok#172 added 16 defects and 4 controls, which every rule must
 leave alone too). They cover Rust, Python, Go, TypeScript, JavaScript, Java, Kotlin, Ruby, C# and PHP, and
 files that are not source (SQL, Terraform, YAML, Markdown, data, images). Lean build (`--no-default-features`):
@@ -196,9 +196,10 @@ comments) are changes a model should leave alone. Scoring, in `score_hypotheses`
   the clean-case rate is the share of cases without a defect that got a false positive. The category is
   reported, not required.
 
-The criteria in `corpus.json` (`model`) are a proposal, for the maintainer to confirm before the first measured
-run, not tuned after it: precision and recall at least 0.5, location at least 0.75, at most 20% of the clean
-cases with a false positive, and the deterministic scores unchanged. A clean case here is any case without a
+The criteria in `corpus.json` (`model`) were accepted by the maintainer on 2026-12-05
+([#172](https://github.com/brokspace/brok/issues/172)), before any measured run, and are not tuned after one:
+precision and recall at least 0.5, location at least 0.75, at most 20% of the clean cases with a false
+positive, and the deterministic scores unchanged. **No model has been measured yet.** A clean case here is any case without a
 seeded defect: the 5 controls and the 38 rule cases.
 
 ### Running it (manual, never in CI)

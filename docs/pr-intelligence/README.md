@@ -13,6 +13,17 @@ This page is the guide. The reference pages go deeper:
 | [evaluation.md](evaluation.md) | How the review is measured, its scores and every known miss |
 | [discovery.md](discovery.md) and [ADR 0024](../adr/0024-pr-intelligence-boundaries.md) | Why it is built this way |
 
+## Versions and platforms
+
+| You want | brok version |
+|---|---|
+| `brok review --report` and `--verify` | 0.21.0 or newer |
+| `--with-model` | 0.22.0 or newer |
+
+The deterministic review runs wherever brok does: Linux (x86_64, aarch64), macOS (Apple Silicon and Intel) and
+Windows (x86_64). CI tests it on Linux, macOS and Windows. The GitHub analysis workflow runs on Linux x86_64
+runners.
+
 ## Review your change locally (no model)
 
 Install brok ([getting started](../getting-started.md#1-install-brok)), then in a git repository:
@@ -45,6 +56,27 @@ that was not sent, or whose evidence is not in the diff, is rejected), never `hi
 fail the run unless you pass `--fail-on-hypotheses`. brok does not call the model itself: it sends one request
 to brok-agent, which it starts if needed. Set up a local model with [Local LLM setup](../local-llm.md). Wait
 time: `review.model.timeout_secs` (default 600 s, [configuration](../configuration.md#review)).
+
+### A supported local setup
+
+| Part | Supported |
+|---|---|
+| Server | [Ollama](https://ollama.com) (`http://localhost:11434/v1`) or [LM Studio](https://lmstudio.ai) (`http://localhost:1234/v1`), or another OpenAI-compatible server on `localhost`, `127.0.0.1` or `[::1]` |
+| Model | `qwen2.5-coder:7b` is the default; [what your machine can run](../local-llm.md#what-your-machine-can-run) |
+| Agent | The `brok-agent` installed with brok, in a brok workspace (`brok init`); `brok doctor` checks both |
+| Credentials | None |
+
+```sh
+brok init                          # once, in the repository: workspace and brok-agent
+ollama pull qwen2.5-coder:7b
+brok setup llm                     # writes llm.default
+brok review --report review.md --format markdown --with-model
+```
+
+Without a GPU a 7B model takes minutes per review. Raise `review.model.timeout_secs` if the `model` analyzer
+times out. "Supported" means the request, the checks on the answer and the failure handling are tested; it says
+nothing about how good a model's findings are. No model's scores on the corpus are published yet
+([evaluation](evaluation.md#model-findings-brokspacebrok172)).
 
 ## Privacy: what leaves your machine, per mode
 
@@ -101,6 +133,25 @@ its hash (`BROK_VERSION`, `BROK_SHA256`). To upgrade, change both together; take
 `brok-linux-x86_64.sha256` and confirm it with a second download or `gh attestation verify --repo
 brokspace/brok`. The analysis job runs on Linux x86_64.
 
+### Try it on one repository first
+
+1. Adopt both workflows with the gate off (no `BROK_REVIEW_GATE`).
+2. Open one pull request from a branch and one from a fork. Each should get one `brok review` Check Run and one
+   comment; push again and check that both are updated, not duplicated.
+3. For a few weeks, note each finding that was wrong, and open an issue with a minimal diff: it becomes a case
+   of the [corpus](evaluation.md).
+4. Turn the gate on only when the `error` findings of real pull requests were right.
+
+### Roll back or turn it off
+
+| To | Do |
+|---|---|
+| Stop failing pull requests | Delete the `BROK_REVIEW_GATE` variable (or set it to anything but `true`). Applies to the next run. |
+| Pause the review | Actions tab, "PR review", "Disable workflow" (or `gh workflow disable "PR review"`). The publisher then has nothing to publish. If `brok review` is a required check, remove that rule too, or merges wait for it. |
+| Remove it | Revert the commit that added the two workflow files and the script, and delete the variable. Comments and Check Runs already posted stay; nothing else is stored, and artifacts expire after 14 days. |
+| Go back to an older reviewer | Set `BROK_VERSION` and `BROK_SHA256` in `pr-review.yml` to the previous release (0.21.0 is the oldest that works), together. |
+| Go back on your machine | `brok upgrade --to <version>` for the standalone binary; with Homebrew, APT or Cargo, install the older version with that tool. A review changes no file but the report, so nothing has to be migrated back. |
+
 ### Fork pull requests and secrets
 
 - The analysis runs on `pull_request`, so a fork gets GitHub's read-only token and no secrets. It never uses
@@ -142,6 +193,19 @@ Rules today: `secrets/credential-file`, `secrets/secret-value`, `secrets/private
 
 `--fail-on note|warning|error` sets the threshold. Hypotheses count only with `--fail-on-hypotheses`.
 
+## What stays compatible
+
+- **Report** (JSON): within `schema_version` 1 brok only adds optional fields and values of open enums
+  ([rules](report.md#versions)). Anything else raises the version, and readers, the publisher included, refuse
+  a newer one. SARIF and Markdown are views of it: parse the JSON.
+- **CLI**: the flags of `brok review --report` and the [exit codes](#exit-codes-and-gating) keep their meaning.
+  A change that breaks them is listed in the [changelog](../../CHANGELOG.md) as breaking. Rule ids keep their
+  meaning; new rules may appear in any release, so a gate can start failing after an upgrade.
+- **GitHub workflows**: there is no packaged Action. You copy the files, so nothing changes until you copy them
+  again. What you set is `BROK_VERSION`, `BROK_SHA256` and `BROK_REVIEW_GATE`. The artifact `brok-review`,
+  `metadata_version` 1, the check name `brok review` and the workflow name `PR review` tie the two workflows
+  together: when you update, copy both and the script from the same commit.
+
 ## Supported languages
 
 - Secrets and credential files: any text file, any language.
@@ -157,6 +221,9 @@ Rules today: `secrets/credential-file`, `secrets/secret-value`, `secrets/private
 From [evaluation.md](evaluation.md#what-the-misses-are), each kept as a case in the corpus:
 
 - A token type such as `Bearer` assigned to a name with `token` in it is flagged: any value of 6 or more characters assigned to a secret-like name is.
+- Code can still be flagged when a name with `token` or `secret` in it is followed by a type the review does
+  not know, or by a path or type on a line that also has a string. Made-up values in tests are flagged like real
+  ones.
 - Short names (`pwd = "..."`) and encoded credentials (`Basic ...`) are not detected.
 - A public key in a `.pem` file is reported: credential files are known by name and never read.
 - `tests/source-without-test` fires on comment-only changes, and at a repository's top level any test change
@@ -189,6 +256,7 @@ More: the general [troubleshooting](../troubleshooting.md) page.
 - Code: `crates/brok-core/src/review/` (report, analyzers), `crates/brok-cli/src/cmd/review_report.rs`.
 - Evaluate a change to a rule: `cargo test -p brok-cli --test review_eval -- --nocapture`, and follow the
   [regression policy](evaluation.md#regression-policy). A new rule needs a case that expects it and a guard.
-- Test the publisher locally: `DRY_RUN=1 ARTIFACT_DIR=<dir> GITHUB_REPOSITORY=... RUN_ID=... RUN_HEAD_SHA=...
+- Test the publisher: `python3 -I .github/scripts/test_pr_review_publish.py` (runs in CI). To see what it
+  would post: `DRY_RUN=1 ARTIFACT_DIR=<dir> GITHUB_REPOSITORY=... RUN_ID=... RUN_HEAD_SHA=...
   python3 -I .github/scripts/pr_review_publish.py` prints the Check Run and the comment instead of posting them.
 - Report format changes follow [Versions](report.md#versions): within `schema_version` 1 brok only adds.

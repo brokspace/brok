@@ -83,8 +83,6 @@ messages, and any `brok.yml`, build script, git attribute or hook it adds.
 | Malicious file names or contents in the summary or report (Markdown injection, a fake "approved") | brok escapes every string in the Markdown report; the summary is cut at 900 KB. Readers of the JSON must still escape it (#175 does). |
 | git tricks: external diff or textconv drivers, colored output | brok runs git with `--no-ext-diff --no-textconv --no-color`; drivers come from the base's config anyway. |
 | Prompt injection | No model runs in this workflow (deterministic mode, no hosted model in brokspace CI). `--with-model` exists in the CLI but is not used here; if a model is added to this workflow, its findings are hypotheses checked against the diff, never actions. |
-| Tampered download or compromised action | The binary is checked against a pinned SHA-256; `actions/checkout` and `actions/upload-artifact` are pinned to full commit SHAs. |
-| Prompt injection | No model runs in this workflow (deterministic mode, no hosted model in brokspace CI). If a model is added later, its findings are hypotheses checked against the diff, never actions. |
 | Tampered download or compromised action | The binary is checked against a pinned SHA-256 and its build provenance attestation; `actions/checkout` and `actions/upload-artifact` are pinned to full commit SHAs. |
 | A stale report published for a newer head | The job checks `target.head` against the event; `metadata.json` carries repository, PR number and SHAs for #175 to compare with the API. A new push cancels the old run. |
 | Huge PRs exhausting the runner | Timeouts; brok skips files over 1 MiB or 10,000 changed lines. |
@@ -98,6 +96,7 @@ runs the default branch's copy of itself and of
 library, run with `python3 -I`), and never checks out or fetches the pull request.
 
 1. Lists the artifacts of exactly that run id through the API and downloads `brok-review` (refused over 5 MB).
+   A read that answers 500, 502, 503 or 504 is tried up to three times; writes are not repeated.
    The zip is read in memory: only `report.json` and `metadata.json` are read, each at most 4 MB. The token is
    not forwarded on the redirect to the blob storage.
 2. Validates both. The report gets the rules of `Report::from_json` ([report.md](report.md#reading-a-report)):
@@ -133,10 +132,12 @@ code.
 
 ### Testing a change to the publisher
 
-GitHub runs a `workflow_run` workflow only from the default branch, so a pull request that changes the publisher
-cannot run its own copy. Test the script locally with `DRY_RUN=1 ARTIFACT_DIR=<dir with report.json and
-metadata.json>` (and `GITHUB_REPOSITORY`, `RUN_ID`, `RUN_HEAD_SHA`): it prints the Check Run and the comment
-instead of calling the API. After it merges, the next pull request shows whether it works.
+`python3 -I .github/scripts/test_pr_review_publish.py` runs in CI: reruns, a force push, stale and mismatched
+reports, the gate, and every valid and invalid report fixture. GitHub runs a `workflow_run` workflow only from
+the default branch, so a pull request that changes the publisher cannot run its own copy. To see its output,
+run the script locally with `DRY_RUN=1 ARTIFACT_DIR=<dir with report.json and metadata.json>` (and
+`GITHUB_REPOSITORY`, `RUN_ID`, `RUN_HEAD_SHA`): it prints the Check Run and the comment instead of calling the
+API. After it merges, the next pull request shows whether it works.
 
 ### Threat model of the publisher
 
