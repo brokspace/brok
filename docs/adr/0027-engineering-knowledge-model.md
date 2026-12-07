@@ -11,11 +11,6 @@ brokspace/brok#369 asks for a versioned, backward-compatible knowledge model on 
 for this record first. It is a design only: nothing here is built. The maintainer allowed writing it while
 brokspace/brok#178 is open.
 
-An edit on 2026-12-05 moved several issue descriptions of the epic one step up: brokspace/brok#369 now shows the
-evidence text of brokspace/brok#370, and #370, #372, #373 and #374 likewise show the next step's (the Context Packs
-text of #372 is in no current description). This record answers the **original** text of brokspace/brok#369, and uses
-the original texts of the others, all kept in their edit history.
-
 ### What the code does today
 
 Read on `staging` (`crates/brok-core/src/memory.rs` unless said otherwise):
@@ -147,8 +142,7 @@ The states are `active`, `needs-review`, `stale` and `superseded`.
   committed file may state them about itself.
 - **brok never writes a status on its own.** What it works out (changed evidence, age, supersession) is computed when
   reading and reported with the reason. Running a check never changes a file.
-- No MCP tool changes the status of an existing item, or confirms or dismisses anything. The original text of
-  brokspace/brok#373 lets an agent do so "recorded as inferred"; here an agent can only propose, by saving a suggestion.
+- No MCP tool changes the status of an existing item, or confirms or dismisses anything. brokspace/brok#373 lets an agent do so "recorded as inferred"; here an agent can only propose, by saving a suggestion.
 - An item is shown as `superseded` when another one that counts names it in `brok_supersedes`. It counts only if it is
   not a suggestion and its standing (below) is at least that of the target: a file from a repository cannot retire one
   of your private or global items. A suggestion shows as "replacement proposed". References of an item from a linked
