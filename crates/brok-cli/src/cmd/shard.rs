@@ -410,21 +410,27 @@ fn strip_variants(target: &Path) -> Result<()> {
         }
     }
     // What the docs say about them would point at nothing.
-    edit_if_present(&target.join("README.md"), |text| {
-        let mut in_section = false;
-        let kept = text.split("\n\n").filter(|block| {
-            if block.starts_with("## ") {
-                in_section = block.starts_with("## Pick a language");
-            }
-            !in_section && !block.contains("](#pick-a-language)")
-        });
-        kept.collect::<Vec<_>>().join("\n\n")
-    })?;
+    edit_if_present(&target.join("README.md"), without_variant_docs)?;
     edit_if_present(&target.join("AGENTS.md"), |text| {
         text.split_inclusive('\n')
             .filter(|line| !line.starts_with("variants/") && !line.starts_with("python3 variants/"))
             .collect()
     })
+}
+
+/// The template's README without its "Pick a language" section and the
+/// paragraph that links to it.
+fn without_variant_docs(readme: &str) -> String {
+    // Git may check the file out with either line ending.
+    let blank_line = if readme.contains("\r\n") { "\r\n\r\n" } else { "\n\n" };
+    let mut in_section = false;
+    let kept = readme.split(blank_line).filter(|block| {
+        if block.starts_with("## ") {
+            in_section = block.starts_with("## Pick a language");
+        }
+        !in_section && !block.contains("](#pick-a-language)")
+    });
+    kept.collect::<Vec<_>>().join(blank_line)
 }
 
 /// Rewrites a text file of the copy, if it is there and `edit` changes it.
@@ -477,6 +483,15 @@ mod tests {
     use brok_core::config::LlmProvider;
 
     use super::*;
+
+    #[test]
+    fn only_the_variant_docs_leave_the_readme_whatever_its_line_ending() {
+        let readme = "# a\n\n## Pick a language\n\nPython.\n\n## Build\n\nSee [it](#pick-a-language).\n\nStart.\n";
+        let expected = "# a\n\n## Build\n\nStart.\n";
+        for eol in ["\n", "\r\n"] {
+            assert_eq!(without_variant_docs(&readme.replace('\n', eol)), expected.replace('\n', eol));
+        }
+    }
 
     #[test]
     fn shard_info_names_the_model_a_shard_gets() {

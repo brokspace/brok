@@ -1283,6 +1283,8 @@ fn shard_new_leaves_the_templates_language_variants_out() {
         ```sh\ncp -r variants/python x\n```\n\n## Build\n\nStart here.\n\n\
         See [Pick a language](#pick-a-language).\n\n| File | Change |\n";
     for (file, body) in [
+        // As the template does, so the checkout is the same on every platform.
+        (".gitattributes", "* text=auto eol=lf\n"),
         ("shard.json", serde_json::to_string_pretty(&manifest).unwrap().as_str()),
         ("README.md", readme),
         (
