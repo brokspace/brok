@@ -49,6 +49,11 @@ repeating them, and it follows your level: at `autonomous` it goes ahead
 with a plan that stays inside the request; with no level, `guided` or
 `copilot` it waits for you to approve the plan.
 
+The specify step writes numbered acceptance criteria, and the report repeats
+every one of them as `met` or `not met` with the evidence (a test name, command
+output, or file and line), so you see at a glance what the work covers. It is
+an instruction to the agent: nothing in brok blocks a report without it.
+
 In every mode it asks before a scope change or a high-impact action, never
 commits, pushes or merges unless you ask, and keeps its plan in the
 conversation instead of writing files. Its report keeps the result of
