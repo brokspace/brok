@@ -177,6 +177,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok setup llm \| agents \| sync` | Local LLM, coding agent integrations, index mirroring |
 | `brok skill list \| show \| run \| new \| export` | Agent skills |
 | `brok shard new \| install \| list \| info \| remove` | Shards |
+| `brok recommend [--json]` | Skills and shards that fit this workspace, worked out locally; installs nothing |
 | `brok mcp` | MCP server for coding agents (started by them) |
 | `brok completions <shell>` | Shell completions (bash, zsh, fish, powershell) |
 | `brok run` / `brok bus tail \| emit` | Foreground daemon / watch and inject events (shard development) |

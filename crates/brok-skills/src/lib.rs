@@ -24,6 +24,7 @@ use include_dir::{Dir, include_dir};
 
 pub mod check;
 pub mod import;
+pub mod recommend;
 pub use skill::{SKILL_FILE, Skill, SkillSource, is_valid_name};
 
 /// Written next to a skill that `brok skill import` copied, saying where it came from.

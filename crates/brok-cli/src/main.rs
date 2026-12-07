@@ -67,6 +67,8 @@ enum Command {
     Logs(cmd::service::LogsArgs),
     /// Run brok in the foreground (bus, index service, shards); `brok start` runs it in the background.
     Run(cmd::run::Args),
+    /// Suggest Quick Skills and shards for this workspace, from local files only (installs nothing).
+    Recommend(cmd::recommend::Args),
     /// Show workspace, index, daemon and shard status.
     Status(cmd::status::Args),
     /// Configure the local LLM, coding agent integrations or index mirroring.
@@ -213,6 +215,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Restart => cmd::service::restart(&cwd).await,
         Command::Logs(args) => cmd::service::logs(&cwd, args).await,
         Command::Run(args) => cmd::run::run(&cwd, args).await,
+        Command::Recommend(args) => cmd::recommend::run(&cwd, &args),
         Command::Status(args) => cmd::status::run(&cwd, args).await,
         Command::Setup(args) => cmd::setup::run(&cwd, args).await,
         Command::Config(command) => cmd::config::run(&cwd, command).await,
@@ -269,6 +272,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Restart => "restart",
         Command::Logs(_) => "logs",
         Command::Run(_) => "run",
+        Command::Recommend(_) => "recommend",
         Command::Status(_) => "status",
         Command::Setup(_) => "setup",
         Command::Config(_) => "config",

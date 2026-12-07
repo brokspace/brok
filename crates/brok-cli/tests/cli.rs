@@ -1300,6 +1300,38 @@ fn skill_import_reports_the_checks_of_what_it_copied() {
     assert!(ws.path().join(".brokspace/skills/beta/SKILL.md").is_file());
 }
 
+#[test]
+fn recommend_explains_each_entry_and_installs_nothing() {
+    let ws = tempfile::tempdir().unwrap();
+    std::fs::write(ws.path().join("main.py"), "print()\n").unwrap();
+    std::fs::write(ws.path().join("compose.yaml"), "services: {}\n").unwrap();
+    assert!(
+        brok(
+            ws.path(),
+            &["init", "--yes", "--skip-model", "--no-agent", "--no-llm", "--no-integrations", "--no-index"]
+        )
+        .status
+        .success()
+    );
+
+    let found = json(&brok(ws.path(), &["recommend", "--json"]));
+    assert_eq!(found["languages"], serde_json::json!([{"name": "Python", "files": 1}]), "{found}");
+    let entries = found["recommendations"].as_array().unwrap();
+    let dock = entries.iter().find(|e| e["name"] == "brok-dock").unwrap_or_else(|| panic!("{found}"));
+    assert_eq!(dock["kind"], "shard");
+    assert!(dock["reason"].as_str().unwrap().starts_with("compose.yaml"), "{dock}");
+    assert_eq!(dock["next"], "brok shard install https://github.com/brokspace/brok-dock");
+    assert!(entries.iter().any(|e| e["name"] == "brok-context" && e["kind"] == "skill"), "{found}");
+
+    let shown = brok(ws.path(), &["recommend"]);
+    assert!(shown.status.success(), "{shown:?}");
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("Nothing was installed or enabled"), "{shown:?}");
+    assert!(json(&brok(ws.path(), &["status", "--json"]))["shards"].as_array().unwrap().is_empty());
+
+    let outside = tempfile::tempdir().unwrap();
+    assert!(!brok(outside.path(), &["recommend"]).status.success());
+}
+
 /// Brok 0.17 and earlier made indexes with LanceDB; a build without it must
 /// say so, and convert the ones it keeps for members (brokspace/brok#335).
 #[cfg(not(feature = "lancedb"))]

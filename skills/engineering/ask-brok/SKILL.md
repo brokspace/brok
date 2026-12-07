@@ -57,6 +57,7 @@ Each step is optional; enter wherever the work already is.
 - `brok search "<query>"`: hybrid search over the local index.
 - `brok ask "<question>"`: answer from the local agent, with sources (needs `brok run`).
 - `brok skill list`: every skill available here, including shard and workspace skills.
+- `brok recommend`: the skills and shards that fit this workspace, each with its reason. It installs nothing.
 - `brok skill run <name> "<input>"`: run a skill on the local model.
 - `brok status`, `brok doctor`: what is indexed, what is misconfigured.
 - `brok level current`: the level agents follow here.

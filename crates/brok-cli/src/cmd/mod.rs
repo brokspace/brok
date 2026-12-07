@@ -19,6 +19,7 @@ pub mod memory;
 pub mod migrate;
 pub mod model;
 pub mod outside;
+pub mod recommend;
 pub mod review_model;
 pub mod review_report;
 pub mod run;

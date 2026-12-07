@@ -69,6 +69,35 @@ listed with `brok verify --list`, under the same approval rule: never
 `--yes`), a code review and a commit. Use `/work` when the task still needs
 to be understood and planned, `/implement` when it is already specified.
 
+## Which fit this workspace
+
+```sh
+brok recommend           # Quick Skills and shards for this workspace, each with its reason
+brok recommend --json
+```
+
+It uses fixed rules, not a model, on what is already on your machine: the names of the files in the workspace (leaving
+out what `.gitignore` names, dependencies and build output), `brok.yml` and the installed shards. It opens no source
+file, runs nothing, sends nothing and installs or enables nothing: each entry comes with the command to run if you want
+it.
+
+| Suggested | When |
+| --- | --- |
+| `brok-agent` shard | it is not installed |
+| `brok-dock` shard | there is a Compose file |
+| `brok-api-watch` shard | a Meta Workspace member `consumes_api` of another |
+| `setup-brokspace` | there is no `docs/agents/issue-tracker.md` |
+| `brok-context`, `tdd` | there are source files, and tests |
+| `work` | `brok.yml` has validation profiles |
+| `code-review`, `commit-message` | it is a git repository |
+| `pr`, `triage` | there is `.github/`, and `.github/ISSUE_TEMPLATE/` |
+| `domain-modeling` | there is a `GLOSSARY.md` or `docs/adr/` |
+| `write-shard`, `write-skill` | the project has a `shard.json` or a `SKILL.md` |
+
+`--json` prints `{languages: [{name, files}], recommendations: [{kind, name, reason, next, user_invoked?}],
+truncated}`; `kind` is `shard` or `skill`, and `truncated` is true when the workspace was too large to look at all of
+it (50,000 entries, 8 folders deep).
+
 ## Using skills
 
 **In your coding agent** (the main way):
