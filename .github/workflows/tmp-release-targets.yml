@@ -138,4 +138,6 @@ jobs:
           targets: x86_64-unknown-linux-musl
       # Not a release target: shows that the new code does not stop a static build.
       - working-directory: brok
-        run: cargo check -p brok-shard --features wasm --target x86_64-unknown-linux-musl
+        run: cargo check -p brok-cli --no-default-features --features wasm,vendored-openssl --target x86_64-unknown-linux-musl
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
