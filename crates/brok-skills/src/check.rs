@@ -20,9 +20,8 @@ const TEMPLATE_DESCRIPTION: &str = "Reports TODO, FIXME and HACK markers found i
 /// Largest `SKILL.md` and `shard.json` read.
 const MAX_SKILL_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
-/// Most references of one skill, and skills of one shard, looked at.
+/// Most references of one skill looked at.
 const MAX_REFERENCES: usize = 200;
-const MAX_SKILLS: usize = 200;
 /// Longest link target read, which bounds the time a hostile line can take.
 const MAX_TARGET: usize = 512;
 /// Most problems named in one check.
@@ -147,9 +146,6 @@ fn shard_skills(root: &Path, declared: &[String]) -> Check {
                 continue;
             }
             count += 1;
-            if count > MAX_SKILLS {
-                break;
-            }
             problems.extend(skill(&folder).checks.iter().filter(|c| !c.ok).map(|c| format!("{label}: {}", c.detail)));
         }
     }
