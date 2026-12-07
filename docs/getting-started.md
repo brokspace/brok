@@ -322,6 +322,7 @@ instructions. Brokspace ships 23 of them.
 
 ```sh
 brok skill list                                    # what is available
+brok recommend                                     # which skills and shards fit this workspace
 brok skill show tdd                                # read one
 brok skill run code-review "the session handling"  # run one on your local LLM
 ```
