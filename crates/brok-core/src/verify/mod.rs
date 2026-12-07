@@ -4,18 +4,22 @@
 //!
 //! The commands come from `brok.yml`, which comes with the repository:
 //! callers run a step only after the user approved its profile
-//! ([`Approvals`]).
+//! ([`Approvals`]). Confining a step is the caller's part, through a
+//! [`Wrapper`]
+//! ([ADR 0025](https://github.com/brokspace/brok/blob/staging/docs/adr/0025-optional-confinement-for-verify.md)).
 
 mod approval;
 mod changes;
+mod confinement;
 mod report;
 mod run;
 
 pub use approval::{Approvals, fingerprint};
 pub(crate) use changes::glob;
 pub use changes::{Changes, Scope};
+pub use confinement::{Access, Confinement, Mechanism};
 pub use report::{Report, ReportStep, SCHEMA_VERSION};
-pub use run::{StepResult, StepStatus, run_step};
+pub use run::{StepResult, StepStatus, Wrapper, run_step, run_step_with};
 
 use serde::Serialize;
 
@@ -31,7 +35,8 @@ pub enum Outcome {
     Partial,
     /// A required step failed.
     Failed,
-    /// A required step is unavailable or did not run.
+    /// A required step is unavailable or did not run, or a step was refused
+    /// because the confinement asked for could not be applied.
     Incomplete,
 }
 
@@ -42,7 +47,8 @@ impl Outcome {
         let required = |status: StepStatus| results.iter().any(|r| r.required && r.status == status);
         if required(StepStatus::Failed) {
             Self::Failed
-        } else if required(StepStatus::Unavailable) || required(StepStatus::NotRun) {
+        } else if required(StepStatus::Unavailable) || required(StepStatus::NotRun) || results.iter().any(|r| r.refused)
+        {
             Self::Incomplete
         } else if results.iter().any(|r| r.status == StepStatus::Skipped) {
             Self::Partial
@@ -122,6 +128,13 @@ mod tests {
             assert_eq!(Outcome::of(&results), expected);
             assert_eq!(expected.exit_code(), code);
         }
+    }
+
+    #[test]
+    fn a_refused_step_leaves_the_run_incomplete_even_when_optional() {
+        let refused = StepResult { refused: true, ..result(StepStatus::NotRun, false) };
+        assert_eq!(Outcome::of(&[result(StepStatus::Passed, true), refused.clone()]), Outcome::Incomplete);
+        assert_eq!(Outcome::of(&[result(StepStatus::Failed, true), refused]), Outcome::Failed);
     }
 
     #[test]

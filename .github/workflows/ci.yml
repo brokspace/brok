@@ -154,3 +154,6 @@ jobs:
           workspaces: brok
       - working-directory: brok
         run: cargo check --workspace --no-default-features
+      # Wasmtime is a default feature, and its newer lines need a newer Rust.
+      - working-directory: brok
+        run: cargo check -p brok-shard --features wasm

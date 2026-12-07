@@ -21,7 +21,8 @@ name = "review_model"
 harness = false
 
 [features]
-default = ["ast", "onnx"]
+default = ["ast", "onnx", "wasm"]
+wasm = ["brok-shard/wasm"]
 ast = ["brok-index/ast"]
 lancedb = ["brok-index/lancedb"]
 onnx = ["brok-index/onnx"]
@@ -69,6 +70,7 @@ embed-manifest = "1.4"
 
 [dev-dependencies]
 tempfile.workspace = true
+wat.workspace = true
 
 [lints]
 workspace = true

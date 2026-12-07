@@ -69,6 +69,9 @@ listed with `brok verify --list`, under the same approval rule: never
 `--yes`), a code review and a commit. Use `/work` when the task still needs
 to be understood and planned, `/implement` when it is already specified.
 
+brok never runs the scripts a skill folder may hold: the coding agent you exported it to does, with that agent's
+permissions. The [confinement of `brok verify`](configuration.md#confinement) does not apply to them.
+
 ## Which fit this workspace
 
 ```sh

@@ -11,8 +11,9 @@ use anyhow::{Context, Result, bail};
 use brok_core::provider::default_source_control;
 use brok_core::validation::{ValidationProfile, ValidationStep};
 use brok_core::verify::{
-    Approvals, Changes, Outcome, Report, Scope, StepResult, StepStatus, display_command, run_step, visible,
+    Access, Approvals, Changes, Mechanism, Outcome, Report, Scope, StepResult, StepStatus, display_command, visible,
 };
+use brok_shard::confine::Confiner;
 use console::style;
 use dialoguer::Confirm;
 use indicatif::HumanDuration;
@@ -43,6 +44,14 @@ pub struct Args {
     /// commands do not run.
     #[arg(long, conflicts_with = "list")]
     json: bool,
+    /// Limit what native commands may write, where the system can (Linux
+    /// with Landlock); elsewhere they run and the output says `unsupported`.
+    /// `.wasm` steps are always sandboxed.
+    #[arg(long)]
+    confine: bool,
+    /// As --confine, and do not run a command that cannot be limited.
+    #[arg(long)]
+    require_confinement: bool,
 }
 
 pub async fn run(cwd: &Path, args: Args) -> Result<ExitCode> {
@@ -67,9 +76,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<ExitCode> {
         _ => None,
     };
     let (selected, unstaged) = select(root, profile, scope)?;
+    let confiner = Arc::new(confiner(root, profile, args.confine, args.require_confinement)?);
 
     if args.list {
-        list(&name, profile, &selected);
+        list(&name, profile, &selected, &confiner);
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -82,15 +92,15 @@ pub async fn run(cwd: &Path, args: Args) -> Result<ExitCode> {
         if args.json {
             ui::warn(NOT_APPROVED);
         } else {
-            approved = ask(&name, profile, &selected, approvals.as_ref(), root, &args.profile)?;
+            approved = ask(&name, profile, &selected, &confiner, approvals.as_ref(), root, &args.profile)?;
         }
     } else if needed && !args.json {
         // What is about to run is always shown.
-        list(&name, profile, &selected);
+        list(&name, profile, &selected, &confiner);
     }
 
     let results = if approved {
-        execute(root, profile, &selected, args.json).await
+        execute(profile, &selected, args.json, confiner).await
     } else {
         profile.steps.iter().zip(&selected).map(|(step, &applies)| waiting(step, applies)).collect()
     };
@@ -122,18 +132,27 @@ fn select(root: &Path, profile: &ValidationProfile, scope: Option<Scope>) -> Res
     Ok((profile.steps.iter().map(|step| changes.select(step)).collect(), changes.unstaged))
 }
 
+/// What confines the steps of this run.
+pub(crate) fn confiner(root: &Path, profile: &ValidationProfile, confine: bool, require: bool) -> Result<Confiner> {
+    let brok = std::env::current_exe().context("finding the brok program")?;
+    Ok(Confiner::new(brok, root, profile, confine, require))
+}
+
 /// The result of a step that is not going to run.
 pub(crate) fn waiting(step: &ValidationStep, applies: bool) -> StepResult {
     if applies { StepResult::not_run(step) } else { StepResult::skipped(step) }
 }
 
-fn list(name: &str, profile: &ValidationProfile, selected: &[bool]) {
+fn list(name: &str, profile: &ValidationProfile, selected: &[bool], confiner: &Confiner) {
     ui::header(&format!("Checks of profile `{name}`"));
     for (step, &applies) in profile.steps.iter().zip(selected) {
         let optional = if step.required { "" } else { ", optional" };
         let skipped = if applies { "" } else { ", skipped now: no matching change" };
         println!("  {}  {}", style(visible(&step.name)).bold(), display_command(step));
         ui::hint(&format!("at most {} s{optional}{skipped}", step.timeout_secs));
+    }
+    for line in confiner.describe(&profile.steps) {
+        ui::step(&line);
     }
 }
 
@@ -142,17 +161,19 @@ fn ask(
     name: &str,
     profile: &ValidationProfile,
     selected: &[bool],
+    confiner: &Confiner,
     approvals: Option<&Approvals>,
     root: &Path,
     key: &str,
 ) -> Result<bool> {
-    list(name, profile, selected);
+    list(name, profile, selected, confiner);
     if !ui::interactive() {
         ui::warn(NOT_APPROVED);
         return Ok(false);
     }
+    let how = if confiner.describe(&profile.steps).is_empty() { "with your permissions" } else { "as described above" };
     let yes = Confirm::new()
-        .with_prompt("They come from brok.yml in this folder and run with your permissions. Run them?")
+        .with_prompt(format!("They come from brok.yml in this folder and run {how}. Run them?"))
         .default(false)
         .interact()?;
     if yes && let Some(approvals) = approvals {
@@ -164,10 +185,10 @@ fn ask(
 
 /// Runs the selected steps. `quiet`: nothing but the report goes to stdout.
 pub(crate) async fn execute(
-    root: &Path,
     profile: &ValidationProfile,
     selected: &[bool],
     quiet: bool,
+    confiner: Arc<Confiner>,
 ) -> Vec<StepResult> {
     let cancel = Arc::new(AtomicBool::new(false));
     // On Unix a step runs in its own process group, which Ctrl+C in the
@@ -191,8 +212,8 @@ pub(crate) async fn execute(
             continue;
         }
         let spinner = (!quiet).then(|| ui::spinner(format!("{}: {}", visible(&step.name), display_command(step))));
-        let (root, running, flag) = (root.to_path_buf(), step.clone(), cancel.clone());
-        let result = tokio::task::spawn_blocking(move || run_step(&root, &running, &flag))
+        let (confining, running, flag) = (confiner.clone(), step.clone(), cancel.clone());
+        let result = tokio::task::spawn_blocking(move || confining.run_step(&running, &flag))
             .await
             .unwrap_or_else(|_| StepResult::not_run(step));
         if let Some(spinner) = spinner {
@@ -202,6 +223,18 @@ pub(crate) async fn execute(
         results.push(result);
     }
     interrupt.abort();
+    let unlimited = |r: &StepResult| {
+        matches!(r.status, StepStatus::Passed | StepStatus::Failed)
+            && r.confinement.is_some_and(|c| c.write == Access::Unsupported)
+    };
+    if let Some(reason) = confiner.unsupported()
+        && results.iter().any(unlimited)
+    {
+        ui::warn(&format!(
+            "write limit unsupported here: {reason}. Commands ran with your permissions \
+             (--require-confinement refuses instead)"
+        ));
+    }
     results
 }
 
@@ -209,20 +242,30 @@ fn show(result: &StepResult) {
     let name = visible(&result.name);
     let took = HumanDuration(result.duration);
     let optional = if result.required { "" } else { " (optional)" };
+    let limits = match result.confinement.map(|c| (c.mechanism, c.write)) {
+        Some((Some(Mechanism::Wasi), _)) => " [sandboxed]",
+        Some((Some(Mechanism::Landlock), _)) => " [write limit enforced]",
+        Some((None, Access::Unsupported)) => " [write limit unsupported]",
+        _ => "",
+    };
     match result.status {
-        StepStatus::Passed => ui::success(&format!("{name}{optional}: passed in {took}")),
+        StepStatus::Passed => ui::success(&format!("{name}{optional}: passed in {took}{limits}")),
         StepStatus::Failed => {
             let why = match (result.timed_out, result.exit_code) {
                 (true, _) => "ran out of time".to_owned(),
                 (false, Some(code)) => format!("exit code {code}"),
                 (false, None) => "ended by a signal".to_owned(),
             };
-            println!("{} {name}{optional}: failed ({why}) after {took}", style("✗").red().bold());
+            println!("{} {name}{optional}: failed ({why}) after {took}{limits}", style("✗").red().bold());
             // A closed pipe is not an error.
             let _ = writeln!(std::io::stdout(), "{}", result.output.trim_end());
+            if result.confinement.is_some_and(|c| c.mechanism == Some(Mechanism::Landlock)) {
+                ui::hint("if a write was denied, the folder can be added to `confine.write` in brok.yml");
+            }
         }
         StepStatus::Unavailable => ui::warn(&format!("{name}{optional}: unavailable, {}", visible(&result.output))),
         StepStatus::Skipped => ui::step(&format!("{name}{optional}: skipped")),
+        StepStatus::NotRun if result.refused => ui::warn(&format!("{name}{optional}: {}", visible(&result.output))),
         StepStatus::NotRun => ui::step(&format!("{name}{optional}: not run")),
     }
 }

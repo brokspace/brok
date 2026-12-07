@@ -1,5 +1,19 @@
 {
   "$defs": {
+    "ConfineConfig": {
+      "additionalProperties": false,
+      "description": "`validation.profiles.<name>.confine`.",
+      "properties": {
+        "write": {
+          "description": "Folders the steps may write to besides the workspace, a temporary\nfolder and the cache folder: absolute, or starting with `~/`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "DebugConfig": {
       "additionalProperties": false,
       "description": "`debug:` section.",
@@ -883,6 +897,17 @@
       "additionalProperties": false,
       "description": "`validation.profiles.<name>`.",
       "properties": {
+        "confine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfineConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Asks to limit what the steps may write, as `brok verify --confine`\ndoes. `confine: {}` asks without adding folders."
+        },
         "steps": {
           "description": "Steps, run in this order.",
           "items": {
@@ -908,7 +933,7 @@
           "type": "array"
         },
         "command": {
-          "description": "Program to run: a name found on `PATH`, or a path.",
+          "description": "Program to run: a name found on `PATH`, or a path. A file ending in\n`.wasm` is a WebAssembly (WASI) module, relative to the workspace.",
           "type": "string"
         },
         "name": {

@@ -59,6 +59,14 @@ memmap2 = "0.9"
 libc = "0.2"
 windows-sys = { version = "0.101", features = ["Win32_System_Threading"] }
 tempfile = "3.20"
+# Linux write limit of `brok verify --confine` (ADR 0025).
+landlock = "0.4.8"
+# `.wasm` verify steps (ADR 0025). 36 is a long-term support line that builds
+# with our MSRV: take its patch releases, they carry the security fixes.
+wasmtime = { version = "36.0.24", default-features = false, features = ["runtime", "cranelift", "std", "parallel-compilation"] }
+wasmtime-wasi = { version = "36.0.24", default-features = false, features = ["preview1"] }
+# Only to write WebAssembly test modules as text.
+wat = "1"
 # Only to generate the published JSON Schemas in tests.
 schemars = "1.2"
 dirs = "7"

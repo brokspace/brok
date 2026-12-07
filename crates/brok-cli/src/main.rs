@@ -159,6 +159,12 @@ fn quiet_on_closed_pipe() {
 }
 
 fn main() -> ExitCode {
+    // A confined step of `brok verify` is brok started again. Before anything
+    // else: it must not touch the workspace, and it limits this thread.
+    let mut raw = std::env::args_os().skip(1);
+    if raw.next().is_some_and(|arg| arg == brok_shard::confine::STEP_COMMAND) {
+        return brok_shard::confine::step_main(raw.collect());
+    }
     quiet_on_closed_pipe();
     // Before parsing: `brok --version` exits inside `parse`.
     cmd::upgrade::remove_leftovers();
