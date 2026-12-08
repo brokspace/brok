@@ -18,6 +18,7 @@ mod decisions;
 pub mod embed;
 mod evidence;
 mod index;
+mod insights;
 pub mod language;
 mod links;
 mod memory;
@@ -39,6 +40,10 @@ pub use decisions::{Decision, DecisionQuery, DecisionScope, Decisions, Sharing, 
 pub use embed::{EmbedKind, Embedder, ModelFiles, load_embedder};
 pub use evidence::prepare_evidence;
 pub use index::{Access, EXACT_SEARCH_CHUNKS, Index, IndexReport, PartitionStatus, Progress, VectorBatch, VectorJob};
+pub use insights::{
+    Conversion, DEFAULT_INSIGHTS_PER_KIND, INSIGHT_KINDS, INSIGHTS_SCHEMA, Insight, InsightRequest, Insights,
+    insight_draft, insights,
+};
 pub use links::LinkStatus;
 pub use memory::{check_memory_hits, search_memories, search_memories_detailed};
 pub use pack::{
