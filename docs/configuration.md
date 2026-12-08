@@ -134,6 +134,7 @@ levels reads a user configuration holding one as unreadable and ignores it.
 | `obsidian.names` | `id` | `title` names new notes after their title (`Use Redis.md`). See [obsidian.md](obsidian.md#readable-names-links-and-export). |
 | `obsidian.read_only` | `false` | Never write into the vault, for a mirrored copy. Needs `search: vault`. |
 | `obsidian.exclude` | `[]` | Folders, files or globs of the vault never searched. |
+| `adr_folders` | `docs/adr`, `doc/adr`, `docs/decisions` | Folders of the project whose ADR files `brok memory decisions` reads, relative to the workspace root; `[]` reads none. See [ADR files](memory.md#adr-files). An older brok refuses a `brok.yml` with this key. |
 
 See [memory.md](memory.md) for where memories live and how they are captured.
 

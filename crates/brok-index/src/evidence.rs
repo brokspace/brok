@@ -19,8 +19,8 @@ use std::rc::Rc;
 
 use brok_core::fsutil::is_credential_file;
 use brok_core::knowledge::{
-    Evidence, EvidenceState, MAX_EVIDENCE, Resolution, is_commit_hash, is_private_folder, lines_of, normalize_evidence,
-    parse_reference,
+    Evidence, EvidenceState, MAX_EVIDENCE, Resolution, Within, is_commit_hash, lines_of, locate_within,
+    normalize_evidence, parse_reference,
 };
 use brok_core::memory::{Memory, Scope};
 use brok_core::review::definition_name;
@@ -426,45 +426,18 @@ impl Resolver {
         }
     }
 
-    /// Walks `path` one folder at a time, so that nothing past a link that
-    /// leads out of the root is even asked about.
+    /// The file at `path`, inside the root only ([`locate_within`]).
     fn locate(&self, path: &str) -> Located {
-        let outside = "it leads outside the workspace";
         let Some(root) = self.root.as_deref() else { return Located::Missing };
-        let parts: Vec<&str> = path.split('/').collect();
-        let plain = |part: &&str| {
-            !matches!(*part, "" | "." | "..") && !part.contains(['\\', ':']) && !part.chars().any(char::is_control)
-        };
-        if !parts.iter().all(plain) {
-            return Located::Refused("not a path inside the workspace");
-        }
-        // The names under the root, or `None` for a place brok does not look in.
-        let inside = |real: &Path| -> Option<String> {
-            let rest = real.strip_prefix(root).ok()?;
-            let hidden = rest.components().any(|c| is_private_folder(&c.as_os_str().to_string_lossy()));
-            (!hidden).then(|| rest.to_string_lossy().replace('\\', "/"))
-        };
-        let mut at = root.to_path_buf();
-        for part in parts {
-            if is_private_folder(part) {
-                return Located::Refused("brok does not look into `.git` or `.brokspace`");
-            }
-            at.push(part);
-            let Ok(metadata) = std::fs::symlink_metadata(&at) else { return Located::Missing };
-            if metadata.file_type().is_symlink() {
-                match dunce_canonicalize(&at) {
-                    Ok(real) if inside(&real).is_some() => at = real,
-                    _ => return Located::Refused(outside),
-                }
+        match locate_within(root, path) {
+            Within::Missing => Located::Missing,
+            Within::Refused(why) => Located::Refused(why),
+            Within::There(real, _) if !real.is_file() => Located::Refused("not a file"),
+            Within::There(real, real_name) => {
+                let credential = is_credential_file(path) || is_credential_file(&real_name);
+                Located::File { real, credential }
             }
         }
-        let Ok(real) = dunce_canonicalize(&at) else { return Located::Missing };
-        let Some(real_name) = inside(&real) else { return Located::Refused(outside) };
-        if !real.is_file() {
-            return Located::Refused("not a file");
-        }
-        let credential = is_credential_file(path) || is_credential_file(&real_name);
-        Located::File { real, credential }
     }
 
     /// The content of a file, with `\r\n` as `\n`.
@@ -645,7 +618,7 @@ fn definitions(path: &str, text: &str) -> Vec<Definition> {
 }
 
 /// The memories `dirs` holds that a `memory:` reference can name.
-fn known(dirs: &MemoryDirs) -> BTreeSet<(Scope, String)> {
+pub(crate) fn known(dirs: &MemoryDirs) -> BTreeSet<(Scope, String)> {
     dirs.list().into_iter().filter(|m| m.knowledge.standing.is_some()).map(|m| (m.scope, m.id)).collect()
 }
 

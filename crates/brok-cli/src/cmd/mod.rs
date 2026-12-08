@@ -5,6 +5,7 @@ pub mod bug;
 pub mod bus;
 pub mod chat;
 pub mod config;
+pub mod decisions;
 pub mod doctor;
 pub mod export;
 pub mod git_assist;

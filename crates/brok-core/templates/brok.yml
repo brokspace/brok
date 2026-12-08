@@ -75,6 +75,9 @@ memory:
   sessions: true
   # Search your global memories here too.
   global: true
+  # Where the project keeps its architecture decision records, which
+  # `brok memory decisions` reads (default: docs/adr, doc/adr, docs/decisions).
+  # adr_folders: [docs/architecture/decisions]
   # Use an Obsidian vault as one more memory store (`--scope obsidian`):
   # memories are Markdown notes in <vault>/<folder>, read and written by
   # Obsidian too. For a cloud vault, point at the folder your sync client

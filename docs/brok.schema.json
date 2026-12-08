@@ -367,6 +367,16 @@
       "additionalProperties": false,
       "description": "`memory:` section.",
       "properties": {
+        "adr_folders": {
+          "description": "Folders of the project whose architecture decision records `brok memory\ndecisions` reads, relative to the workspace root. Absent reads\n`docs/adr`, `doc/adr` and `docs/decisions`; an empty list reads none.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "enabled": {
           "default": true,
           "description": "Search memories and let tools save them.",
