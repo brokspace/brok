@@ -1892,3 +1892,53 @@ fn replacing_a_memory_keeps_what_brok_does_not_know() {
     json(&brok(root, &["memory", "add", "--json", "--scope", "shared", "--id", "item", "--kind", "fact", "New"]));
     kept("fact");
 }
+
+#[test]
+fn a_memory_with_invalid_front_matter_is_reported_and_not_rewritten() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    workspace_with(root, "main.rs", "fn main() {}\n");
+    let file = root.join(".brokspace-memory/item.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let text = "---\ntitle: One\ntitle: Two\n---\n\nthe zanzibar rollout\n";
+    std::fs::write(&file, text).unwrap();
+    let problem = "duplicate entry with key";
+
+    let out = brok(root, &["memory", "add", "--scope", "shared", "--id", "item", "New"]);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && error.contains("item.md was not replaced") && error.contains(problem), "{error}");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_brok"))
+        .arg("mcp")
+        .current_dir(root)
+        .env("BROK_MODELS_DIR", root.join(".models"))
+        .env("BROKSPACE_HOME", home())
+        .env("BROK_CONFIG_DIR", root.join(".config"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"brok_memory_save","arguments":{"title":"Newer","scope":"shared","id":"item"}}}"#;
+    child.stdin.take().unwrap().write_all(format!("{request}\n").as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let answer = String::from_utf8_lossy(&out.stdout);
+    assert!(answer.contains("item.md was not replaced") && answer.contains("\"isError\":true"), "{answer}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+
+    for args in [&["memory", "show", "--json", "item"][..], &["memory", "list", "--json"]] {
+        let value = json(&brok(root, args));
+        let memory = value.get(0).unwrap_or(&value);
+        assert!(memory["warnings"][0].as_str().unwrap().contains(problem), "{memory}");
+    }
+    let shown = brok(root, &["memory", "show", "item"]);
+    let all = format!("{}{}", String::from_utf8_lossy(&shown.stdout), String::from_utf8_lossy(&shown.stderr));
+    assert!(all.contains("zanzibar") && all.contains(problem), "{all}");
+    assert!(json(&brok(root, &["memory", "search", "--json", "zanzibar"])).to_string().contains("zanzibar"));
+    let checks = json(&brok(root, &["doctor", "--json"]));
+    let check = checks.as_array().unwrap().iter().find(|c| c["name"] == "memory").expect("a memory check");
+    assert_eq!(check["status"], "warn");
+    assert!(check["detail"].as_str().unwrap().contains("item.md"), "{check}");
+}

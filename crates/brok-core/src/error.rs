@@ -15,6 +15,9 @@ pub enum CoreError {
     /// `brok.yml` is invalid.
     #[error("invalid configuration: {0}")]
     Config(String),
+    /// A memory file brok does not rewrite (ADR 0027). Names the file and why.
+    #[error("{0}")]
+    ProtectedMemory(String),
     /// A git command failed.
     #[error("git {args}: {message}")]
     Git {
