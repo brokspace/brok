@@ -242,7 +242,9 @@ fn print(summary: &Summary) {
         if e.count > 0 { format!(" · {}", top(&e.commands)) } else { String::new() }
     );
     for failure in &e.recent {
-        println!("    {} {}: {}", style(short(&failure.at)).dim(), failure.command, style(&failure.message).dim());
+        // Error messages quote file names, such as a memory the repository named.
+        let message = ui::printable(&failure.message);
+        println!("    {} {}: {}", style(short(&failure.at)).dim(), failure.command, style(message).dim());
     }
     if e.count > 0 {
         ui::hint("report one with `brok bug`");

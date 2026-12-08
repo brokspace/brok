@@ -116,6 +116,26 @@ impl SandboxEnv {
         }
     }
 
+    /// Replaces the bus token, for a token issued after the environment
+    /// was built.
+    pub fn set_token(&mut self, token: &str) {
+        for (name, value) in &mut self.vars {
+            if name == env::TOKEN {
+                *value = OsString::from(token);
+            }
+        }
+    }
+
+    /// Hands a granted secret to the shard in
+    /// [`crate::manifest::secret_variable`] of its name, and returns that
+    /// variable's name.
+    pub fn add_secret(&mut self, name: &str, value: &str) -> String {
+        let variable = crate::manifest::secret_variable(name);
+        self.vars.retain(|(existing, _)| existing.to_str() != Some(variable.as_str()));
+        self.vars.push((OsString::from(&variable), OsString::from(value)));
+        variable
+    }
+
     /// Applies the environment to a command (clearing everything else).
     pub fn apply(&self, command: &mut tokio::process::Command) {
         command.env_clear().envs(self.vars.iter().map(|(k, v)| (k, v)));
@@ -167,6 +187,15 @@ mod tests {
     }
 
     #[test]
+    fn set_token_replaces_the_empty_token_of_a_start() {
+        let mut env =
+            SandboxEnv::from_vars(&manifest(&[]), Path::new("/ws"), &Endpoint::new("/ws/brok.sock"), "", source());
+        env.set_token("real-token");
+        let tokens: Vec<_> = env.vars.iter().filter(|(k, _)| k == "BROK_TOKEN").map(|(_, v)| v.clone()).collect();
+        assert_eq!(tokens, vec![OsString::from("real-token")]);
+    }
+
+    #[test]
     fn scrubs_everything_not_requested() {
         let env = SandboxEnv::from_vars(
             &manifest(&["*_API_KEY", "OPENAI_*"]),
@@ -187,6 +216,22 @@ mod tests {
         let read = env.vars.iter().find(|(k, _)| k == "BROK_FS_READ").unwrap();
         assert_eq!(read.1, "src/;docs/");
         assert!(!format!("{env:?}").contains("tok\""));
+    }
+
+    #[test]
+    fn a_secret_arrives_only_when_added() {
+        let mut env = SandboxEnv::from_vars(
+            &manifest(&[]),
+            Path::new("/ws"),
+            &Endpoint::new("/ws/.brokspace/run/brok.sock"),
+            "tok",
+            [("BROK_SECRET_OPENAI".into(), "from-the-shell".into())],
+        );
+        assert!(!env.names().any(|n| n == "BROK_SECRET_OPENAI"), "never inherited");
+        assert_eq!(env.add_secret("openai", "value-1234"), "BROK_SECRET_OPENAI");
+        let value = env.vars.iter().find(|(k, _)| k == "BROK_SECRET_OPENAI").unwrap();
+        assert_eq!(value.1, "value-1234");
+        assert!(!format!("{env:?}").contains("value-1234"));
     }
 
     #[test]

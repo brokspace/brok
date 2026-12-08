@@ -25,9 +25,13 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     if args.json {
         let status = match Workspace::discover(cwd) {
             Ok(workspace) => json_status(&workspace).await?,
-            Err(_) => json!({ "version": env!("CARGO_PKG_VERSION"), "initialized": false }),
+            Err(_) => json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "initialized": false,
+                "ask_events": [super::ask::EVENTS_V1],
+            }),
         };
-        println!("{status}");
+        println!("{}", ui::printable_json(&status.to_string()));
         return Ok(());
     }
 
@@ -54,9 +58,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             "disabled (BM25 only)".into()
         }
     );
-    match &config.llm.fallback {
-        Some(fallback) => println!("  llm:         {} (falls back to {fallback})", config.llm.default),
-        None => println!("  llm:         {}", config.llm.default),
+    if config.llm.fallback.is_empty() {
+        println!("  llm:         {}", config.llm.default);
+    } else {
+        println!("  llm:         {} (falls back to {})", config.llm.default, config.llm.fallback.join(", then "));
     }
     println!("  sync:        {:?}", config.sync.backend);
 
@@ -168,7 +173,8 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             other => style(other).green().to_string(),
         };
         let source = shard.lock.as_ref().map(|l| l.source.to_string()).unwrap_or_default();
-        println!("  {:<24} {:<10} {:<16} {}", shard.manifest.name, shard.manifest.version, state, style(source).dim());
+        let source = style(ui::printable(&source)).dim();
+        println!("  {:<24} {:<10} {:<16} {source}", shard.manifest.name, shard.manifest.version, state);
     }
     Ok(())
 }
@@ -222,6 +228,8 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
     let mut status = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "initialized": true,
+        // Versions of the `--events` schema of `brok ask --json` (brok#152).
+        "ask_events": [super::ask::EVENTS_V1],
         "root": workspace.root(),
         "daemon": { "running": daemon::is_running(workspace).await },
         "backends": brok_index::compiled_features(),
@@ -253,8 +261,11 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
     if config.debug.shard_log {
         status["shard_log"] = json!(true);
     }
-    if let Some(fallback) = &config.llm.fallback {
-        status["llm"]["fallback"] = json!(fallback);
+    if let Some(first) = config.llm.fallback.first() {
+        status["llm"]["fallback"] = json!(first);
+        if config.llm.fallback.len() > 1 {
+            status["llm"]["fallback_chain"] = json!(config.llm.fallback);
+        }
     }
     // Likewise: present only when it applies.
     if isolated {

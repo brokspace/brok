@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::Result;
-use brok_core::collaboration::{Collaboration, Focus, Mode};
+use brok_core::level::{Choice, Focus, Level};
 use brok_sdk::payload::{AskRequest, ChatRole, ChatTurn, SkillInvocation};
 use brok_skills::Catalog;
 use console::style;
@@ -61,7 +61,7 @@ pub struct Args {
     #[arg(short, long)]
     skill: Option<String>,
     #[command(flatten)]
-    mode: super::mode::Override,
+    level: super::level::Override,
 }
 
 pub async fn run(cwd: &Path, args: Args) -> Result<()> {
@@ -70,8 +70,8 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let (client, _inbox) = daemon::connect_or_start(&workspace).await?;
     let mut skill = args.skill.as_deref().map(|name| load_skill(&catalog, name)).transpose()?;
     let mut history = History::default();
-    // `--mode` or `/mode` for this conversation; none: the stored mode.
-    let mut mode = args.mode.collaboration()?;
+    // `--level` or `/level` for this conversation; none: the stored level.
+    let mut level = args.level.choice()?;
 
     ui::header("brok chat");
     ui::hint("Ask about your code; follow-ups keep the context. /help for commands, /exit to leave.");
@@ -91,8 +91,8 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             "/help" => {
                 ui::hint("/clear          forget the conversation");
                 ui::hint("/skill <name>   apply a skill (/skill off to stop); `brok skill list` shows them");
-                ui::hint("/mode <mode>    collaborate as junior, pleno, senior or specialist [focus] in this chat");
-                ui::hint("/mode default   back to the mode of `brok mode current`");
+                ui::hint("/level <level>  work at guided, copilot or autonomous (1, 2, 3) [focus] in this chat");
+                ui::hint("/level default  back to the level of `brok level current`");
                 ui::hint("/exit           leave");
                 continue;
             }
@@ -101,13 +101,13 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
                 ui::step("conversation cleared");
                 continue;
             }
-            _ if line == "/mode" || line.starts_with("/mode ") => {
-                match parse_mode(line.trim_start_matches("/mode")) {
+            _ if command_argument(line).is_some() => {
+                match parse_level(command_argument(line).unwrap_or_default()) {
                     Ok(chosen) => {
-                        mode = chosen;
-                        match mode {
-                            Some(mode) => ui::step(&format!("mode: {mode} (this chat)")),
-                            None => ui::step("mode: as set by `brok mode`"),
+                        level = chosen;
+                        match level {
+                            Some(level) => ui::step(&format!("level: {level} (this chat)")),
+                            None => ui::step("level: as set by `brok level`"),
                         }
                     }
                     Err(e) => ui::warn(&e),
@@ -137,7 +137,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             prompt: line.to_owned(),
             provider: args.provider.clone(),
             context_chunks: None,
-            skill: match super::mode::attach(&workspace, &catalog, mode, skill.clone()) {
+            skill: match super::level::attach(&workspace, &catalog, level, skill.clone()) {
                 Ok(skill) => skill,
                 Err(e) => {
                     ui::warn(&format!("{e:#}"));
@@ -148,7 +148,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             workflow: None,
         };
         println!();
-        match super::ask::stream(&client, &request, &workspace.config().llm).await {
+        match super::ask::stream(&client, &request, &workspace).await {
             Ok(answer) => history.push(line, answer),
             Err(e) => ui::warn(&format!("{e:#}")),
         }
@@ -156,13 +156,21 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     Ok(())
 }
 
-/// The argument of `/mode`: `<mode> [focus]`, or `default` (or nothing) for the stored mode.
-fn parse_mode(argument: &str) -> Result<Option<Collaboration>, String> {
+/// The argument of `/level`, or of `/mode`, its deprecated alias (brok 0.21.0).
+fn command_argument(line: &str) -> Option<&str> {
+    ["/level", "/mode"].into_iter().find_map(|command| {
+        let rest = line.strip_prefix(command)?;
+        (rest.is_empty() || rest.starts_with(' ')).then_some(rest)
+    })
+}
+
+/// The argument of `/level`: `<level> [focus]`, or `default` (or nothing) for the stored level.
+fn parse_level(argument: &str) -> Result<Option<Choice>, String> {
     let mut words = argument.split_whitespace();
     let Some(name) = words.next().filter(|name| *name != "default") else { return Ok(None) };
-    let mode: Mode = name.parse()?;
+    let level: Level = brok_core::level::deprecated::parse_level_or_mode(name)?;
     let focus = words.next().map(str::parse::<Focus>).transpose()?;
-    Collaboration::new(mode, focus).map(Some)
+    Ok(Some(Choice::new(level, focus)))
 }
 
 fn load_skill(catalog: &Catalog, name: &str) -> Result<SkillInvocation> {
@@ -175,16 +183,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_mode_command_takes_a_mode_a_focus_or_default() {
-        assert_eq!(parse_mode(""), Ok(None));
-        assert_eq!(parse_mode(" default"), Ok(None));
-        assert_eq!(parse_mode(" sênior"), Ok(Some(Collaboration::new(Mode::Senior, None).unwrap())));
-        assert_eq!(
-            parse_mode(" specialist databases"),
-            Ok(Some(Collaboration::new(Mode::Specialist, Some(Focus::Databases)).unwrap()))
-        );
-        assert!(parse_mode(" junior security").is_err(), "a focus is for specialists");
-        assert!(parse_mode(" lead").is_err());
+    fn the_level_command_takes_a_level_a_focus_or_default() {
+        assert_eq!(parse_level(""), Ok(None));
+        assert_eq!(parse_level(" default"), Ok(None));
+        assert_eq!(parse_level(" copiloto"), Ok(Some(Choice::new(Level::Copilot, None))));
+        assert_eq!(parse_level(" 3 databases"), Ok(Some(Choice::new(Level::Autonomous, Some(Focus::Databases)))));
+        assert!(parse_level(" guided nope").is_err());
+        assert!(parse_level(" lead").is_err());
+        assert_eq!(command_argument("/mode senior"), Some(" senior"), "deprecated alias");
+        assert_eq!(command_argument("/level"), Some(""));
+        assert_eq!(command_argument("/levels"), None);
+        assert_eq!(parse_level(" senior"), Ok(Some(Choice::new(Level::Autonomous, None))), "old names map");
     }
 
     #[test]

@@ -165,7 +165,12 @@ async fn remove(workspace: &mut Workspace, args: &RemoveArgs) -> Result<()> {
     // The clone and index brok made for it (never the linked directory itself).
     let dir = workspace.paths().links.join(&args.name);
     if dir.exists() {
-        std::fs::remove_dir_all(&dir).map_err(|e| anyhow::anyhow!("removing {}: {e}", dir.display()))?;
+        match brok_core::fsutil::not_out_of_project(workspace.root(), &dir) {
+            Ok(()) => {
+                std::fs::remove_dir_all(&dir).map_err(|e| anyhow::anyhow!("removing {}: {e}", dir.display()))?;
+            }
+            Err(e) => ui::warn(&e.to_string()),
+        }
     }
     restart_daemon(workspace, args.json).await;
     if args.json {

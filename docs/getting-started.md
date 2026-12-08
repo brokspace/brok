@@ -3,6 +3,13 @@
 From zero to a productive workspace in about 15 minutes. Each step is short;
 skip what you do not need.
 
+**Prefer a visual interface?** Most people start in the editor: install the
+Brokspace extension from the VS Code Marketplace, or from Open VSX in Cursor,
+Windsurf and other VS Code based editors, then click the **Brokspace** button.
+The sidebar walks you through the same steps with a checklist, downloads `brok`
+if needed, and has chat, memory, **Import Skill**, shards and the level menu.
+Everything below is the CLI path, which the extension uses under the hood.
+
 1. [Install brok](#1-install-brok)
 2. [Get a local LLM (optional)](#2-get-a-local-llm-optional)
 3. [Set up your first workspace](#3-set-up-your-first-workspace)
@@ -201,6 +208,8 @@ switches are picked up within seconds.
 | See what is indexed | `brok status` |
 | Review only staged changes, or a branch | `brok review --staged` / `brok review --base main` |
 | Review without a model: a report for people, scripts or CI | `brok review --report --format markdown` ([details](pr-intelligence/report.md#running-a-review)) |
+| The same report, plus your model's findings as hypotheses | `brok review --report --with-model` ([what is sent where](pr-intelligence/report.md#model-review)) |
+| The same review on every GitHub pull request | Two workflows to copy ([PR Intelligence guide](pr-intelligence/README.md#review-every-pull-request-on-github)) |
 | Run the project's checks ([set them up](configuration.md#validation)) | `brok verify` |
 | Just print a commit message | `brok commit --print` |
 | Use a different model for one question | `brok ask -p anthropic "..."` |
@@ -219,7 +228,11 @@ or a hosted one for that run: `brok review -p anthropic` (see
 [Configure](#6-configure) for API keys).
 
 Inside `brok chat`: `/skill grill-me` applies a skill to the conversation,
-`/clear` forgets it, `/exit` leaves.
+`/clear` forgets it, `/level` changes the [level](levels.md) for this
+conversation, `/exit` leaves. Only the latest 12 turns are sent with each
+question; once older ones are dropped, the first turn sent starts with a note
+such as `[4 earlier turns not included]`, so the agent knows the conversation
+started earlier.
 
 ---
 
@@ -305,10 +318,11 @@ are removed from the context before anything is sent to an LLM.
 ## 7. Skills
 
 A skill is a small, reusable workflow for AI: a `SKILL.md` file with
-instructions. Brokspace ships 20 of them.
+instructions. Brokspace ships 23 of them.
 
 ```sh
 brok skill list                                    # what is available
+brok recommend                                     # which skills and shards fit this workspace
 brok skill show tdd                                # read one
 brok skill run code-review "the session handling"  # run one on your local LLM
 ```

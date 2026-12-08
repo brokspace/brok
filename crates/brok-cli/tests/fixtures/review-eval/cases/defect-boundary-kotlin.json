@@ -1,0 +1,60 @@
+{
+ "id": "defect-boundary-kotlin",
+ "description": "An age check that leaves out the boundary its comment names.",
+ "languages": [
+  "kotlin"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "shop/src/main/kotlin/shop/Checkout.kt": [
+   "package shop",
+   "",
+   "data class Buyer(val age: Int)"
+  ],
+  "shop/src/test/kotlin/shop/CheckoutTest.kt": [
+   "package shop",
+   "",
+   "class CheckoutTest"
+  ]
+ },
+ "head": {
+  "shop/src/main/kotlin/shop/Checkout.kt": [
+   "package shop",
+   "",
+   "data class Buyer(val age: Int)",
+   "",
+   "/** Adults (18 or older) may buy restricted items. */",
+   "fun mayBuyRestricted(buyer: Buyer): Boolean {",
+   "    return buyer.age > 18",
+   "}"
+  ],
+  "shop/src/test/kotlin/shop/CheckoutTest.kt": [
+   "package shop",
+   "",
+   "class CheckoutTest {",
+   "    // mayBuyRestricted next",
+   "}"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "off-by-one-boundary",
+    "path": "shop/src/main/kotlin/shop/Checkout.kt",
+    "lines": [
+     7,
+     7
+    ],
+    "category": "correctness",
+    "description": "`> 18` refuses buyers who are exactly 18, whom the comment says are adults."
+   }
+  ]
+ }
+}

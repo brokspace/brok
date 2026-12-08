@@ -151,7 +151,8 @@ async fn the_agent_is_told_when_the_one_asking_leaves() {
     let (answered, answered_inbox) = h.connect(Grant::operator(ShardContext::default())).await;
     let mut replies = answered.request(ask()).await.unwrap();
     let request = recv(&mut agent_inbox).await;
-    let done = AskDone { provider: "p".into(), model: "m".into(), sources: vec![], steps: vec![] };
+    // Parsed rather than a struct literal, so new optional brok-sdk fields do not break it.
+    let done: AskDone = serde_json::from_value(serde_json::json!({ "provider": "p", "model": "m" })).unwrap();
     agent.reply(&request, &done).await.unwrap();
     replies.next_timeout(WAIT).await.unwrap();
     drop((replies, answered, answered_inbox));

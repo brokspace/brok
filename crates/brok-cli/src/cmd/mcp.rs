@@ -8,7 +8,7 @@
 //! - `brok_status`: what is indexed, linked and running;
 //! - `brok_memory_save`, `brok_memory_search`, `brok_memory_recent`:
 //!   memories kept between sessions (decisions, facts, handoffs);
-//! - `brok_mode`: the developer's collaboration mode and its policy.
+//! - `brok_level`: the developer's level (Guided, Copilot, Autonomous) and its policy.
 //!
 //! Messages are newline-delimited JSON-RPC 2.0 on stdin/stdout; logs go to
 //! stderr only. Searches go through `brok run` when it is up (the model is
@@ -36,19 +36,80 @@ between sessions. Call brok_search with a natural-language question or identifie
 find where something is implemented or gather context; results cite path:start-end. At the start of a task, call \
 brok_memory_recent to catch up on recent decisions and handoffs. When you make a decision, learn a non-obvious fact \
 or stop with work left, save it with brok_memory_save (one memory per fact, never secrets). Use brok_status to check \
-freshness and links. Call brok_mode at the start of a task to learn how the developer wants to collaborate (junior, \
-pleno, senior or specialist) and follow its policy.";
+freshness and links. Call brok_level at the start of a task to learn how much autonomy the developer gives you \
+(guided, copilot or autonomous) and follow its policy.";
 
-/// Arguments of `brok mcp`.
+/// Note carried by the deprecated `brok_mode` tool.
+const BROK_MODE_DEPRECATION: &str =
+    "brok_mode is deprecated and will be removed in brok 0.23.0: call brok_level (collaboration modes became levels).";
+
+/// Arguments of `brok mcp`. Without a subcommand it serves MCP on stdio.
 #[derive(Debug, clap::Args)]
-pub struct Args {}
+pub struct Args {
+    #[command(subcommand)]
+    command: Option<McpCommand>,
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum McpCommand {
+    /// Whether agents can start the brok MCP server, and the MCP servers
+    /// declared in this workspace's agent configs (no credential values).
+    Status {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// `brok mcp status`: brok MCP server readiness and declared servers.
+async fn status(cwd: &Path, json_out: bool) -> Result<()> {
+    let workspace = Workspace::discover(cwd).ok();
+    let root = workspace.as_ref().map_or_else(|| cwd.to_path_buf(), |w| w.root().to_path_buf());
+    let on_path = crate::integrations::on_path("brok");
+    let daemon = match &workspace {
+        Some(w) => crate::daemon::is_running(w).await,
+        None => false,
+    };
+    // A heuristic, nothing is started: agents run `brok mcp` by name, so it
+    // is startable when `brok` is on PATH and the folder is a workspace.
+    let startable = on_path && workspace.is_some();
+    let servers = crate::integrations::declared_servers(&root);
+    if json_out {
+        println!(
+            "{}",
+            json!({
+                "brok": {
+                    "startable": startable,
+                    "command": "brok mcp",
+                    "on_path": on_path,
+                    "workspace": workspace.is_some(),
+                    "daemon": daemon,
+                },
+                "servers": servers,
+            })
+        );
+        return Ok(());
+    }
+    let state = if startable { "startable" } else { "not startable" };
+    crate::ui::step(&format!("brok MCP server: {state} (brok on PATH: {on_path}, daemon running: {daemon})"));
+    if workspace.is_none() {
+        crate::ui::hint("Not a Brokspace workspace: run `brok init` first");
+    }
+    for server in servers {
+        crate::ui::hint(&format!("  {} [{}] in {}: {}", server.name, server.transport, server.source, server.status));
+    }
+    Ok(())
+}
 
 struct Server {
     workspace: Result<Workspace, String>,
     index: OnceCell<Result<Index, String>>,
 }
 
-pub async fn run(cwd: &Path, _args: Args) -> Result<()> {
+pub async fn run(cwd: &Path, args: Args) -> Result<()> {
+    if let Some(McpCommand::Status { json }) = args.command {
+        return status(cwd, json).await;
+    }
     let server = Server { workspace: Workspace::discover(cwd).map_err(|e| e.to_string()), index: OnceCell::new() };
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
@@ -103,7 +164,23 @@ impl Server {
             "brok_memory_save" => self.memory_save(&arguments),
             "brok_memory_search" => self.memory_search(&arguments),
             "brok_memory_recent" => self.memory_recent(&arguments),
-            "brok_mode" => super::mode::describe_for_agent(self.workspace.as_ref().ok()).map_err(|e| format!("{e:#}")),
+            "brok_level" => {
+                super::level::describe_for_agent(self.workspace.as_ref().ok()).map_err(|e| format!("{e:#}"))
+            }
+            // Deprecated alias of brok_level kept for one release (0.21.0 shipped it). Remove in 0.23.0.
+            "brok_mode" => {
+                return match super::level::describe_for_agent(self.workspace.as_ref().ok()) {
+                    Ok(text) => json!({
+                        "content": [{ "type": "text", "text": format!("{BROK_MODE_DEPRECATION}\n\n{text}") }],
+                        "deprecation": BROK_MODE_DEPRECATION,
+                    }),
+                    Err(e) => json!({
+                        "content": [{ "type": "text", "text": format!("{e:#}") }],
+                        "isError": true,
+                        "deprecation": BROK_MODE_DEPRECATION,
+                    }),
+                };
+            }
             other => Err(format!("unknown tool `{other}`")),
         };
         match outcome {
@@ -204,10 +281,7 @@ impl Server {
         let (_, dirs) = self.memory_dirs()?;
         let text = |key: &str| arguments.get(key).and_then(Value::as_str).map(str::to_owned);
         let title = text("title").filter(|t| !t.trim().is_empty()).ok_or("`title` is required")?;
-        let kind = match text("kind") {
-            Some(kind) => kind.parse::<Kind>()?,
-            None => Kind::Note,
-        };
+        let kind = text("kind").map(|kind| kind.parse::<Kind>()).transpose()?;
         let scope = match text("scope") {
             Some(scope) => scope.parse::<Scope>()?,
             None => Scope::Private,
@@ -360,10 +434,17 @@ fn tools() -> Value {
             }
         },
         {
+            "name": "brok_level",
+            "description": "The developer's level (guided, copilot or autonomous, optionally with a focus) and the \
+    policy to follow: how much to explain, when to pause for approval and how far to go alone. Call it at the start of \
+    a task. A level the developer names in the request overrides it for that task. Every level keeps the same safety, \
+    permission and validation rules.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
             "name": "brok_mode",
-            "description": "The developer's collaboration mode (junior, pleno, senior or specialist with a focus) and \
-    the policy to follow: how much to explain, ask and do without stopping. Call it at the start of a task. A mode the \
-    developer names in the request overrides it for that task. Every mode keeps the same safety and validation rules.",
+            "description": "Deprecated: use brok_level. Answers like brok_level, with a deprecation note. Removed in \
+    brok 0.23.0.",
             "inputSchema": { "type": "object", "properties": {} }
         }
     ])
@@ -431,9 +512,24 @@ mod tests {
                 "brok_memory_save",
                 "brok_memory_search",
                 "brok_memory_recent",
+                "brok_level",
                 "brok_mode"
             ]
         );
+
+        let level = s
+            .handle(json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"brok_level"}}))
+            .await
+            .unwrap();
+        let mode = s
+            .handle(json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"brok_mode"}}))
+            .await
+            .unwrap();
+        assert!(level["result"].get("deprecation").is_none());
+        assert_eq!(mode["result"]["deprecation"], BROK_MODE_DEPRECATION, "the deprecated alias says so");
+        let text = mode["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with(BROK_MODE_DEPRECATION), "{text}");
+        assert!(text.ends_with(level["result"]["content"][0]["text"].as_str().unwrap()), "answers like brok_level");
 
         let unknown = s.handle(json!({"jsonrpc":"2.0","id":3,"method":"nope"})).await.unwrap();
         assert_eq!(unknown["error"]["code"], -32601);

@@ -11,6 +11,7 @@ include = ["src/**", "skills/**", "build.rs", "Cargo.toml"]
 
 [dependencies]
 brok-core.workspace = true
+brok-sdk.workspace = true
 brok-shard.workspace = true
 
 anyhow.workspace = true

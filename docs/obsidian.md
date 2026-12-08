@@ -64,6 +64,11 @@ What brok does and does not do with the vault:
 A vault outside the project folder is read and written only after you approve it once with `brok trust`
 in that workspace.
 
+A vault **inside** the project folder is read as it is, and written only after the same `brok trust`:
+`brok.yml` and the folder both belong to the repository, so your private memories would land in its
+working tree and could be committed. A `read_only` copy needs nothing. Links committed in such a vault
+are not followed out of the project unless you approve where they lead.
+
 ## Readable names, links and export
 
 ```yaml
@@ -73,7 +78,7 @@ memory:
     names: title          # id (default) or title
 ```
 
-With `names: title` a new note is `Use Redis.md` instead of `20261122-use-redis.md`. Characters that a system or Obsidian refuse are removed, and a taken name gets a number. The memory keeps its id in the `id` property (and in `aliases`, so `[[20261122-use-redis]]` still resolves), so you can **rename or retitle the file** and brok keeps updating the same note. Existing notes are not renamed, and properties you add are kept when brok rewrites a note.
+With `names: title` a new note is `Use Redis.md` instead of `20261122-use-redis.md`. Characters that a system or Obsidian refuse are removed, and a taken name gets a number. The memory keeps its id in the `id` property (and in `aliases`, so `[[20261122-use-redis]]` still resolves), so you can **rename or retitle the file** and brok keeps updating the same note. Existing notes are not renamed, and properties you add are kept when brok rewrites a note ([what a rewrite keeps](memory.md#what-a-rewrite-keeps)). A note with invalid front matter, or from a newer `brok_schema`, is never rewritten, by a save or by export ([files brok does not rewrite](memory.md#files-brok-does-not-rewrite)).
 
 Every note brok writes to the vault also gets, when there is something to say:
 
@@ -89,6 +94,10 @@ brok memory export --obsidian
 ```
 
 It copies the private and shared memories (not session records), keeping ids and dates, with secrets masked. Running it again only writes what changed since; a note in the vault that is newer is left alone.
+
+Export replaces only its own copies, and only while you have not edited them. It marks each with a `brok_export` property; a note you wrote, one saved with `--scope obsidian`, or a copy whose title, kind, tags, source or text you changed is kept and listed (`kept` in `--json`). Rename or delete it to export that memory again. Properties you add do not count as an edit. Copies made by brok 0.21 or older are marked the next time you export while they still match their memory; one whose memory changed before that is kept.
+
+Saving by id (`--scope obsidian --id a`) never replaces a file `a.md` whose `id` property says something else.
 
 ## A read-only vault
 

@@ -5,12 +5,15 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use brok_core::config::LlmConfig;
-use brok_sdk::payload::{AskChunk, AskDone, AskFailed, AskRequest};
+use brok_core::Workspace;
+use brok_core::config::LlmProvider;
+use brok_core::memory::mask_secrets;
+use brok_sdk::payload::{AskChunk, AskDone, AskFailed, AskRequest, ChatRole, SearchRequest, SearchResults, SourceRef};
 use brok_sdk::{BrokClient, Event};
 use console::style;
 use serde_json::json;
 
+use crate::run_events::{MODEL_STEP, RunChange, RunTracker, SEARCH_STEP, StepKind};
 use crate::{daemon, ui};
 
 /// Arguments of `brok ask`.
@@ -35,11 +38,17 @@ pub struct Args {
     #[arg(short, long, value_parser = ["single", "review", "panel"])]
     workflow: Option<String>,
     #[command(flatten)]
-    mode: super::mode::Override,
+    level: super::level::Override,
     /// Stream JSON events, one per line, instead of text (for editors and scripts).
     #[arg(long)]
     json: bool,
+    /// With `--json`, also stream `step` events (schema version; only `v1`).
+    #[arg(long, value_name = "VERSION", value_parser = [EVENTS_V1], requires = "json")]
+    events: Option<String>,
 }
+
+/// The only version of the `--events` schema.
+pub const EVENTS_V1: &str = "v1";
 
 /// Time to wait for the first answer fragment: a 7B model on a laptop CPU
 /// reads a long prompt (a review, a skill) at ~15 tokens/s, so minutes can
@@ -58,8 +67,8 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         None => Vec::new(),
     };
     let catalog = brok_skills::Catalog::load(&workspace);
-    let skill = super::mode::attach(&workspace, &catalog, args.mode.collaboration()?, None)?;
-    let (client, _inbox) = daemon::connect_or_start(&workspace).await?;
+    let skill = super::level::attach(&workspace, &catalog, args.level.choice()?, None)?;
+    let (client, _inbox) = daemon::connect_to_ask(&workspace, args.provider.as_deref()).await?;
     let request = AskRequest {
         prompt: args.prompt.join(" "),
         provider: args.provider,
@@ -68,7 +77,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         history,
         workflow: args.workflow,
     };
-    answer(&client, &request, Output::text_or_json(args.json), &workspace.config().llm).await.map(drop)
+    answer(&client, &request, Output::for_args(args.json, args.events.as_deref()), &workspace).await.map(drop)
 }
 
 /// Where answer fragments go.
@@ -78,8 +87,11 @@ pub enum Output {
     Terminal,
     /// JSON events on stdout, one per line: `{"type":"chunk","text":...}`
     /// while the answer streams, then `{"type":"done","provider":...,
-    /// "model":...,"sources":[...]}` (and `"steps"` when a workflow answered). Failures exit non-zero, message on stderr.
+    /// "model":...,"sources":[...]}` (and `"steps"` when a workflow answered,
+    /// `"usage"` when the provider reported token counts). Failures exit non-zero, message on stderr.
     Json,
+    /// `Json` plus `{"type":"step",...}` events (`--events v1`).
+    JsonEvents,
     /// Only collected.
     Silent,
 }
@@ -89,23 +101,67 @@ impl Output {
     pub fn text_or_json(json: bool) -> Self {
         if json { Output::Json } else { Output::Terminal }
     }
+
+    /// From `--json` and `--events`.
+    pub fn for_args(json: bool, events: Option<&str>) -> Self {
+        match (json, events) {
+            (true, Some(_)) => Output::JsonEvents,
+            _ => Output::text_or_json(json),
+        }
+    }
 }
 
 /// Sends `request` to the agent and streams the answer to stdout (sources
 /// go to stderr so the answer can be piped). Returns the full answer.
-pub async fn stream(client: &BrokClient, request: &AskRequest, llm: &LlmConfig) -> Result<String> {
-    answer(client, request, Output::Terminal, llm).await
+pub async fn stream(client: &BrokClient, request: &AskRequest, workspace: &Workspace) -> Result<String> {
+    answer(client, request, Output::Terminal, workspace).await
 }
 
 /// Sends `request` and returns the full answer text.
-pub async fn answer(client: &BrokClient, request: &AskRequest, output: Output, llm: &LlmConfig) -> Result<String> {
+pub async fn answer(
+    client: &BrokClient,
+    request: &AskRequest,
+    output: Output,
+    workspace: &Workspace,
+) -> Result<String> {
+    answer_done(client, request, output, workspace).await.map(|(text, _)| text)
+}
+
+/// Sends `request` and returns the full answer text and who answered it.
+pub async fn answer_done(
+    client: &BrokClient,
+    request: &AskRequest,
+    output: Output,
+    workspace: &Workspace,
+) -> Result<(String, AskDone)> {
+    let llm = &workspace.config().llm;
     let mut waiting = (output == Output::Terminal && ui::interactive())
         .then(|| ui::spinner("Thinking (a local model on a CPU can take a minute or more)"));
     let started = Instant::now();
     let mut first_token = None;
     let asked = request.provider.as_deref().unwrap_or(&llm.default);
-    let fallback = llm.fallback.as_deref().map(|fallback| (asked, fallback));
-    let result = receive(client, request, output, fallback, &mut waiting, &mut first_token).await;
+    let fallback = (asked, llm.fallback.as_slice());
+    let mut tracker = RunTracker::new(client, output, request);
+    tracker.run(RunChange::Started, None).await;
+    let result = match llm.providers.get(asked).filter(|provider| provider.is_cli()) {
+        Some(provider) => {
+            answer_with_cli(client, workspace, request, (asked, provider), &mut tracker, &mut waiting, &mut first_token)
+                .await
+        }
+        None => {
+            // The agent searches, reads memories and calls the model itself:
+            // from here that is one step.
+            let step =
+                tracker.start(MODEL_STEP, StepKind::Network, &format!("Answer with {asked} (via brok-agent)")).await;
+            let result = receive(client, request, output, fallback, &mut waiting, &mut first_token).await;
+            tracker.end(step, result.as_ref().err()).await;
+            result
+        }
+    };
+    match &result {
+        Ok(_) => tracker.run(RunChange::Finished, None).await,
+        Err(e) => tracker.run(RunChange::Failed, Some(e)).await,
+    }
     if let Some(spinner) = waiting {
         spinner.finish_and_clear();
     }
@@ -124,14 +180,14 @@ pub async fn answer(client: &BrokClient, request: &AskRequest, output: Output, l
             "workflow": request.workflow, "steps": result.as_ref().map_or(0, |(_, done)| done.steps.len()),
         }),
     );
-    result.map(|(text, _)| text)
+    result
 }
 
 async fn receive(
     client: &BrokClient,
     request: &AskRequest,
     output: Output,
-    fallback: Option<(&str, &str)>,
+    fallback: (&str, &[String]),
     waiting: &mut Option<indicatif::ProgressBar>,
     first_token: &mut Option<Instant>,
 ) -> Result<(String, AskDone)> {
@@ -154,7 +210,9 @@ async fn receive(
             first_token.get_or_insert_with(Instant::now);
             match output {
                 Output::Terminal => stdout.write_all(chunk.text.as_bytes())?,
-                Output::Json => writeln!(stdout, "{}", json!({ "type": "chunk", "text": chunk.text }))?,
+                Output::Json | Output::JsonEvents => {
+                    writeln!(stdout, "{}", json!({ "type": "chunk", "text": chunk.text }))?
+                }
                 Output::Silent => {}
             }
             stdout.flush()?;
@@ -167,7 +225,8 @@ async fn receive(
             // On stderr, so the answer (or a commit message) stays as it is.
             if let Some(asked) = replaced {
                 ui::warn(&format!(
-                    "Answered by the fallback `{}` ({}): `{asked}` is out of quota or rate limited",
+                    "Answered by the fallback `{}` ({}): `{asked}` did not answer (out of quota, rate limited, \
+                     unreachable or timed out)",
                     done.provider, done.model
                 ));
             }
@@ -175,18 +234,10 @@ async fn receive(
                 Output::Terminal => {
                     print_sources(&done);
                     print_steps(&done);
+                    print_usage(&done);
                 }
-                Output::Json => {
-                    let mut event = json!({
-                        "type": "done", "provider": done.provider, "model": done.model, "sources": done.sources,
-                    });
-                    if let Some(asked) = replaced {
-                        event["fallback_from"] = json!(asked);
-                    }
-                    if !done.steps.is_empty() {
-                        event["steps"] = json!(done.steps);
-                    }
-                    writeln!(stdout, "{event}")?;
+                Output::Json | Output::JsonEvents => {
+                    writeln!(stdout, "{}", ui::printable_json(&done_event(&done, replaced).to_string()))?;
                     stdout.flush()?;
                 }
                 Output::Silent => {}
@@ -198,10 +249,168 @@ async fn receive(
     }
 }
 
-/// The provider that was asked, when the answer came from the fallback
-/// instead. `fallback` is `(asked, fallback)`.
-fn replaced_provider<'a>(fallback: Option<(&'a str, &str)>, answered: &str) -> Option<&'a str> {
-    fallback.filter(|(asked, fallback)| *fallback == answered && *asked != answered).map(|(asked, _)| asked)
+/// Answers with an agent CLI (`kind: cli`) run by brok itself as a
+/// subprocess: context comes from the index service, the prompt goes to the
+/// CLI on stdin, and its output streams as `chunk` events and ends with
+/// `done`, like an answer of the agent.
+async fn answer_with_cli(
+    client: &BrokClient,
+    workspace: &Workspace,
+    request: &AskRequest,
+    (name, provider): (&str, &LlmProvider),
+    tracker: &mut RunTracker<'_>,
+    waiting: &mut Option<indicatif::ProgressBar>,
+    first_token: &mut Option<Instant>,
+) -> Result<(String, AskDone)> {
+    let output = tracker.output();
+    // Same consent as a model server: a command line that only the
+    // repository's brok.yml names is not started.
+    let approved = super::trust::approved_llm(workspace);
+    if !approved.providers.contains_key(name) {
+        bail!(
+            "the agent CLI of provider `{name}` ({}) is not used: you have not approved it on this machine. Run `brok trust`",
+            provider.endpoint()
+        );
+    }
+    if request.workflow.as_deref().is_some_and(|w| w != "single") {
+        bail!("an agent CLI answers alone: workflows need the agent (drop --workflow, or choose another provider)");
+    }
+    let limit = request.context_chunks.unwrap_or(workspace.config().search.limit);
+    let hits = if limit == 0 {
+        Vec::new()
+    } else {
+        let search = SearchRequest::new(request.prompt.clone()).limit(limit);
+        let step = tracker.start(SEARCH_STEP, StepKind::Read, "Search the workspace index").await;
+        match client.call::<SearchRequest, SearchResults>(&search, Duration::from_secs(60)).await {
+            Ok(results) => {
+                tracker.end(step, None).await;
+                results.hits
+            }
+            Err(e) => {
+                let e = anyhow::Error::from(e);
+                tracker.end(step, Some(&e)).await;
+                ui::warn(&format!("answering without workspace context: {e}"));
+                Vec::new()
+            }
+        }
+    };
+    let prompt = cli_prompt(request, &hits);
+    let sources = hits
+        .iter()
+        .map(|hit| SourceRef {
+            path: hit.path.clone(),
+            start_line: hit.start_line,
+            end_line: hit.end_line,
+            symbol: hit.symbol.clone(),
+        })
+        .collect();
+
+    let step = tracker.start(MODEL_STEP, StepKind::Network, &format!("Answer with {name} (agent CLI)")).await;
+    let mut stdout = std::io::stdout().lock();
+    let limits = crate::agent_cli::Limits { first_output: FIRST_TOKEN_TIMEOUT, idle: IDLE_TIMEOUT };
+    let text = crate::agent_cli::run(provider, workspace.root(), &prompt, limits, |piece| {
+        if let Some(spinner) = waiting.take() {
+            spinner.finish_and_clear();
+        }
+        first_token.get_or_insert_with(Instant::now);
+        match output {
+            Output::Terminal => stdout.write_all(piece.as_bytes())?,
+            Output::Json | Output::JsonEvents => writeln!(stdout, "{}", json!({ "type": "chunk", "text": piece }))?,
+            Output::Silent => {}
+        }
+        stdout.flush()?;
+        Ok(())
+    })
+    .await;
+    drop(stdout);
+    tracker.end(step, text.as_ref().err()).await;
+    let text = text?;
+    let mut stdout = std::io::stdout().lock();
+    let done = AskDone { provider: name.to_owned(), model: provider.model.clone(), sources, ..Default::default() };
+    match output {
+        Output::Terminal => {
+            if !text.ends_with('\n') {
+                writeln!(stdout)?;
+            }
+            print_sources(&done);
+        }
+        Output::Json | Output::JsonEvents => {
+            writeln!(stdout, "{}", ui::printable_json(&done_event(&done, None).to_string()))?;
+            stdout.flush()?;
+        }
+        Output::Silent => {}
+    }
+    Ok((text, done))
+}
+
+/// One prompt for an agent CLI: Quick Skill instructions, workspace context,
+/// earlier turns, then the question. Secrets in the instructions, the context
+/// and the earlier turns are masked first, as the agent does before a prompt
+/// leaves the machine: the CLI sends it to its vendor.
+fn cli_prompt(request: &AskRequest, hits: &[brok_sdk::payload::SearchHit]) -> String {
+    let mut prompt = String::new();
+    if let Some(skill) = &request.skill {
+        prompt.push_str(&format!(
+            "Follow these instructions ({}):\n\n{}\n\n",
+            skill.name,
+            mask_secrets(&skill.instructions)
+        ));
+    }
+    if !hits.is_empty() {
+        prompt.push_str("Context from the workspace:\n\n");
+        for hit in hits {
+            prompt.push_str(&format!(
+                "--- {}:{}-{}\n{}\n\n",
+                hit.path,
+                hit.start_line,
+                hit.end_line,
+                mask_secrets(&hit.content)
+            ));
+        }
+    }
+    if !request.history.is_empty() {
+        prompt.push_str("Conversation so far:\n\n");
+        for turn in &request.history {
+            let who = match turn.role {
+                ChatRole::User => "User",
+                ChatRole::Assistant => "Assistant",
+            };
+            prompt.push_str(&format!("{who}: {}\n\n", mask_secrets(&turn.content)));
+        }
+    }
+    prompt.push_str(&request.prompt);
+    prompt
+}
+
+/// The provider that was asked, when the answer came from a fallback instead.
+/// `fallback` is `(asked, llm.fallback)`.
+fn replaced_provider<'a>((asked, chain): (&'a str, &[String]), answered: &str) -> Option<&'a str> {
+    (asked != answered && chain.iter().any(|name| name == answered)).then_some(asked)
+}
+
+/// The `done` event of `--json`. `usage` is there only when the provider
+/// reported it.
+fn done_event(done: &AskDone, replaced: Option<&str>) -> serde_json::Value {
+    let mut event = json!({
+        "type": "done", "provider": done.provider, "model": done.model, "sources": done.sources,
+    });
+    if let Some(asked) = replaced {
+        event["fallback_from"] = json!(asked);
+    }
+    if !done.steps.is_empty() {
+        event["steps"] = json!(done.steps);
+    }
+    if let Some(usage) = &done.usage {
+        event["usage"] = json!(usage);
+    }
+    event
+}
+
+/// Tokens the provider reported, on stderr like the sources.
+fn print_usage(done: &AskDone) {
+    if let Some(usage) = &done.usage {
+        eprintln!("{}", style(format!("Tokens: {} in, {} out", usage.input_tokens, usage.output_tokens)).dim());
+    }
 }
 
 /// The model calls of a workflow, on stderr like the sources.
@@ -212,7 +421,8 @@ fn print_steps(done: &AskDone) {
     eprintln!("\n{}", style("Workflow:").dim());
     for step in &done.steps {
         let note = if step.ok { "" } else { " (failed)" };
-        eprintln!("  {}", style(format!("{}: {} ({}){note}", step.role, step.provider, step.model)).dim());
+        let line = format!("{}: {} ({}){note}", step.role, step.provider, step.model);
+        eprintln!("  {}", style(ui::printable(&line)).dim());
     }
 }
 
@@ -220,11 +430,17 @@ fn print_sources(done: &AskDone) {
     if done.sources.is_empty() {
         return;
     }
-    eprintln!("\n{}", style(format!("Sources ({} via {}):", done.model, done.provider)).dim());
+    let by = format!("Sources ({} via {}):", done.model, done.provider);
+    eprintln!("\n{}", style(ui::printable(&by)).dim());
     for source in &done.sources {
-        let symbol = source.symbol.as_deref().map(|s| format!(" ({s})")).unwrap_or_default();
-        eprintln!("  {}", style(format!("{}:{}-{}{symbol}", source.path, source.start_line, source.end_line)).dim());
+        eprintln!("  {}", style(source_line(source)).dim());
     }
+}
+
+/// The symbol of a memory is its title, which the repository may have written.
+fn source_line(source: &SourceRef) -> String {
+    let symbol = source.symbol.as_deref().map(|s| format!(" ({s})")).unwrap_or_default();
+    ui::printable(&format!("{}:{}-{}{symbol}", source.path, source.start_line, source.end_line))
 }
 
 #[cfg(test)]
@@ -232,11 +448,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_source_cannot_drive_the_terminal() {
+        let source = SourceRef {
+            path: ".brokspace-memory/a\u{1b}[2K.md".into(),
+            start_line: 1,
+            end_line: 2,
+            symbol: Some("x\r\u{9b}2J\nfake".into()),
+        };
+        assert_eq!(source_line(&source), ".brokspace-memory/a\\u{1b}[2K.md:1-2 (x \\u{9b}2J fake)");
+    }
+
+    #[test]
+    fn a_cli_prompt_masks_secrets() {
+        let secret = "sk-abcdefghijklmnopqrstuvwxyz123456";
+        let request: AskRequest = serde_json::from_value(json!({
+            "prompt": "what does it do?",
+            "history": [{ "role": "user", "content": format!("my key is {secret}") }],
+            "skill": { "name": "s", "instructions": format!("api_key = \"{secret}\"") },
+        }))
+        .unwrap();
+        let hit: brok_sdk::payload::SearchHit = serde_json::from_value(json!({
+            "chunk_id": "c", "partition": "p", "path": "src/a.rs", "language": "rust", "kind": "function",
+            "start_line": 1, "end_line": 2, "score": 1.0,
+            "content": format!("let token = \"{secret}\";"),
+        }))
+        .unwrap();
+        let prompt = cli_prompt(&request, &[hit]);
+        assert!(!prompt.contains("abcdefghij"), "{prompt}");
+        assert!(prompt.contains("src/a.rs:1-2") && prompt.ends_with("what does it do?"), "{prompt}");
+    }
+
+    #[test]
+    fn the_done_event_carries_usage_only_when_reported() {
+        use brok_sdk::payload::TokenUsage;
+        let mut done = AskDone { provider: "p".into(), model: "m".into(), ..Default::default() };
+        assert!(done_event(&done, None).get("usage").is_none());
+        done.usage = Some(TokenUsage { input_tokens: 1200, output_tokens: 80 });
+        let event = done_event(&done, Some("hosted"));
+        assert_eq!(event["usage"], json!({ "input_tokens": 1200, "output_tokens": 80 }));
+        assert_eq!(event["fallback_from"], "hosted");
+        assert_eq!(event["type"], "done");
+    }
+
+    #[test]
     fn the_fallback_is_named_only_when_it_took_over() {
-        let configured = Some(("hosted", "local"));
+        let chain = ["local".to_owned(), "other".to_owned()];
+        let configured = ("hosted", chain.as_slice());
         assert_eq!(replaced_provider(configured, "local"), Some("hosted"));
+        assert_eq!(replaced_provider(configured, "other"), Some("hosted"), "any entry of the chain");
         assert_eq!(replaced_provider(configured, "hosted"), None);
-        assert_eq!(replaced_provider(Some(("local", "local")), "local"), None, "asked for it");
-        assert_eq!(replaced_provider(None, "local"), None);
+        assert_eq!(replaced_provider(("local", chain.as_slice()), "local"), None, "asked for it");
+        assert_eq!(replaced_provider(("hosted", &[]), "local"), None);
     }
 }

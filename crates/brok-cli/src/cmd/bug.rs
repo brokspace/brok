@@ -135,7 +135,13 @@ pub async fn report(cwd: &Path, context: Option<&str>) -> String {
             "- LLM: {} ({}, {})",
             llm.map_or("none", |p| p.model.as_str()),
             config.llm.default,
-            llm.map_or("-", |p| if is_local(&p.base_url) { "local" } else { "hosted" })
+            llm.map_or("-", |p| if p.is_cli() {
+                "agent CLI"
+            } else if is_local(&p.base_url) {
+                "local"
+            } else {
+                "hosted"
+            })
         );
         let _ = writeln!(
             out,
@@ -335,6 +341,17 @@ mod tests {
             let path = home.join("code").join("app");
             assert!(redact(&path.display().to_string()).starts_with('~'));
         }
+    }
+
+    #[test]
+    fn stored_secret_values_are_redacted() {
+        let dir = tempfile::tempdir().unwrap();
+        let value = "bug report 9c41e7 kettle";
+        brok_core::secrets::SecretStore::at(dir.path(), false)
+            .set(&brok_core::secrets::SecretScope::Global, "BUG", value)
+            .unwrap();
+        let text = redact(&format!("error: auth failed with {value}"));
+        assert!(!text.contains(value) && text.contains("[secret]"), "{text}");
     }
 
     #[test]

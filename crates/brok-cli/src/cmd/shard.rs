@@ -4,9 +4,12 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use brok_core::activity::ActivityLog;
-use brok_sdk::ShardManifest;
-use brok_shard::{AutoApprove, Consent, InstallMethod, InstallOptions, InstallSource, Registry};
+use brok_core::config::{LlmConfig, shard_role};
+use brok_sdk::{ShardManifest, Topic};
+use brok_shard::{AutoApprove, Consent, InstallMethod, InstallOptions, InstallSource, Registry, SYSTEM_AGENT};
+use brok_skills::check;
 use console::style;
+use semver::Version;
 use serde_json::json;
 
 use crate::ui;
@@ -24,6 +27,12 @@ pub enum Command {
         /// Directory to create (default: ./<name>).
         #[arg(long)]
         dir: Option<std::path::PathBuf>,
+        /// One line saying what the shard does (asked in a terminal when left out).
+        #[arg(long)]
+        description: Option<String>,
+        /// Print the result, with the checks, as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Install a shard from a git repository or a local directory.
     Install {
@@ -58,13 +67,8 @@ struct Prompt;
 
 impl Consent for Prompt {
     fn approve(&self, manifest: &ShardManifest, report: &[String]) -> bool {
-        println!("{} {} {}", style("Installing").bold(), style(&manifest.name).cyan().bold(), manifest.version);
-        if !manifest.description.is_empty() {
-            println!("  {}", style(&manifest.description).dim());
-        }
-        for line in report {
-            let line = if line.starts_with("warning") { style(line).yellow().to_string() } else { line.clone() };
-            println!("  {line}");
+        for line in consent_lines(manifest, report) {
+            println!("{line}");
         }
         dialoguer::Confirm::new()
             .with_prompt("Grant these capabilities and install?")
@@ -74,10 +78,26 @@ impl Consent for Prompt {
     }
 }
 
+/// What the user reads before approving. The description and the report quote
+/// `shard.json`, which must not be able to repaint or hide any of it.
+fn consent_lines(manifest: &ShardManifest, report: &[String]) -> Vec<String> {
+    let mut lines =
+        vec![format!("{} {} {}", style("Installing").bold(), style(&manifest.name).cyan().bold(), manifest.version)];
+    if !manifest.description.is_empty() {
+        lines.push(format!("  {}", style(ui::printable(&manifest.description)).dim()));
+    }
+    for line in report {
+        let shown = ui::printable(line);
+        let shown = if line.starts_with("warning") { style(shown).yellow().to_string() } else { shown };
+        lines.push(format!("  {shown}"));
+    }
+    lines
+}
+
 pub async fn run(cwd: &Path, command: Command) -> Result<()> {
-    if let Command::New { name, skills_only, dir } = command {
+    if let Command::New { name, skills_only, dir, description, json } = command {
         let target = dir.unwrap_or_else(|| cwd.join(&name));
-        return if skills_only { new_skill_shard(&name, &target) } else { new_process_shard(&name, &target).await };
+        return new_shard(&name, &target, skills_only, description, json).await;
     }
     let workspace = super::workspace(cwd)?;
     let registry = Registry::new(workspace.paths());
@@ -107,6 +127,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                     "source": outcome.shard.lock.as_ref().map(|l| l.source.to_string()),
                     "approval": approval,
                     "permissions": manifest.capability_report(),
+                    "secrets": outcome.shard.secrets,
                 }),
             );
             let how = match outcome.method {
@@ -142,30 +163,54 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                     "{:<24} {:<10} {}",
                     style(&shard.manifest.name).cyan(),
                     shard.manifest.version,
-                    style(source).dim()
+                    style(ui::printable(&source)).dim()
                 );
             }
         }
         Command::Info { name } => {
             let Some(shard) = registry.get(&name)? else { bail!("shard `{name}` is not installed") };
-            println!("{}", shard.manifest.to_json_pretty());
+            println!("{}", ui::printable_json(&shard.manifest.to_json_pretty()));
+            if let Some(purpose) = brok_shard::manifest::purpose(&shard.dir) {
+                println!();
+                println!("purpose: {}", ui::printable(&purpose));
+            }
             if let Some(lock) = &shard.lock {
                 println!();
-                println!("source:  {}", lock.source);
-                println!("sha256:  {}", lock.binary_sha256);
+                println!("source:  {}", ui::printable(&lock.source.to_string()));
+                println!("sha256:  {}", ui::printable(&lock.binary_sha256));
             }
             match shard.executable() {
-                Some(path) => println!("binary:  {}", path.display()),
+                Some(path) => println!("binary:  {}", ui::printable(&path.display().to_string())),
                 None => println!("binary:  none (skill-only shard)"),
             }
+            if shard.executable().is_some() {
+                let agent = registry.get(SYSTEM_AGENT)?;
+                let approved = super::trust::approved_llm(&workspace);
+                let given = agent.as_ref().map(|agent| super::trust::llm_for(agent, &approved));
+                let orchestration = workspace.config().shard_settings(SYSTEM_AGENT)["orchestration"]["enabled"] == true;
+                if let Some(line) = model_line(
+                    &name,
+                    can_ask(&shard.manifest),
+                    &workspace.config().llm,
+                    given.as_ref().unwrap_or(&approved),
+                    agent.as_ref().map(|agent| &agent.manifest.version),
+                    orchestration,
+                ) {
+                    println!("model:   {}", ui::printable(&line));
+                }
+            }
             for dir in shard.skill_dirs() {
-                println!("skills:  {}", dir.display());
+                println!("skills:  {}", ui::printable(&dir.display().to_string()));
             }
         }
         Command::New { .. } => unreachable!("handled above"),
         Command::Remove { name } => {
             if registry.remove(&name)? {
                 activity.record("removed", &name, json!({}));
+                // A shard installed again later asks for its secrets again.
+                if let Some(trust) = brok_core::trust::Trust::user() {
+                    trust.revoke_secret(workspace.root(), &name, None)?;
+                }
                 ui::success(&format!("Removed {name}"));
             } else {
                 bail!("shard `{name}` is not installed");
@@ -177,6 +222,49 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
 
 const TEMPLATE_URL: &str = "https://github.com/brokspace/brok-shard-template";
 
+/// The last brok-agent that ignores the `shard:<name>` roles.
+const AGENT_IGNORES_SHARD_ROLES: Version = Version::new(0, 10, 0);
+
+/// Whether the manifest lets the shard ask brok-agent a question.
+fn can_ask(manifest: &ShardManifest) -> bool {
+    ["agent:ask", "agent:run"].iter().any(|topic| {
+        Topic::new(*topic).is_ok_and(|topic| manifest.publishes_to.iter().any(|pattern| pattern.matches(&topic)))
+    })
+}
+
+/// Which provider answers the questions of the shard `name`, for
+/// `brok shard info`; nothing for one that asks none and has no model named.
+/// `configured` is `llm` as written, `given` what brok-agent receives of it
+/// and `agent` its version, if installed. A request that names a provider
+/// keeps it, whatever is said here.
+fn model_line(
+    name: &str,
+    asks: bool,
+    configured: &LlmConfig,
+    given: &LlmConfig,
+    agent: Option<&Version>,
+    orchestration: bool,
+) -> Option<String> {
+    let role = shard_role(name);
+    let mapped = configured.roles.get(&role);
+    if !asks {
+        return mapped.map(|_| format!("llm.roles.{role} has no effect: the shard does not publish agent:ask"));
+    }
+    let default = if given.default.is_empty() { "none" } else { &given.default };
+    let rules = if orchestration { ", unless an orchestration rule picks another" } else { "" };
+    Some(match (mapped, agent) {
+        (None, _) => format!("{default} (llm.default{rules})"),
+        (Some(_), Some(version)) if *version <= AGENT_IGNORES_SHARD_ROLES => {
+            format!("{default} (llm.default{rules}): brok-agent {version} ignores llm.roles.{role}, upgrade it")
+        }
+        (Some(provider), None) => format!("{provider} (llm.roles.{role}), once brok-agent is installed"),
+        (Some(provider), Some(_)) if !given.providers.contains_key(provider) => format!(
+            "{provider} (llm.roles.{role}) waits for your approval (`brok trust`): its questions fail until then"
+        ),
+        (Some(provider), Some(_)) => format!("{provider} (llm.roles.{role})"),
+    })
+}
+
 fn check_new_target(name: &str, target: &Path) -> Result<()> {
     if !brok_sdk::manifest::is_valid_name(name) {
         bail!("`{name}` is not a valid shard name (lowercase letters, digits and dashes, 2 to 64 chars)");
@@ -187,15 +275,64 @@ fn check_new_target(name: &str, target: &Path) -> Result<()> {
     Ok(())
 }
 
-/// A shard that only ships agent skills: no build, no process.
-fn new_skill_shard(name: &str, target: &Path) -> Result<()> {
+/// Creates a shard, then checks what was created (brokspace/brok#417).
+async fn new_shard(name: &str, target: &Path, skills_only: bool, given: Option<String>, json: bool) -> Result<()> {
     check_new_target(name, target)?;
+    let description = match given {
+        Some(text) => {
+            if let Some(why) = check::description_problem(&text, name, None) {
+                bail!("{why}: pass --description with one line saying what `{name}` does");
+            }
+            Some(text)
+        }
+        None if !json && ui::interactive() => {
+            let text: String = dialoguer::Input::new()
+                .with_prompt("One line: what does this shard do?")
+                .allow_empty(true)
+                .interact_text()?;
+            Some(text).filter(|text| !text.trim().is_empty())
+        }
+        None => None,
+    };
+    let description = description.as_deref().map(str::trim);
+    let template = if skills_only {
+        new_skill_shard(name, target, description)?;
+        None
+    } else {
+        new_process_shard(name, target, description, json).await?
+    };
+    let report = check::shard(target, template.as_deref());
+    if json {
+        let result = json!({ "name": name, "dir": target, "validation": report });
+        println!("{}", serde_json::to_string_pretty(&result)?);
+    } else {
+        let kind = if skills_only { "skill shard" } else { "shard" };
+        ui::success(&format!("Created {kind} {}", target.display()));
+        ui::validation("the new shard", &report);
+    }
+    if !report.ok {
+        let next: Vec<_> = report.checks.iter().filter_map(|c| c.next_step.as_deref()).collect();
+        bail!("{} was created but did not pass its checks. {}", target.display(), ui::printable(&next.join(". ")));
+    }
+    if !json {
+        if skills_only {
+            ui::hint(&format!("Edit skills/example/SKILL.md, then: brok shard install {}", target.display()));
+        } else {
+            ui::hint("Implement your handler in src/main.rs, declare topics and permissions in shard.json, then:");
+            ui::hint(&format!("brok shard install {}   &&   brok restart   &&   brok bus tail", target.display()));
+        }
+    }
+    Ok(())
+}
+
+/// A shard that only ships agent skills: no build, no process.
+fn new_skill_shard(name: &str, target: &Path, description: Option<&str>) -> Result<()> {
     std::fs::create_dir_all(target)?;
     let manifest = serde_json::json!({
         "$schema": "https://raw.githubusercontent.com/brokspace/brok-sdk/main/shard.schema.json",
         "name": name,
         "version": "0.1.0",
-        "description": format!("Agent skills from {name}"),
+        "description": description.map_or_else(|| check::default_skill_shard_description(name), str::to_owned),
         "license": "MIT",
         "brok": ">=0.1.0",
         "skills": ["skills"],
@@ -234,15 +371,15 @@ brok skill new my-skill --dir skills   # add a skill
 "
         ),
     )?;
-    ui::success(&format!("Created skill shard {}", target.display()));
-    ui::hint(&format!("Edit skills/example/SKILL.md, then: brok shard install {}", target.display()));
     Ok(())
 }
 
-/// A shard with a process, copied from the official template.
-async fn new_process_shard(name: &str, target: &Path) -> Result<()> {
-    check_new_target(name, target)?;
-    ui::step(&format!("Cloning {TEMPLATE_URL}"));
+/// A shard with a process, copied from the official template. Returns the
+/// template's own description, which is not one for the new shard.
+async fn new_process_shard(name: &str, target: &Path, description: Option<&str>, json: bool) -> Result<Option<String>> {
+    if !json {
+        ui::step(&format!("Cloning {TEMPLATE_URL}"));
+    }
     let output = tokio::process::Command::new("git")
         .args(["clone", "--depth", "1", "--quiet", TEMPLATE_URL])
         .arg(target)
@@ -258,12 +395,75 @@ Offline? `brok shard new {name} --skills-only` needs no network.",
     }
     std::fs::remove_dir_all(target.join(".git"))?;
     let _ = std::fs::remove_file(target.join(".github").join("CODEOWNERS"));
+    strip_variants(target)?;
     rename_in_tree(target, name)?;
+    let template = brok_shard::manifest::load(target).ok().map(|(manifest, _)| manifest.description);
+    if let (Some(new), Some(old)) = (description, template.as_deref()) {
+        set_description(target, old, new)?;
+    }
     let _ = tokio::process::Command::new("git").arg("init").arg("--quiet").arg(target).status().await;
-    ShardManifest::load_from_dir(target)?;
-    ui::success(&format!("Created shard {}", target.display()));
-    ui::hint("Implement your handler in src/main.rs, declare topics and permissions in shard.json, then:");
-    ui::hint(&format!("brok shard install {}   &&   brok restart   &&   brok bus tail", target.display()));
+    Ok(template)
+}
+
+/// Removes from the fresh copy what the template ships for its Python,
+/// TypeScript and Java variants (brokspace/brok#462): the new shard is Rust.
+fn strip_variants(target: &Path) -> Result<()> {
+    let workflow = target.join(".github").join("workflows").join("variants.yml");
+    for (path, removed) in [
+        (target.join("variants"), std::fs::remove_dir_all(target.join("variants"))),
+        (workflow.clone(), std::fs::remove_file(&workflow)),
+    ] {
+        match removed {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("removing {}", path.display()));
+            }
+            _ => {}
+        }
+    }
+    // What the docs say about them would point at nothing.
+    edit_if_present(&target.join("README.md"), without_variant_docs)?;
+    edit_if_present(&target.join("AGENTS.md"), |text| {
+        text.split_inclusive('\n')
+            .filter(|line| !line.starts_with("variants/") && !line.starts_with("python3 variants/"))
+            .collect()
+    })
+}
+
+/// The template's README without its "Pick a language" section and the
+/// paragraph that links to it.
+fn without_variant_docs(readme: &str) -> String {
+    // Git may check the file out with either line ending.
+    let blank_line = if readme.contains("\r\n") { "\r\n\r\n" } else { "\n\n" };
+    let mut in_section = false;
+    let kept = readme.split(blank_line).filter(|block| {
+        if block.starts_with("## ") {
+            in_section = block.starts_with("## Pick a language");
+        }
+        !in_section && !block.contains("](#pick-a-language)")
+    });
+    kept.collect::<Vec<_>>().join(blank_line)
+}
+
+/// Rewrites a text file of the copy, if it is there and `edit` changes it.
+fn edit_if_present(path: &Path, edit: impl FnOnce(&str) -> String) -> Result<()> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Ok(()) };
+    let edited = edit(&text);
+    if edited != text {
+        std::fs::write(path, edited).with_context(|| format!("writing {}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Writes `new` over the description of the copied `shard.json`, leaving the
+/// rest of the file as it is.
+fn set_description(target: &Path, old: &str, new: &str) -> Result<()> {
+    let path = target.join(brok_sdk::manifest::MANIFEST_FILE);
+    let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    let field = format!("\"description\": {}", serde_json::to_string(old)?);
+    if text.contains(&field) {
+        let field_new = format!("\"description\": {}", serde_json::to_string(new)?);
+        std::fs::write(&path, text.replacen(&field, &field_new, 1))?;
+    }
     Ok(())
 }
 
@@ -287,4 +487,89 @@ fn rename_in_tree(dir: &Path, name: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use brok_core::config::LlmProvider;
+
+    use super::*;
+
+    #[test]
+    fn only_the_variant_docs_leave_the_readme_whatever_its_line_ending() {
+        let readme = "# a\n\n## Pick a language\n\nPython.\n\n## Build\n\nSee [it](#pick-a-language).\n\nStart.\n";
+        let expected = "# a\n\n## Build\n\nStart.\n";
+        for eol in ["\n", "\r\n"] {
+            assert_eq!(without_variant_docs(&readme.replace('\n', eol)), expected.replace('\n', eol));
+        }
+    }
+
+    #[test]
+    fn shard_info_names_the_model_a_shard_gets() {
+        let mut llm = LlmConfig::default();
+        llm.providers.insert("hosted".into(), LlmProvider::openai("https://llm.example.com/v1", "m"));
+        llm.roles.insert(shard_role("acme"), "hosted".into());
+        let new = Version::new(0, 11, 0);
+        let line = |name: &str, given: &LlmConfig, agent: Option<&Version>, rules: bool| {
+            model_line(name, true, &llm, given, agent, rules).unwrap()
+        };
+
+        assert_eq!(line("acme", &llm, Some(&new), false), "hosted (llm.roles.shard:acme)");
+        assert_eq!(line("billing", &llm, Some(&new), false), "ollama (llm.default)");
+        assert!(line("billing", &llm, Some(&new), true).contains("orchestration rule"));
+
+        let old = line("acme", &llm, Some(&Version::new(0, 10, 0)), false);
+        assert!(old.starts_with("ollama (llm.default)") && old.contains("upgrade"), "{old}");
+        let mut given = llm.clone();
+        given.providers.remove("hosted");
+        let waiting = line("acme", &given, Some(&new), false);
+        assert!(waiting.starts_with("hosted ") && waiting.contains("brok trust"), "{waiting}");
+        assert!(line("acme", &llm, None, false).contains("once brok-agent is installed"));
+
+        // A shard that cannot ask, brok-agent among them.
+        assert_eq!(model_line("quiet", false, &llm, &llm, Some(&new), false), None);
+        let unused = model_line("acme", false, &llm, &llm, Some(&new), false).unwrap();
+        assert!(unused.contains("no effect"), "{unused}");
+        let manifest = |publishes: &str| {
+            let json = serde_json::json!({
+                "name": "acme", "version": "1.0.0", "entrypoint": "bin/x", "publishes_to": [publishes]
+            });
+            ShardManifest::from_json(&json.to_string()).unwrap()
+        };
+        for asking in ["agent:ask", "agent:run", "agent:*"] {
+            assert!(can_ask(&manifest(asking)), "{asking}");
+        }
+        assert!(!can_ask(&manifest("agent:ask.*")), "answering is not asking");
+    }
+
+    #[test]
+    fn the_consent_prompt_cannot_be_repainted_by_the_manifest() {
+        let json = serde_json::json!({
+            "name": "acme",
+            "version": "1.0.0",
+            "description": "A helper\u{1b}[8m\nsecond line\u{202e}",
+            "entrypoint": "bin/x",
+            "permissions": {
+                "filesystem": { "read": ["src\r  read files:      none"], "write": ["."] },
+                "process": ["sh\u{1b}[1A\u{1b}[2Knothing", "x\u{9b}2J"],
+                "network": true
+            },
+            "skills": ["skills\u{1b}]0;title\u{7}"],
+            "build": { "command": ["make", "\u{1b}[3A"], "artifact": "bin/x" }
+        });
+        let manifest = ShardManifest::from_json(&json.to_string()).unwrap();
+        let mut report = manifest.capability_report();
+        report.push("will run:        make \u{1b}[3A (in /tmp)".to_owned());
+        let lines = consent_lines(&manifest, &report);
+        assert_eq!(lines.len(), 2 + report.len(), "one line each, whatever the values hold");
+        for line in &lines {
+            // Without colors, brok adds no control character of its own.
+            let line = console::strip_ansi_codes(line);
+            assert!(!line.chars().any(|c| c.is_control() || c == '\u{202e}'), "{line:?}");
+        }
+        let all = lines.join("\n");
+        for kept in ["network access:  yes", "\\u{1b}[1A", "\\u{9b}2J", "\\u{1b}[8m second line\\u{202e}"] {
+            assert!(all.contains(kept), "{kept} missing from {all}");
+        }
+    }
 }

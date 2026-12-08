@@ -82,6 +82,15 @@ pub async fn run(cwd: &Path, args: ReviewArgs) -> Result<ExitCode> {
         Ok(plan) => plan,
         Err(message) => return usage(&message),
     };
+    if args.provider.is_some() && !args.with_model {
+        return usage("--provider with --report names the model of --with-model: add --with-model");
+    }
+    if let (Some(name), Ok(workspace)) = (&args.provider, Workspace::discover(cwd))
+        && !workspace.config().llm.providers.contains_key(name)
+    {
+        let known = workspace.config().llm.providers.keys().map(String::as_str).collect::<Vec<_>>().join(", ");
+        return usage(&format!("no provider `{}` in llm.providers (there is: {known})", visible(name)));
+    }
 
     let mut command = vec![
         "-c".to_owned(),
@@ -110,6 +119,9 @@ pub async fn run(cwd: &Path, args: ReviewArgs) -> Result<ExitCode> {
 
     let mut report = review::analyze(&diff, &plan.source, plan.target.clone(), Options { checks });
     report.context = Some(context(cwd, &top, &plan, &report).await);
+    if args.with_model {
+        super::review_model::run(cwd, args.provider.as_deref(), &text, &diff, &mut report).await;
+    }
     report.validate().context("brok wrote a report that breaks its own contract; please report this bug")?;
     let body = match args.format.unwrap_or(Format::Json) {
         Format::Json => serde_json::to_string_pretty(&report)? + "\n",
@@ -123,7 +135,8 @@ pub async fn run(cwd: &Path, args: ReviewArgs) -> Result<ExitCode> {
         None => drop(std::io::stdout().write_all(body.as_bytes())),
     }
     summarize(&report, destination.as_deref());
-    Ok(ExitCode::from(report.exit_code(args.fail_on.map_or(Severity::Error, Severity::from))))
+    let fail_on = args.fail_on.map_or(Severity::Error, Severity::from);
+    Ok(ExitCode::from(report.exit_code_with(fail_on, args.fail_on_hypotheses)))
 }
 
 /// The diff to review, or a usage error.
@@ -231,16 +244,24 @@ async fn checks(
     let remembered = approvals.as_ref().is_some_and(|a| a.approved(root, name, profile));
     let mut approved = !needed || yes || remembered;
     let shown = visible(name);
+    let confiner = std::sync::Arc::new(super::verify::confiner(root, profile, false, false)?);
     if needed {
         eprintln!("Checks of profile `{shown}` (from brok.yml in this folder):");
         for (step, &applies) in profile.steps.iter().zip(&selected) {
             let skipped = if applies { "" } else { "  (skipped: no matching change)" };
             eprintln!("  {}  {}{skipped}", visible(&step.name), display_command(step));
         }
+        for line in confiner.describe(&profile.steps) {
+            ui::note(&line);
+        }
     }
     if !approved && console::user_attended_stderr() && console::Term::stderr().is_term() {
         approved = dialoguer::Confirm::new()
-            .with_prompt("They run with your permissions. Run them?")
+            .with_prompt(if confiner.describe(&profile.steps).is_empty() {
+                "They run with your permissions. Run them?"
+            } else {
+                "They run as described above. Run them?"
+            })
             .default(false)
             .interact_on(&console::Term::stderr())?;
         if approved && let Some(approvals) = &approvals {
@@ -249,7 +270,7 @@ async fn checks(
     }
     let started = Instant::now();
     let results = if approved {
-        super::verify::execute(root, profile, &selected, true).await
+        super::verify::execute(profile, &selected, true, confiner).await
     } else {
         profile.steps.iter().zip(&selected).map(|(step, &applies)| super::verify::waiting(step, applies)).collect()
     };
@@ -405,7 +426,9 @@ fn summarize(report: &Report, written: Option<&Path>) {
         };
         ui::note(&format!("Context {status}, {} item(s){why}", context.items.len()));
     }
-    for analyzer in report.analyzers.iter().filter(|a| a.required && a.message.is_some()) {
+    for analyzer in
+        report.analyzers.iter().filter(|a| (a.required || a.id == review::MODEL_ANALYZER) && a.message.is_some())
+    {
         ui::warn(&format!("{}: {}", analyzer.id, analyzer.message.as_deref().unwrap_or_default()));
     }
     if let Some(checks) = &report.verification {

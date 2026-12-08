@@ -519,7 +519,9 @@ fn secrets(file: &DiffFile, analyzed: bool, findings: &mut Vec<Finding>) {
             .iter()
             .filter_map(|m| match m {
                 SecretMatch::Token => Some("a token in a known format"),
-                SecretMatch::Assigned { value, .. } if !is_placeholder(value) => {
+                SecretMatch::Assigned { name, value }
+                    if !is_placeholder(value) && !is_syntax(&file.path, line, name, value) =>
+                {
                     Some("a value assigned to a secret's name")
                 }
                 SecretMatch::Assigned { .. } => None,
@@ -560,6 +562,47 @@ fn is_placeholder(value: &str) -> bool {
         value.contains('(') || (value.contains('.') && value.chars().all(|c| c.is_alphanumeric() || "._".contains(c)));
     reference || filler || code
 }
+
+/// Whether what [`find_secrets`] took for `name` and its value is syntax that
+/// cannot hold the value: a path (`a::b`), a type annotation, the name of an
+/// environment variable under a key ending in `_env`, a workflow that passes
+/// its secrets on, or a shell's `${NAME:?why}`. Only the finding is left out:
+/// [`mask_secrets`] masks them all the same.
+fn is_syntax(path: &str, line: &str, name: &str, value: &str) -> bool {
+    let bare = value.trim_end_matches(['}', ')', ']', '>', '{', '`', '|']);
+    let variable = (name.to_ascii_lowercase().ends_with("_env") || name.ends_with("Env"))
+        && bare.starts_with(|c: char| c.is_ascii_uppercase())
+        && bare.contains('_')
+        && bare.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    let inherit = name == "secrets" && value == "inherit" && path.contains(".github/workflows/");
+    let required = line.contains(&format!("${{{name}:?"));
+    if variable || inherit || required {
+        return true;
+    }
+    // The rest is about code. Still reported: a comment, which is prose; a line
+    // with a string in it, which may hold the value after the type; and one
+    // that ends with `=`, which has it on the next line.
+    let comment = ["//", "/*", "*", "# ", "--"].iter().any(|mark| line.trim_start().starts_with(mark));
+    let rust = path.ends_with(".rs");
+    let string = line.contains('"') || (!rust && line.contains(['\'', '`']));
+    if !is_source(path) || comment || string || line.trim_end().ends_with('=') {
+        return false;
+    }
+    line.contains(&format!("{name}::")) && PATH_SEGMENT.is_match(value)
+        || line.contains(&format!("{name}:")) && TYPE.is_match(value)
+}
+
+/// The value of `name::segment`, as [`find_secrets`] cuts it.
+static PATH_SEGMENT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^:(?:\{|[A-Za-z_]\w*(?:$|\W))").expect("valid path pattern"));
+
+/// A type: a reference, a generic or a common type by its name.
+static TYPE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:&(?:'|\[|str\b|mut\b|dyn\b|[A-Z])|[A-Za-z_][\w:]*<(?:['&\[(]|[A-Za-z_][\w:]*(?:$|[<>,]))|(?:String|string|boolean|number|Duration|PathBuf|Option|SecretString)(?:$|\W))",
+    )
+    .expect("valid type pattern")
+});
 
 fn change_word(change: ChangeKind) -> &'static str {
     match change {
@@ -650,7 +693,7 @@ fn finding(rule: &Rule, path: &str, line: Option<u32>, explanation: String, evid
 }
 
 /// The first `max` characters of `text`, marked when cut.
-fn clip(text: &str, max: usize) -> String {
+pub(super) fn clip(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((at, _)) => format!("{}...", &text[..at]),
         None => text.to_owned(),
@@ -688,6 +731,73 @@ mod tests {
         }
         for source in ["src/latest.rs", "src/contest.py", "src/attestation.ts", "lib/spectrum.rb"] {
             assert!(!is_test(source), "{source}");
+        }
+    }
+
+    /// The `path|line` rows of `table`, each with whether the line, added to
+    /// that file, is reported as a secret. `{v}` is a made-up value, `{s}` the
+    /// type `String`: written this way, this file is not reported itself.
+    fn rows(table: &str) -> impl Iterator<Item = (String, bool)> {
+        table.lines().map(str::trim).filter(|row| !row.is_empty()).map(|row| {
+            let (path, line) = row.split_once('|').expect("path|line");
+            let line = line.replace("{v}", "hunter2hunter2").replace("{s}", "String").replace("{i}", "inherit");
+            let reported = find_secrets(&line).iter().any(|m| match m {
+                SecretMatch::Token => true,
+                SecretMatch::Assigned { name, value } => !is_placeholder(value) && !is_syntax(path, &line, name, value),
+            });
+            (format!("{path}: {line}"), reported)
+        })
+    }
+
+    #[test]
+    fn code_syntax_is_not_a_secret() {
+        let table = r#"
+            src/a.rs|use brok_core::secrets::{SecretScope, SecretStore};
+            src/a.rs|        SecretScope::Global => None,
+            src/a.cpp|    return token::Identifier;
+            src/a.rs|    pub fn revoke(&self, token: &str) {
+            src/a.rs|    secrets: &'a [SecretName],
+            src/a.rs|    pub secret: String,
+            src/a.rs|    pub api_key_env: Option<String>,
+            src/a.rs|const TOKEN_TIMEOUT: Duration = Duration::from_secs(5);
+            web/a.ts|export function login(password: string): void {
+            web/a.ts|  apiKey?: string; token: boolean;
+            brok.yml|    api_key_env: OPENAI_API_KEY
+            docs/a.md|x: { base_url: u, api_key_env: LLM_API_KEY }
+            src/a.rs|        access_key_env: "AWS_ACCESS_KEY_ID".into(),
+            .github/workflows/a.yml|    secrets: {i}
+            scripts/a.sh|: "${GH_TOKEN:?missing: set it first}"
+        "#;
+        for (row, reported) in rows(table) {
+            assert!(!reported, "{row}");
+        }
+    }
+
+    /// Next to each exception above, what must still be reported.
+    #[test]
+    fn the_exceptions_hide_no_value() {
+        let table = r#"
+            src/a.rs|const PASSWORD: {s} = "{v}";
+            src/a.rs|const API_TOKEN: Option<&{s}> = Some("{v}");
+            web/a.ts|const password: string = '{v}';
+            web/a.ts|const token: string = `{v}`;
+            src/a.rs|const PASSWORD: {s} =
+            src/a.rs|// password: {v}
+            src/a.rs|// password: &Hunter{v}
+            web/a.ts| * token::{v}
+            src/a.ts|let x = 1; password: Passw0rd<3{v}
+            src/a.py|# password: &{v}
+            src/a.rs|let url = "Server=db;Password={v};";
+            config.yml|password: {s}<{v}
+            config.yml|token::{v}
+            .env|API_KEY_ENV={v}
+            brok.yml|    api_key_env: {v}
+            deploy.yml|    secrets: {i}
+            scripts/a.sh|: "${GH_TOKEN:-{v}}"
+            scripts/a.sh|PASSWORD=?{v}
+        "#;
+        for (row, reported) in rows(table) {
+            assert!(reported, "{row}");
         }
     }
 

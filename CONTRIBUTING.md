@@ -71,8 +71,9 @@ against the published SDK.
 ## Toolchain
 
 - Rust **1.89+** (`rustup update stable`).
-- Default features need a C compiler (tree-sitter), `protoc` with the protobuf
-  includes (LanceDB) and network access at build time (ONNX Runtime).
+- Default features need a C compiler (tree-sitter and the WebAssembly runtime),
+  `protoc` with the protobuf includes (LanceDB) and network access at build time
+  (ONNX Runtime).
   - Debian/Ubuntu: `apt install build-essential protobuf-compiler libprotobuf-dev`
   - macOS: `xcode-select --install && brew install protobuf`
   - Windows: Visual Studio Build Tools (C++) and `winget install protobuf`

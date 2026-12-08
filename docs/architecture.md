@@ -11,7 +11,7 @@ brok-sdk  (own repo, crates.io)   protocol · manifest · transport · client
    ├── brok-core      workspace discovery, .brokspace/ layout, brok.yml, partitions, git
    ├── brok-bus       event bus: listener, sessions, router actor, token auth / ACL
    ├── brok-index     chunking, Arrow schema, BM25, stores, embeddings, search, index service
-   ├── brok-shard     registry, installer, sandbox environment, supervisor
+   ├── brok-shard     registry, installer, sandbox environment, supervisor, verify confinement
    └── brok-cli       the `brok` binary: one module per subcommand
 brok-agent (own repo)            default system shard, depends only on brok-sdk
 ```

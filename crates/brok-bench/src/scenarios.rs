@@ -16,7 +16,7 @@ use crate::measure::{self, Measured, Sandbox, dir_size};
 use crate::report::{Environment, FixtureInfo, Report, SCHEMA_VERSION, Scenario, Status};
 
 /// Scenario names, in execution order.
-pub const ALL: [&str; 10] = [
+pub const ALL: [&str; 11] = [
     "init",
     "index-initial",
     "index-noop",
@@ -26,6 +26,7 @@ pub const ALL: [&str; 10] = [
     "review",
     "multi-repo",
     "multi-workspace-idle",
+    "model-cache",
     "llm-answer",
 ];
 
@@ -42,6 +43,8 @@ pub struct Options {
     pub idle_secs: u64,
     /// Let `brok init` install the default `brok-agent` shard (network).
     pub with_agent: bool,
+    /// Run `llm-answer`: needs `with_agent` and an LLM provider (from `config`).
+    pub llm: bool,
     /// `brok.yml` keys to set after `init` (`brok config set key value`).
     pub config: Vec<(String, String)>,
     /// Run only these scenarios (empty: all).
@@ -198,11 +201,19 @@ pub fn run(opts: &Options) -> Result<Report> {
     if wanted(opts, "multi-workspace-idle") {
         scenarios.push(multi_workspace(&ctx, base.path())?);
     }
+    if wanted(opts, "model-cache") {
+        scenarios.push(if init_ok { model_cache(&ctx, &ws)? } else { skip_rest("model-cache") });
+    }
     if wanted(opts, "llm-answer") {
-        scenarios.push(Scenario::skipped(
-            "llm-answer",
-            "needs a configured LLM provider; token accounting for answers and reviews is tracked in brokspace/brok-agent#23",
-        ));
+        scenarios.push(if !opts.llm {
+            Scenario::skipped("llm-answer", "needs a configured LLM provider (`--llm`)")
+        } else if !opts.with_agent {
+            Scenario::skipped("llm-answer", "needs brok-agent (`--with-agent`)")
+        } else if !init_ok {
+            skip_rest("llm-answer")
+        } else {
+            llm_answer(&ctx, &ws, base.path())?
+        });
     }
 
     let mut system = sysinfo::System::new();
@@ -303,6 +314,51 @@ fn review(ctx: &Ctx<'_>, ws: &Path, out: &Path) -> Result<Scenario> {
     Ok(s)
 }
 
+/// The question of `llm-answer`: fixed, so runs compare.
+const LLM_QUESTION: &str = "Which function handles the request, and what does it return?";
+
+/// One `brok ask --json` with the token usage its provider reported. Only
+/// the counts go into the report, never the question or the answer.
+fn llm_answer(ctx: &Ctx<'_>, ws: &Path, out: &Path) -> Result<Scenario> {
+    let events = out.join("llm-answer.jsonl");
+    let before = ctx.sandbox.git_calls();
+    let m = measure::run_to_completion_into(&mut ctx.brok(ws, &["ask", "--json", LLM_QUESTION]), Some(&events))?;
+    let git_calls = ctx.sandbox.git_calls().zip(before).map(|(a, b)| a - b);
+    let text = std::fs::read_to_string(&events).unwrap_or_default();
+    let _ = std::fs::remove_file(&events);
+    let mut s = Scenario::new("llm-answer", if m.success { Status::Passed } else { Status::Failed });
+    let wall = m.wall.as_millis() as u64;
+    s.wall_ms = Some(wall);
+    s.cpu_ms = Some(m.cpu_ms);
+    s.cpu_percent = Some(if wall == 0 { 0.0 } else { (m.cpu_ms as f64 / wall as f64 * 1000.0).round() / 10.0 });
+    s.peak_rss_bytes = Some(m.peak_rss);
+    s.io_read_bytes = Some(m.read_bytes);
+    s.io_write_bytes = Some(m.write_bytes);
+    s.git_subprocesses = git_calls;
+    if !m.success {
+        s.reason = Some("`brok ask --json` exited with an error".into());
+    } else if let Some((input, output)) = token_usage(&text) {
+        s.extra.insert("input_tokens".into(), input as f64);
+        s.extra.insert("output_tokens".into(), output as f64);
+    } else {
+        s.reason = Some("the provider reported no token usage".into());
+    }
+    Ok(s)
+}
+
+/// `usage` of the `done` event in `brok ask --json` output, as
+/// `(input_tokens, output_tokens)`.
+fn token_usage(events: &str) -> Option<(u64, u64)> {
+    events.lines().rev().find_map(|line| {
+        let event: serde_json::Value = serde_json::from_str(line).ok()?;
+        if event.get("type")?.as_str()? != "done" {
+            return None;
+        }
+        let usage = event.get("usage")?;
+        Some((usage.get("input_tokens")?.as_u64()?, usage.get("output_tokens")?.as_u64()?))
+    })
+}
+
 fn percentile(sorted: &[u64], p: usize) -> u64 {
     if sorted.is_empty() {
         return 0;
@@ -370,6 +426,37 @@ fn multi_workspace(ctx: &Ctx<'_>, base: &Path) -> Result<Scenario> {
     Ok(s)
 }
 
+/// The shared embedding model cache, as `brok storage --json` accounts it
+/// (`shared_models`): the same number a user sees. Text mode downloads no
+/// model, so it is 0 there; `--semantic` measures the configured model.
+fn model_cache(ctx: &Ctx<'_>, ws: &Path) -> Result<Scenario> {
+    let output = ctx.brok(ws, &["storage", "--json"]).output().context("run brok storage --json")?;
+    if !output.status.success() {
+        let mut s = Scenario::new("model-cache", Status::Failed);
+        s.reason = Some("`brok storage --json` exited with an error".into());
+        return Ok(s);
+    }
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).context("parse the output of brok storage --json")?;
+    Ok(match shared_model_bytes(&report) {
+        Some(bytes) => {
+            let mut s = Scenario::new("model-cache", Status::Passed);
+            s.model_cache_bytes = Some(bytes);
+            s
+        }
+        None => Scenario::skipped("model-cache", "this brok does not report the shared model cache"),
+    })
+}
+
+/// `shared_models.bytes` of a `brok storage --json` report: `null` means no
+/// model is downloaded (0), a missing key a brok without that accounting.
+fn shared_model_bytes(report: &serde_json::Value) -> Option<u64> {
+    match report.get("shared_models")? {
+        serde_json::Value::Null => Some(0),
+        models => models.get("bytes")?.as_u64(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,6 +468,26 @@ mod tests {
         let v: Vec<u64> = (1..=20).collect();
         assert_eq!(percentile(&v, 50), 10);
         assert_eq!(percentile(&v, 95), 19);
+    }
+
+    #[test]
+    fn token_usage_comes_from_the_done_event() {
+        let events = concat!(
+            "{\"type\":\"chunk\",\"text\":\"usage\"}\n",
+            "{\"type\":\"done\",\"provider\":\"p\",\"model\":\"m\",\"sources\":[],",
+            "\"usage\":{\"input_tokens\":120,\"output_tokens\":30}}\n",
+        );
+        assert_eq!(token_usage(events), Some((120, 30)));
+        assert_eq!(token_usage("{\"type\":\"done\",\"provider\":\"p\"}"), None, "not reported");
+        assert_eq!(token_usage(""), None);
+    }
+
+    #[test]
+    fn the_model_cache_comes_from_brok_storage() {
+        use serde_json::json;
+        assert_eq!(shared_model_bytes(&json!({ "shared_models": { "path": "/m", "bytes": 42 } })), Some(42));
+        assert_eq!(shared_model_bytes(&json!({ "shared_models": null })), Some(0), "nothing downloaded");
+        assert_eq!(shared_model_bytes(&json!({ "total_bytes": 1 })), None, "an older brok");
     }
 
     #[test]

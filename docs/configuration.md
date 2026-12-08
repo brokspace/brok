@@ -10,10 +10,34 @@ Changes take effect on the next command (or after restarting `brok run`).
 `brok config get [key]`, `brok config set <key> <value>` and `brok config
 unset <key>` read and change the file from scripts and editors, with the
 same validation.
+
 Changing `embeddings.model`, `embeddings.dimensions` or setting `index.store` to a store other than the
 index has triggers a rebuild of the affected partitions on the next `brok index`. With `auto`, an index made
 with LanceDB is left alone: `brok status` and `brok doctor` say so, and `brok index --rebuild` converts it to
 the built-in store (embedding everything again).
+
+## Editor validation
+
+A JSON Schema of `brok.yml`, generated from brok's config types, is published at
+<https://raw.githubusercontent.com/brokspace/brok/staging/docs/brok.schema.json>
+([`docs/brok.schema.json`](brok.schema.json)). `brok init` starts the file with a header that
+editors using the YAML language server (VS Code's YAML extension, Neovim, Helix, Zed) pick up for
+completion and validation:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/brokspace/brok/staging/docs/brok.schema.json
+```
+
+Add that line to an older `brok.yml` to get the same. `brok config schema` prints the schema of the
+brok you run, which works offline and matches that version exactly. The published file follows the
+default branch, so it can describe keys newer than your release; a key your brok does not know is
+still rejected when brok loads the file. CI fails when the committed schema is out of date; after
+changing a config type, run `BROK_UPDATE_SCHEMA=1 cargo test -p brok-core config`.
+
+The schema checks the shape of the file (keys, types, defaults). Rules that depend on values, such as
+`version` being 1, `llm.default` naming a configured provider or `llm.roles` using known role names, are
+still checked by `brok config` and when brok loads the file.
+
 
 ## `isolated`
 
@@ -56,6 +80,7 @@ to these files out of what the model sees, and say so. After upgrading from brok
 | `max_file_kb` | `512` | Larger files are skipped. Binary files (NUL bytes) and non UTF-8 files are always skipped. |
 | `max_chunk_lines` | `120` | A syntactic unit longer than this is split: containers into members, other nodes at line boundaries. |
 | `store` | `auto` | `auto` (a new index uses the built-in store, `arrow`; an index made with LanceDB keeps it while this build has it), `lancedb` (needs a build with LanceDB: `cargo install brok-cli --features lancedb`) or `arrow` (memory-mapped Arrow IPC, exact vector search, up to about 100 000 chunks). |
+| `low_priority` | `true` | Background indexing (reading, chunking, embedding) runs on its own threads at low OS priority: nice 10 and best-effort I/O level 7 on Linux, background QoS on macOS, below normal on Windows. Searches keep normal priority. `false` turns it off. |
 
 ## `embeddings`
 
@@ -82,11 +107,11 @@ or `%APPDATA%\brokspace\`; override with `BROK_CONFIG_DIR`). `brok init`
 applies it to every new workspace, so you choose a model once per machine. An
 [isolated workspace](memory.md#isolated-workspaces) neither takes it without your agreement nor changes it.
 
-The same file keeps your default [collaboration mode](collaboration-modes.md)
-(`brok mode set <mode> --user`), used by every workspace that sets none
-(`brok mode set <mode>` sets one for a workspace on this machine, in its
+The same file keeps your default [level](levels.md) under `level`
+(`brok level set <level> --user`), used by every workspace that sets none
+(`brok level set <level>` sets one for a workspace on this machine, in its
 git-ignored `.brokspace/local.yml`, never in `brok.yml`). A brok older than
-modes reads a user configuration holding one as unreadable and ignores it.
+levels reads a user configuration holding one as unreadable and ignores it.
 
 ## `search`
 
@@ -163,10 +188,11 @@ validation:
 |---|---|
 | `profiles.<name>.steps` | Checks, run in order. `default` is used when no profile is named. |
 | `name` | Name shown in results, unique in its profile. |
-| `command` / `args` | One program and its arguments. There is no shell: no pipes, `&&` or variable expansion. |
+| `command` / `args` | One program and its arguments. There is no shell: no pipes, `&&` or variable expansion. A `command` ending in `.wasm` is a [WebAssembly module](#webassembly-steps). |
 | `paths` | Globs relative to the workspace that make the step apply when only changed or staged files are checked. Empty: it always applies. |
 | `timeout_secs` | Default 600, at most 86400. |
 | `required` | Default `true`. An optional step never changes the overall result. |
+| `profiles.<name>.confine` | Optional. Asks to [limit what the steps may write](#confinement): `{}`, or `{write: [folders]}`. |
 
 A brok older than this section stops on it as an unknown key.
 
@@ -180,22 +206,24 @@ brok verify --staged             # only steps whose paths match what is staged
 brok verify --list               # show the commands, run nothing
 brok verify --yes                # for CI: approve this run only
 brok verify --yes --json         # the result as JSON
+brok verify --confine            # limit what native commands may write (Linux)
+brok verify --require-confinement   # and run none that cannot be limited
 ```
 
 `brok.yml` comes with the repository, so `brok verify` shows the commands and asks before it runs them.
 Your answer is kept in your user configuration directory (`approvals.json`) for that folder and that
 profile, until the profile changes. Without a terminal, unapproved commands do not run.
 
-Approval is not a sandbox: the checks run with your permissions and environment, and approving
-`./scripts/test.sh` approves that command line, not what the script contains. Read them before you
-approve a repository you do not trust.
+Approval is not a sandbox: unless a [limit](#confinement) says otherwise, the checks run with your permissions and
+environment, and approving `./scripts/test.sh` approves that command line, not what the script contains. Read them
+before you approve a repository you do not trust.
 
 | Result | Meaning | Exit code |
 |---|---|---:|
 | passed | every required step passed | 0 |
 | partial | all that applied passed, and some steps were skipped | 0 |
 | failed | a required step failed or ran out of time | 1 |
-| incomplete | a required step could not start, or did not run | 3 |
+| incomplete | a required step could not start, or did not run; or `--require-confinement` held a step back | 3 |
 
 With `--changed` or `--staged` (both need Git), a step with `paths` runs only when one of them matches a
 changed path; `*` stays inside a folder and `**` crosses folders. Deleted files and both names of a
@@ -206,6 +234,93 @@ brok says so when those differ from what is staged.
 Every step that applies runs, in order, even after one fails. When a step runs out of time, or you press Ctrl+C, the
 step and the processes it started are ended. The end of a failed step's output is shown, with what
 looks like a secret masked. On Windows, commands such as `npm` are found as `npm.cmd`.
+
+### Confinement
+
+Optional ([ADR 0025](adr/0025-optional-confinement-for-verify.md)). What it can do depends on what a step runs and
+where:
+
+| Step | Platform | Writing | Reading | Network |
+|---|---|---|---|---|
+| Native command | Linux 6.2 or newer with Landlock | limited, when asked | not limited | not limited |
+| Native command | older Linux, macOS, Windows | `unsupported` | not limited | not limited |
+| [`.wasm` module](#webassembly-steps) | Linux, macOS, Windows | limited, always | limited, always | none, always |
+
+`brok review --report --verify` runs the checks under the same limits and says so on standard error; its report
+does not carry the per-step status.
+
+#### Write limit for native commands
+
+Ask for it with `--confine`, or in the profile, where it is part of what you approve:
+
+```yaml
+validation:
+  profiles:
+    default:
+      confine:                 # `confine: {}` asks without adding folders
+        write: [~/.cargo]      # absolute, or starting with ~/
+      steps:
+        - name: tests
+          command: cargo
+          args: [test]
+```
+
+A limited command, and everything it starts, may write only to:
+
+- the workspace;
+- a temporary folder made for the run, set as `TMPDIR` and removed afterwards;
+- `/dev`;
+- your cache folder (`XDG_CACHE_HOME`, else `~/.cache`);
+- the folders in `confine.write` that exist.
+
+Toolchains write elsewhere too: list their folders (`~/.cargo`, `~/.npm`). A denied write shows as "permission
+denied" in the step's output. Tools that write to `/tmp` instead of `TMPDIR`, and `sudo` or other setuid programs,
+fail in a limited step.
+
+**This is a write limit, not a sandbox.** It guards against a check, or a dependency's script, that writes where it
+should not. It does not make code you do not trust safe to run:
+
+- the command can read everything you can read (SSH keys, tokens, other repositories), send it over the network, and
+  gets your environment with any key in it;
+- it can talk to local sockets, and through them get out: the Docker socket, or systemd over D-Bus;
+- it can change anything in the workspace, including scripts that run later and `.git` hooks;
+- permissions, owners and timestamps of your files are not covered.
+
+Where the limit cannot be applied (macOS, Windows, Linux older than 6.2 or without Landlock) the commands run with
+your permissions and the output says `unsupported`. `--require-confinement` does not run them instead, and the
+result is `incomplete`.
+
+#### WebAssembly steps
+
+A step whose `command` ends in `.wasm` is a WASI preview 1 module (what `wasm32-wasip1`, TinyGo or the WASI SDK
+build), run by brok's own runtime on every platform:
+
+```yaml
+        - name: licenses
+          command: tools/check-licenses.wasm   # relative to the workspace
+          args: [--report, /brok-tmp/licenses.txt]
+```
+
+It is always sandboxed, with or without `--confine`. It can read **and write** these folders and no others:
+
+| In the module | On your machine |
+|---|---|
+| relative paths | the workspace |
+| `/brok-tmp` (`TMPDIR`) | the temporary folder of the run |
+| `/brok-cache` (`XDG_CACHE_HOME`) | a folder of its own for this workspace, under `brokspace/wasm/` in your cache folder |
+| `/brok-write/0`, `/brok-write/1`, ... | the folders of `confine.write`, in the order listed |
+
+It has no network, cannot start programs, and gets none of your environment variables. `..` and links that lead out
+of these folders are refused, and no path names anything outside them. It may use at most 1 GiB of memory and a module file of 128 MiB;
+`timeout_secs` applies, compilation included.
+
+The limits of the sandbox: the module can read anything in the workspace (a `.env` file too) and print it; what it
+writes in the workspace, such as a script or a `.git` hook, may be run later without limits; and the sandbox is only
+as good as the runtime, so keep brok up to date. As with a script, you approve the command line, not the module's
+contents.
+
+A component (`wasm32-wasip2`), or a module that needs anything but WASI preview 1, is `unavailable`. So is every
+module in a brok built without the `wasm` feature.
 
 ### JSON output
 
@@ -242,6 +357,14 @@ profile, invalid `brok.yml`, `--changed` outside Git) prints an error and no doc
 | `result` | `passed`, `partial`, `failed`, `incomplete` |
 | `steps[].status` | `passed`, `failed`, `skipped`, `unavailable`, `not_run` |
 | `steps[].output` | The last 16 KB the step printed, secrets masked; for `unavailable`, why |
+| `steps[].confinement` | Only for a `.wasm` step, or when confinement was asked for, and only when the step ran or was held back for want of it |
+
+```json
+"confinement": { "mechanism": "landlock", "write": "enforced", "read": "not_enforced", "network": "not_enforced" }
+```
+
+`mechanism` is `landlock`, `wasi` or `null`; `write`, `read` and `network` are `enforced`, `not_enforced` (brok does
+not limit it) or `unsupported` (asked for, and this platform, kernel or build cannot).
 
 Later versions add fields; any other change raises `schema_version`. Masking is a precaution, not a
 guarantee: treat a saved report like the build log it came from.
@@ -295,6 +418,15 @@ key stops on it.
 
 What a limit leaves out is counted in the report, and the context is then `partial`.
 
+`review.model` is for `brok review --report --with-model` ([Model review](pr-intelligence/report.md#model-review)):
+
+| Key | Default | Description |
+|---|---|---|
+| `timeout_secs` | `600` | Seconds to wait for the model's whole answer. Then the `model` analyzer is `failed` and the rest of the report is kept. A 7B model on a laptop CPU can take minutes to read the prompt. |
+
+The provider is `--provider`, else `llm.roles.reviewer`, else `llm.default`; one that does not run on this
+machine is used only when named by `--provider` or `llm.roles.reviewer`.
+
 ## `llm`
 
 OpenAI-compatible chat completion endpoints used by `brok-agent`.
@@ -318,11 +450,17 @@ llm:
 | `providers.<name>.base_url` | URL up to and including `/v1`. |
 | `providers.<name>.model` | Model name as the provider expects it. |
 | `providers.<name>.api_key_env` | **Name** of the environment variable holding the key. Keys never go in this file. |
+| `providers.<name>.api_key_secret` | **Name** of a secret stored with `brok secret set <name>`, used when `api_key_env` is unset or empty. The workspace's own secret wins over a global one. See [Secrets](#secrets). |
 | `providers.<name>.temperature` / `max_tokens` | Optional sampling settings. |
 | `providers.<name>.max_input_tokens` | Estimated tokens a prompt for this model may use. The smaller of this and `shards.brok-agent.settings.context.max_input_tokens` applies. |
-| `fallback` | Provider **on this machine** that answers when another is out of quota or rate limited. Off unless set. See [Switching to a local model](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out). |
+| `providers.<name>.kind` | `openai` (the default: an OpenAI-compatible endpoint) or `cli`: an installed agent CLI that brok runs as a subprocess. See [Agent CLIs as models](local-llm.md#agent-clis-as-models). |
+| `providers.<name>.command` | `kind: cli`: `claude` (Claude Code), `codex`, `gemini` (Gemini CLI) or `qwen` (Qwen Code). |
+| `providers.<name>.path` | `kind: cli`: the absolute path of the executable (or its folder) when it is not on `PATH`, outside the workspace. |
+| `providers.<name>.args` | `kind: cli`: extra arguments placed before brok's own. |
+| `fallback` | Provider **on this machine**, or an ordered list of them, that answers when the provider asked is out of quota or rate limited, unreachable or too slow to respond. Off unless set. See [Switching to a local model](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out). |
 
 | `roles.<role>` | Names the provider a model workflow uses for a role: `primary`, `planner`, `reviewer` or `synthesizer` ([ADR 0022](adr/0022-orchestration-boundary.md)). A role is only an alias for an entry of `providers`; one that is not set uses `default`. brok-agent 0.7 or newer reads roles when its orchestration is on ([several models for one answer](local-llm.md#several-models-for-one-answer)); `brok config set llm.roles.reviewer ollama` checks the name and the provider. |
+| `roles.shard:<name>` | Names the provider, an agent CLI included, that answers the questions one shard asks (`agent:ask`) and the named runs it starts, whether orchestration is on or not. See [A model per shard](shards.md#a-model-per-shard). |
 
 ### Where your keys, questions and files may go
 
@@ -339,6 +477,8 @@ elsewhere on your network is asked about once.
 And to what is read: a link, a Meta Workspace member or an Obsidian vault **outside the project folder**, or
 a git link to a repository on this machine, is not read until you approve it with `brok trust`. Adding it
 with `brok link add` or `brok workspace add` is that approval. Git repositories on other machines need none.
+An Obsidian vault **inside** the project folder is not written until you approve it the same way (see
+[obsidian.md](obsidian.md)).
 
 A local-only setup, and one that adds a hosted model for the roles that need it (the key stays in the environment):
 
@@ -357,7 +497,35 @@ llm:                                   # a hosted model for planning and synthes
   roles: { planner: hosted, reviewer: ollama, synthesizer: hosted }
 ```
 
-A brok older than the `fallback`, `max_input_tokens` and `roles` keys stops on them.
+A brok older than the `fallback`, `max_input_tokens` and `roles` keys stops on them, and one without the
+fallback list stops on a list (one name is read by both).
+
+### Secrets
+
+API keys can live in the local secret store instead of your shell profile:
+
+```sh
+brok secret set anthropic            # this workspace; the value is read from a hidden prompt
+brok secret set anthropic --global   # every workspace
+printf %s "$KEY" | brok secret set anthropic   # from stdin, for scripts (one final line break is dropped)
+brok secret list                     # names, scopes and store, never values (--json too)
+brok secret rm anthropic [--global]
+```
+
+```yaml
+llm:
+  providers:
+    anthropic: { base_url: https://api.anthropic.com/v1, model: claude-sonnet-5-5, api_key_secret: anthropic }
+```
+
+- **Where values go.** The OS keyring: macOS Keychain, Windows Credential Manager, the Secret Service on Linux. Where none answers (a headless Linux machine, CI), an encrypted file in the user configuration directory (`secrets/` under `$BROK_CONFIG_DIR` or the OS default), readable only by you. `BROK_SECRET_STORE=file` always uses the file. The file's key sits next to it: it keeps values out of plain-text backups and greps, not away from programs running as you.
+- **What is in the clear.** Only names, scopes and the store used (`secrets/index.json`). Values are never written to `brok.yml`, logs, memory or exports, and `brok secret` never prints them. Besides the usual pattern masking, any stored value brok has read is masked by value (6 characters or more) in memories, the shard activity log and `brok bug` reports. Values are never passed as arguments, so they stay out of your shell history.
+- **Order.** `api_key_env` first when that variable is set, then the workspace secret, then the global one.
+- **Consent.** A `brok.yml` that sends a secret to a server asks once in `brok trust`, even for a well-known server, because a global secret was not stored for that repository.
+- **Grant it to brok-agent.** brok-agent receives the secret only after `brok secret grant <name> --to brok-agent` in that workspace (`brok secret grants` lists grants, `brok secret revoke` takes one back), then `brok restart`. Until then `brok doctor` and the readiness check report the provider as missing its key and say which command fixes it. A grant is consent, not protection: see [Secrets in shards.md](shards.md#secrets).
+- A value that should end in a line break cannot come from stdin: one final line break is dropped.
+- A keyring that does not answer within 10 seconds (for example a locked Secret Service over SSH) is skipped and the encrypted file is used.
+- brok never reads another tool's credential store.
 
 ## `sync`
 

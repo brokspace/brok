@@ -8,23 +8,23 @@
 //! so turning it on reaches processes that are already running, and anything
 //! that cannot be read counts as isolated.
 //!
-//! The local file also keeps this machine's collaboration mode
-//! ([`crate::collaboration`]); each setting leaves the other alone.
+//! The local file also keeps this machine's level
+//! ([`crate::level`]); each setting leaves the other alone.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::collaboration::Collaboration;
 use crate::config::BrokConfig;
 use crate::error::{CoreError, Result};
+use crate::level::Choice;
 use crate::workspace::WorkspacePaths;
 
 /// The settings of this machine for one workspace, in `.brokspace/`.
 pub const LOCAL_FILE: &str = "local.yml";
 
 const HEADER: &str =
-    "# Settings of this machine for this workspace (`brok isolate`, `brok mode set`). Not committed.\n";
+    "# Settings of this machine for this workspace (`brok isolate`, `brok level set`). Not committed.\n";
 
 /// Whether a workspace is isolated, and who says so.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -44,7 +44,10 @@ pub(crate) struct LocalFile {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) isolated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) collaboration: Option<Collaboration>,
+    pub(crate) level: Option<Choice>,
+    /// Deprecated 0.21.0 key, read only: folded into `level` when read.
+    #[serde(default, skip_serializing)]
+    pub(crate) collaboration: Option<crate::level::deprecated::Collaboration>,
 }
 
 /// The only key read here: the rest of `brok.yml` is not this module's.
@@ -127,7 +130,12 @@ fn parse_local(paths: &WorkspacePaths) -> std::result::Result<Option<LocalFile>,
     let file = parse::<Option<LocalFile>>(&local_file(paths))?;
     match file {
         Some(None) => Err(format!("{LOCAL_FILE} is empty")),
-        Some(Some(file)) => Ok(Some(file)),
+        Some(Some(mut file)) => {
+            if let Some(old) = file.collaboration.take() {
+                file.level = file.level.or(Some(old.choice()));
+            }
+            Ok(Some(file))
+        }
         None => Ok(None),
     }
 }
@@ -135,7 +143,7 @@ fn parse_local(paths: &WorkspacePaths) -> std::result::Result<Option<LocalFile>,
 /// Writes the local file, or removes it when nothing is set.
 pub(crate) fn write_local(paths: &WorkspacePaths, file: &LocalFile) -> Result<()> {
     let path = local_file(paths);
-    if !file.isolated && file.collaboration.is_none() {
+    if !file.isolated && file.level.is_none() {
         return match std::fs::remove_file(&path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(CoreError::io(&path, e)),
             _ => Ok(()),
@@ -262,7 +270,7 @@ mod tests {
                 id: None,
                 title: "x".into(),
                 body: String::new(),
-                kind: crate::memory::Kind::Note,
+                kind: Some(crate::memory::Kind::Note),
                 tags: Vec::new(),
                 source: None,
             };

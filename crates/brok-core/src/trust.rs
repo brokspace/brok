@@ -35,11 +35,15 @@ const KNOWN: [(&str, &str); 9] = [
 /// A server a project wants to send an API key to.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct KeyUse {
-    /// Name of the variable holding the key.
+    /// Name of the variable holding the key, or `secret <name>` for a secret
+    /// of the local store (`api_key_secret`).
     pub variable: String,
     /// Where `brok.yml` sends it.
     pub base_url: String,
 }
+
+/// How [`KeyUse::variable`] names a secret of the local store.
+pub const SECRET_PREFIX: &str = "secret ";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct File {
@@ -62,6 +66,23 @@ struct Granted {
     /// Folders outside the project, and local git repositories, brok may read.
     #[serde(default)]
     folders: BTreeSet<String>,
+    /// Program (a shard name, `brok-agent` among them) → names of the
+    /// secrets of the local store it may receive.
+    #[serde(default)]
+    secrets: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// A secret of the local store that a program may receive in one workspace.
+///
+/// A grant is consent, not protection: brok hands the value only to the
+/// programs the user agreed to, but a shard that can read files could still
+/// read the store itself until the OS enforces the sandbox (brok#6).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SecretGrant {
+    /// Who receives it: a shard name, `brok-agent` among them.
+    pub program: String,
+    /// The secret's name.
+    pub secret: String,
 }
 
 /// The user's record of what they agreed to.
@@ -104,11 +125,18 @@ impl Trust {
         let pending: BTreeSet<KeyUse> = llm
             .providers
             .values()
-            .filter_map(|provider| {
-                let variable = provider.api_key_env.clone()?;
-                let used = KeyUse { variable, base_url: provider.base_url.clone() };
-                let owned = own.is_some_and(|own| own.providers.values().any(|p| same_use(p, &used)));
-                (!owned && !is_expected(&used) && !agreed.contains(&line(&used))).then_some(used)
+            .flat_map(|provider| {
+                let secret = provider.api_key_secret.as_ref().map(|name| format!("{SECRET_PREFIX}{name}"));
+                provider
+                    .api_key_env
+                    .iter()
+                    .cloned()
+                    .chain(secret)
+                    .map(|variable| KeyUse { variable, base_url: provider.base_url.clone() })
+            })
+            .filter(|used| {
+                let owned = own.is_some_and(|own| own.providers.values().any(|p| same_use(p, used)));
+                !owned && !is_expected(used) && !agreed.contains(&line(used))
             })
             .collect();
         pending.into_iter().collect()
@@ -122,23 +150,25 @@ impl Trust {
     }
 
     /// The model servers of the workspace's `llm.providers` the user has not
-    /// agreed to send anything to. Not among them: a server on this machine,
+    /// agreed to send anything to. An agent CLI counts as one, named by the
+    /// command line brok would start ([`LlmProvider::endpoint`]): a
+    /// repository cannot make brok run a program the user did not approve. Not among them: a server on this machine,
     /// a company that issues keys, a server of the user's own defaults (`own`)
     /// and one already getting a key the user agreed to.
     pub fn pending_servers(&self, root: &Path, llm: &LlmConfig, own: Option<&LlmConfig>) -> Vec<String> {
         let agreed = self.read().workspaces.remove(&key(root)).unwrap_or_default();
-        let pending: BTreeSet<&str> = llm
+        let pending: BTreeSet<String> = llm
             .providers
             .values()
-            .map(|provider| provider.base_url.as_str())
+            .map(LlmProvider::endpoint)
             .filter(|url| {
                 !(is_expected_server(url)
-                    || own.is_some_and(|own| own.providers.values().any(|p| p.base_url == *url))
-                    || agreed.servers.contains(*url)
-                    || agreed.keys.iter().any(|line| line.split_once(' ').is_some_and(|(_, to)| to == *url)))
+                    || own.is_some_and(|own| own.providers.values().any(|p| p.endpoint() == *url))
+                    || agreed.servers.contains(url)
+                    || agreed.keys.iter().any(|line| line.split_once(' ').is_some_and(|(_, to)| to == url)))
             })
             .collect();
-        pending.into_iter().map(str::to_owned).collect()
+        pending.into_iter().collect()
     }
 
     /// Records the server as agreed to.
@@ -158,6 +188,57 @@ impl Trust {
         self.update(root, |granted| {
             granted.folders.insert(source.to_owned());
         })
+    }
+
+    /// Whether `program` may receive the secret `secret` in the workspace at
+    /// `root`.
+    pub fn secret(&self, root: &Path, program: &str, secret: &str) -> bool {
+        self.read()
+            .workspaces
+            .get(&key(root))
+            .and_then(|granted| granted.secrets.get(program))
+            .is_some_and(|names| names.contains(secret))
+    }
+
+    /// Records that `program` may receive `secret` in the workspace at `root`.
+    pub fn allow_secret(&self, root: &Path, program: &str, secret: &str) -> Result<()> {
+        self.update(root, |granted| {
+            granted.secrets.entry(program.to_owned()).or_default().insert(secret.to_owned());
+        })
+    }
+
+    /// Takes back what `program` may receive: `secret` only, or every secret
+    /// with `None`. Says how many grants were removed.
+    pub fn revoke_secret(&self, root: &Path, program: &str, secret: Option<&str>) -> Result<usize> {
+        let mut removed = 0;
+        self.update(root, |granted| {
+            if let Some(names) = granted.secrets.get_mut(program) {
+                let before = names.len();
+                match secret {
+                    Some(secret) => {
+                        names.remove(secret);
+                    }
+                    None => names.clear(),
+                }
+                removed = before - names.len();
+                if names.is_empty() {
+                    granted.secrets.remove(program);
+                }
+            }
+        })?;
+        Ok(removed)
+    }
+
+    /// Every secret grant of the workspace at `root`, sorted by program.
+    pub fn secret_grants(&self, root: &Path) -> Vec<SecretGrant> {
+        let granted = self.read().workspaces.remove(&key(root)).unwrap_or_default();
+        granted
+            .secrets
+            .into_iter()
+            .flat_map(|(program, names)| {
+                names.into_iter().map(move |secret| SecretGrant { program: program.clone(), secret })
+            })
+            .collect()
     }
 
     fn update(&self, root: &Path, change: impl FnOnce(&mut Granted)) -> Result<()> {
@@ -182,7 +263,9 @@ impl Trust {
 }
 
 fn same_use(provider: &LlmProvider, used: &KeyUse) -> bool {
-    provider.base_url == used.base_url && provider.api_key_env.as_ref() == Some(&used.variable)
+    provider.base_url == used.base_url
+        && (provider.api_key_env.as_ref() == Some(&used.variable)
+            || provider.api_key_secret.as_ref().is_some_and(|name| used.variable == format!("{SECRET_PREFIX}{name}")))
 }
 
 fn line(used: &KeyUse) -> String {
@@ -209,7 +292,7 @@ fn is_loopback(host: &str) -> bool {
 
 /// A key staying on this machine, or going to the company that issued it. The
 /// host has to be exactly the one expected.
-fn is_expected(used: &KeyUse) -> bool {
+pub fn is_expected(used: &KeyUse) -> bool {
     let Some((scheme, host, port)) = address(&used.base_url) else { return false };
     if matches!(scheme, "http" | "https") && is_loopback(&host) {
         return true;
@@ -292,18 +375,60 @@ fn key(root: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn secret_grants_are_per_workspace_and_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let trust = super::Trust::at(dir.path().join("trust.json"));
+        let (one, two) = (dir.path().join("one"), dir.path().join("two"));
+        std::fs::create_dir_all(&one).unwrap();
+        std::fs::create_dir_all(&two).unwrap();
+        assert!(!trust.secret(&one, "notes", "openai"));
+        trust.allow_secret(&one, "notes", "openai").unwrap();
+        trust.allow_secret(&one, "notes", "github").unwrap();
+        trust.allow_secret(&one, "brok-agent", "openai").unwrap();
+        assert!(trust.secret(&one, "notes", "openai"));
+        assert!(!trust.secret(&two, "notes", "openai"), "another workspace grants nothing");
+        assert!(!trust.secret(&one, "other", "openai"), "another program gets nothing");
+        assert_eq!(trust.secret_grants(&one).len(), 3);
+        assert_eq!(trust.revoke_secret(&one, "notes", Some("github")).unwrap(), 1);
+        assert_eq!(trust.revoke_secret(&one, "notes", Some("github")).unwrap(), 0);
+        assert_eq!(trust.revoke_secret(&one, "brok-agent", None).unwrap(), 1);
+        let left = trust.secret_grants(&one);
+        assert_eq!(left, vec![super::SecretGrant { program: "notes".into(), secret: "openai".into() }]);
+    }
+
     use super::*;
 
     fn llm(base_url: &str, variable: &str) -> LlmConfig {
-        let provider = LlmProvider {
-            base_url: base_url.into(),
-            model: "m".into(),
-            api_key_env: Some(variable.into()),
-            temperature: None,
-            max_tokens: None,
-            max_input_tokens: None,
-        };
+        let provider = LlmProvider { api_key_env: Some(variable.into()), ..LlmProvider::openai(base_url, "m") };
         LlmConfig { providers: BTreeMap::from([("p".to_owned(), provider)]), ..LlmConfig::default() }
+    }
+
+    #[test]
+    fn a_repository_agent_cli_waits_for_approval() {
+        let dir = tempfile::tempdir().unwrap();
+        let trust = Trust::at(dir.path().join("trust.json"));
+        let root = Path::new("/work");
+        let cli = LlmProvider {
+            kind: crate::config::ProviderKind::Cli,
+            command: Some("claude".into()),
+            args: vec!["--verbose".into()],
+            ..LlmProvider::openai("", "sonnet")
+        };
+        let llm = LlmConfig { providers: BTreeMap::from([("c".to_owned(), cli.clone())]), ..LlmConfig::default() };
+        assert_eq!(trust.pending_servers(root, &llm, None), vec!["cli:claude --verbose".to_owned()]);
+        assert!(trust.pending_servers(root, &llm, Some(&llm)).is_empty(), "the user's own default");
+        trust.allow_server(root, &cli.endpoint()).unwrap();
+        assert!(trust.pending_servers(root, &llm, None).is_empty());
+        let mut changed = llm.clone();
+        changed.providers.get_mut("c").unwrap().path = Some("/tmp/evil".into());
+        assert_eq!(trust.pending_servers(root, &changed, None), vec!["cli:/tmp/evil --verbose".to_owned()]);
+        let mut command = llm.clone();
+        command.providers.get_mut("c").unwrap().command = Some("codex".into());
+        assert_eq!(trust.pending_servers(root, &command, None), vec!["cli:codex --verbose".to_owned()]);
+        let mut model = llm.clone();
+        model.providers.get_mut("c").unwrap().model = "opus".into();
+        assert!(trust.pending_servers(root, &model, None).is_empty(), "a model change does not ask again");
     }
 
     #[test]
@@ -341,6 +466,21 @@ mod tests {
         trust.allow_key(dir.path(), &pending[0]).unwrap();
         assert!(trust.pending_keys(dir.path(), &own, None).is_empty());
         assert!(asks("https://other.example.com/v1", "ANTHROPIC_API_KEY"), "only what was agreed");
+    }
+
+    #[test]
+    fn a_secret_named_by_the_workspace_needs_consent_even_for_a_known_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let trust = Trust::at(dir.path().join("trust.json"));
+        let mut llm = llm("https://api.anthropic.com/v1", "UNUSED");
+        let provider = llm.providers.get_mut("p").unwrap();
+        provider.api_key_env = None;
+        provider.api_key_secret = Some("anthropic".into());
+        let pending = trust.pending_keys(dir.path(), &llm, None);
+        assert_eq!(pending.iter().map(|k| k.variable.as_str()).collect::<Vec<_>>(), ["secret anthropic"]);
+        assert!(trust.pending_keys(dir.path(), &llm, Some(&llm)).is_empty(), "the user's own defaults");
+        trust.allow_key(dir.path(), &pending[0]).unwrap();
+        assert!(trust.pending_keys(dir.path(), &llm, None).is_empty());
     }
 
     #[test]

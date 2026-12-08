@@ -74,11 +74,11 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             }
             value["skipped_members"] = json!(notes);
         }
-        println!("{}", serde_json::to_string_pretty(&value)?);
+        println!("{}", ui::printable_json(&serde_json::to_string_pretty(&value)?));
         return Ok(());
     }
     for note in &notes {
-        ui::warn(&format!("member skipped, {note}"));
+        ui::warn(&format!("member skipped, {}", ui::printable(note)));
     }
     let unreadable = brok_index::needs_conversion(&workspace.paths().databases);
     if unreadable {
@@ -89,25 +89,26 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         return Ok(());
     }
     for (hit, owner) in results.hits.iter().zip(&owners) {
-        let symbol = hit.symbol.as_deref().map(|s| format!(" {s}")).unwrap_or_default();
+        // Hits are the repository's files and memories: shown, never obeyed.
+        let symbol = hit.symbol.as_deref().map(|s| format!(" {}", ui::printable(s))).unwrap_or_default();
         println!(
             "{} {}:{}-{} {}{}",
             style(format!("{:.2}", hit.score)).dim(),
-            style(match owner {
+            style(ui::printable(&match owner {
                 Some(id) => format!("{id}:{}", hit.path),
                 None => hit.path.clone(),
-            })
+            }))
             .cyan()
             .bold(),
             hit.start_line,
             hit.end_line,
-            style(&hit.kind).magenta(),
+            style(ui::printable(&hit.kind)).magenta(),
             style(symbol).bold()
         );
         let lines: Vec<&str> = hit.content.lines().collect();
         let shown = if args.full { lines.len() } else { lines.len().min(PREVIEW_LINES) };
         for line in &lines[..shown] {
-            println!("    {line}");
+            println!("    {}", ui::printable_block(line));
         }
         if shown < lines.len() {
             println!("    {}", style(format!("… {} more lines", lines.len() - shown)).dim());

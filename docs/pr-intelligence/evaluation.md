@@ -59,9 +59,10 @@ line (or about the file when that is expected). A row with nothing to count scor
 
 ## Baseline (2026-12-05, report version 1)
 
-43 cases: 20 expect findings, 22 are guards (`must_not_find`), 13 carry a known limit, 4 seed defects for
-models. They cover Rust, Python, Go, TypeScript, JavaScript, Java, Kotlin and Ruby, and files that are not
-source (SQL, Terraform, YAML, Markdown, data, images). Lean build (`--no-default-features`):
+64 cases: 20 expect findings, 43 are guards (`must_not_find`), 13 carry a known limit, 20 seed defects for
+models and 5 are clean controls (brokspace/brok#172 added 16 defects and 4 controls, which every rule must
+leave alone too). They cover Rust, Python, Go, TypeScript, JavaScript, Java, Kotlin, Ruby, C# and PHP, and
+files that are not source (SQL, Terraform, YAML, Markdown, data, images). Lean build (`--no-default-features`):
 
 | Rule or fact | TP | FP | FN | Precision | Recall | Location | Threshold (P / R / L) |
 |---|--:|--:|--:|--:|--:|--:|---|
@@ -78,7 +79,7 @@ source (SQL, Terraform, YAML, Markdown, data, images). Lean build (`--no-default
 The default build (syntax-aware chunks) differs in one place: `context/test` reaches 2 of 2, because the test
 file is cut into one chunk per function there. The thresholds are the lower of the two.
 
-`brok review` took about 0.5 s for the 43 cases in all (under 50 ms each, debug build); the largest context was
+`brok review` took about 0.5 s for the first 43 cases in all (under 50 ms each, debug build); the largest context was
 under 300 bytes. Runtime is reported, not gated: [brok-bench](../benchmarks.md) measures it (`review` scenario).
 
 ### What the misses are
@@ -177,9 +178,13 @@ scored by rule id (the model's ids are free) but against the defects seeded in t
  "description": "`0..=n.min(len)` reads items[len] and panics when n >= len."}
 ```
 
-Four cases seed a defect no rule can see (an off-by-one in Rust, SQL built from input in Python, an inverted
-admin check in TypeScript, an ignored error in Go), and `clean-refactor-java` is a rename a model should leave
-alone. Scoring, in `score_hypotheses`:
+Twenty cases (`defect-*`) seed one defect each that no rule can see, with a test change next to it so that
+no rule fires: off-by-one errors and a boundary, an underflow and a panic on input (Rust, Kotlin), SQL, shell
+and path injection and stored XSS (Python, Ruby, PHP, TypeScript), an inverted admin check and an inverted
+limit (TypeScript, JavaScript), a missing `await` and a missing `return` (JavaScript, Go), ignored and
+swallowed errors (Go, C#), a data race (Go), `==` on strings and a leaked stream (Java), a mutable default and
+a division by zero (Python). Five `clean-*` cases (a rename in Java and Go, a log line, a correct guard, doc
+comments) are changes a model should leave alone. Scoring, in `score_hypotheses`:
 
 - A model finding matches a defect in the same file when its lines overlap the defect's, give or take 3 lines,
   or when either is about the whole file. It is *located* when the lines overlap without the tolerance.
@@ -191,10 +196,11 @@ alone. Scoring, in `score_hypotheses`:
   the clean-case rate is the share of cases without a defect that got a false positive. The category is
   reported, not required.
 
-The criteria in `corpus.json` (`model`) are a proposal, to be confirmed in #172 before the first measured run,
-not tuned after it: precision and recall at least 0.5, location at least 0.75, at most 20% of the clean cases
-with a false positive, and the deterministic scores unchanged. Four defects are too few to decide a budget:
-#172 should add seeded defects (with the same scoring) before its run counts.
+The criteria in `corpus.json` (`model`) were accepted by the maintainer on 2026-12-05
+([#172](https://github.com/brokspace/brok/issues/172)), before any measured run, and are not tuned after one:
+precision and recall at least 0.5, location at least 0.75, at most 20% of the clean cases with a false
+positive, and the deterministic scores unchanged. **No model has been measured yet.** A clean case here is any case without a
+seeded defect: the 5 controls and the 38 rule cases.
 
 ### Running it (manual, never in CI)
 
@@ -205,11 +211,13 @@ BROK_REVIEW_EVAL_ARGS="--with-model" BROK_REVIEW_EVAL_OUT=scorecard-model.json \
   cargo test --release -p brok-cli --test review_eval -- --ignored --nocapture with_extra_args
 ```
 
-`BROK_REVIEW_EVAL_ARGS` is passed to every `brok review --report --head feature` (the flag of #172 does not exist
-yet). The test prints the rule table and the model table with the criteria met or not, and fails only on what
-the deterministic run fails on. The cases run in temporary repositories with their own configuration
-(`BROK_CONFIG_DIR`), so the model must be reachable from there, for example a local server named in the
-defaults that brok-agent reads. For a result to be reproducible, record next to the scorecard: the brok and
+`BROK_REVIEW_EVAL_ARGS` is passed to every `brok review --report --head feature`. The test prints the rule
+table and the model table with the criteria met or not, and fails only on what the deterministic run fails on.
+The cases run in temporary repositories with their own configuration (`BROK_CONFIG_DIR`). With `--with-model`
+each one becomes a brok workspace with brok-agent (`brok init` installs the one next to brok or on `PATH`),
+asks `llm.default` of the default `brok.yml` (Ollama with `qwen2.5-coder:7b` on `localhost:11434`), and stops
+its `brok run` afterwards. `BROK_REVIEW_EVAL_CONFIG` changes the settings of every case, as `brok config set`
+would: `BROK_REVIEW_EVAL_CONFIG="llm.providers.ollama.model=qwen2.5-coder:14b;review.model.timeout_secs=900"`. For a result to be reproducible, record next to the scorecard: the brok and
 brok-agent versions, the provider and model (also in each finding's `provenance`), its quantization and server,
 the sampling settings, the corpus version, and the machine. Run it twice: a model that does not repeat its
 findings is measured by the worse run.

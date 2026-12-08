@@ -14,7 +14,7 @@ use indicatif::HumanBytes;
 use serde::Serialize;
 
 use crate::integrations::{self, Agent};
-use crate::{daemon, local_llm};
+use crate::{daemon, local_llm, ui};
 
 /// Arguments of `brok doctor`.
 #[derive(Debug, clap::Args)]
@@ -78,9 +78,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             Status::Warn => style("!").yellow().bold(),
             Status::Fail => style("✗").red().bold(),
         };
-        println!("{mark} {:<14} {}", style(&check.name).bold(), check.detail);
+        println!("{mark} {:<14} {}", style(&check.name).bold(), ui::printable_block(&check.detail));
         if let Some(fix) = &check.fix {
-            println!("  {:<14} {}", "", style(format!("fix: {fix}")).dim());
+            println!("  {:<14} {}", "", style(ui::printable_block(&format!("fix: {fix}"))).dim());
         }
     }
     let count = |status| checks.iter().filter(|c| c.status == status).count();
@@ -121,6 +121,9 @@ pub async fn checks(cwd: &Path) -> Vec<Check> {
         );
     }
 
+    // Key variables do not depend on a workspace.
+    hosted_keys(&local_llm::detect_hosted(local_llm::env_set), &mut report);
+
     match Workspace::discover(cwd) {
         Ok(workspace) => check_workspace(&workspace, &mut report).await,
         Err(e) => report.line(Status::Fail, "workspace", &format!("{e}"), Some("run `brok init` in your project root")),
@@ -128,18 +131,61 @@ pub async fn checks(cwd: &Path) -> Vec<Check> {
     report.checks
 }
 
+/// The hosted providers whose key variable is set, by variable name only.
+fn hosted_keys(hosted: &[local_llm::Hosted], report: &mut Report) {
+    if hosted.is_empty() {
+        return;
+    }
+    let found: Vec<String> = hosted.iter().map(|h| format!("{} ({})", h.provider, h.variable)).collect();
+    report.line(
+        Status::Ok,
+        "hosted llm",
+        &format!("key variable set for {}", found.join(", ")),
+        Some("brok setup llm offers them; `brok ask -p <provider>` uses one"),
+    );
+}
+
 /// Whether the provider `name` can answer.
-async fn check_model(llm: &LlmConfig, name: &str, label: &str, report: &mut Report) {
+async fn check_model(llm: &LlmConfig, root: &Path, name: &str, label: &str, report: &mut Report) {
     match llm.providers.get(name) {
+        Some(provider) if provider.is_cli() => match crate::agent_cli::executable(provider) {
+            Ok(program) => {
+                let login = provider
+                    .command
+                    .as_deref()
+                    .and_then(crate::agent_cli::spec)
+                    .map_or_else(String::new, |spec| format!("; its own login: `{}`", spec.login));
+                report.line(Status::Ok, label, &format!("{name}: agent CLI {}{login}", program.display()), None);
+            }
+            Err(e) => report.line(Status::Warn, label, &format!("{name}: {e:#}"), Some("brok setup llm --detect")),
+        },
         Some(provider) => {
-            let missing_key = provider.api_key_env.as_ref().filter(|var| std::env::var_os(var).is_none());
-            if let Some(var) = missing_key {
-                report.line(
-                    Status::Warn,
-                    label,
-                    &format!("{name}: {var} is not set"),
-                    Some(&format!("export {var}=...")),
-                );
+            if local_llm::missing_key(provider, Some(root)) {
+                let (detail, fix) = match (&provider.api_key_env, &provider.api_key_secret) {
+                    (Some(var), _) => (format!("{name}: {var} is not set"), format!("export {var}=...")),
+                    (None, secret) => {
+                        let secret = secret.as_deref().unwrap_or_default();
+                        match brok_core::secrets::SecretStore::open() {
+                            Ok(store) => match store.find(Some(root), secret) {
+                                Some(scope) => (
+                                    format!(
+                                        "{name}: secret `{secret}` is stored ({scope}), but brok-agent may not receive it"
+                                    ),
+                                    format!("brok secret grant {secret} --to brok-agent"),
+                                ),
+                                None => (
+                                    format!("{name}: there is no secret `{secret}`"),
+                                    format!("brok secret set {secret}"),
+                                ),
+                            },
+                            Err(error) => (
+                                format!("{name}: the secret store cannot be opened ({error})"),
+                                "set api_key_env to a variable holding the key".to_owned(),
+                            ),
+                        }
+                    }
+                };
+                report.line(Status::Warn, label, &detail, Some(&fix));
             } else {
                 match local_llm::list_models(&provider.base_url).await {
                     Some(models) if local_llm::has_model(&models, &provider.model) || models.is_empty() => report.line(
@@ -293,9 +339,9 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
         report.line(Status::Warn, "batch size", &detail, Some(fix));
     }
 
-    check_model(&config.llm, &config.llm.default, "llm", report).await;
-    if let Some(fallback) = &config.llm.fallback {
-        check_model(&config.llm, fallback, "llm fallback", report).await;
+    check_model(&config.llm, workspace.root(), &config.llm.default, "llm", report).await;
+    for fallback in &config.llm.fallback {
+        check_model(&config.llm, workspace.root(), fallback, "llm fallback", report).await;
     }
 
     match Registry::new(workspace.paths()).get(SYSTEM_AGENT) {
@@ -337,6 +383,19 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
                 Some(&format!("brok setup agents -a {}", format!("{agent:?}").to_lowercase())),
             ),
             _ => {}
+        }
+    }
+
+    if config.memory.enabled {
+        for memory in brok_core::MemoryDirs::of(workspace.paths(), config).list() {
+            for warning in &memory.warnings {
+                report.line(
+                    Status::Warn,
+                    "memory",
+                    &format!("{}: {warning}", memory.path.display()),
+                    Some("fix the file in an editor (brok does not rewrite it until then)"),
+                );
+            }
         }
     }
 
@@ -512,6 +571,18 @@ fn windows_long_paths_enabled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_hosted_providers_by_variable_name() {
+        let mut report = Report::default();
+        hosted_keys(&[], &mut report);
+        assert!(report.checks.is_empty());
+        let hosted = local_llm::detect_hosted(|var| var == "GROQ_API_KEY" || var == "OPENAI_API_KEY");
+        hosted_keys(&hosted, &mut report);
+        let json = serde_json::to_value(&report.checks).unwrap();
+        assert_eq!(json[0]["name"], "hosted llm");
+        assert_eq!(json[0]["detail"], "key variable set for openai (OPENAI_API_KEY), groq (GROQ_API_KEY)");
+    }
 
     #[test]
     fn reports_private_files_git_already_tracks() {

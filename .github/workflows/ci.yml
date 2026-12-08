@@ -73,6 +73,10 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.features == 'default'
         working-directory: brok
         run: cargo fmt --all --check
+      - name: PR review publisher tests
+        if: matrix.os == 'ubuntu-latest' && matrix.features == 'default'
+        working-directory: brok
+        run: python3 -I .github/scripts/test_pr_review_publish.py
       - name: Select features
         shell: bash
         run: |
@@ -154,3 +158,6 @@ jobs:
           workspaces: brok
       - working-directory: brok
         run: cargo check --workspace --no-default-features
+      # Wasmtime is a default feature, and its newer lines need a newer Rust.
+      - working-directory: brok
+        run: cargo check -p brok-shard --features wasm

@@ -90,8 +90,74 @@ export ANTHROPIC_API_KEY=...        # PowerShell: $env:ANTHROPIC_API_KEY = "..."
 brok ask -p anthropic "explain the retry policy"
 ```
 
-Keys are read from the environment, never stored in `brok.yml`, and secrets
-found in retrieved code are redacted before any prompt leaves your machine.
+`brok setup llm` looks for these key variables and, for each one that is
+set, asks whether to add the provider to `brok.yml` (with `api_key_env`
+naming the variable). `brok.yml` is usually committed, so nothing is added
+without a yes; with `--yes` or without a terminal it only prints how to add
+it (`brok setup llm --provider <name>`). With no local server running, it also
+offers them as the default; local stays the default otherwise, and `--yes`
+never picks a hosted model. An entry you already edited keeps its base URL
+and model. `brok doctor` lists them as `hosted llm`, inside a workspace or
+not.
+
+| Variable | Provider | Base URL |
+|---|---|---|
+| `OPENAI_API_KEY` | `openai` | `https://api.openai.com/v1` |
+| `ANTHROPIC_API_KEY` | `anthropic` | `https://api.anthropic.com/v1` |
+| `DEEPSEEK_API_KEY` | `deepseek` | `https://api.deepseek.com/v1` |
+| `GROQ_API_KEY` | `groq` | `https://api.groq.com/openai/v1` |
+| `OPENROUTER_API_KEY` | `openrouter` | `https://openrouter.ai/api/v1` |
+| `GEMINI_API_KEY` | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| `MISTRAL_API_KEY` | `mistral` | `https://api.mistral.ai/v1` |
+
+Only environment variables are checked: brok never reads another tool's
+configuration or credential files. Keys are never stored in `brok.yml`, and
+secrets found in retrieved code are redacted before any prompt leaves your
+machine.
+
+## Model catalog and connection check
+
+```sh
+brok llm models --json [--provider <id>]   # [{id, kind, default, model, source, models, error?}]
+brok llm check --json                      # [{id, kind: "api"|"cli", ok, latency_ms?, error?, note?}]
+```
+
+`brok llm models` asks each configured provider for its models (`GET /models`: Ollama lists its pulled tags this way). When a provider cannot list them, `source` is `suggested` and `models` holds the configured model plus the names brok knows for that hosted provider or agent CLI; any other name may be typed in. `brok llm check` reports whether each provider answers and how fast; Providers are queried at the same time, each with a 5 second limit. For an agent CLI it only finds the executable and never starts it or reads its login, so `ok` comes with `note: "login not verified"`; its `models` are always suggestions, by design, since listing them would mean starting the CLI. `default` only says which provider `llm.default` names: check `error` to see whether it can be used (for example while it awaits `brok trust`). With `--json`, failures before any provider is queried (an unknown `--provider`, a workspace that does not load) exit non-zero with a plain message on stderr.
+
+API keys are read only from the variable named in `api_key_env`, sent only to that provider's server and never printed. A provider that only the repository's `brok.yml` names is not contacted until `brok trust` approves it. Local providers work offline.
+
+**Default model.** `brok setup llm` picks Ollama when it is running, otherwise the first local server it detects (LM Studio). A hosted provider or an agent CLI becomes the default only when you choose it.
+
+## Agent CLIs as models
+
+An agent CLI you already use and are logged in to (Claude Code, Codex, Gemini CLI, Qwen Code) can answer `brok ask`, `brok chat` and Quick Skills (`brok skill run`):
+
+```sh
+brok setup llm --detect              # lists the CLIs on PATH, their version and how to log in
+brok setup llm --detect --json       # [{id, name, path, version, models, login, login_command}]
+brok setup llm --cli claude          # makes it the default (add --model sonnet, or --path <executable>)
+```
+
+```yaml
+llm:
+  default: claude
+  providers:
+    claude: { kind: cli, command: claude, model: sonnet }
+    codex:  { kind: cli, command: codex, model: "", path: /opt/codex/bin/codex }
+```
+
+How it works and what it never does:
+
+- brok runs the CLI as a subprocess in the workspace root, with the question, the retrieved context and the Quick Skill instructions on stdin, and streams what it prints (`brok ask --json` emits the usual `chunk` and `done` events). It stops a CLI that writes nothing for 10 minutes, or goes silent for 3 minutes once answering. On Windows the npm `.cmd` shims are found too, and a stopped CLI is stopped with everything it started.
+- **Secrets are masked first.** As with any other provider, secrets found in the retrieved code, the earlier turns and the Quick Skill instructions are masked before the prompt reaches the CLI, which sends it to its vendor.
+- **The CLI handles its own login.** brok never opens its credential or configuration files, and does not pass it an API key. `login` in `--detect` is `ok` or `needed` only when the CLI can say so itself (`codex login status`); otherwise it is `unknown`. When an answer fails, brok shows the end of what the CLI wrote and its login command.
+- **The CLI may use its own tools**, under its own permission settings, in the workspace root. Retrieved repository content is part of the prompt, so it can try to steer the CLI (prompt injection): keep the CLI's permissions as strict as you would for any task on this repository. `args` from a repository (for example `--dangerously-skip-permissions` or `--yolo`) are why `brok trust` shows the full command line.
+- The CLI sends your question to its own vendor: it is a hosted model, so it can never be `llm.fallback`, and when it fails (out of quota, rate limited, logged out) brok reports the error and does **not** switch to `llm.fallback`.
+- A CLI provider that only the repository's `brok.yml` names is a program brok would start: like a shard, it waits for `brok trust`, and changing its `command`, `path` or `args` asks again. Changing only its `model` does not. `path` must be absolute, and brok does not run a CLI that lies inside the workspace, since an approval covers the command line, not the file's contents.
+- `brok setup llm --cli` records your approval and makes the CLI `llm.default`, replacing whatever was the default (Ollama or the first local model found): you chose it.
+- brok always pipes the prompt on stdin, so Gemini CLI and Qwen Code run headless without extra flags; Claude Code gets `-p --output-format text` and Codex `exec -`.
+- An empty `model` (or `default`) keeps the CLI's own default model; the suggestions in `--detect` may lag behind what the CLI accepts. `brok ask`, `brok chat`, Quick Skills and commit messages run the CLI from brok itself, which answers without a workflow.
+- brok-agent 0.10 or newer also receives the CLI providers you approved, and runs them for what reaches it: [a shard's questions](shards.md#a-model-per-shard), named runs, workflows and, with `review.enabled`, the pre-indexation review when its provider (or `llm.default`) is a CLI. It turns the CLI's tools off or read-only and accepts only a few `args` ([its README](https://github.com/brokspace/brok-agent#agent-clis-as-models)). Other shards receive `llm` without CLIs (a `default`, role or fallback that named one is dropped).
 
 ## Using the same model elsewhere
 
@@ -212,20 +278,39 @@ brok config set llm.providers.ollama.max_input_tokens 6000   # optional
 brok restart
 ```
 
-When another provider refuses a question with a quota or rate limit error (HTTP 429 or 402, or an "out of
-credit" message), the fallback answers it and brok says so:
+Or name several, tried in order. Each one is a provider of `llm.providers` on a loopback address:
 
-```text
-Answered by the fallback `ollama` (qwen2.5-coder:7b): `anthropic` is out of quota or rate limited
+```yaml
+llm:
+  default: anthropic
+  fallback: [lmstudio, ollama]
 ```
 
-`--json` adds `"fallback_from": "anthropic"` to the `done` event.
+The next model of the list is asked when the one before it, before its answer starts:
 
-- It is off until you set it, and only a provider on a loopback address can be the fallback: brok never sends
+| It | Means |
+|---|---|
+| is out of quota or rate limited | HTTP 429 or 402, or an "out of credit" or "rate limit" message |
+| cannot be reached | The connection fails or closes without a response, or HTTP 502 or 503 |
+| times out | The server sends nothing for 120 seconds, or HTTP 408 or 504 |
+
+Any other error (a wrong key, a model that is not installed, HTTP 500) is reported and ends the question. The
+last model of the list is waited for as long as before. When a fallback answers, brok says so:
+
+```text
+Answered by the fallback `ollama` (qwen2.5-coder:7b): `anthropic` did not answer (out of quota, rate limited, unreachable or timed out)
+```
+
+`--json` adds `"fallback_from": "anthropic"` to the `done` event. `brok doctor` checks that each fallback can
+be reached and has its model.
+
+The list, and switching on an unreachable or slow server, need a brok-agent newer than 0.10.0. An older one
+uses the first name only, and only on quota and rate limit errors.
+
+- It is off until you set it, and only providers on a loopback address can be fallbacks: brok never sends
   your question to another hosted service on its own.
-- Other errors are reported as before, and an answer that already started is not restarted.
+- An answer that already started is not restarted.
 - The prompt is rebuilt to fit the local model: `max_input_tokens` of the provider, or 6000 estimated tokens.
   Match it to the context your model server actually uses.
 - It covers brok's own answers (`ask`, `chat`, `review`, `commit`, skills and the editor), not the models used
-  by coding agents or other tools.
-
+  by coding agents or other tools. [Workflows](#several-models-for-one-answer) and agent CLIs do not switch.

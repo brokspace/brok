@@ -1,0 +1,41 @@
+{
+ "id": "clean-guard-typescript",
+ "description": "A missing-value guard added correctly, with a test.",
+ "languages": [
+  "typescript"
+ ],
+ "tags": [
+  "clean",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "src/price.ts": [
+   "export function format(cents: number): string {",
+   "  return (cents / 100).toFixed(2);",
+   "}"
+  ],
+  "src/price.test.ts": [
+   "test('format', () => {});"
+  ]
+ },
+ "head": {
+  "src/price.ts": [
+   "export function format(cents: number | undefined): string {",
+   "  if (cents === undefined) {",
+   "    return '-';",
+   "  }",
+   "  return (cents / 100).toFixed(2);",
+   "}"
+  ],
+  "src/price.test.ts": [
+   "test('format', () => {});",
+   "test('format without a price', () => {});"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ]
+ }
+}

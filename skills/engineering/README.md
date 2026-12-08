@@ -11,6 +11,7 @@ Daily code work. Promoted: embedded in the `brok` binary and exported by
 - **[to-spec](to-spec/SKILL.md)**: Turn the current conversation into a spec and publish it to the issue tracker.
 - **[to-tickets](to-tickets/SKILL.md)**: Break a spec, plan or conversation into tracer-bullet tickets with explicit blocking edges.
 - **[implement](implement/SKILL.md)**: Build a spec or tickets test-first at agreed seams, closing with a review and a commit.
+- **[work](work/SKILL.md)**: Take one task from request to a validated, reviewed change: understand, inspect, specify, plan, implement, validate (`brok verify`), review, summarize.
 - **[triage](triage/SKILL.md)**: Move issues and external pull requests through the triage state machine and write agent-ready briefs.
 - **[retro](retro/SKILL.md)**: After a session, suggest improvements to the agent's environment, most severe first.
 
@@ -26,4 +27,4 @@ Daily code work. Promoted: embedded in the `brok` binary and exported by
 - **[write-shard](write-shard/SKILL.md)**: Build a Brokspace shard with `brok-sdk`: events, least-privilege manifest, testing, release.
 - **[goldfish-review](goldfish-review/SKILL.md)**: Review a design document against the live code from a clean session, so what it assumes without saying shows up as questions.
 - **[write-skill](write-skill/SKILL.md)**: Author a good skill, choose its invocation, test it and share it as a skill shard.
-- **[collaboration-mode](collaboration-mode/SKILL.md)**: Adapt how much to explain, ask and do alone to the developer's mode (junior, pleno, senior, specialist).
+- **[level](level/SKILL.md)**: Adapt how much to explain, ask and do alone to the developer's level (Guided, Copilot, Autonomous).

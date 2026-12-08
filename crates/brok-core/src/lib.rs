@@ -5,13 +5,13 @@
 #![warn(missing_docs)]
 
 pub mod activity;
-pub mod collaboration;
 pub mod config;
 mod error;
 pub mod fsutil;
 pub mod git;
 pub mod init;
 pub mod isolation;
+pub mod level;
 pub mod links;
 pub mod members;
 pub mod memory;
@@ -19,6 +19,7 @@ pub mod metrics;
 pub mod partition;
 pub mod provider;
 pub mod review;
+pub mod secrets;
 pub mod state;
 pub mod trust;
 pub mod user;

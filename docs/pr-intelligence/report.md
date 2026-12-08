@@ -5,8 +5,8 @@ request ([ADR 0024](../adr/0024-pr-intelligence-boundaries.md)). One format for 
 without a model. JSON Schema: [report.schema.json](report.schema.json), generated from the Rust types in
 `crates/brok-core/src/review/`. Examples: `crates/brok-core/tests/fixtures/review/valid/`.
 
-`brok review --report` writes it (below). Its model analyzer (brokspace/brok#172) and the GitHub workflows
-(brokspace/brok#174, #175) are not there yet. How well the review does is measured on a corpus of small
+`brok review --report` writes it (below), and `--with-model` adds a model's findings
+([Model review](#model-review)). The GitHub workflows (analysis and publishing) are in [github-workflow.md](github-workflow.md). Start with the [guide](README.md). How well the review does is measured on a corpus of small
 changes in CI: [evaluation.md](evaluation.md).
 
 ## Running a review
@@ -17,6 +17,7 @@ brok review --report review.md --format markdown  # to a file, for people
 brok review --staged --report --format sarif      # the staged changes, SARIF 2.1.0
 brok review --base main --head feature --report   # main...feature, read from git objects
 brok review --report --verify default --yes       # also run a validation profile (CI)
+brok review --report --with-model                 # also ask your model, through brok-agent
 ```
 
 `--report` turns on the deterministic review: no model, no network, no credentials, and nothing leaves the
@@ -33,6 +34,9 @@ skill.
 | `--fail-on note\|warning\|error` | The lowest severity that fails the run. Default `error`. |
 | `--verify <profile>` | Also run a profile of `validation.profiles`, with the approval rules of `brok verify`. |
 | `--yes` | Approve the `--verify` commands for this run only (for CI). |
+| `--with-model` | Also ask a model for findings, through brok-agent ([Model review](#model-review)). |
+| `--provider <name>` | With `--with-model`: the provider of `llm.providers` to ask. Without `--with-model` it is a usage error. |
+| `--fail-on-hypotheses` | With `--with-model`: model findings that reach `--fail-on` fail the run too. |
 
 When the repository is in a brok workspace with an index, the report also carries the code around the
 change: definitions of the changed symbols, places that mention them and tests, read from that index
@@ -60,12 +64,75 @@ Exit codes, as `brok verify`:
 |---|---|---|---|
 | `files` | yes | Marks files no analyzer reads, with the reason: binary, generated (lock files, `*.min.js` and the like, or a first line saying `@generated` or `DO NOT EDIT`), larger than 1 MiB or with more than 10,000 changed lines, and files that hold credentials. | none |
 | `changes` | yes | Lines added and removed per file, and the names of the definitions the change touches (`files[].symbols`). Patterns over the diff, not a parser. | none |
-| `secrets` | yes | Files that hold credentials, by name (`.env`, private keys, key stores; never read), and added lines that look like secrets: provider tokens, private keys, values assigned to names such as `password`. Values that point elsewhere (`${VAR}`, `process.env.X`, `changeme`) are left out. Evidence is masked. | `secrets/credential-file` (error, high), `secrets/secret-value` (error, low), `secrets/private-key` (error, low) |
+| `secrets` | yes | Files that hold credentials, by name (`.env`, private keys, key stores; never read), and added lines that look like secrets (provider tokens, private keys, values assigned to names such as `password`). Values that point elsewhere (`${VAR}`, `process.env.X`, `changeme`) are left out, and so is syntax that holds no value: paths (`a::b`) and type annotations in source files, unless the line is a comment, has a string or ends with `=`; the name of an environment variable under a key ending in `_env`; `inherit` for the secrets of a called workflow; and `${NAME:?message}`. Evidence is masked. | `secrets/credential-file` (error, high), `secrets/secret-value` (error, low), `secrets/private-key` (error, low) |
 | `tests` | no | Source changed without a test change nearby: in the same package (the part of the path before `src/`, `lib/` and the like) or named after the file, and no tests added in the file itself. A hint. | `tests/source-without-test` (note, low) |
 | `verify` | yes, when asked | The result of `--verify <profile>`, in `verification`. Unavailable when not approved, when a step cannot start, or when the reviewed head is not on disk. | none: a failed required step fails the run |
+| `model` | no, when asked | `--with-model`: a model's findings, checked against the diff ([Model review](#model-review)). Unavailable without a workspace, provider or agent; failed on an agent error, a timeout or an answer that is not the JSON asked for. | `model/<rule>`, any severity, `low` or `medium` confidence, always `hypothesis` |
 
 A pattern is not proof: `secrets/secret-value` and `secrets/private-key` say a value looks like a secret,
 never that the change leaks one or is vulnerable.
+
+### Model review
+
+`--with-model` adds the optional `model` analyzer (brokspace/brok#172, ADR 0024 decisions 4 and 8). brok
+never calls a model or a vendor SDK itself: it sends one `agent:ask` request to brok-agent, which calls the
+provider, as `brok ask` does. brok starts `brok run` in the background first if it is not running.
+
+**What is sent, and where.** Exactly one prompt, to one provider:
+
+| Mode | What leaves the process | Where it goes |
+|---|---|---|
+| `brok review --report` | Nothing. | Nowhere: no model, no network. |
+| `brok review --report --with-model`, provider on this machine (`localhost`, `127.0.0.1`, `[::1]`) | The prompt below. | brok-agent, then the local server (Ollama, LM Studio). Nothing leaves the machine. |
+| `brok review --report --with-model`, any other provider | The prompt below. | brok-agent, then that provider. Only when it is named with `--provider` or `llm.roles.reviewer`: `llm.default` alone never sends a diff off the machine, and its key comes from `api_key_env` as for every brok-agent request ([configuration](../configuration.md#where-your-keys-questions-and-files-may-go)). |
+| `brok review` (no `--report`) | The diff, up to 14,000 characters, without files that hold credentials, and four matching excerpts of the index. | brok-agent, then the provider of `--provider` or `llm.default`, as before. |
+
+The provider is `--provider`, else `llm.roles.reviewer`, else `llm.default`. With brok-agent's orchestration
+on, brok asks for its `single` workflow, so no other role's provider gets the prompt. If that provider is out
+of quota, brok-agent may answer with `llm.fallback`, which must run on this machine; the findings then name it.
+
+The prompt holds, at most 14,000 characters in all (brok-agent refuses more than 16,000):
+
+- the diff of the files the review read, each line numbered on the new side. Never: files that hold
+  credentials (by name, also when renamed from or to one), binary, generated and large files, and files that
+  do not fit the budget (the first file is cut at a line instead, and the prompt says so);
+- values that look like secrets replaced by `[secret]`, with the patterns of the `secrets` analyzer, and every
+  line of a private key block replaced too;
+- up to 3,000 characters of the [context](#context) (definitions, tests and references outside the diff),
+  masked again;
+- the instructions and the JSON shape to answer with.
+
+No skill, no history, and no search of brok-agent's own (`context_chunks: 0`). brok prints on stderr which
+provider it sends to, whether it runs on this machine, how many files and context items, how many values were
+masked and which files were left out and why.
+
+**What is taken back.** The answer must be one JSON object, `{"findings": [...]}`, each with `rule`, `path`,
+`start_line`, `end_line`, `category`, `severity`, `confidence`, `title`, `explanation` and `evidence`. A code
+fence or a sentence around the object is tolerated; anything else (no object, not JSON, no `findings` list)
+marks the analyzer `failed` with the reason, and is never a finding. Then each finding:
+
+- is rejected when its `path` is not a file that was sent, when it has no `evidence`, or when no line of its
+  evidence is text of a line sent for that file (fabricated), when its severity is unknown, or past 20 findings;
+  the analyzer's `message` counts the rejected ones and says why;
+- becomes a `hypothesis` with the rule id `model/<rule>` (`rule` made lowercase with `-`), its severity,
+  at most `medium` confidence (`high` is for checks that are exact), `provenance.kind` `local_model` or
+  `hosted_model` by where the provider that answered runs, and `provenance.provider` and `model` as names,
+  never a URL or a key;
+- is fitted to the diff like every finding ([Locations](#locations)): lines outside a hunk become a finding
+  about the file.
+
+Titles, explanations and evidence are put on one line, cut, and masked again.
+
+**When it goes wrong.** No workspace, no provider, a hosted default that was not named, or no brok-agent:
+`unavailable`. An agent error, an answer that is not the JSON asked for, or no whole answer within
+`review.model.timeout_secs` (default 600 s, [configuration](../configuration.md#review)): `failed`. Either way
+the deterministic findings, context and checks are in the report as they would be without `--with-model`, the
+run is `partial` (the analyzer is optional), and the exit code does not change.
+
+**Exit code.** Hypotheses never fail a run: `--fail-on` counts observed findings only. `--fail-on-hypotheses`
+counts model findings too, for someone who decided to gate on them; [evaluation.md](evaluation.md) is how to
+decide whether a model is worth that. No hosted model runs in brokspace's own CI (ADR 0024, maintainer
+decision 3).
 
 ### Markdown and SARIF
 
@@ -117,7 +184,7 @@ passed.
 
 ## Context
 
-The code a reviewer (or a model, later) needs next to the diff, looked up in the existing index of the
+The code a reviewer (or the model of `--with-model`) needs next to the diff, looked up in the existing index of the
 working tree: no second index, no model, no network, and nothing outside the workspace (no linked
 workspace, no memory). There is no call graph ([ADR 0024](../adr/0024-pr-intelligence-boundaries.md)):
 for each symbol in `files[].symbols`, brok finds every indexed chunk whose text holds the name as a whole

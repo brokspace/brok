@@ -1,20 +1,25 @@
 //! Small file system helpers shared by every crate.
 
 use std::io::Write;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use crate::error::{CoreError, Result};
 
 /// Writes `bytes` to `path` atomically: the data goes to a sibling temporary
 /// file that is renamed over the destination, so readers never observe a
-/// half-written file and a crash never corrupts the previous version.
+/// half-written file and a crash never corrupts the previous version. A link at
+/// `path` is replaced, not written through.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent).map_err(|e| CoreError::io(parent, e))?;
     let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
+    let mut random = [0u8; 4];
+    getrandom::fill(&mut random).map_err(|e| CoreError::io(path, std::io::Error::other(e)))?;
+    let tmp = parent.join(format!(".{file_name}.{}.tmp", hex::encode(random)));
+    // Never a file that is already there: a repository can commit a link under
+    // any name it can guess.
+    let mut file = create_new(&tmp).map_err(|e| CoreError::io(&tmp, e))?;
     let result = (|| {
-        let mut file = std::fs::File::create(&tmp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         std::fs::rename(&tmp, path)
@@ -23,6 +28,57 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         let _ = std::fs::remove_file(&tmp);
     }
     result.map_err(|e| CoreError::io(path, e))
+}
+
+/// Creates the file `path`, failing when anything is there, a link included.
+fn create_new(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new().write(true).create_new(true).open(path)
+}
+
+/// Creates `path` empty, for a temporary file whose name has to be known. What
+/// is there is removed first: a link is never written through.
+pub fn create_replacing(path: &Path) -> std::io::Result<std::fs::File> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => create_new(path),
+    }
+}
+
+/// Fails when `path` is a symbolic link, for a file brok adds to or locks in a
+/// folder a repository can put files in.
+pub fn not_a_link(path: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        return Err(std::io::Error::other("is a symbolic link, which brok does not write through"));
+    }
+    Ok(())
+}
+
+/// Opens `path` to append to it, creating it if needed. A link is refused.
+pub fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
+    not_a_link(path)?;
+    std::fs::OpenOptions::new().create(true).append(true).open(path)
+}
+
+/// Whether `path`, with the links on the way followed as far as it exists, is
+/// under `root`.
+pub fn leads_inside(root: &Path, path: &Path) -> bool {
+    let Ok(root) = std::fs::canonicalize(root) else { return false };
+    let existing = path.ancestors().find(|ancestor| ancestor.exists());
+    existing.and_then(|existing| std::fs::canonicalize(existing).ok()).is_some_and(|real| real.starts_with(root))
+}
+
+/// Fails when `path` is in the project at `root` and a folder on the way to it
+/// is a link that leads out of it: a repository can commit one, and what is
+/// deleted there is the user's. Paths outside `root`, as the state under the
+/// Brokspace home is, pass.
+pub fn not_out_of_project(root: &Path, path: &Path) -> std::io::Result<()> {
+    if path.starts_with(root) && path.parent().is_some_and(|parent| !leads_inside(root, parent)) {
+        return Err(std::io::Error::other(format!(
+            "{} is behind a symbolic link that leads out of the project, and brok does not delete there: remove the link",
+            path.display()
+        )));
+    }
+    Ok(())
 }
 
 /// Marker file in folders that brok generated for other tools (e.g. skills
@@ -123,19 +179,93 @@ fn make_writable(path: &Path) {
     }
 }
 
-/// Recursively copies a directory tree.
+/// Recursively copies a directory tree of folders and regular files. A link
+/// (`from` itself included) is an error: see [`read_dir_without_links`].
 pub fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+    refuse_link(from)?;
     std::fs::create_dir_all(to).map_err(|e| CoreError::io(to, e))?;
-    for entry in std::fs::read_dir(from).map_err(|e| CoreError::io(from, e))? {
-        let entry = entry.map_err(|e| CoreError::io(from, e))?;
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy_dir(&entry.path(), &target)?;
+    for (path, is_dir) in read_dir_without_links(from)? {
+        let Some(name) = path.file_name() else { continue };
+        let target = to.join(name);
+        if is_dir {
+            copy_dir(&path, &target)?;
         } else {
-            std::fs::copy(entry.path(), &target).map_err(|e| CoreError::io(&target, e))?;
+            std::fs::copy(&path, &target).map_err(|e| CoreError::io(&target, e))?;
         }
     }
     Ok(())
+}
+
+/// Fails when `path` itself is a symbolic link (on Windows, also a junction).
+/// A path that does not exist passes: whoever reads it reports that.
+pub fn refuse_link(path: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(refused(
+            path,
+            "is a link, and links are not followed here: the folder has to hold the files themselves",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// What is directly in `dir`, each with whether it is a folder.
+///
+/// Anything but a folder or a regular file is an error. Shards and skills are
+/// written by others and their files end up in places an agent reads and a
+/// repository commits, so following a link would hand on whatever it points to
+/// on this machine.
+pub fn read_dir_without_links(dir: &Path) -> Result<Vec<(PathBuf, bool)>> {
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(|e| CoreError::io(dir, e))? {
+        let entry = entry.map_err(|e| CoreError::io(dir, e))?;
+        let path = entry.path();
+        // The type of the entry itself, not of what a link points to.
+        let kind = entry.file_type().map_err(|e| CoreError::io(&path, e))?;
+        if kind.is_symlink() {
+            refuse_link(&path)?;
+        }
+        if !kind.is_dir() && !kind.is_file() {
+            return Err(refused(&path, "is not a regular file or a folder (links are not followed here)"));
+        }
+        entries.push((path, kind.is_dir()));
+    }
+    Ok(entries)
+}
+
+/// Fails unless everything under `dir` is a folder or a regular file.
+pub fn refuse_links_under(dir: &Path) -> Result<()> {
+    for (path, is_dir) in read_dir_without_links(dir)? {
+        if is_dir {
+            refuse_links_under(&path)?;
+        }
+    }
+    Ok(())
+}
+
+/// The existing path `relative` names under `root`, walked one component at a
+/// time so that neither `..`, a drive nor a link on the way leads out of
+/// `root`. `root` itself is the caller's choice and is not checked.
+pub fn path_without_links(root: &Path, relative: &Path) -> Result<PathBuf> {
+    let mut path = root.to_path_buf();
+    for component in relative.components() {
+        match component {
+            Component::CurDir => continue,
+            Component::Normal(part) if plain_name(&part.to_string_lossy()) => path.push(part),
+            _ => return Err(refused(relative, "must name something inside its folder")),
+        }
+        refuse_link(&path)?;
+        std::fs::symlink_metadata(&path).map_err(|e| CoreError::io(&path, e))?;
+    }
+    Ok(path)
+}
+
+/// Windows reads `.. ` as `..`, and `C:` replaces the path it is joined to.
+fn plain_name(name: &str) -> bool {
+    !name.contains(':') && !name.trim_end_matches(['.', ' ']).is_empty()
+}
+
+fn refused(path: &Path, why: &'static str) -> CoreError {
+    CoreError::Refused { path: path.to_path_buf(), why }
 }
 
 /// Whether the file at `path` is one that holds credentials, by its name:
@@ -191,6 +321,41 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(unix)]
+    fn writers_do_not_write_through_links() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let mine = dir.path().join("mine");
+        std::fs::write(&mine, "mine").unwrap();
+        let project = dir.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+
+        // Under the temporary name older versions used, and at the file itself.
+        symlink(&mine, project.join(format!(".file.{}.tmp", std::process::id()))).unwrap();
+        symlink(&mine, project.join("file")).unwrap();
+        write_atomic(&project.join("file"), b"new").unwrap();
+        assert_eq!(read(&project.join("file")), "new");
+        assert!(std::fs::symlink_metadata(project.join("file")).unwrap().is_file());
+
+        symlink(&mine, project.join("part")).unwrap();
+        create_replacing(&project.join("part")).unwrap().write_all(b"new").unwrap();
+        assert_eq!(read(&project.join("part")), "new");
+
+        symlink(&mine, project.join("log")).unwrap();
+        assert!(open_append(&project.join("log")).is_err());
+        symlink(dir.path().join("not-yet"), project.join("dangling")).unwrap();
+        assert!(open_append(&project.join("dangling")).is_err());
+        assert!(!dir.path().join("not-yet").exists());
+
+        assert_eq!(read(&mine), "mine");
+        assert!(leads_inside(&project, &project.join("missing/deeper")));
+        symlink(dir.path(), project.join("up")).unwrap();
+        assert!(!leads_inside(&project, &project.join("up/missing")));
+        assert!(!leads_inside(&project, &project.join("log")));
+    }
+
+    #[test]
     fn removes_trees_and_tolerates_what_is_gone() {
         let dir = tempfile::tempdir().unwrap();
         let tree = dir.path().join("tree");
@@ -218,6 +383,51 @@ mod tests {
         std::os::unix::fs::symlink(&outside, tree.join("link")).unwrap();
         remove_all(&tree).unwrap();
         assert!(outside.join("keep").is_file());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn copies_refuse_links_and_special_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("private"), "x").unwrap();
+        for (name, target) in [("file", outside.join("private")), ("folder", outside.clone())] {
+            let tree = dir.path().join(format!("tree-{name}"));
+            std::fs::create_dir_all(tree.join("sub")).unwrap();
+            std::os::unix::fs::symlink(&target, tree.join("sub/link")).unwrap();
+            let copy = dir.path().join(format!("copy-{name}"));
+            let error = copy_dir(&tree, &copy).unwrap_err().to_string();
+            assert!(error.contains("link"), "{error}");
+            assert!(!copy.join("sub/link").exists(), "nothing of the target was copied");
+            assert!(refuse_links_under(&tree).is_err());
+        }
+        // The folder to copy is itself a link.
+        std::os::unix::fs::symlink(&outside, dir.path().join("alias")).unwrap();
+        assert!(copy_dir(&dir.path().join("alias"), &dir.path().join("copy")).is_err());
+        assert!(!dir.path().join("copy").exists());
+        // A socket is neither a file nor a folder.
+        let tree = dir.path().join("tree-socket");
+        std::fs::create_dir_all(&tree).unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(tree.join("s")).unwrap();
+        assert!(refuse_links_under(&tree).is_err());
+    }
+
+    #[test]
+    fn paths_stay_inside_their_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        assert_eq!(path_without_links(dir.path(), Path::new("./a/b")).unwrap(), dir.path().join("a").join("b"));
+        assert_eq!(path_without_links(dir.path(), Path::new(".")).unwrap(), dir.path());
+        for path in ["..", "a/..", "a/.. ", "...", "/etc", "C:", "a/C:x", "missing"] {
+            assert!(path_without_links(dir.path(), Path::new(path)).is_err(), "{path}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path().join("a"), dir.path().join("link")).unwrap();
+            assert!(path_without_links(dir.path(), Path::new("link")).is_err());
+            assert!(path_without_links(dir.path(), Path::new("link/b")).is_err(), "a link on the way");
+        }
     }
 
     #[test]

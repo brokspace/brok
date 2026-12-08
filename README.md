@@ -24,11 +24,26 @@ $ brok search "where do we validate jwt tokens"
 0.97 services/auth/src/jwt.rs:42-77 function validate_token
 ```
 
+## Where to start: your editor
+
+Brokspace is meant to be used from your editor. The
+[Brokspace extension](https://github.com/brokspace/vscode) runs in VS Code and,
+through Open VSX, in Cursor, Windsurf and other VS Code based editors: the
+**Brokspace** button opens the sidebar with chat, memory, skills, shards, the
+level menu and a getting-started checklist, and it offers to download `brok`
+when it is missing. The `brok` CLI below is optional: use it if you live in a
+terminal, or to wire Brokspace into scripts, CI and other tools.
+
+Shard Hub, Brokspace Desktop and a floating app are planned
+([Hub](https://github.com/brokspace/brok/issues/83),
+[Desktop and floating launcher](https://github.com/brokspace/brok/issues/376));
+they are not available yet.
+
 ## What you get
 
 - **Search that understands code.** Functions, classes and sections are
-  indexed whole (tree-sitter), found by meaning or by name, across every
-  git submodule. Works offline; works without any LLM.
+  indexed whole (tree-sitter: Rust, Python, JavaScript, TypeScript, Go, Java
+  and C#), found by meaning or by name, across every git submodule. Works offline; works without any LLM.
 - **Your coding agent, Brokspace-aware.** `brok setup agents` gives Claude
   Code, Cursor, VS Code / Copilot and Codex `brok_search` and memory tools
   (MCP) and a set of proven engineering **skills**.
@@ -46,7 +61,15 @@ $ brok search "where do we validate jwt tokens"
   and wires up Ollama or LM Studio. Hosted models work too, and when one runs
   out of quota the local one can answer instead.
 - **Checks you approve.** `brok verify` runs your project's own format, lint
-  and test commands, on everything or on what changed.
+  and test commands, on everything or on what changed. WebAssembly checks run
+  sandboxed; native ones can have their writes limited on Linux
+  ([what that covers](docs/configuration.md#confinement)).
+- **Reviews you can gate on.** `brok review --report` writes a deterministic
+  report (JSON, Markdown or SARIF) for people, scripts and CI, optionally with
+  your model's findings as hypotheses.
+- **Levels.** Tell agents how much autonomy they get: Guided, Copilot or
+  Autonomous ([levels](docs/levels.md)). A level never relaxes security or
+  grants permissions.
 - **Shards: build your own integrations.** Small event-driven programs that
   react to your workspace (a change, a question, a review) with only the
   permissions they declare. Scaffold one with `brok shard new`.
@@ -139,7 +162,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok commit [--yes \| --print]` | Commit message for the staged changes, then commit |
 | `brok start` / `stop` / `restart` / `logs -f` | The background daemon (bus, live indexing, agent) |
 | `brok isolate` | Keep this workspace apart: no global memories or Obsidian vault in it |
-| `brok mode list \| current \| set \| clear` | [Collaboration mode](docs/collaboration-modes.md): `junior`, `pleno`, `senior` or `specialist`, for this workspace or as your default |
+| `brok level list \| current \| set \| clear` | [Level](docs/levels.md): `guided` (1), `copilot` (2) or `autonomous` (3), for this workspace or as your default |
 | `brok workspace export` | A handover document: repositories, shared memories, skills and shards |
 | `brok verify` | Your project's checks from `brok.yml`, run after you approve them |
 | `brok trust` | Approve what a repository asks of your machine: shards to run, keys and questions to send, folders to read |
@@ -156,6 +179,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok setup llm \| agents \| sync` | Local LLM, coding agent integrations, index mirroring |
 | `brok skill list \| show \| run \| new \| export` | Agent skills |
 | `brok shard new \| install \| list \| info \| remove` | Shards |
+| `brok recommend [--json]` | Skills and shards that fit this workspace, worked out locally; installs nothing |
 | `brok mcp` | MCP server for coding agents (started by them) |
 | `brok completions <shell>` | Shell completions (bash, zsh, fish, powershell) |
 | `brok run` / `brok bus tail \| emit` | Foreground daemon / watch and inject events (shard development) |
@@ -178,6 +202,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | [Write your first shard](docs/shard-tutorial.md) | A complete shard, step by step |
 | [Shards](docs/shards.md) | Build event-driven integrations, `shard.json` reference |
 | [Shards in Python, TypeScript and Java](docs/shards-other-languages.md) | The protocol, working examples and packaging |
+| [PR Intelligence](docs/pr-intelligence/README.md) | Review a change locally, in CI or on every GitHub pull request: privacy, setup, limits |
 | [Configuration](docs/configuration.md) | Every `brok.yml` key |
 | [Architecture](docs/architecture.md) | How indexing, search and the bus work |
 | [Developer experience roadmap](docs/dx/README.md) | The current priority: audit, journeys, specifications and diagrams |
@@ -223,8 +248,9 @@ searches favour the code you are working in. Details in
 The bus is local-only and token-authenticated; every shard is limited to the
 event topics its manifest declares, starts with a scrubbed environment, and
 its requested permissions are shown before install. File system and network
-permissions are not yet enforced by the OS (on the roadmap), so install
-shards you trust.
+permissions are declared but not yet enforced by the OS (planned, see
+[ADR 0004](docs/adr/0004-advisory-filesystem-and-network-sandbox.md)), so
+install shards you trust.
 
 A cloned repository brings its own `.brokspace/`. Its shards do not run, its servers get no key or question,
 and folders outside it are not read until you approve them with

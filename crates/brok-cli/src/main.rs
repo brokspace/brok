@@ -1,11 +1,14 @@
 //! `brok`: the Brokspace command line.
 
+mod agent_cli;
 mod cmd;
 mod daemon;
 mod integrations;
 mod local_llm;
 mod metrics;
 mod readiness;
+mod run_events;
+mod skill_export;
 mod ui;
 
 use std::path::PathBuf;
@@ -64,6 +67,8 @@ enum Command {
     Logs(cmd::service::LogsArgs),
     /// Run brok in the foreground (bus, index service, shards); `brok start` runs it in the background.
     Run(cmd::run::Args),
+    /// Suggest Quick Skills and shards for this workspace, from local files only (installs nothing).
+    Recommend(cmd::recommend::Args),
     /// Show workspace, index, daemon and shard status.
     Status(cmd::status::Args),
     /// Configure the local LLM, coding agent integrations or index mirroring.
@@ -73,9 +78,15 @@ enum Command {
     Config(cmd::config::Command),
     /// Keep this workspace apart: no global memories or Obsidian vault here.
     Isolate(cmd::isolate::Args),
-    /// Collaboration mode (junior, pleno, senior, specialist): how much agents explain, ask and do on their own.
+    /// Level (guided, copilot, autonomous): how much agents explain, ask and do on their own.
     #[command(subcommand)]
-    Mode(cmd::mode::Command),
+    Level(cmd::level::Command),
+    /// Deprecated alias of `brok level` (brok 0.21.0); removed in 0.23.0.
+    #[command(subcommand, hide = true)]
+    Mode(cmd::level::Command),
+    /// Secrets such as API keys, kept in the OS keyring for this workspace or all of them.
+    #[command(subcommand)]
+    Secret(cmd::secret::Command),
     /// What Brokspace remembers between sessions: decisions, facts, notes, chat sessions.
     #[command(subcommand)]
     Memory(cmd::memory::Command),
@@ -116,6 +127,9 @@ enum Command {
     /// Manage the local embedding model.
     #[command(subcommand)]
     Model(cmd::model::Command),
+    /// List the models of the configured LLM providers and check that they answer.
+    #[command(subcommand)]
+    Llm(cmd::llm::Command),
     /// Inspect and drive the event bus (debugging and shard development).
     #[command(subcommand)]
     Bus(cmd::bus::Command),
@@ -145,6 +159,12 @@ fn quiet_on_closed_pipe() {
 }
 
 fn main() -> ExitCode {
+    // A confined step of `brok verify` is brok started again. Before anything
+    // else: it must not touch the workspace, and it limits this thread.
+    let mut raw = std::env::args_os().skip(1);
+    if raw.next().is_some_and(|arg| arg == brok_shard::confine::STEP_COMMAND) {
+        return brok_shard::confine::step_main(raw.collect());
+    }
     quiet_on_closed_pipe();
     // Before parsing: `brok --version` exits inside `parse`.
     cmd::upgrade::remove_leftovers();
@@ -201,12 +221,18 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Restart => cmd::service::restart(&cwd).await,
         Command::Logs(args) => cmd::service::logs(&cwd, args).await,
         Command::Run(args) => cmd::run::run(&cwd, args).await,
+        Command::Recommend(args) => cmd::recommend::run(&cwd, &args),
         Command::Status(args) => cmd::status::run(&cwd, args).await,
         Command::Setup(args) => cmd::setup::run(&cwd, args).await,
         Command::Config(command) => cmd::config::run(&cwd, command).await,
         Command::Isolate(args) => cmd::isolate::run(&cwd, &args),
-        Command::Mode(command) => cmd::mode::run(&cwd, command),
+        Command::Level(command) => cmd::level::run(&cwd, command),
+        Command::Mode(command) => {
+            eprintln!("{}", cmd::level::deprecation("brok mode", "brok level"));
+            cmd::level::run(&cwd, command)
+        }
         Command::Trust(args) => cmd::trust::run(&cwd, &args),
+        Command::Secret(command) => cmd::secret::run(&cwd, command),
         Command::Memory(command) => cmd::memory::run(&cwd, command).await,
         Command::Link(command) => cmd::link::run(&cwd, command).await,
         Command::Workspace(command) => cmd::workspace::run(&cwd, command).await,
@@ -229,6 +255,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Command::Shard(command) => cmd::shard::run(&cwd, command).await,
         Command::Model(command) => cmd::model::run(&cwd, command).await,
+        Command::Llm(command) => cmd::llm::run(&cwd, command).await,
         Command::Bus(command) => cmd::bus::run(&cwd, command).await,
     };
     done.map(|()| ExitCode::SUCCESS)
@@ -251,11 +278,14 @@ fn command_name(command: &Command) -> &'static str {
         Command::Restart => "restart",
         Command::Logs(_) => "logs",
         Command::Run(_) => "run",
+        Command::Recommend(_) => "recommend",
         Command::Status(_) => "status",
         Command::Setup(_) => "setup",
         Command::Config(_) => "config",
         Command::Isolate(_) => "isolate",
+        Command::Level(_) => "level",
         Command::Mode(_) => "mode",
+        Command::Secret(_) => "secret",
         Command::Memory(_) => "memory",
         Command::Link(_) => "link",
         Command::Workspace(_) => "workspace",
@@ -271,6 +301,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Completions { .. } => "completions",
         Command::Shard(_) => "shard",
         Command::Model(_) => "model",
+        Command::Llm(_) => "llm",
         Command::Bus(_) => "bus",
     }
 }

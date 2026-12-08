@@ -71,6 +71,24 @@ fn own_repository(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim_end().to_owned())
 }
 
+/// Whether `git add -A` or `git commit -a` would take the file `path`, written
+/// or not: it is in a work tree, and tracked or not ignored. `false` when git
+/// cannot tell (no repository, no git).
+pub fn would_commit(path: &Path) -> bool {
+    let Some(dir) = path.ancestors().skip(1).find(|dir| dir.is_dir()) else { return false };
+    // Asked where the file really is: git does not follow a link in a path.
+    let (Ok(rest), Ok(real)) = (path.strip_prefix(dir), crate::workspace::dunce_canonicalize(dir)) else {
+        return false;
+    };
+    let mut command = Command::new("git");
+    for name in REPOSITORY_VARIABLES {
+        command.env_remove(name);
+    }
+    let output = command.arg("-C").arg(real).args(["check-ignore", "-q", "--"]).arg(rest).output();
+    // 0 is ignored, 1 is not, anything else is no answer.
+    output.is_ok_and(|output| output.status.code() == Some(1))
+}
+
 /// Whether `dir` is inside a git work tree.
 pub fn is_repository(dir: &Path) -> bool {
     run(dir, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|out| out == "true")

@@ -70,11 +70,25 @@ pub fn detect(root: &Path) -> Vec<Agent> {
     agents
 }
 
-/// Exports every skill of `catalog` into each distinct directory. Returns
-/// the directories written with the number of skills in each.
-pub fn export_skills(catalog: &Catalog, dirs: &[PathBuf]) -> Result<Vec<(PathBuf, usize)>> {
+/// Fails when a link takes `path`, a file or folder of the project, out of it:
+/// the repository chose the link, and what brok writes or reads there would be
+/// somebody else's.
+fn stays_in_project(root: &Path, path: &Path) -> Result<()> {
+    if !brok_core::fsutil::leads_inside(root, path) {
+        bail!("{} is a link that leads out of the project; replace it with a real file or folder", path.display());
+    }
+    Ok(())
+}
+
+/// Exports every skill of `catalog` into each distinct directory of the
+/// project at `root`. Returns the directories written with the number of
+/// skills in each.
+pub fn export_skills(root: &Path, catalog: &Catalog, dirs: &[PathBuf]) -> Result<Vec<(PathBuf, usize)>> {
     let unique: BTreeSet<&PathBuf> = dirs.iter().collect();
     let mut written = Vec::new();
+    for dir in &unique {
+        stays_in_project(root, dir)?;
+    }
     for dir in unique {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         let mut count = 0;
@@ -142,6 +156,7 @@ pub fn configure_mcp(root: &Path, agent: Agent) -> Result<Option<McpSetup>> {
         Agent::Vscode => ("servers", server(true)),
     };
     let Some(file) = mcp_file(root, agent) else { return Ok(None) };
+    stays_in_project(root, &file)?;
     Ok(Some(McpSetup::Written(merge_server(&file, key, entry)?)))
 }
 
@@ -182,6 +197,302 @@ pub fn mcp_configured(root: &Path, agent: Agent) -> Option<bool> {
     Some(value.get(key).and_then(|s| s.get("brokspace")).is_some())
 }
 
+impl Agent {
+    /// Stable identifier, as `--agent`, `--enable` and JSON use it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Agent::Claude => "claude",
+            Agent::Agents => "agents",
+            Agent::Cursor => "cursor",
+            Agent::Vscode => "vscode",
+            Agent::Codex => "codex",
+        }
+    }
+}
+
+/// Connection status of one coding agent in a workspace.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct AgentStatus {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// Looks installed on this machine or used in this workspace.
+    pub detected: bool,
+    /// Brok is connected: the MCP entry is registered (or, for the portable
+    /// skills folder, brok skills are exported). `null` when brok cannot
+    /// tell, because the agent keeps MCP servers in user settings (Codex).
+    pub connected: Option<bool>,
+    /// The project file holding this agent's MCP servers (workspace relative,
+    /// or `~/...` for user settings); `null` when the agent has none.
+    pub config_path: Option<String>,
+    /// The brokspace MCP server is registered in `config_path`.
+    pub mcp: bool,
+    /// The folder the agent reads skills from (workspace relative).
+    pub skills_dir: Option<String>,
+    /// Number of brok-managed skills exported in `skills_dir`.
+    pub skills: usize,
+}
+
+/// Status of every supported agent. Reads only the project MCP files brok
+/// writes; in the home directory it only checks whether agent folders exist
+/// (in `detect`), and opens no file there.
+pub fn status(root: &Path) -> Vec<AgentStatus> {
+    let detected = detect(root);
+    let shown = |path: &Path| brok_core::fsutil::to_workspace_relative(root, path);
+    Agent::ALL
+        .iter()
+        .map(|&agent| {
+            let mcp = mcp_configured(root, agent) == Some(true);
+            let skills_dir = agent.skills_dir(root, false);
+            let skills = managed_skills(&skills_dir).len();
+            let connected = match agent {
+                Agent::Codex => None,
+                Agent::Agents => Some(skills > 0),
+                _ => Some(mcp),
+            };
+            let config_path = match agent {
+                Agent::Codex => Some("~/.codex/config.toml".to_owned()),
+                _ => mcp_file(root, agent).and_then(|f| shown(&f)),
+            };
+            AgentStatus {
+                id: agent.id(),
+                name: agent.label(),
+                detected: detected.contains(&agent),
+                connected,
+                config_path,
+                mcp,
+                skills_dir: shown(&skills_dir),
+                skills,
+            }
+        })
+        .collect()
+}
+
+/// Skill folders in `dir` that brok exported (they carry the managed marker).
+fn managed_skills(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut found: Vec<PathBuf> =
+        entries.flatten().map(|e| e.path()).filter(|p| p.join(brok_core::fsutil::MANAGED_MARKER).is_file()).collect();
+    found.sort();
+    found
+}
+
+/// What disabling an agent removed.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Removed {
+    /// The MCP file the brokspace entry was removed from (workspace relative).
+    pub mcp: Option<String>,
+    /// Number of brok-managed Quick Skill folders removed.
+    pub skills: usize,
+    /// Brok-managed Quick Skills left in the shared `.agents/skills/` folder,
+    /// which Cursor, VS Code and Codex also read: `--disable agents` removes them.
+    pub skills_left: usize,
+}
+
+/// Disconnects brok from one agent, removing only what brok added: the
+/// `brokspace` MCP entry and the skill folders carrying the managed marker.
+/// Other servers, settings and hand-written skills are untouched. Skills
+/// are removed from the agent's own folder only: the shared `.agents/skills/`
+/// folder (also read by Cursor, VS Code and Codex) is cleared by disabling
+/// `agents`. Idempotent.
+pub fn disable(root: &Path, agent: Agent) -> Result<Removed> {
+    let mut removed = Removed::default();
+    if let (Some(file), Some(key)) = (mcp_file(root, agent), mcp_key(agent)) {
+        stays_in_project(root, &file)?;
+        if remove_server(&file, key)? {
+            removed.mcp = brok_core::fsutil::to_workspace_relative(root, &file);
+        }
+    }
+    if matches!(agent, Agent::Claude | Agent::Agents) {
+        stays_in_project(root, &agent.skills_dir(root, false))?;
+        for dir in managed_skills(&agent.skills_dir(root, false)) {
+            std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
+            removed.skills += 1;
+        }
+    } else {
+        removed.skills_left = managed_skills(&agent.skills_dir(root, false)).len();
+    }
+    Ok(removed)
+}
+
+fn mcp_key(agent: Agent) -> Option<&'static str> {
+    match agent {
+        Agent::Claude | Agent::Cursor => Some("mcpServers"),
+        Agent::Vscode => Some("servers"),
+        Agent::Agents | Agent::Codex => None,
+    }
+}
+
+/// Removes the `brokspace` entry under `key`. Returns whether it was there.
+/// The file is kept even when no server is left: brok cannot tell a file it
+/// created from one the user had with an empty `key` object.
+fn remove_server(path: &Path, key: &str) -> Result<bool> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Ok(false) };
+    let mut document: Value = serde_json::from_str(&text).with_context(|| {
+        format!("{} is not plain JSON (comments?); remove the brokspace server by hand", path.display())
+    })?;
+    let Some(servers) = document.get_mut(key).and_then(Value::as_object_mut) else { return Ok(false) };
+    if servers.remove("brokspace").is_none() {
+        return Ok(false);
+    }
+    brok_core::fsutil::write_atomic(path, format!("{}\n", serde_json::to_string_pretty(&document)?).as_bytes())?;
+    Ok(true)
+}
+
+/// An MCP server declared in one of the workspace's agent configs.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct DeclaredServer {
+    pub name: String,
+    /// The agent config declaring it (workspace relative).
+    pub source: String,
+    /// `stdio`, `http`, `sse` or what the file says.
+    pub transport: String,
+    /// This is the brokspace server.
+    pub brok: bool,
+    /// `available` (stdio command found), `missing` (stdio command not
+    /// found), `unchecked` (remote servers are not contacted) or `unparsed`
+    /// (the file could not be read as JSON or JSONC; `name` is empty).
+    pub status: &'static str,
+}
+
+/// The only fields of a declared server brok deserializes: `env`, `headers`
+/// and other values that may carry credentials are skipped while parsing.
+#[derive(serde::Deserialize)]
+struct ServerFields {
+    #[serde(rename = "type")]
+    transport: Option<String>,
+    command: Option<String>,
+}
+
+/// MCP servers declared in the project MCP files of every agent. Only the
+/// names, transports and commands are kept: `env`, `headers` and other
+/// values that may carry credentials are never kept or reported.
+pub fn declared_servers(root: &Path) -> Vec<DeclaredServer> {
+    let mut found = Vec::new();
+    for agent in [Agent::Claude, Agent::Cursor, Agent::Vscode] {
+        let (Some(file), Some(key)) = (mcp_file(root, agent), mcp_key(agent)) else { continue };
+        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        let source = brok_core::fsutil::to_workspace_relative(root, &file).unwrap_or_default();
+        let parsed = parse_servers(&text, key).or_else(|| parse_servers(&strip_jsonc(&text), key));
+        let Some(servers) = parsed else {
+            found.push(DeclaredServer {
+                name: String::new(),
+                source,
+                transport: String::new(),
+                brok: false,
+                status: "unparsed",
+            });
+            continue;
+        };
+        for (name, entry) in servers {
+            let transport =
+                entry.transport.unwrap_or_else(|| if entry.command.is_some() { "stdio" } else { "http" }.to_owned());
+            let status = match entry.command.as_deref() {
+                // `./bin/server` or `node_modules/.bin/x`: relative to the workspace.
+                Some(c) if Path::new(c).is_absolute() || c.contains('/') || c.contains('\\') => {
+                    if root.join(c).is_file() { "available" } else { "missing" }
+                }
+                Some(c) => {
+                    if on_path(c) {
+                        "available"
+                    } else {
+                        "missing"
+                    }
+                }
+                None => "unchecked",
+            };
+            found.push(DeclaredServer { brok: name == "brokspace", name, source: source.clone(), transport, status });
+        }
+    }
+    found
+}
+
+/// The `key` object of an MCP file, keeping only [`ServerFields`]; every
+/// other field is skipped by the deserializer, never stored.
+fn parse_servers(text: &str, key: &str) -> Option<std::collections::BTreeMap<String, ServerFields>> {
+    #[derive(serde::Deserialize)]
+    struct McpFile {
+        #[serde(rename = "mcpServers")]
+        mcp_servers: Option<std::collections::BTreeMap<String, ServerFields>>,
+        servers: Option<std::collections::BTreeMap<String, ServerFields>>,
+    }
+    let file: McpFile = serde_json::from_str(text).ok()?;
+    if key == "servers" { file.servers } else { file.mcp_servers }
+}
+
+/// JSONC (comments, trailing commas) to JSON, leaving strings untouched.
+fn strip_jsonc(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        if in_string {
+            out.push(c);
+            if c == '\\' {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match (c, chars.peek()) {
+            ('"', _) => {
+                in_string = true;
+                out.push(c);
+            }
+            ('/', Some('/')) => {
+                while chars.peek().is_some_and(|&n| n != '\n') {
+                    chars.next();
+                }
+            }
+            ('/', Some('*')) => {
+                chars.next();
+                let mut last = ' ';
+                for n in chars.by_ref() {
+                    if last == '*' && n == '/' {
+                        break;
+                    }
+                    last = n;
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    drop_trailing_commas(&out)
+}
+
+/// Removes commas followed only by whitespace and `}` or `]`, outside strings.
+fn drop_trailing_commas(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut in_string = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_string {
+            if c == '\\' && i + 1 < chars.len() {
+                out.push(c);
+                i += 1;
+                out.push(chars[i]);
+            } else {
+                in_string = c != '"';
+                out.push(c);
+            }
+        } else if c == ',' {
+            let next = chars[i + 1..].iter().find(|n| !n.is_whitespace());
+            if !matches!(next, Some('}' | ']')) {
+                out.push(c);
+            }
+        } else {
+            in_string = c == '"';
+            out.push(c);
+        }
+        i += 1;
+    }
+    out
+}
+
 /// Whether an executable is reachable through `PATH`.
 pub fn on_path(program: &str) -> bool {
     let names: Vec<String> = if cfg!(windows) {
@@ -191,6 +502,11 @@ pub fn on_path(program: &str) -> bool {
     };
     std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| names.iter().any(|n| dir.join(n).is_file())))
+}
+
+/// The home directory, when one is set.
+pub fn home() -> Option<PathBuf> {
+    home_dir()
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -230,7 +546,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let catalog = Catalog::builtin();
         let dirs = [Agent::Agents, Agent::Cursor, Agent::Claude].map(|a| a.skills_dir(dir.path(), false));
-        let written = export_skills(&catalog, &dirs).unwrap();
+        let written = export_skills(dir.path(), &catalog, &dirs).unwrap();
         assert_eq!(written.len(), 2, "cursor shares .agents/skills");
         assert!(dir.path().join(".claude/skills/tdd/SKILL.md").is_file());
         assert!(dir.path().join(".agents/skills/brok-context/agents/openai.yaml").is_file());
@@ -254,5 +570,82 @@ mod tests {
             assert!(root.join(file).is_file(), "{file}");
         }
         assert_eq!(planned_files(root, &[Agent::Codex], false, true), Vec::<String>::new());
+    }
+
+    #[test]
+    fn enable_then_disable_removes_only_what_brok_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join(".mcp.json"), r#"{"mcpServers":{"other":{"command":"x","env":{"TOKEN":"s"}}}}"#)
+            .unwrap();
+        std::fs::create_dir_all(root.join(".claude/skills/mine")).unwrap();
+        std::fs::write(root.join(".claude/skills/mine/SKILL.md"), "hand written").unwrap();
+        let catalog = Catalog::builtin();
+        for _ in 0..2 {
+            export_skills(root, &catalog, &[Agent::Claude.skills_dir(root, false)]).unwrap();
+            configure_mcp(root, Agent::Claude).unwrap();
+            configure_mcp(root, Agent::Vscode).unwrap();
+        }
+        let claude = status(root).into_iter().find(|s| s.id == "claude").unwrap();
+        assert_eq!(claude.connected, Some(true));
+        assert_eq!(claude.config_path.as_deref(), Some(".mcp.json"));
+        assert!(claude.skills > 0);
+
+        let servers = declared_servers(root);
+        assert!(servers.iter().any(|s| s.name == "other" && s.transport == "stdio" && !s.brok));
+        assert!(servers.iter().any(|s| s.brok && s.source == ".vscode/mcp.json"));
+        assert!(!serde_json::to_string(&servers).unwrap().contains("TOKEN"), "env is never reported");
+
+        let first = disable(root, Agent::Claude).unwrap();
+        assert_eq!(first.mcp.as_deref(), Some(".mcp.json"));
+        assert_eq!(disable(root, Agent::Claude).unwrap(), Removed::default(), "idempotent");
+        let value: Value = serde_json::from_str(&std::fs::read_to_string(root.join(".mcp.json")).unwrap()).unwrap();
+        assert_eq!(value["mcpServers"]["other"]["env"]["TOKEN"], "s");
+        assert!(value["mcpServers"].get("brokspace").is_none());
+        assert!(root.join(".claude/skills/mine/SKILL.md").is_file(), "hand-written skills stay");
+        assert!(!root.join(".claude/skills/tdd").exists());
+
+        disable(root, Agent::Vscode).unwrap();
+        let vscode: Value =
+            serde_json::from_str(&std::fs::read_to_string(root.join(".vscode/mcp.json")).unwrap()).unwrap();
+        assert_eq!(vscode, json!({ "servers": {} }), "the user's file is kept");
+        let after = status(root);
+        assert_eq!(after.iter().find(|s| s.id == "claude").unwrap().connected, Some(false));
+        assert_eq!(after.iter().find(|s| s.id == "codex").unwrap().connected, None);
+    }
+
+    #[test]
+    fn shared_skills_left_by_disable_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        export_skills(root, &Catalog::builtin(), &[Agent::Cursor.skills_dir(root, false)]).unwrap();
+        configure_mcp(root, Agent::Cursor).unwrap();
+        let removed = disable(root, Agent::Cursor).unwrap();
+        assert_eq!(removed.skills, 0);
+        assert!(removed.skills_left > 0);
+        assert_eq!(disable(root, Agent::Agents).unwrap().skills, removed.skills_left);
+    }
+
+    #[test]
+    fn declared_servers_handle_jsonc_relative_and_remote_servers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".vscode")).unwrap();
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(root.join("bin/server"), "").unwrap();
+        std::fs::write(
+            root.join(".vscode/mcp.json"),
+            "// servers\n{\"servers\": {\n  \"local\": {\"command\": \"./bin/server\"}, /* note */\n  \"gone\": {\"command\": \"bin/none\"},\n  \"remote\": {\"type\": \"sse\", \"url\": \"https://x//y\", \"headers\": {\"Authorization\": \"Bearer SECRET\"}},\n},}",
+        )
+        .unwrap();
+        std::fs::write(root.join(".mcp.json"), "{ not json").unwrap();
+        let servers = declared_servers(root);
+        let find = |name: &str| servers.iter().find(|s| s.name == name).unwrap();
+        assert_eq!(find("local").status, "available");
+        assert_eq!(find("gone").status, "missing");
+        assert_eq!((find("remote").transport.as_str(), find("remote").status), ("sse", "unchecked"));
+        assert!(servers.iter().any(|s| s.source == ".mcp.json" && s.status == "unparsed"));
+        assert!(!serde_json::to_string(&servers).unwrap().contains("SECRET"), "headers are never reported");
+        assert_eq!(strip_jsonc(r#"{"a": "b,}", "c": "//x",}"#), r#"{"a": "b,}", "c": "//x"}"#);
     }
 }

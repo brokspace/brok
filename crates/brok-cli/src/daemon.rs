@@ -121,6 +121,15 @@ async fn wait_started(client: &BrokClient, services: &[&str], timeout: Duration)
 /// Connects, starting the daemon in the background first when needed, and
 /// waits for the agent too: callers of this ask it something.
 pub async fn connect_or_start(workspace: &Workspace) -> Result<(BrokClient, Inbox)> {
+    connect_to_ask(workspace, None).await
+}
+
+/// [`connect_or_start`] for a question to `provider` (the default when
+/// `None`): an agent CLI is run by brok itself, so it answers without
+/// brok-agent on the bus.
+pub async fn connect_to_ask(workspace: &Workspace, provider: Option<&str>) -> Result<(BrokClient, Inbox)> {
+    let llm = &workspace.config().llm;
+    let by_cli = llm.providers.get(provider.unwrap_or(&llm.default)).is_some_and(|p| p.is_cli());
     if !is_running(workspace).await {
         ui::note("Starting brok in the background (stop it with `brok stop`)");
         start(workspace).await?;
@@ -129,8 +138,9 @@ pub async fn connect_or_start(workspace: &Workspace) -> Result<(BrokClient, Inbo
     wait_started(&connection.0, &[SYSTEM_AGENT], READY_TIMEOUT).await;
     // Without a subscriber the question would go nowhere and the caller would
     // wait for minutes.
-    if let Ok(status) =
-        connection.0.call::<DaemonStatus, DaemonStatusReply>(&DaemonStatus {}, Duration::from_secs(3)).await
+    if !by_cli
+        && let Ok(status) =
+            connection.0.call::<DaemonStatus, DaemonStatusReply>(&DaemonStatus {}, Duration::from_secs(3)).await
         && status.answers_asks == Some(false)
     {
         bail!("{}", nobody_answers(AgentState::of(workspace)));
@@ -166,7 +176,7 @@ impl AgentState {
 }
 
 /// What happened and the one thing to do next.
-fn nobody_answers(agent: AgentState) -> String {
+pub fn nobody_answers(agent: AgentState) -> String {
     let why = match agent {
         AgentState::Disabled => {
             "brok-agent is turned off in brok.yml. Run `brok config set shards.brok-agent.enabled true`, then `brok restart`"
@@ -206,7 +216,7 @@ pub async fn start(workspace: &Workspace) -> Result<u32> {
     crate::cmd::trust::warn_pending(workspace);
     let log_path = log_file(workspace);
     std::fs::create_dir_all(&workspace.paths().logs)?;
-    let log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path)?;
+    let log = brok_core::fsutil::open_append(&log_path).with_context(|| format!("opening {}", log_path.display()))?;
     let exe = std::env::current_exe().context("cannot locate the brok executable")?;
 
     let mut command = std::process::Command::new(exe);

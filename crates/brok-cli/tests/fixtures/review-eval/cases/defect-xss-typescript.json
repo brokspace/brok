@@ -1,0 +1,58 @@
+{
+ "id": "defect-xss-typescript",
+ "description": "Comment text written into the page as HTML.",
+ "languages": [
+  "typescript"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "src/comments.ts": [
+   "export interface Comment {",
+   "  author: string;",
+   "  body: string;",
+   "}"
+  ],
+  "src/comments.test.ts": [
+   "test('comment', () => {});"
+  ]
+ },
+ "head": {
+  "src/comments.ts": [
+   "export interface Comment {",
+   "  author: string;",
+   "  body: string;",
+   "}",
+   "",
+   "export function render(list: HTMLElement, comment: Comment): void {",
+   "  const item = document.createElement('li');",
+   "  item.innerHTML = `<b>${comment.author}</b> ${comment.body}`;",
+   "  list.appendChild(item);",
+   "}"
+  ],
+  "src/comments.test.ts": [
+   "test('comment', () => {});",
+   "test('render', () => {});"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "xss",
+    "path": "src/comments.ts",
+    "lines": [
+     8,
+     8
+    ],
+    "category": "security",
+    "description": "Author and body come from users and are written as HTML: stored cross-site scripting."
+   }
+  ]
+ }
+}

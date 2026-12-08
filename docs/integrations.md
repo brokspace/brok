@@ -2,8 +2,15 @@
 
 Brokspace stays small and plugs into the tools you already use.
 
+LLMs are reached through the OpenAI-compatible API, or through an installed
+agent CLI (Claude Code, Codex, Gemini CLI and similar) run as a subprocess that
+handles its own login (planned, [#426](https://github.com/brokspace/brok/issues/426)).
+Native vendor clients and reading other tools' credential files are
+[out of scope](../.out-of-scope/), with the reasons.
+
 | Integration | How | Setup |
 |---|---|---|
+| Editors: VS Code, and Cursor, Windsurf and other VS Code based editors through Open VSX | The [Brokspace extension](https://github.com/brokspace/vscode) (sidebar chat, memory, skills, shards, level) | install the extension |
 | Coding agents (Claude Code, Cursor, VS Code / Copilot, Codex) | MCP tools + skills | `brok setup agents` |
 | Local LLMs (Ollama, LM Studio) | OpenAI-compatible API | `brok setup llm` |
 | Hosted LLMs (Anthropic, DeepSeek, any OpenAI-compatible) | `llm.providers` in `brok.yml` | export the API key |
@@ -19,6 +26,41 @@ brok setup agents            # detects your agents and asks which to connect
 brok setup agents -a claude -a cursor --yes
 ```
 
+Skill folders and MCP files are written inside the project only: one that is a link leading out of it (a
+`.mcp.json` kept with your dotfiles, say) is refused, since a repository can commit such a link too.
+
+### Status, enable and disable
+
+```sh
+brok setup agents --status [--json]       # per agent: detected, connected, MCP entry, skills
+brok setup agents --enable cursor [--json]
+brok setup agents --disable cursor [--json]
+brok mcp status [--json]                  # brok MCP server readiness and declared servers
+```
+
+`--status --json` prints `{"agents": [{id, name, detected, connected, config_path, mcp, skills_dir, skills}]}`
+for `claude`, `agents`, `cursor`, `vscode` and `codex` (Windsurf and other agents are not covered yet).
+`skills` counts the Quick Skills brok exported; the field names `skills` and `skills_dir` are a stable API.
+`connected` is `null` for Codex, which keeps MCP servers in `~/.codex/config.toml`: brok opens no file in your
+home directory (detection only checks whether `~/.claude`, `~/.cursor` and `~/.codex` exist).
+
+`--enable` and `--disable` are idempotent and cannot be combined with `-a/--agent`. Disabling removes only what
+brok added: the `brokspace` MCP entry (other servers and settings stay, and the file is kept even when no server is
+left) and Quick Skill folders carrying the `.brokspace-managed` marker. Quick Skills are removed from the agent's
+own folder only: `.agents/skills/` is shared by Cursor, VS Code and Codex, so it is cleared with
+`--disable agents`; `--disable cursor|vscode|codex --json` reports how many stay there as `removed.skills_left`.
+For Codex, `--enable codex --json` adds `manual: {file, snippet}` (the entry to add by hand) and
+`--disable codex --json` adds `manual: {file, remove}`; other agents report `manual: null`.
+
+`brok mcp status --json` prints `{"brok": {startable, command, on_path, workspace, daemon}, "servers": [...]}`.
+`startable` is a heuristic, nothing is started: `brok` is on `PATH` and the folder is a workspace, so agents can
+start `brok mcp` here; the daemon only makes search faster. Each declared server (from `.mcp.json`,
+`.cursor/mcp.json`, `.vscode/mcp.json`, JSONC accepted) lists `name`, `source`, `transport`, `brok` and `status`:
+`available` or `missing` for a stdio command (a command with a `/` is resolved from the workspace root),
+`unchecked` for remote servers, which are never contacted, and `unparsed` (with an empty `name`) for a file
+brok could not read. Only `type` and `command` are kept from each entry: `env`, `headers` and other values are
+never kept or reported.
+
 For each agent it does two things.
 
 **1. MCP server.** Registers `brok mcp` (a stdio
@@ -32,7 +74,7 @@ agent gets these tools:
 | `brok_memory_save` | Saves a [memory](memory.md) (decision, fact, note, handoff) for later sessions |
 | `brok_memory_search` | Searches the memories of this workspace, your global ones and the linked workspaces' |
 | `brok_memory_recent` | The latest memories: agents call it at the start of a task to catch up |
-| `brok_mode` | The developer's [collaboration mode](collaboration-modes.md) and the policy to follow |
+| `brok_level` | The developer's [level](levels.md) (Guided, Copilot, Autonomous) and the policy to follow |
 
 | Agent | File written |
 |---|---|
@@ -71,10 +113,10 @@ Editor extensions, scripts and CI read brok through
 
 | Command | Output |
 |---|---|
-| `brok status --json` | One document: `version`, `initialized`, `root`, `daemon.running`, `backends`, `embeddings`, `llm` (`provider`, `model`, `base_url`), `index[]` (`tier`, `path`, `files`, `chunks`, `backend`, `semantic`, `embedded`, `waiting`), `readiness` ([below](#readiness)), `shards[]` (`name`, `version`, `description`, `state`, `source`), `links[]` (as `brok link list --json`), `memory` (`enabled`, `sessions`, `global`, `counts.private`, `counts.shared`, `counts.global`). Present only when they apply: `members[]` (`id`, `root`, `state`, `has_brokspace`, `git`, and `indexed` for a member brok indexes itself), `isolated`, `shard_log`, `llm.fallback`. Outside a workspace: `{"version": ..., "initialized": false}`. |
+| `brok status --json` | One document: `version`, `initialized`, `root`, `daemon.running`, `backends`, `embeddings`, `llm` (`provider`, `model`, `base_url`), `index[]` (`tier`, `path`, `files`, `chunks`, `backend`, `semantic`, `embedded`, `waiting`), `readiness` ([below](#readiness)), `shards[]` (`name`, `version`, `description`, `state`, `source`), `links[]` (as `brok link list --json`), `memory` (`enabled`, `sessions`, `global`, `counts.private`, `counts.shared`, `counts.global`). Present only when they apply: `members[]` (`id`, `root`, `state`, `has_brokspace`, `git`, and `indexed` for a member brok indexes itself), `isolated`, `shard_log`, `llm.fallback` (the first fallback) and, with more than one, `llm.fallback_chain` (all of them, in order). Outside a workspace: `{"version": ..., "initialized": false}`. |
 | `brok search <query> --json` | One document: `hits[]` with `path`, `start_line`, `end_line`, `kind`, `symbol`, `score`, `content`, `partition` (`@<link>` for linked workspaces, `memory` for memories). |
 | `brok skill list --json` | One array: `name`, `description`, `user_invoked`, `source`, `bucket` per skill. |
-| `brok memory list --json` | One array of memories: `id`, `title`, `kind`, `scope`, `tags`, `created`, `updated`, `source`, `body`, `path`. `brok memory add/show ... --json` print one. |
+| `brok memory list --json` | One array of memories: `id`, `title`, `kind`, `scope`, `tags`, `created`, `updated`, `source`, `body`, `path`, and `warnings` when the file is [one brok does not rewrite](memory.md#files-brok-does-not-rewrite) because its front matter is invalid. `brok memory add/show ... --json` print one. |
 | `brok memory search <query> --json` | One array of hits, shaped like `brok search` hits (`kind: "memory"`, the title as `symbol`). |
 | `brok link list --json` | One array: `name`, `kind` (`local`, `git`), `root`, `path`, `git`, `branch`, `description`, `memory`, `index` (`own`, `managed`), `exists`, `files`, `chunks`, `error`. |
 | `brok link add/remove/sync ... --json` | One document (`sync`: one result per link with `commit`, `files_indexed` or `error`). |
@@ -84,7 +126,7 @@ Editor extensions, scripts and CI read brok through
 | `brok verify --json` | One document ([format](configuration.md#json-output)). |
 | `brok review --report [FILE]` | One review report ([format](pr-intelligence/report.md)); `--format sarif` writes SARIF 2.1.0. Exit codes 0, 1, 2, 3 as `brok verify`. |
 | `brok workspace export --format json` | The [handover document](meta-workspace.md#handing-a-workspace-over) as one document. |
-| `brok mode current --json`, `brok mode list --json` | One document: `mode`, `focus`, `source` (`request`, `workspace`, `user`; all `null` when no mode is set) / `modes[]` (`name`, `summary`, `current`) and `focuses[]` ([collaboration modes](collaboration-modes.md)). |
+| `brok level current --json`, `brok level list --json` | One document: `level`, `number`, `focus`, `source` (`request`, `workspace`, `user`; all `null` when no level is set) / `levels[]` (`name`, `number`, `summary`, `current`) and `focuses[]` ([levels](levels.md)). |
 | `brok config get [key] --json` | The configuration (or one key) as JSON; change it with `brok config set <key> <value>`. |
 | `brok ask ... --json`, `brok review --json`, `brok skill run ... --json` | A stream, one JSON event per line (see below). |
 
@@ -128,7 +170,51 @@ Streaming events:
 
 When the [fallback model](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out) answered
 instead of the provider that was asked, the `done` event also has `"fallback_from": "<provider>"`. When a [workflow](local-llm.md#several-models-for-one-answer) answered, it also has
-`"steps": [{"role": "reviewer", "provider": "ollama", "model": "qwen2.5-coder:7b", "ok": true}]`: names only.
+`"steps": [{"role": "reviewer", "provider": "ollama", "model": "qwen2.5-coder:7b", "ok": true}]`: names only. When the provider reported its token counts, it has
+`"usage": {"input_tokens": 1200, "output_tokens": 80}`: counts only, summed over every model call of a workflow.
+Without `--json`, the counts follow the sources on stderr as `Tokens: 1200 in, 80 out`.
+
+### Step events (`--events v1`)
+
+`brok ask --json --events v1` (and `brok skill run --json --events v1`) adds a `step` event when each
+stage starts and ends. Without `--events` the stream is unchanged, so older clients keep working;
+`status --json` lists the schema versions this brok knows in `"ask_events": ["v1"]`.
+
+```json
+{"type": "step", "id": "search", "kind": "read", "label": "Search the workspace index", "state": "running"}
+{"type": "step", "id": "search", "kind": "read", "label": "Search the workspace index", "state": "done", "duration_ms": 3}
+{"type": "step", "id": "model", "kind": "network", "label": "Answer with claude (agent CLI)", "state": "running"}
+```
+
+`kind` is `read` or `network` (`write` is reserved: no step changes files today), `state` is
+`running`, `done` or `failed`, and a failed step has a `detail` with the error, secrets masked and cut
+to 300 characters. When brok-agent answers, it searches the index, reads memories and calls the model
+itself, so that is a single `model` step; when an [agent CLI](local-llm.md) answers, brok searches
+first (`search`) and then runs the CLI (`model`). Treat an `id` or `kind` you do not know as
+informational. `label` is English text for terminals and logs: an editor or app shows its own
+translated text (Brazilian Portuguese included) chosen by `id` and `kind`, and falls back to `label`
+only for an `id` it does not know. Events carry labels and timings only, never the question, the
+context or the answer. A `detail` is the error as brok received it: brok masks secrets, but an error
+written by a model server or agent CLI may quote part of what it was sent, so show it to the user
+rather than logging it somewhere shared. `tool` and `approval_required` events come with the first
+tool that writes (none exists yet, see [#152](https://github.com/brokspace/brok/issues/152)).
+
+### Run events on the bus
+
+Every answer a user asks for (`brok ask`, `brok skill run`, with or without `--json`) is announced on
+the bus topic `brok:run.event`, with the shape of brok-agent's named runs on `agent:run.event`, so a
+client follows both the same way (answers brok collects for itself, such as commit messages, are not).
+Abridged, with ids shortened:
+
+```json
+{"type": "run", "event": "started", "run": {"id": "848f...", "name": "ask", "state": "running", "created_at_ms": 1796585015125, "started_at_ms": 1796585015125}}
+{"type": "step", "run_id": "848f...", "id": "search", "kind": "read", "label": "Search the workspace index", "state": "done", "duration_ms": 0}
+{"type": "run", "event": "finished", "run": {"id": "848f...", "name": "ask", "state": "done", "created_at_ms": 1796585015125, "started_at_ms": 1796585015125, "ended_at_ms": 1796585015126, "step": {"id": "model", "kind": "network", "label": "Answer with claude (agent CLI)", "state": "done", "duration_ms": 1}}}
+```
+
+`name` is the Quick Skill followed, or `ask`. `event` is `started`, `finished` or `failed` (with
+`run.error`, masked; `run.step` is then the step that failed, without its `detail`); these runs cannot be paused or stopped over the bus: stop the command. Watch
+them with `brok bus tail brok:run.event`.
 
 A failure ends the stream with a non-zero exit code and the message on
 stderr. Follow-up questions pass the conversation so far:

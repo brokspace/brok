@@ -262,11 +262,11 @@ fn enum_text<T: serde::Serialize>(value: &T) -> String {
 }
 
 /// `value` as Markdown text: characters that format, link or embed HTML are
-/// escaped (with `[` escaped, no link or image can start), and line breaks
-/// become spaces.
+/// escaped (with `[` escaped, no link or image can start), line breaks become
+/// spaces, and nothing mentions anyone or refers to an issue.
 fn text(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
-    for c in value.chars() {
+    for c in unlinked(value).chars() {
         match c {
             '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '#' | '|' | '~' | '&' => {
                 out.push('\\');
@@ -275,6 +275,42 @@ fn text(value: &str) -> String {
             '\n' | '\r' => out.push(' '),
             c if c.is_control() => out.push_str(&c.escape_unicode().to_string()),
             c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Invisible, and no line break: GitHub links nothing across it.
+const JOINER: char = '\u{2060}';
+
+/// `value` with a [`JOINER`] wherever GitHub would otherwise read a mention, a
+/// reference or math, which it does after decoding any escape: after `@`,
+/// `#` and `GH-`, before the number of an issue, pull request or discussion
+/// URL, and around `$`. The PR review publisher does the same.
+fn unlinked(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for (at, c) in value.char_indices() {
+        let end = at + c.len_utf8();
+        let numbered = |words: &[&str]| {
+            value[end..].starts_with(|next: char| next.is_ascii_digit())
+                && words.iter().any(|word| {
+                    let before = &value.as_bytes()[..end];
+                    before.len() >= word.len()
+                        && before[before.len() - word.len()..].eq_ignore_ascii_case(word.as_bytes())
+                })
+        };
+        if c == '$' {
+            out.push(JOINER);
+        }
+        out.push(c);
+        let breaks = match c {
+            '@' | '#' | '$' => true,
+            '-' => numbered(&["gh-"]),
+            '/' => numbered(&["issues/", "pull/", "discussions/"]),
+            _ => false,
+        };
+        if breaks {
+            out.push(JOINER);
         }
     }
     out
@@ -449,6 +485,23 @@ mod tests {
         assert_eq!(code("a`b|c"), "`a'b\\|c`");
         assert!(fenced("x ``` y").starts_with("````text\n"));
         assert!(fenced("plain").starts_with("```text\n"));
+    }
+
+    #[test]
+    fn markdown_mentions_and_references_nothing() {
+        for (value, escaped) in [
+            ("@octocat", "@\u{2060}octocat"),
+            ("a@example.com", "a@\u{2060}example.com"),
+            ("#1 o/r#2", "\\#\u{2060}1 o/r\\#\u{2060}2"),
+            ("GH-3 gh-4", "GH-\u{2060}3 gh-\u{2060}4"),
+            ("github.com/o/r/Issues/5", "github.com/o/r/Issues/\u{2060}5"),
+            ("//x/o/r/pull/6 discussions/7", "//x/o/r/pull/\u{2060}6 discussions/\u{2060}7"),
+            ("$x$", "\u{2060}$\u{2060}x\u{2060}$\u{2060}"),
+            // Nothing to link: left as it is, non-ASCII included.
+            ("é-1 src/2024/a.rs gh-x", "é-1 src/2024/a.rs gh-x"),
+        ] {
+            assert_eq!(text(value), escaped, "{value}");
+        }
     }
 
     #[test]

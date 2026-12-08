@@ -122,6 +122,23 @@ and model files are fetched by hand and checksum verified. A pure-Rust inference
 limits are in brok-agent's `docs/task-classifier.md`: it adds about 430 MB of memory (int8) and abstains on most
 requests. The `brok model` download command and shipping it in releases wait for brokspace/brok-agent#93.
 
+## Addendum, 2026-12-07: ordered fallback chain
+
+brokspace/brok#419. `llm.fallback` is one provider name or an ordered list of them, every one on this machine
+(`runs_here`). A hosted fallback stays out of scope (`.out-of-scope/hosted-llm-fallback.md`).
+
+- brok-agent asks the provider chosen for the question, then each entry of the list, skipping that provider and
+  any it was not given. It moves on only before the answer starts, and only on quota or rate limit, unreachable
+  (connection failure, HTTP 502 or 503) or timeout (nothing from the server for 120 s, HTTP 408 or 504).
+  Every other error ends the question. The last entry has no timeout, so a setup without fallbacks behaves as
+  before.
+- The 120 s limit is a constant, not a setting. It measures silence, not the first word: a model that is
+  sending (reasoning, keep-alives) is not abandoned.
+- The handover to shards stays additive: `llm.fallback` is the first name, as agents up to 0.10.0 expect, and
+  `llm.fallback_chain` holds the list when there is more than one.
+- Point 9 says the fallback applies per workflow step. brok-agent does not do that: review and panel steps ask
+  their provider only. The chain covers single answers and Quick Skill sequences.
+
 ## Flow
 
 ```text

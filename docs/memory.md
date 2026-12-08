@@ -54,6 +54,49 @@ createOrder can be retried safely: it returns the existing order for a cart.
 A Markdown file without front matter works too: its first heading becomes
 the title.
 
+### What a rewrite keeps
+
+Replacing a memory (`brok memory add --id <id>`, or `brok_memory_save` with
+`id`) sets the title, body, kind, tags, source and update time from what you
+pass. The creation time stays, and so does every other key of the front
+matter, in all four scopes: yours, another tool's or one a newer brok wrote.
+In the `obsidian` scope brok also owns `id`, `related`, `files` and
+`brok_export` (set by `memory export`, see [obsidian.md](obsidian.md)), and
+keeps your `aliases`.
+
+- **Kinds.** A `kind` brok does not know reads as `note`. It stays in the file
+  unless you choose a kind (`--kind`, or `kind` over MCP).
+- **Not kept:** comments, the order of the keys and the YAML formatting. brok
+  writes the values again in its own style, so quote a value that must stay
+  text, such as `"1.10"`.
+- **Copies.** `brok memory export --obsidian` copies the keys of brok only.
+  Properties already in the vault note stay.
+
+Versions up to 0.21 delete unknown keys when they replace a `private`,
+`shared` or `global` memory.
+
+### Files brok does not rewrite
+
+brok reads these files and searches them, but does not replace them. `brok
+memory add --id`, `brok_memory_save` with `id` and `brok memory export
+--obsidian` fail with a message that names the file and the problem, and leave
+it as it is. Export still copies the other memories.
+
+- **Invalid front matter:** YAML that does not parse, a duplicated key, git
+  conflict markers, or an opening `---` followed by a property and never
+  closed by a line that is exactly `---`. As before, brok may ignore the keys
+  of such a front matter (the title then comes from a heading or the file
+  name). `brok memory show` and `brok doctor` say what is wrong, and `brok
+  memory list`, `add` and `show --json` carry it in `warnings`. Fix the file in
+  an editor.
+- **A newer version:** a `brok_schema` number higher than 1, written by a
+  later brok. Update brok.
+- **A file that cannot be read** as UTF-8 text.
+
+A Markdown file without front matter is not one of them, also when it starts
+with a `---` rule. `brok memory forget` still works on all of them: it moves or
+deletes the file without changing it.
+
 ### How memories are captured
 
 - **By you**, with `brok memory add` or in your editor.

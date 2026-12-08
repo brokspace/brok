@@ -32,7 +32,8 @@ workspace** in a temporary directory, with its own user configuration (your
 | `review` | 10 `brok review --report` runs on a change to one function, with a current index (the analyzers and the review context); `p50_ms` and `p95_ms` include process startup |
 | `multi-repo` | the first index of a workspace with 3 nested repositories and 1 submodule |
 | `multi-workspace-idle` | 3 workspaces running their daemons at once |
-| `llm-answer` | **skipped**: needs a configured LLM; token accounting is brokspace/brok-agent#23 |
+| `model-cache` | size of the embedding model cache shared by all workspaces, as `brok storage` reports it |
+| `llm-answer` | one `brok ask --json` with a fixed question; `input_tokens` and `output_tokens` are the counts the provider reported. Runs only with `--llm` (skipped otherwise, as in CI) |
 
 The default mode is **text only** (`embeddings.enabled: false`): it is
 offline and reproducible. `--semantic` also downloads the embedding model once
@@ -42,6 +43,19 @@ offline and reproducible. `--semantic` also downloads the embedding model once
 you measure a local build. `--set key=value` (repeatable) applies a `brok.yml`
 key after `init`, for A/B runs such as
 `--set shards.brok-agent.settings.watch=polling`.
+
+`llm-answer` needs a model, so it runs only with `--llm`, together with
+`--with-agent` and a provider set through `--set`, for example a local Ollama:
+
+```sh
+brok-bench run --with-agent --llm --only init,llm-answer \
+  --set llm.default=local \
+  --set llm.providers.local.base_url=http://localhost:11434/v1 \
+  --set llm.providers.local.model=qwen2.5-coder:7b
+```
+
+The report holds only the counts, never the question or the answer. A
+provider that does not report usage leaves them out and says so in `reason`.
 
 ### Fixtures
 
@@ -61,6 +75,11 @@ Per scenario: wall time, CPU time (user + system), peak resident memory, disk
 bytes read and written, `git` processes started, size of the index (`databases/`)
 and of all of the workspace state. Idle scenarios also record the steady-state memory,
 as opposed to the startup peak.
+
+`model-cache` records `model_cache_bytes`: the shared embedding model cache
+(`--models-dir`, a temporary folder by default), read from `brok storage --json`
+(`shared_models`), so it is the number users see. It is 0 in text mode, where
+no model is downloaded, and the size of the configured model with `--semantic`.
 
 How the numbers are obtained, and what they mean:
 
@@ -103,6 +122,7 @@ gets worse than allowed:
 | `git_subprocesses` | grows by more than 10 % and by at least 3 |
 | scenario status | a scenario that passed in the baseline no longer passes |
 | `peak_rss_bytes` | informational; gated only with `--memory-tolerance 0.5` |
+| `model_cache_bytes` | informational (the model's size is not brok's code) |
 | `cpu_ms`, `wall_ms` | informational (shared CI runners are noisy) |
 
 Index size and the number of `git` processes are deterministic, so they are
@@ -117,6 +137,45 @@ and uploads the report as an artifact. It is not a required check.
 To update a baseline after an intended change, run the benchmark on the
 reference machine and commit the new JSON in the same PR, with the reason in the
 description.
+
+### Platform and semantic baselines
+
+macOS, Windows and semantic baselines come from GitHub-hosted runners, never
+from a developer machine. Run the **Bench** workflow by hand with
+**baselines** checked (or
+`gh workflow run bench.yml --ref staging -f baselines=true -f size=small`). Besides
+the usual job it runs six `baseline` jobs, Linux, macOS and Windows in text
+and semantic mode, and uploads each report as an artifact named
+`baseline-<os>-<size>-<mode>`. Text mode measures the lean build, semantic
+mode the default features (ONNX, no LanceDB) and downloads the model once.
+
+To refresh them, download the artifacts and commit the reports as
+`crates/brok-bench/baselines/ci/<os>-<size>-<mode>.json`:
+
+```sh
+gh run download <run-id> --pattern 'baseline-*' --dir /tmp/baselines
+cp /tmp/baselines/baseline-*/*.json crates/brok-bench/baselines/ci/
+```
+
+The next run compares with them in its job summary, for information only:
+runner hardware changes, so only the Linux `small-text.json` gates pull
+requests. Windows reports have no `git` process counts (no shim there), and
+times come from sampling.
+
+First CI baselines, brok 0.21.0, `small` fixture, Bench run 47597450229 on
+2026-12-05 (`ubuntu-latest` and `windows-latest` 4 CPUs, `macos-latest` 3 CPUs):
+
+| platform | mode | `index-initial` wall | peak memory | index | `search` p50 / p95 | idle daemon (steady) | model cache |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Linux | text | 10 ms | 15.0 MiB | 0.10 MiB | 4 / 5 ms | 15.6 MiB | 0 |
+| Linux | semantic | 18 ms | 26.1 MiB | 0.17 MiB | 6 / 7 ms | 22.5 MiB | 132 MiB |
+| macOS | text | 69 ms | 13.7 MiB | 0.10 MiB | 22 / 33 ms | 14.1 MiB | 0 |
+| macOS | semantic | 83 ms | 19.4 MiB | 0.17 MiB | 24 / 30 ms | 16.4 MiB | 132 MiB |
+| Windows | text | 67 ms | 12.8 MiB | 0.10 MiB | 38 / 39 ms | 13.0 MiB | 0 |
+| Windows | semantic | 99 ms | 17.5 MiB | 0.17 MiB | 40 / 43 ms | 15.5 MiB | 132 MiB |
+
+Every scenario passed on all three (`llm-answer` skipped). The search times
+include process startup, which costs more on macOS and Windows runners.
 
 ## Baseline (text mode, brok 0.4.1)
 
@@ -151,9 +210,9 @@ What the numbers say:
   daemon started **18 `git` processes** while nothing changed, from the agent's
   5-second polling (brokspace/brok-agent#22). Memory was 24.5 MiB in total.
 
-Not measured yet, on purpose: semantic search (needs the model; run with
-`--semantic` and add its baselines), LLM answers (brokspace/brok-agent#23), and
-Windows and macOS (the tool runs there, but the committed baselines are Linux).
+Not measured here: semantic mode and other platforms, which come from CI
+runners ([Platform and semantic baselines](#platform-and-semantic-baselines)),
+and LLM answers, which need a model (`--llm`).
 
 ## Embedding batch size
 

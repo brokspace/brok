@@ -135,7 +135,9 @@ pub async fn assess(workspace: &Workspace, index: Option<&[PartitionStatus]>) ->
     let provider = config.llm.providers.get(name);
     let model = match provider {
         None => ModelState::NotConfigured,
-        Some(p) if local_llm::is_this_machine(&p.base_url) || local_llm::missing_key(p) => local_llm::check(p).await,
+        Some(p) if local_llm::is_this_machine(&p.base_url) || local_llm::missing_key(p, Some(workspace.root())) => {
+            local_llm::check(p, Some(workspace.root())).await
+        }
         Some(_) => ModelState::Unchecked,
     };
     let daemon_running = daemon::is_running(workspace).await;

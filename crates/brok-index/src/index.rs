@@ -148,6 +148,8 @@ pub struct VectorJob {
     embedder: Arc<dyn Embedder>,
     options: ChunkOptions,
     max_bytes: u64,
+    /// Runs at low OS priority (`index.low_priority`).
+    low_priority: bool,
 }
 
 /// What a [`VectorJob`] computed.
@@ -170,8 +172,8 @@ struct EmbeddedFile {
 impl VectorJob {
     /// Reads, chunks and embeds the files.
     pub async fn run(self) -> Result<VectorBatch> {
-        let VectorJob { partition, files, root, embedder, options, max_bytes } = self;
-        tokio::task::spawn_blocking(move || {
+        let VectorJob { partition, files, root, embedder, options, max_bytes, low_priority } = self;
+        crate::priority::background(low_priority, move || {
             let read: Vec<ReadFile> = files
                 .into_iter()
                 .map(|(rel, expected)| {
@@ -394,6 +396,7 @@ impl Index {
                     embedder,
                     options: ChunkOptions { max_lines: self.config.index.max_chunk_lines },
                     max_bytes: self.config.index.max_file_kb * 1024,
+                    low_priority: self.config.index.low_priority,
                 });
             }
         }
@@ -619,7 +622,7 @@ impl Index {
                 .iter()
                 .filter_map(|f| self.parts[i].files().get(&f.rel).map(|r| (f.rel.clone(), r.clone())))
                 .collect();
-            let outcomes = tokio::task::spawn_blocking(move || {
+            let outcomes = crate::priority::background(self.config.index.low_priority, move || {
                 batch
                     .into_par_iter()
                     .map(|file| read_and_chunk(file, &previous, max_bytes, options))
@@ -682,7 +685,8 @@ impl Index {
     async fn embed_documents(&self, chunks: &[Chunk]) -> Result<Option<Vec<Vec<f32>>>> {
         let Some(embedder) = self.embedder.clone() else { return Ok(None) };
         let texts: Vec<String> = chunks.iter().map(Chunk::embedding_text).collect();
-        let vectors = tokio::task::spawn_blocking(move || embedder.embed(&texts, EmbedKind::Document)).await??;
+        let low = self.config.index.low_priority;
+        let vectors = crate::priority::background(low, move || embedder.embed(&texts, EmbedKind::Document)).await??;
         Ok(Some(vectors))
     }
 }
@@ -716,6 +720,7 @@ pub(crate) const LOCK_FILE: &str = ".lock";
 fn acquire_write_lock(paths: &WorkspacePaths) -> Result<File> {
     std::fs::create_dir_all(&paths.databases)?;
     let path = paths.databases.join(LOCK_FILE);
+    brok_core::fsutil::not_a_link(&path).with_context(|| format!("locking {}", path.display()))?;
     let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
     match file.try_lock() {
         Ok(()) => Ok(file),

@@ -1,0 +1,61 @@
+{
+ "id": "defect-mutable-default-python",
+ "description": "A helper that collects tags in a default list shared between calls.",
+ "languages": [
+  "python"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "lib/tags.py": [
+   "def normalize(tag):",
+   "    return tag.strip().lower()"
+  ],
+  "tests/test_tags.py": [
+   "from lib.tags import normalize",
+   "",
+   "def test_normalize():",
+   "    assert normalize(' A ') == 'a'"
+  ]
+ },
+ "head": {
+  "lib/tags.py": [
+   "def normalize(tag):",
+   "    return tag.strip().lower()",
+   "",
+   "",
+   "def collect(tag, seen=[]):",
+   "    seen.append(normalize(tag))",
+   "    return seen"
+  ],
+  "tests/test_tags.py": [
+   "from lib.tags import collect, normalize",
+   "",
+   "def test_normalize():",
+   "    assert normalize(' A ') == 'a'",
+   "",
+   "def test_collect():",
+   "    assert collect('A') == ['a']"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "mutable-default",
+    "path": "lib/tags.py",
+    "lines": [
+     5,
+     6
+    ],
+    "category": "correctness",
+    "description": "The default list is created once: every call without `seen` adds to the same list."
+   }
+  ]
+ }
+}

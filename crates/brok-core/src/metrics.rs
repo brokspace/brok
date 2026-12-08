@@ -115,7 +115,7 @@ fn append(dir: &Path, event: &Event) -> std::io::Result<()> {
     let month = event.at.get(..7).unwrap_or("unknown");
     let mut line = serde_json::to_string(event).map_err(std::io::Error::other)?;
     line.push('\n');
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(format!("{month}.jsonl")))?;
+    let mut file = crate::fsutil::open_append(&dir.join(format!("{month}.jsonl")))?;
     file.write_all(line.as_bytes())
 }
 
