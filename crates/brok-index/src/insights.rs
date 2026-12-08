@@ -720,7 +720,7 @@ fn retrieved(workspace: &Workspace, ask: &Ask<'_>, items: &[Item], notes: &mut V
         .into_iter()
         .map(|(count, since, item)| {
             let evidence = vec![
-                format!("returned {count} times since {since} by searches, answers and packs, counted on this machine"),
+                format!("returned {count} times since {since} by searches and packs, counted on this machine"),
                 described(item),
             ];
             let title = format!("`{}` is returned often: it could be a project guide", item.title);
