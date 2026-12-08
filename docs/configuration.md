@@ -135,6 +135,7 @@ levels reads a user configuration holding one as unreadable and ignores it.
 | `obsidian.read_only` | `false` | Never write into the vault, for a mirrored copy. Needs `search: vault`. |
 | `obsidian.exclude` | `[]` | Folders, files or globs of the vault never searched. |
 | `adr_folders` | `docs/adr`, `doc/adr`, `docs/decisions` | Folders of the project whose ADR files `brok memory decisions` reads, relative to the workspace root; `[]` reads none. See [ADR files](memory.md#adr-files). An older brok refuses a `brok.yml` with this key. |
+| `review_after` | `180` | Days after which a memory that was neither written nor checked is up for [review](memory.md#review); `0` turns it off. An older brok refuses a `brok.yml` with this key. |
 
 See [memory.md](memory.md) for where memories live and how they are captured.
 

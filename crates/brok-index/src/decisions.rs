@@ -18,11 +18,13 @@ use std::path::PathBuf;
 use brok_core::adr::{self, Adr};
 use brok_core::knowledge::{Evidence, Standing, Status, normalize_evidence, parse_reference};
 use brok_core::memory::{Kind, Memory, Scope};
+use brok_core::signals::Signal;
 use brok_core::{MemoryDirs, Workspace};
 use serde::Serialize;
 
 use crate::bm25::Bm25Index;
 use crate::evidence::{Budget, Resolver, known};
+use crate::signals::Assessor;
 
 /// Most decisions listed as sharing evidence with one.
 const MAX_SHARING: usize = 20;
@@ -135,6 +137,9 @@ pub struct Decision {
     /// What it is about. Looked up by [`decision`] and by a search.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<Evidence>,
+    /// Why a decision memory should be reviewed ([`decision`] and a search).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub signals: Vec<Signal>,
     /// Decisions about the same things ([`decision`] only).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shares_evidence: Vec<Sharing>,
@@ -237,6 +242,10 @@ pub fn decisions(workspace: &Workspace, query: &DecisionQuery) -> Result<Decisio
         let mut budget = Budget::default();
         let items = found.iter_mut().map(|d| (scope_of(d), &mut d.evidence)).collect();
         resolver.resolve(items, &mut budget);
+        // Not after filtering by status: what is listed must keep matching it.
+        if query.status.is_none() {
+            check(workspace, &mut found);
+        }
     }
     for d in &mut found {
         d.body = None;
@@ -263,6 +272,7 @@ pub fn decision(
     })?;
     let mut found = all[at].clone();
     resolver(workspace).resolve(vec![(scope_of(&found), &mut found.evidence)], &mut Budget::default());
+    check(workspace, std::slice::from_mut(&mut found));
     let records: Vec<&str> = all.iter().filter_map(|d| d.record.as_deref()).collect();
     // A record named as evidence is a relation, shown as one.
     let shareable =
@@ -316,6 +326,25 @@ fn position(all: &[Decision], name: &str, scope: Option<DecisionScope>) -> Resul
             let names: Vec<&str> = several.iter().map(|&i| all[i].reference.as_str()).collect();
             Err(format!("more than one record has number {number}: {}", names.join(", ")))
         }
+    }
+}
+
+/// Marks the decision memories of `found`, their evidence looked up, that
+/// should be reviewed. Records are files of the project and say it themselves.
+fn check(workspace: &Workspace, found: &mut [Decision]) {
+    if !workspace.config().memory.enabled || !found.iter().any(|d| d.record.is_none()) {
+        return;
+    }
+    let assessor = Assessor::of(workspace);
+    let memories = MemoryDirs::of(workspace.paths(), workspace.config()).list();
+    for decision in found {
+        let DecisionScope::Memory(scope) = decision.scope else { continue };
+        let Some(memory) = memories.iter().find(|m| m.scope == scope && m.path == decision.path) else { continue };
+        let mut memory = memory.clone();
+        memory.knowledge.evidence.clone_from(&decision.evidence);
+        assessor.apply(&mut memory, false);
+        decision.status = memory.knowledge.status.unwrap_or(decision.status);
+        decision.signals = memory.knowledge.signals;
     }
 }
 
@@ -390,6 +419,7 @@ fn of_memory(memory: Memory) -> Option<Decision> {
         relates_to: full(knowledge.relates_to),
         related_by: Vec::new(),
         evidence: knowledge.evidence,
+        signals: Vec::new(),
         shares_evidence: Vec::new(),
         body: Some(memory.body),
         score: None,
@@ -422,6 +452,7 @@ fn of_record(adr: Adr) -> Decision {
         relates_to: full(adr.relates_to),
         related_by: Vec::new(),
         evidence: adr.evidence,
+        signals: Vec::new(),
         shares_evidence: Vec::new(),
         body: Some(adr.body),
         score: None,

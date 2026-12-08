@@ -64,7 +64,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         results.hits = merged.into_iter().map(|f| f.hit).collect();
     }
 
-    let evidence = hit_evidence(&workspace, &results.hits, &owners);
+    let evidence = hit_evidence(&workspace, &mut results.hits, &owners);
     if args.json {
         let mut value = serde_json::to_value(&results)?;
         if let Some(hits) = value.get_mut("hits").and_then(Value::as_array_mut) {

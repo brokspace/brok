@@ -27,6 +27,7 @@ mod priority;
 pub mod schema;
 mod search;
 pub mod service;
+mod signals;
 pub mod storage;
 pub mod store;
 mod vault;
@@ -34,12 +35,16 @@ mod vault;
 pub use context::{ChangedFile, ContextRequest, review_context, unavailable as unavailable_context};
 pub use decisions::{Decision, DecisionQuery, DecisionScope, Decisions, Sharing, decision, decisions, parse_status};
 pub use embed::{EmbedKind, Embedder, ModelFiles, load_embedder};
-pub use evidence::{prepare_evidence, resolve_evidence};
+pub use evidence::prepare_evidence;
 pub use index::{Access, EXACT_SEARCH_CHUNKS, Index, IndexReport, PartitionStatus, Progress, VectorBatch, VectorJob};
 pub use links::LinkStatus;
-pub use memory::{memory_hit_evidence, search_memories, search_memories_detailed};
+pub use memory::{check_memory_hits, search_memories, search_memories_detailed};
 pub use partition_index::needs_conversion;
 pub use search::SearchQuery;
+pub use signals::{
+    Findings, ReviewItem, ReviewList, after_confirm, before_confirm, check_memories, dismiss_signals, needing_review,
+    restore_dismissed,
+};
 
 /// Names of the optional backends compiled into this build.
 pub fn compiled_features() -> Vec<&'static str> {

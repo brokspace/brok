@@ -14,6 +14,7 @@ use serde::Serialize;
 use serde_yaml_ng::Value;
 
 use crate::memory::{Memory, Scope, is_id, mask_reference};
+use crate::signals::Signal;
 use crate::workspace::dunce_canonicalize;
 
 /// The version of these keys this brok knows. brok writes it only next to
@@ -52,8 +53,9 @@ pub enum Standing {
     Confirmed,
 }
 
-/// Where an item is in its life.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+/// Where an item is in its life. The order matters: each asks for more caution
+/// than the one before it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Status {
     /// In use.
@@ -119,6 +121,15 @@ pub struct Resolution {
     /// Why, when there is something to say.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The hash of what is there now, when `changed` is true.
+    #[serde(skip)]
+    pub found: Option<String>,
+    /// `unresolved` only because brok could not look, not because it is gone.
+    #[serde(skip)]
+    pub unknown: bool,
+    /// A commit that is not in the history of the current branch.
+    #[serde(skip)]
+    pub off_branch: bool,
 }
 
 /// A link from an item to code, a commit or a document: `<type>:<target>`,
@@ -390,6 +401,13 @@ pub struct Knowledge {
     /// Links to code, commits and documents.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<Evidence>,
+    /// Why it should be looked at again, worked out when reading and not
+    /// dismissed by the user. Filled by `brok_index`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub signals: Vec<Signal>,
+    /// When this user last checked it here (their own record, not the file).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verified_here: Option<String>,
     /// Suggestions that say they replace this one: nothing happens until a
     /// person accepts them.
     #[serde(skip)]
@@ -546,6 +564,11 @@ impl Knowledge {
     /// only over one whose file says so the way brok writes it.
     pub(crate) fn agent_may_replace(&self) -> bool {
         self.standing == Some(Standing::Suggestion) && !self.doubtful && !self.broken
+    }
+
+    /// The status the file itself states.
+    pub fn stated(&self) -> Status {
+        self.stated
     }
 
     /// What a repository cannot retire: an item in a folder of the user that

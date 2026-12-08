@@ -124,23 +124,62 @@ pub fn would_commit(path: &Path) -> bool {
 /// but hexadecimal reaches git, which is asked from the folder holding `.git`,
 /// and fetches nothing to answer.
 pub fn commits_known(dir: &Path, hashes: &[&str]) -> Option<Vec<bool>> {
-    use std::io::Write as _;
-    if !hashes.iter().all(|hash| crate::knowledge::is_commit_hash(hash)) {
+    Some(commit_ids(dir, hashes)?.iter().map(Option::is_some).collect())
+}
+
+/// For each of `hashes`, whether the commit it names is missing from the
+/// history of the current branch (`HEAD`). `None` for one that names no commit
+/// here, and for all of them when git cannot tell: no repository, no commit
+/// yet, or a shallow clone, whose history is cut. Asked as [`commits_known`] is.
+pub fn commits_off_branch(dir: &Path, hashes: &[&str]) -> Option<Vec<Option<bool>>> {
+    let ids = commit_ids(dir, hashes)?;
+    let top = work_tree(dir)?;
+    if answer(top, &["rev-parse", "--is-shallow-repository"], &[])?.trim() != "false" {
         return None;
     }
-    let top = work_tree(dir)?;
+    let known: Vec<&str> = ids.iter().flatten().map(String::as_str).collect();
+    if known.is_empty() {
+        return Some(vec![None; hashes.len()]);
+    }
+    // What those commits reach and HEAD does not. The ids came from git: hexadecimal.
+    let mut outside = std::collections::HashSet::new();
+    for some in known.chunks(200) {
+        let listed = answer(top, &["rev-list"], &[some, &["--not", "HEAD", "--"]].concat())?;
+        outside.extend(listed.lines().map(str::to_owned));
+    }
+    Some(ids.iter().map(|id| id.as_ref().map(|id| outside.contains(id))).collect())
+}
+
+/// The standard output of a check about the repository of the work tree `top`.
+fn answer(top: &Path, command: &[&str], args: &[&str]) -> Option<String> {
+    let output = checking(top).args(command).args(args).stderr(Stdio::null()).output().ok()?;
+    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// git for a check about the repository of the work tree `top` and no other.
+fn checking(top: &Path) -> Command {
     let mut command = Command::new("git");
     for name in REPOSITORY_VARIABLES {
         command.env_remove(name);
     }
-    let mut child = command
+    command
         .arg("-C")
         .arg(top)
         .args(NO_BARE_DISCOVERY)
         .args(NO_PROGRAMS)
+        // A partial clone would otherwise go to its remote for a missing object.
+        .env("GIT_NO_LAZY_FETCH", "1");
+    command
+}
+
+/// The full id of the commit each of `hashes` names, `None` where there is none.
+fn commit_ids(dir: &Path, hashes: &[&str]) -> Option<Vec<Option<String>>> {
+    use std::io::Write as _;
+    if !hashes.iter().all(|hash| crate::knowledge::is_commit_hash(hash)) {
+        return None;
+    }
+    let mut child = checking(work_tree(dir)?)
         .args(["cat-file", "--batch-check"])
-        // A partial clone would otherwise go to its remote for a missing one.
-        .env("GIT_NO_LAZY_FETCH", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -153,8 +192,15 @@ pub fn commits_known(dir: &Path, hashes: &[&str]) -> Option<Vec<bool>> {
     let output = child.wait_with_output().ok().filter(|output| output.status.success())?;
     writer.join().ok()?.ok()?;
     let answers = String::from_utf8_lossy(&output.stdout);
-    let known: Vec<bool> = answers.lines().map(|line| line.split(' ').nth(1) == Some("commit")).collect();
-    (known.len() == hashes.len()).then_some(known)
+    let ids: Vec<Option<String>> = answers
+        .lines()
+        .map(|line| {
+            let mut words = line.split(' ');
+            let (id, kind) = (words.next()?, words.next()?);
+            (kind == "commit" && crate::knowledge::is_commit_hash(id)).then(|| id.to_owned())
+        })
+        .collect();
+    (ids.len() == hashes.len()).then_some(ids)
 }
 
 /// Whether `dir` is inside a git work tree.
