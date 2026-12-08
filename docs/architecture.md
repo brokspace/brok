@@ -195,7 +195,7 @@ The final top-k chunk ids are materialized from their stores.
 | Participant | Identity | Publishes | Subscribes |
 |---|---|---|---|
 | CLI (`brok ask`, `brok bus`, `brok search`) | `operator` | any non-system topic | `*` |
-| Index service | `brok-index` | `index:*` | `file:changed`, `index:search` |
+| Index service | `brok-index` | `index:*` | `file:changed`, `index:search`, `index:pack` |
 | Shards | their manifest name | `publishes_to` | `subscribes_to` |
 
 ### Well-known topics
@@ -204,6 +204,7 @@ The final top-k chunk ids are materialized from their stores.
 |---|---|---|
 | `file:changed` | `{changed: [path], deleted: [path]}` | agent → index (and anyone) |
 | `index:search` / `index:search.result` | `SearchRequest` / `SearchResults` | request/reply |
+| `index:pack` / `index:pack.result` | `PackRequest` / `PackReply` ([Context Pack](memory.md#context-packs)) | request/reply |
 | `index:updated` | counts and duration | index → anyone |
 | `agent:ask` | `{prompt, provider?, context_chunks?}` | CLI → agent |
 | `agent:ask.chunk` / `.done` / `.error` | streamed reply | agent → requester |

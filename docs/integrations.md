@@ -190,6 +190,13 @@ instead of the provider that was asked, the `done` event also has `"fallback_fro
 `"usage": {"input_tokens": 1200, "output_tokens": 80}`: counts only, summed over every model call of a workflow.
 Without `--json`, the counts follow the sources on stderr as `Tokens: 1200 in, 80 out`.
 
+When brok-agent says what happened with the [Context Pack](memory.md#context-packs) of the question (0.12 and
+newer), the `done` event has `pack`: `{"used": true, "items": 7, "omitted": 4, "cut_to_fit": 1}` (items in the
+prompt, left out of the pack, and of those left out for its size limit), or `{"used": false, "reason": "..."}`.
+`reason` is English text for people. Counts only, never content. A source from a pack may have `start_line` and
+`end_line` 0, when the file changed since it was indexed. Without `--json`, a `Context Pack:` line comes before
+the sources.
+
 ### Step events (`--events v1`)
 
 `brok ask --json --events v1` (and `brok skill run --json --events v1`) adds a `step` event when each
@@ -205,7 +212,8 @@ stage starts and ends. Without `--events` the stream is unchanged, so older clie
 `kind` is `read` or `network` (`write` is reserved: no step changes files today), `state` is
 `running`, `done` or `failed`, and a failed step has a `detail` with the error, secrets masked and cut
 to 300 characters. When brok-agent answers, it searches the index, reads memories and calls the model
-itself, so that is a single `model` step; when an [agent CLI](local-llm.md) answers, brok searches
+itself, so that is a single `model` step, with a `pack` step (`read`) inside it, as the answer ends, when
+brok-agent used or tried to use a Context Pack (its `label` has the counts or the reason); when an [agent CLI](local-llm.md) answers, brok searches
 first (`search`) and then runs the CLI (`model`). Treat an `id` or `kind` you do not know as
 informational. `label` is English text for terminals and logs: an editor or app shows its own
 translated text (Brazilian Portuguese included) chosen by `id` and `kind`, and falls back to `label`

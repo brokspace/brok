@@ -8,12 +8,14 @@ use anyhow::{Context, Result, bail};
 use brok_core::Workspace;
 use brok_core::config::LlmProvider;
 use brok_core::memory::mask_secrets;
-use brok_sdk::payload::{AskChunk, AskDone, AskFailed, AskRequest, ChatRole, SearchRequest, SearchResults, SourceRef};
+use brok_sdk::payload::{
+    AskChunk, AskDone, AskFailed, AskRequest, ChatRole, PackUse, SearchRequest, SearchResults, SourceRef,
+};
 use brok_sdk::{BrokClient, Event};
 use console::style;
 use serde_json::json;
 
-use crate::run_events::{MODEL_STEP, RunChange, RunTracker, SEARCH_STEP, StepKind};
+use crate::run_events::{MODEL_STEP, PACK_STEP, RunChange, RunTracker, SEARCH_STEP, StepKind};
 use crate::{daemon, ui};
 
 /// Arguments of `brok ask`.
@@ -154,6 +156,11 @@ pub async fn answer_done(
             let step =
                 tracker.start(MODEL_STEP, StepKind::Network, &format!("Answer with {asked} (via brok-agent)")).await;
             let result = receive(client, request, output, fallback, &mut waiting, &mut first_token).await;
+            // The agent says with its answer what became of the Context Pack.
+            if let Ok((_, AskDone { pack: Some(pack), .. })) = &result {
+                let read = tracker.start(PACK_STEP, StepKind::Read, &ui::printable(&pack_line(pack))).await;
+                tracker.end(read, None).await;
+            }
             tracker.end(step, result.as_ref().err()).await;
             result
         }
@@ -232,6 +239,7 @@ async fn receive(
             }
             match output {
                 Output::Terminal => {
+                    print_pack(&done);
                     print_sources(&done);
                     print_steps(&done);
                     print_usage(&done);
@@ -404,7 +412,33 @@ fn done_event(done: &AskDone, replaced: Option<&str>) -> serde_json::Value {
     if let Some(usage) = &done.usage {
         event["usage"] = json!(usage);
     }
+    if let Some(pack) = &done.pack {
+        event["pack"] = json!(pack);
+    }
     event
+}
+
+/// What became of the Context Pack, in a line.
+fn pack_line(pack: &PackUse) -> String {
+    let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    if !pack.used {
+        return format!("No Context Pack: {}", pack.reason.as_deref().unwrap_or("not said"));
+    }
+    let mut line = format!("Context Pack: {}", count(pack.items, "item"));
+    if pack.omitted > 0 {
+        line.push_str(&format!(", {} left out", pack.omitted));
+    }
+    if pack.cut_to_fit > 0 {
+        line.push_str(&format!(" ({} to fit)", pack.cut_to_fit));
+    }
+    line
+}
+
+/// Said on a terminal only when a pack was used; `--json` always has it.
+fn print_pack(done: &AskDone) {
+    if let Some(pack) = done.pack.as_ref().filter(|pack| pack.used) {
+        eprintln!("\n{}", style(ui::printable(&pack_line(pack))).dim());
+    }
 }
 
 /// Tokens the provider reported, on stderr like the sources.
@@ -441,7 +475,12 @@ fn print_sources(done: &AskDone) {
 /// The symbol of a memory is its title, which the repository may have written.
 fn source_line(source: &SourceRef) -> String {
     let symbol = source.symbol.as_deref().map(|s| format!(" ({s})")).unwrap_or_default();
-    ui::printable(&format!("{}:{}-{}{symbol}", source.path, source.start_line, source.end_line))
+    // 0 is a source without line numbers (a file changed since it was indexed).
+    let lines = match source.start_line {
+        0 => String::new(),
+        start => format!(":{start}-{}", source.end_line),
+    };
+    ui::printable(&format!("{}{lines}{symbol}", source.path))
 }
 
 #[cfg(test)]
@@ -457,6 +496,19 @@ mod tests {
             symbol: Some("x\r\u{9b}2J\nfake".into()),
         };
         assert_eq!(source_line(&source), ".brokspace-memory/a\\u{1b}[2K.md:1-2 (x \\u{9b}2J fake)");
+    }
+
+    #[test]
+    fn the_context_pack_of_an_answer_is_said() {
+        let without = AskDone { provider: "p".into(), model: "m".into(), ..Default::default() };
+        assert!(done_event(&without, None).get("pack").is_none(), "unchanged without a pack");
+        let done = AskDone { pack: Some(PackUse::included(1, 5, 2)), ..without.clone() };
+        assert_eq!(done_event(&done, None)["pack"]["omitted"], 5);
+        assert_eq!(pack_line(&PackUse::included(1, 5, 2)), "Context Pack: 1 item, 5 left out (2 to fit)");
+        assert_eq!(pack_line(&PackUse::included(3, 0, 0)), "Context Pack: 3 items");
+        assert_eq!(pack_line(&PackUse::not_used("it is off")), "No Context Pack: it is off");
+        let stale = SourceRef { path: "src/a.rs".into(), start_line: 0, end_line: 0, symbol: None };
+        assert_eq!(source_line(&stale), "src/a.rs");
     }
 
     #[test]
