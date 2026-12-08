@@ -237,7 +237,7 @@ async fn receive(
                     print_usage(&done);
                 }
                 Output::Json | Output::JsonEvents => {
-                    writeln!(stdout, "{}", done_event(&done, replaced))?;
+                    writeln!(stdout, "{}", ui::printable_json(&done_event(&done, replaced).to_string()))?;
                     stdout.flush()?;
                 }
                 Output::Silent => {}
@@ -335,7 +335,7 @@ async fn answer_with_cli(
             print_sources(&done);
         }
         Output::Json | Output::JsonEvents => {
-            writeln!(stdout, "{}", done_event(&done, None))?;
+            writeln!(stdout, "{}", ui::printable_json(&done_event(&done, None).to_string()))?;
             stdout.flush()?;
         }
         Output::Silent => {}
@@ -421,7 +421,8 @@ fn print_steps(done: &AskDone) {
     eprintln!("\n{}", style("Workflow:").dim());
     for step in &done.steps {
         let note = if step.ok { "" } else { " (failed)" };
-        eprintln!("  {}", style(format!("{}: {} ({}){note}", step.role, step.provider, step.model)).dim());
+        let line = format!("{}: {} ({}){note}", step.role, step.provider, step.model);
+        eprintln!("  {}", style(ui::printable(&line)).dim());
     }
 }
 
@@ -429,16 +430,33 @@ fn print_sources(done: &AskDone) {
     if done.sources.is_empty() {
         return;
     }
-    eprintln!("\n{}", style(format!("Sources ({} via {}):", done.model, done.provider)).dim());
+    let by = format!("Sources ({} via {}):", done.model, done.provider);
+    eprintln!("\n{}", style(ui::printable(&by)).dim());
     for source in &done.sources {
-        let symbol = source.symbol.as_deref().map(|s| format!(" ({s})")).unwrap_or_default();
-        eprintln!("  {}", style(format!("{}:{}-{}{symbol}", source.path, source.start_line, source.end_line)).dim());
+        eprintln!("  {}", style(source_line(source)).dim());
     }
+}
+
+/// The symbol of a memory is its title, which the repository may have written.
+fn source_line(source: &SourceRef) -> String {
+    let symbol = source.symbol.as_deref().map(|s| format!(" ({s})")).unwrap_or_default();
+    ui::printable(&format!("{}:{}-{}{symbol}", source.path, source.start_line, source.end_line))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_source_cannot_drive_the_terminal() {
+        let source = SourceRef {
+            path: ".brokspace-memory/a\u{1b}[2K.md".into(),
+            start_line: 1,
+            end_line: 2,
+            symbol: Some("x\r\u{9b}2J\nfake".into()),
+        };
+        assert_eq!(source_line(&source), ".brokspace-memory/a\\u{1b}[2K.md:1-2 (x \\u{9b}2J fake)");
+    }
 
     #[test]
     fn a_cli_prompt_masks_secrets() {

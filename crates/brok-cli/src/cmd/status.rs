@@ -31,7 +31,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
                 "ask_events": [super::ask::EVENTS_V1],
             }),
         };
-        println!("{status}");
+        println!("{}", ui::printable_json(&status.to_string()));
         return Ok(());
     }
 
@@ -173,7 +173,8 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             other => style(other).green().to_string(),
         };
         let source = shard.lock.as_ref().map(|l| l.source.to_string()).unwrap_or_default();
-        println!("  {:<24} {:<10} {:<16} {}", shard.manifest.name, shard.manifest.version, state, style(source).dim());
+        let source = style(ui::printable(&source)).dim();
+        println!("  {:<24} {:<10} {:<16} {source}", shard.manifest.name, shard.manifest.version, state);
     }
     Ok(())
 }

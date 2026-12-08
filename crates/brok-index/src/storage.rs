@@ -503,6 +503,8 @@ fn measure(workspace: &Workspace, roots: &Roots, now: SystemTime) -> StorageRepo
             }
         }
     }
+    // What is behind a link out of the project is the user's, not left over.
+    leftovers.retain(|l| brok_core::fsutil::not_out_of_project(root, &l.absolute).is_ok());
     leftovers.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
 
     let shared_models =
@@ -677,6 +679,7 @@ fn lock_index(databases: &Path) -> Result<Option<File>, String> {
         return Ok(None);
     }
     let path = databases.join(LOCK_FILE);
+    brok_core::fsutil::not_a_link(&path).map_err(|e| format!("{} {e}", path.display()))?;
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)

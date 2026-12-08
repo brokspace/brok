@@ -22,6 +22,10 @@
 //! it (nothing is lost by mistake); a shared one is deleted, git keeps its
 //! history. Secrets (API keys, tokens, private keys, passwords) are masked
 //! before anything is written.
+//!
+//! The vault is the user's, while `brok.yml` and the shared memories are the
+//! repository's. So export replaces only notes it wrote and nobody edited
+//! since, and a vault inside the project is written only after the user agreed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -30,6 +34,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::config::{BrokConfig, ObsidianNames};
 use crate::error::{CoreError, Result};
@@ -142,12 +147,23 @@ const MAX_RELATED: usize = 5;
 const MAX_FILES: usize = 10;
 
 /// What `export_to_obsidian` did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Export {
     /// Notes created or updated.
     pub written: usize,
     /// Notes already up to date.
     pub unchanged: usize,
+    /// Notes left alone although the memory is newer: export did not write
+    /// them, or they were edited since.
+    pub kept: Vec<PathBuf>,
+}
+
+/// A memory being copied into the vault by `export_to_obsidian`.
+struct Copied {
+    created: String,
+    updated: String,
+    /// The folder it comes from, hashed (see [`short_hash`]).
+    origin: String,
 }
 
 /// One memory.
@@ -222,6 +238,10 @@ struct Front {
     /// Workspace files the note mentions.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     files: Vec<String>,
+    /// Set by export on its copies, `<origin>-<content>` (two short hashes):
+    /// while the content still matches, export may replace the note.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    brok_export: Option<String>,
     /// Keys brok does not own in this scope: kept when it rewrites the file.
     #[serde(flatten)]
     extra: BTreeMap<String, serde_yaml_ng::Value>,
@@ -263,6 +283,9 @@ fn text_or_none<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::resul
 pub struct MemoryDirs {
     /// `memory/` of the workspace state (`~/.brokspace/workspaces/<id>/`).
     pub private: PathBuf,
+    /// `private` is in the project and the user has not agreed (`brok trust`)
+    /// that git commits what is saved there.
+    pub private_unapproved: bool,
     /// `.brokspace-memory/`
     pub shared: PathBuf,
     /// `<config dir>/memory/`, when global memories are enabled.
@@ -275,6 +298,12 @@ pub struct MemoryDirs {
     pub obsidian_read_only: bool,
     /// The workspace is isolated: no global memories and no vault.
     pub isolated: bool,
+    /// For a vault inside the project, where its notes must be: the repository
+    /// can commit links, which do not lead brok anywhere else.
+    pub obsidian_within: Option<PathBuf>,
+    /// A folder of the vault that the user has not agreed to (`brok trust`):
+    /// the `obsidian` scope is not written until then.
+    pub obsidian_unapproved: Option<String>,
 }
 
 impl MemoryDirs {
@@ -284,11 +313,14 @@ impl MemoryDirs {
         Self {
             isolated,
             private: paths.memory.clone(),
+            private_unapproved: crate::state::unapproved_folder(paths, "memory").is_some_and(|f| f == paths.memory),
             shared: paths.shared_memory.clone(),
             global: (config.memory.global && !isolated).then(global_dir).flatten(),
             obsidian: obsidian_dir(paths, config),
             obsidian_names: config.memory.obsidian.names,
             obsidian_read_only: config.memory.obsidian.read_only,
+            obsidian_within: obsidian_within(paths, config),
+            obsidian_unapproved: unapproved_vault(paths, config),
         }
     }
 
@@ -309,6 +341,11 @@ impl MemoryDirs {
                 "the Obsidian vault is read only (memory.obsidian.read_only): save to another scope, or write in Obsidian"
                     .into(),
             )),
+            Scope::Obsidian if self.obsidian_unapproved.is_some() => Err(CoreError::Config(format!(
+                "you have not approved {} as the Obsidian vault of brok.yml on this machine, so nothing is written \
+                 there: run `brok trust` to see what it asks for",
+                self.obsidian_unapproved.as_deref().unwrap_or_default()
+            ))),
             Scope::Obsidian => self.obsidian.as_deref().ok_or_else(|| {
                 CoreError::Config(
                     "no Obsidian vault: set memory.obsidian.vault in brok.yml to an existing vault folder \
@@ -333,7 +370,7 @@ impl MemoryDirs {
 
     /// Every memory, most recently updated first.
     pub fn list(&self) -> Vec<Memory> {
-        let mut memories: Vec<Memory> = self.all().into_iter().flat_map(|(scope, dir)| load_dir(dir, scope)).collect();
+        let mut memories: Vec<Memory> = self.all().into_iter().flat_map(|(scope, dir)| self.load(scope, dir)).collect();
         memories.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.id.cmp(&b.id)));
         memories
     }
@@ -347,7 +384,22 @@ impl MemoryDirs {
         self.all()
             .into_iter()
             .filter(|(s, _)| scope.is_none_or(|wanted| wanted == *s))
-            .find_map(|(s, dir)| find_in(dir, s, id))
+            .find_map(|(s, dir)| self.find_here(dir, s, id))
+    }
+
+    /// [`load_dir`], without what a link takes out of a vault of the project.
+    fn load(&self, scope: Scope, dir: &Path) -> Vec<Memory> {
+        let mut memories = load_dir(dir, scope);
+        memories.retain(|memory| self.stays(scope, &memory.path));
+        memories
+    }
+
+    fn find_here(&self, dir: &Path, scope: Scope, id: &str) -> Option<Memory> {
+        find_in(dir, scope, id).filter(|memory| self.stays(scope, &memory.path))
+    }
+
+    fn stays(&self, scope: Scope, path: &Path) -> bool {
+        scope != Scope::Obsidian || self.obsidian_within.as_deref().is_none_or(|root| is_within(path, root))
     }
 
     /// Saves a memory in `scope`: a new one, or a replacement when `new.id`
@@ -356,11 +408,16 @@ impl MemoryDirs {
     /// nothing, when the file to replace cannot be read, has invalid front
     /// matter or comes from a newer `brok_schema` ([`CoreError::ProtectedMemory`]).
     pub fn save(&self, scope: Scope, new: NewMemory) -> Result<Memory> {
-        self.write(scope, new, None)
+        self.write(scope, new, None)?.ok_or_else(|| {
+            CoreError::Config(
+                "a file in the vault already has that name and is another note: use another id, or rename it".into(),
+            )
+        })
     }
 
-    /// `save`, optionally keeping the creation and update times of a copied memory.
-    fn write(&self, scope: Scope, new: NewMemory, stamps: Option<(String, String)>) -> Result<Memory> {
+    /// `save`, or a copy made by export, which keeps the dates of its source.
+    /// `None` when a note that must not be replaced is in the way.
+    fn write(&self, scope: Scope, new: NewMemory, copied: Option<Copied>) -> Result<Option<Memory>> {
         let dir = self.dir(scope)?;
         if leaves_project(dir, dir, scope) {
             return Err(CoreError::Config(format!(
@@ -393,7 +450,7 @@ impl MemoryDirs {
             return Err(CoreError::Config(format!("`{id}` is not a valid memory id (letters, digits, `-` and `_`)")));
         }
         // The note being replaced, wherever its file now is.
-        let existing = new.id.as_deref().and_then(|id| find_in(dir, scope, id));
+        let existing = new.id.as_deref().and_then(|id| self.find_here(dir, scope, id));
         let id = match new.id {
             Some(id) => id,
             None => unique_id(dir, scope, &title, &now),
@@ -405,16 +462,18 @@ impl MemoryDirs {
             }
             None => dir.join(format!("{id}.md")),
         };
-        let (created, updated) = match stamps {
-            Some(stamps) => stamps,
+        let (created, updated) = match &copied {
+            Some(copied) => (copied.created.clone(), copied.updated.clone()),
             None => (existing.as_ref().map_or_else(|| now.clone(), |m| m.created.clone()), now),
         };
-        let mut tags: Vec<String> = new.tags.iter().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).collect();
+        // Tags and the source are written like the title and body, so masked like them.
+        let mut tags: Vec<String> = new.tags.iter().map(|t| mask_secrets(t.trim())).filter(|t| !t.is_empty()).collect();
         tags.sort();
         tags.dedup();
         // Whatever is at the path is replaced only if brok understands it. A
         // link out of the project is not read: writing replaces the link.
-        let old = if leaves_project(dir, &path, scope) { BTreeMap::new() } else { front_to_replace(&path)? };
+        let outside = leaves_project(dir, &path, scope) || !self.stays(scope, &path);
+        let old = if outside { BTreeMap::new() } else { front_to_replace(&path)? };
         let mut extra = if existing.is_some() { old } else { BTreeMap::new() };
         // The keys brok owns are written anew; every other one is carried over.
         let old_kind = extra.remove("kind");
@@ -432,17 +491,18 @@ impl MemoryDirs {
             tags,
             created,
             updated,
-            source: new.source,
+            source: new.source.map(|source| mask_secrets(&source)),
             id: None,
             aliases: serde_yaml_ng::Value::Null,
             related: Vec::new(),
             files: Vec::new(),
+            brok_export: None,
             extra,
         };
         if scope == Scope::Obsidian {
             // Only in the vault are these brok's too.
             front.aliases = front.extra.remove("aliases").unwrap_or_default();
-            for key in ["id", "related", "files"] {
+            for key in ["id", "related", "files", "brok_export"] {
                 front.extra.remove(key);
             }
             front.id = Some(id.clone());
@@ -450,19 +510,61 @@ impl MemoryDirs {
             if file_stem != id && front.aliases.is_null() {
                 front.aliases = serde_yaml_ng::Value::Sequence(vec![id.clone().into()]);
             }
-            front.related = related_links(&load_dir(dir, scope), &id, &front.title, &body, &front.tags);
+            front.related = related_links(&self.load(scope, dir), &id, &front.title, &body, &front.tags);
             front.files = mentioned_files(&body);
         }
+        if scope == Scope::Obsidian {
+            // A file of that name, or with another `id`, that is not this
+            // memory: never replaced.
+            let another = match &existing {
+                Some(there) => has_another_id(&there.path, &id),
+                None => path.symlink_metadata().is_ok(),
+            };
+            if another {
+                return Ok(None);
+            }
+            if let Some(copied) = &copied {
+                let fresh = serde_yaml_ng::to_string(&front).and_then(|yaml| serde_yaml_ng::from_str(&yaml));
+                let content = content_hash(&fresh.map_err(|e| CoreError::Config(e.to_string()))?, &body);
+                let marker = format!("{}-{content}", copied.origin);
+                if let Some(there) = &existing
+                    && !may_replace(there, &id, copied, &content, &marker)?
+                {
+                    return Ok(None);
+                }
+                front.brok_export = Some(marker);
+            }
+        }
         let yaml = serde_yaml_ng::to_string(&front).map_err(|e| CoreError::Config(e.to_string()))?;
+        if scope == Scope::Private {
+            self.keep_out_of_git(&path)?;
+        }
         crate::fsutil::write_atomic(&path, format!("---\n{yaml}---\n\n{body}\n").as_bytes())?;
-        read(&path, scope).ok_or_else(|| CoreError::Config(format!("{}: cannot read back the memory", path.display())))
+        read(&path, scope)
+            .map(Some)
+            .ok_or_else(|| CoreError::Config(format!("{}: cannot read back the memory", path.display())))
+    }
+
+    /// Fails when git would commit `file`, a private memory, from a project
+    /// whose user has not agreed to that.
+    fn keep_out_of_git(&self, file: &Path) -> Result<()> {
+        if self.private_unapproved && crate::git::would_commit(file) {
+            return Err(CoreError::Config(format!(
+                "{} would be committed to git: this repository keeps your private memories in the project. Run \
+                 `brok trust` if you want to share them that way, or else check the `!` rules of \
+                 .brokspace/.gitignore (`brok doctor` lists files already tracked)",
+                file.display()
+            )));
+        }
+        Ok(())
     }
 
     /// Copies the private and shared memories into the Obsidian folder, keeping
     /// their ids and dates. A note already there and not older is left alone,
-    /// so running it again changes nothing. Session records are not copied.
-    /// A note that must not be replaced (see [`Self::save`]) is left as it is:
-    /// the others are copied, then it fails naming each such note.
+    /// so running it again changes nothing. An older one is replaced only when
+    /// export wrote it and nobody edited it since. Session records are not
+    /// copied. A note brok does not rewrite (see [`Self::save`]) is left as it
+    /// is too: the others are copied, then it fails naming each note left.
     pub fn export_to_obsidian(&self) -> Result<Export> {
         let target = self.dir(Scope::Obsidian)?;
         let mut export = Export::default();
@@ -475,12 +577,19 @@ impl MemoryDirs {
         // Oldest first, so later notes can link to earlier ones.
         sources.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.id.cmp(&b.id)));
         for memory in sources {
+            let there = self.find_here(target, Scope::Obsidian, &memory.id);
             // A broken note has no date to trust, so it is never counted as up to date.
-            let there = find_in(target, Scope::Obsidian, &memory.id);
-            if there.is_some_and(|there| there.warnings.is_empty() && there.updated >= memory.updated) {
+            let current =
+                there.as_ref().is_some_and(|there| there.warnings.is_empty() && there.updated >= memory.updated);
+            // Up to date, and either marked as an export or a file brok does not rewrite.
+            let done =
+                |there: &Memory| !front_to_replace(&there.path).is_ok_and(|front| !front.contains_key("brok_export"));
+            if current && there.as_ref().is_some_and(done) {
                 export.unchanged += 1;
                 continue;
             }
+            let in_the_way = there.map_or_else(|| target.join(format!("{}.md", memory.id)), |there| there.path);
+            let origin = short_hash(memory.path.parent().unwrap_or(&memory.path).to_string_lossy().as_bytes());
             let new = NewMemory {
                 id: Some(memory.id),
                 title: memory.title,
@@ -489,8 +598,11 @@ impl MemoryDirs {
                 tags: memory.tags,
                 source: memory.source,
             };
-            match self.write(Scope::Obsidian, new, Some((memory.created, memory.updated))) {
-                Ok(_) => export.written += 1,
+            let copied = Copied { created: memory.created, updated: memory.updated, origin };
+            match self.write(Scope::Obsidian, new, Some(copied)) {
+                Ok(Some(_)) => export.written += 1,
+                Ok(None) if current => export.unchanged += 1,
+                Ok(None) => export.kept.push(in_the_way),
                 Err(CoreError::ProtectedMemory(why)) => refused.push(why),
                 Err(error) => return Err(error),
             }
@@ -498,6 +610,9 @@ impl MemoryDirs {
         if refused.is_empty() {
             return Ok(export);
         }
+        refused.extend(export.kept.iter().map(|path| {
+            format!("{} was not replaced: export did not write it, or it was edited since", path.display())
+        }));
         Err(CoreError::ProtectedMemory(format!(
             "exported {} memories ({} already up to date), but not these:\n{}",
             export.written,
@@ -510,19 +625,35 @@ impl MemoryDirs {
     /// shared ones are deleted (git has their history).
     pub fn forget(&self, id: &str, scope: Option<Scope>) -> Result<Memory> {
         let memory = self.find(id, scope).ok_or_else(|| CoreError::Config(format!("no memory `{id}`")))?;
+        if memory.scope == Scope::Obsidian {
+            // Moving a note writes in the vault too.
+            let forgotten = self.dir(Scope::Obsidian)?.join(FORGOTTEN_DIR);
+            if !self.stays(Scope::Obsidian, &resolved(&forgotten)) {
+                return Err(CoreError::Config(format!("{} is a link out of the vault", forgotten.display())));
+            }
+        }
         if memory.scope == Scope::Shared {
             std::fs::remove_file(&memory.path).map_err(|e| CoreError::io(&memory.path, e))?;
         } else {
+            if memory.scope == Scope::Private {
+                let name = memory.path.file_name().unwrap_or_default();
+                self.keep_out_of_git(&memory.path.with_file_name(FORGOTTEN_DIR).join(name))?;
+            }
             let dir = memory.path.parent().unwrap_or_else(|| Path::new(".")).join(FORGOTTEN_DIR);
+            // A repository can commit this one as a link, to move its file anywhere.
+            if memory.scope == Scope::Private {
+                crate::fsutil::not_a_link(&dir)
+                    .map_err(|e| CoreError::Config(format!("{} {e}: remove the link", dir.display())))?;
+            }
             std::fs::create_dir_all(&dir).map_err(|e| CoreError::io(&dir, e))?;
             let name = memory.path.file_stem().and_then(|s| s.to_str()).unwrap_or(&memory.id);
             let mut target = dir.join(format!("{name}.md"));
-            if target.exists() {
+            if target.symlink_metadata().is_ok() {
                 target = dir.join(format!("{name} {}.md", memory.id));
             }
-            // Never over a memory forgotten earlier.
+            // A rename replaces what is there: never an earlier forgotten note.
             let mut n = 2;
-            while target.exists() {
+            while target.symlink_metadata().is_ok() {
                 target = dir.join(format!("{name} {} {n}.md", memory.id));
                 n += 1;
             }
@@ -545,8 +676,70 @@ pub fn obsidian_dir(paths: &WorkspacePaths, config: &BrokConfig) -> Option<PathB
         return None;
     }
     let vault = approved_vault(paths, vault)?;
-    let folder: PathBuf = obsidian.folder.trim().split(['/', '\\']).collect();
-    vault.is_dir().then(|| vault.join(folder))
+    let folder = vault.join(memory_folder(config));
+    // A link in a vault of the project may lead anywhere.
+    let real = resolved(&folder);
+    let allowed = !paths.contains(&vault) || paths.contains(&real) || paths.approved(&real.to_string_lossy());
+    (vault.is_dir() && allowed).then_some(folder)
+}
+
+/// `memory.obsidian.folder` as a relative path.
+fn memory_folder(config: &BrokConfig) -> PathBuf {
+    config.memory.obsidian.folder.trim().split(['/', '\\']).collect()
+}
+
+/// The folder of the vault in `brok.yml` that the user has still to agree to
+/// with `brok trust`, if any:
+///
+/// - a vault outside the project, to be read or written;
+/// - a vault inside it, before brok writes there: the memories would land in
+///   the repository's working tree, and the repository chose the place;
+/// - what a link in a vault of the project leads to, outside it.
+pub fn unapproved_vault(paths: &WorkspacePaths, config: &BrokConfig) -> Option<String> {
+    let obsidian = &config.memory.obsidian;
+    let vault = obsidian.vault.as_deref().map(str::trim).filter(|v| !v.is_empty())?;
+    let vault = crate::links::absolute(&paths.root, vault);
+    let source = vault.to_string_lossy().into_owned();
+    if !paths.may_read(&source) {
+        return Some(source);
+    }
+    // Approved and outside the project, or nothing is written.
+    if !paths.contains(&vault) || obsidian.read_only || !obsidian.folder_is_valid() || !vault.is_dir() {
+        return None;
+    }
+    let real = resolved(&vault.join(memory_folder(config)));
+    let asked = if paths.contains(&real) { source } else { real.to_string_lossy().into_owned() };
+    (!paths.approved(&asked)).then_some(asked)
+}
+
+/// See [`MemoryDirs::obsidian_within`].
+fn obsidian_within(paths: &WorkspacePaths, config: &BrokConfig) -> Option<PathBuf> {
+    let vault = config.memory.obsidian.vault.as_deref().map(str::trim).filter(|v| !v.is_empty())?;
+    let vault = crate::links::absolute(&paths.root, vault);
+    if !paths.contains(&vault) {
+        return None;
+    }
+    // A folder that is a link out of the project was approved as what it is.
+    let real = resolved(&vault.join(memory_folder(config)));
+    Some(if paths.contains(&real) { resolved(&paths.root) } else { real })
+}
+
+/// `path` with links followed as far as it exists.
+fn resolved(path: &Path) -> PathBuf {
+    for ancestor in path.ancestors() {
+        if let Ok(real) = crate::workspace::dunce_canonicalize(ancestor) {
+            return match path.strip_prefix(ancestor) {
+                Ok(rest) if !rest.as_os_str().is_empty() => real.join(rest),
+                _ => real,
+            };
+        }
+    }
+    path.to_path_buf()
+}
+
+/// Whether `path`, with links followed, is under `root`.
+pub fn is_within(path: &Path, root: &Path) -> bool {
+    resolved(path).starts_with(root)
 }
 
 /// The vault to search as a whole, when `memory.obsidian.search` is `vault`
@@ -702,6 +895,72 @@ fn find_in(dir: &Path, scope: Scope, id: &str) -> Option<Memory> {
         .or_else(|| (scope == Scope::Obsidian).then(|| load_dir(dir, scope).into_iter().find(|m| m.id == id)).flatten())
 }
 
+/// A hash short enough to sit in a note's properties. It tells brok's own
+/// writing apart; it protects nothing from someone who can write the vault.
+fn short_hash(bytes: &[u8]) -> String {
+    hex::encode(&Sha256::digest(bytes)[..8])
+}
+
+/// The hash of what a user would change in a note, as parsed, so that line
+/// endings and the way the YAML is written do not count.
+fn content_hash(front: &BTreeMap<String, serde_yaml_ng::Value>, body: &str) -> String {
+    let owned = ["title", "kind", "tags", "source"].map(|key| front.get(key));
+    let body = body.replace("\r\n", "\n");
+    short_hash(serde_yaml_ng::to_string(&(owned, body.trim())).unwrap_or_default().as_bytes())
+}
+
+/// Whether the note's `id` property names something other than `id`. A note
+/// without one goes by its file name.
+fn has_another_id(path: &Path, id: &str) -> bool {
+    use serde_yaml_ng::Value;
+    match read_front(path).get("id") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(own)) => own != id,
+        Some(Value::Number(own)) => own.to_string() != id,
+        Some(_) => true,
+    }
+}
+
+/// Whether export may write over `there` with the memory `copied`, whose
+/// content hashes to `content`. The note must carry the memory's id and either
+/// be an export that nobody edited, of this folder or of this very memory (the
+/// same creation time), or already say the same. A copy made by an older brok
+/// that still matches its memory is marked on the way, so it can be updated
+/// later.
+fn may_replace(there: &Memory, id: &str, copied: &Copied, content: &str, marker: &str) -> Result<bool> {
+    let old = read_front(&there.path);
+    if old.get("id").and_then(serde_yaml_ng::Value::as_str) != Some(id) {
+        return Ok(false);
+    }
+    let found = content_hash(&old, &there.body);
+    let same = found == content && there.created == copied.created;
+    if there.updated >= copied.updated {
+        if same && !old.contains_key("brok_export") {
+            mark(&there.path, marker)?;
+        }
+        return Ok(false);
+    }
+    let mark_of_old = old.get("brok_export").and_then(serde_yaml_ng::Value::as_str);
+    let untouched = mark_of_old.and_then(|m| m.split_once('-')).is_some_and(|(origin, written)| {
+        written == found && (origin == copied.origin || there.created == copied.created)
+    });
+    Ok(same || untouched)
+}
+
+/// Adds the export marker to a note, leaving the rest as it is.
+fn mark(path: &Path, marker: &str) -> Result<()> {
+    let text = std::fs::read_to_string(path).map_err(|e| CoreError::io(path, e))?;
+    let end = if text.trim_start_matches('\u{feff}').starts_with("---\r\n") { "\r\n" } else { "\n" };
+    let marked = text.replacen(&format!("---{end}"), &format!("---{end}brok_export: {marker}{end}"), 1);
+    crate::fsutil::write_atomic(path, marked.as_bytes())
+}
+
+/// The front matter keys of a note, empty when brok cannot read them. Writing
+/// asks only after [`front_to_replace`] accepted the file.
+fn read_front(path: &Path) -> BTreeMap<String, serde_yaml_ng::Value> {
+    front_to_replace(path).unwrap_or_default()
+}
+
 /// Every front matter key of the file at `path`, whatever the types of the
 /// ones brok owns, to carry into its replacement. Empty when there is no file,
 /// no front matter or no YAML mapping in it. Fails when brok must not replace
@@ -814,7 +1073,10 @@ fn unique_name(dir: &Path, title: &str, fallback: &str) -> String {
         .collect();
     let mut name = base.clone();
     let mut n = 2;
-    while taken.contains(&format!("{}.md", name.to_lowercase())) {
+    // The file system may match names that the comparison above does not.
+    while taken.contains(&format!("{}.md", name.to_lowercase()))
+        || dir.join(format!("{name}.md")).symlink_metadata().is_ok()
+    {
         name = format!("{base} {n}");
         n += 1;
     }
@@ -1020,11 +1282,14 @@ mod tests {
         MemoryDirs {
             isolated: false,
             private: root.join("private"),
+            private_unapproved: false,
             shared: root.join("shared"),
             global: Some(root.join("global")),
             obsidian: None,
             obsidian_names: ObsidianNames::Id,
             obsidian_read_only: false,
+            obsidian_within: None,
+            obsidian_unapproved: None,
         }
     }
 
@@ -1183,8 +1448,8 @@ mod tests {
         let private = dirs.save(Scope::Private, note("Use Redis", "ttl 5m")).unwrap();
         dirs.save(Scope::Shared, note("API is versioned", "v1")).unwrap();
         dirs.save(Scope::Private, NewMemory { kind: Some(Kind::Session), ..note("chat", "x") }).unwrap();
-        assert_eq!(dirs.export_to_obsidian().unwrap(), Export { written: 2, unchanged: 0 });
-        assert_eq!(dirs.export_to_obsidian().unwrap(), Export { written: 0, unchanged: 2 });
+        assert_eq!(dirs.export_to_obsidian().unwrap(), Export { written: 2, ..Export::default() });
+        assert_eq!(dirs.export_to_obsidian().unwrap(), Export { unchanged: 2, ..Export::default() });
         let copy = dirs.find(&private.id, Some(Scope::Obsidian)).unwrap();
         assert_eq!((copy.created, copy.updated, copy.title), (private.created, private.updated, "Use Redis".into()));
     }
@@ -1616,7 +1881,7 @@ tagged: !custom value
         // A newer note that is not older than its source needs no replacement.
         std::fs::remove_file(dirs.private.join("broken.md")).unwrap();
         target("newer", "title: Newer\nupdated: 2199-01-01T00:00:00Z\nbrok_schema: 2\n");
-        assert_eq!(dirs.export_to_obsidian().unwrap(), Export { written: 0, unchanged: 2 });
+        assert_eq!(dirs.export_to_obsidian().unwrap(), Export { unchanged: 2, ..Export::default() });
     }
 
     #[test]

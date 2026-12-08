@@ -51,10 +51,12 @@ pub fn protect_private_files(state: &Path) -> Result<Vec<String>> {
         return Ok(Vec::new());
     }
     let path = state.join(".gitignore");
-    let current = match std::fs::read_to_string(&path) {
+    // A link is replaced by brok's own rules: what it leads to is not copied into
+    // the project, and git does not read such a file.
+    let current = match crate::fsutil::not_a_link(&path).and_then(|()| std::fs::read_to_string(&path)) {
         Ok(text) => text,
         // Without the file even the session token could be committed.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound || path.is_symlink() => {
             write_atomic(&path, GITIGNORE.as_bytes())?;
             let mut added = PRIVATE_DIRS.map(|dir| format!("/{dir}/")).to_vec();
             added.extend(PRIVATE_FILES.map(|file| format!("/{file}")));

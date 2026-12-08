@@ -108,7 +108,8 @@ library, run with `python3 -I`), and never checks out or fetches the pull reques
 4. Asks the API now for the pull request of `pr_number`: it must be open, in this repository, with the same head
    SHA, from the run's head repository. A head that moved since is **stale**: nothing is published (a notice in
    the log), the newer push has its own run.
-5. Creates or updates one Check Run named `brok review` on the head SHA: a summary (escaped, cut under 60,000
+5. Creates or updates one Check Run named `brok review` on the head SHA, marked with the pull request number
+   (`external_id`) so another pull request with the same head gets its own: a summary (escaped, cut under 60,000
    characters), up to 50 annotations (GitHub's limit per request; findings about a whole file go on line 1),
    and a conclusion: `success` with no findings, `neutral` with findings or an `incomplete` run, `failure`
    only when `BROK_REVIEW_GATE` is `true` and a finding reaches `--fail-on` (exit code 1 or an error counted).
@@ -147,10 +148,12 @@ its own analysis run completely (it can edit `pr-review.yml` in the PR), so it c
 | Threat | Mitigation |
 |---|---|
 | PR code runs with write permissions (the classic `workflow_run` / `pull_request_target` mistake) | The PR is never checked out; the publisher is the default branch's script; the artifact is parsed as JSON and never executed, unpacked to disk or used as a path or URL. |
-| Markdown or HTML injection: links, images, fake "approved" text, `@` mentions, closing the comment marker | Every report string, file names and rule ids included, is cut to one line, HTML-escaped, every Markdown special character backslash-escaped and `@` written as `&#64;`. Annotations are plain text, which GitHub does not render. |
+| Markdown or HTML injection: links, images, fake "approved" text, closing the comment marker | Every report string, file names and rule ids included, is cut to one line, HTML-escaped and every Markdown special character backslash-escaped. Annotations are plain text, which GitHub does not render. |
+| Notifications and cross-references sent in the bot's name: `@` mentions, `#1`, `GH-1`, issue, pull request and discussion URLs; math drawn from `$` | Escaping does not stop these, because GitHub links what it has decoded. A word joiner (U+2060) is put after `@`, `#` and `GH-`, before the number in such a URL and around `$`. A commit id on its own still links to the commit, which notifies nobody. GitHub's linking rules are not a stable contract: check a new form with its Markdown API. |
 | A report for another PR or repository (a forged `pr_number`) | The report is published only on the PR whose head is, according to the API now, the head SHA of the run that uploaded it, in this repository, from the run's head repository. |
 | A stale report overwriting a newer one | The head is checked against the API right before publishing; older heads are skipped. |
-| A PR hides its own findings (edits the analysis workflow, forges an empty report) | Possible, and limited to its own PR: the comment and check only describe that PR. This is why the review is advisory; a gate that matters must be a required check in trusted CI, not this one. |
+| Another pull request with the same head commit (a fork can reuse one) overwrites the check | The publisher updates only the Check Run marked with its own pull request number. Check Runs still belong to commits, so GitHub shows both runs on both pull requests, and a rule that requires `brok review` cannot tell them apart. |
+| A PR hides its own findings (edits the analysis workflow, forges an empty report) | Possible, and limited to what it publishes: the comment is on its own PR, and the check on its head commit. This is why the review is advisory; a gate that matters must be a required check in trusted CI, not this one. |
 | Oversized or malformed artifacts (zip bombs, deep JSON, huge fields) | 5 MB archive, 4 MB per file read with a hard limit, 5,000 findings, strings cut, summary and comment capped. |
 | Comment or check spam | One Check Run and one comment, updated in place; only comments by `github-actions[bot]` with the marker are edited. |
 | Token leakage | Only the job's `GITHUB_TOKEN`, sent as an unredirected header, `persist-credentials: false`, no secrets. |

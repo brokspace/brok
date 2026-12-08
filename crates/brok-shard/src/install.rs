@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
+use brok_core::fsutil::{path_without_links, read_dir_without_links, refuse_link, refuse_links_under};
 use brok_sdk::ShardManifest;
 use brok_sdk::manifest::{MANIFEST_FILE, current_platform};
 use futures::StreamExt;
@@ -134,6 +135,10 @@ pub async fn install(
         }
     };
 
+    // Nothing brok takes out of a shard may be a link: the installed copy would
+    // hold whatever it points to on this machine. Checked before the user is
+    // asked, so a refused shard runs and downloads nothing.
+    refuse_link(&src.join(MANIFEST_FILE))?;
     let (manifest, secrets) = crate::manifest::load(&src)?;
     check_compatible(&manifest)?;
 
@@ -150,7 +155,20 @@ pub async fn install(
         );
     }
 
+    for dir in &manifest.skills {
+        refuse_links_under(&skills_folder(&src, dir)?)?;
+    }
     let plan = plan(&manifest, &src);
+    match &plan {
+        Plan::Prebuilt(path) => {
+            path_without_links(&src, path.strip_prefix(&src).unwrap_or(path))?;
+        }
+        Plan::Build(_) => {
+            let artifact = &manifest.build.as_ref().expect("build plan").artifact;
+            refuse_shipped_link(&src, artifact, matches!(source, InstallSource::Git { .. }))?;
+        }
+        _ => {}
+    }
     let mut report = manifest.capability_report();
     if !secrets.is_empty() {
         report.push(format!(
@@ -173,9 +191,8 @@ pub async fn install(
     std::fs::create_dir_all(&prepared)?;
     std::fs::copy(src.join(MANIFEST_FILE), prepared.join(MANIFEST_FILE))?;
     for dir in &manifest.skills {
-        let from = src.join(dir);
-        ensure!(from.is_dir(), "skills directory `{dir}` declared in shard.json does not exist");
-        brok_core::fsutil::copy_dir(&from, &prepared.join(dir))?;
+        // Walked again: the folder may have changed while the user was asked.
+        brok_core::fsutil::copy_dir(&skills_folder(&src, dir)?, &prepared.join(dir))?;
     }
 
     let executable = manifest.entrypoint_path(&prepared);
@@ -221,6 +238,32 @@ pub async fn install(
     Ok(InstallOutcome { shard, replaced: existing.map(|e| e.manifest.version), method })
 }
 
+/// The skills folder `shard.json` declares, reached without any link.
+fn skills_folder(src: &Path, dir: &str) -> Result<PathBuf> {
+    let missing = || format!("skills directory `{dir}` declared in shard.json does not exist");
+    ensure!(std::fs::symlink_metadata(src.join(dir)).is_ok(), missing());
+    let folder = path_without_links(src, Path::new(dir))?;
+    ensure!(folder.is_dir(), missing());
+    Ok(folder)
+}
+
+/// Refuses a build artifact the shard itself ships as a link, which a build
+/// that writes nothing would turn into a copy of its target. In a clone every
+/// link is the shard's, so none may be on the way; in a local folder the
+/// developer may keep `target/` elsewhere, so only the artifact is checked.
+fn refuse_shipped_link(src: &Path, artifact: &str, cloned: bool) -> Result<()> {
+    let artifact = with_exe_suffix(PathBuf::from(artifact));
+    if cloned {
+        let mut path = src.to_path_buf();
+        for component in artifact.components() {
+            path.push(component);
+            refuse_link(&path)?;
+        }
+    }
+    refuse_link(&src.join(artifact))?;
+    Ok(())
+}
+
 /// Fails unless this brok is one the shard says it works with (`brok` in
 /// `shard.json`; a shard that says nothing is accepted).
 pub fn check_compatible(manifest: &ShardManifest) -> Result<()> {
@@ -236,11 +279,11 @@ pub fn check_compatible(manifest: &ShardManifest) -> Result<()> {
 }
 
 /// SHA-256 over every file of a directory, in path order (skill-only shards).
+/// A link is an error, never followed.
 fn content_hash(dir: &Path) -> Result<String> {
-    fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-        for entry in std::fs::read_dir(dir)? {
-            let path = entry?.path();
-            if path.is_dir() { collect(&path, out)? } else { out.push(path) }
+    fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+        for (path, is_dir) in read_dir_without_links(dir)? {
+            if is_dir { collect(&path, out)? } else { out.push(path) }
         }
         Ok(())
     }
@@ -338,7 +381,7 @@ async fn run_build(command: &[String], dir: &Path) -> Result<()> {
 pub async fn download_verified(url: &str, expected_sha256: &str, target: &Path) -> Result<()> {
     let response = reqwest::get(url).await?.error_for_status()?;
     let partial = target.with_extension("part");
-    let mut file = tokio::fs::File::create(&partial).await?;
+    let mut file = tokio::fs::File::from_std(brok_core::fsutil::create_replacing(&partial)?);
     let mut hasher = Sha256::new();
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {

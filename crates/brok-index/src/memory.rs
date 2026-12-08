@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 use brok_core::isolation::Isolation;
-use brok_core::memory::{Kind, Memory, Scope, load_dir, obsidian_vault};
+use brok_core::memory::{Kind, Memory, Scope, is_within, load_dir, obsidian_vault};
 use brok_core::{Link, MemoryDirs, Workspace};
 use brok_sdk::payload::SearchHit;
 
@@ -32,6 +32,8 @@ struct Folder {
     origin: Option<String>,
     /// How paths in this folder are shown (prefix of the file name).
     shown_as: String,
+    /// Where its notes must be (see [`MemoryDirs::obsidian_within`]).
+    within: Option<PathBuf>,
 }
 
 /// A searchable memory.
@@ -93,7 +95,8 @@ impl Sources {
             }
             let shown_as = brok_core::fsutil::to_workspace_relative(root, dir)
                 .unwrap_or_else(|| dir.to_string_lossy().replace('\\', "/"));
-            folders.push(Folder { dir: dir.to_path_buf(), scope, origin: None, shown_as });
+            let within = dirs.obsidian_within.clone().filter(|_| scope == Scope::Obsidian);
+            folders.push(Folder { dir: dir.to_path_buf(), scope, origin: None, shown_as, within });
         }
 
         let mut link_entries = Vec::new();
@@ -107,6 +110,7 @@ impl Sources {
                         scope,
                         origin: Some(link.name.clone()),
                         shown_as: format!("{prefix}{rel}"),
+                        within: None,
                     });
                 };
                 add(link.root.join(brok_core::workspace::SHARED_MEMORY_DIR), Scope::Shared, ".brokspace-memory");
@@ -209,7 +213,11 @@ impl Sources {
     fn load(&self, stamp: Vec<(u64, u64)>) -> Loaded {
         let mut entries: Vec<Entry> = Vec::new();
         for folder in &self.folders {
+            let within = folder.within.as_deref();
             for memory in load_dir(&folder.dir, folder.scope) {
+                if within.is_some_and(|root| !is_within(&memory.path, root)) {
+                    continue;
+                }
                 let file = memory.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let path = format!("{}/{file}", folder.shown_as.trim_end_matches('/'));
                 entries.push(Entry { memory, origin: folder.origin.clone(), path });

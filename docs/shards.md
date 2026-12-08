@@ -125,6 +125,11 @@ process, so they cannot declare topics, `build` or `releases`.
 
 Unknown fields are rejected, and all violations are reported at once.
 
+A shard holds its files itself: `brok shard install` follows no links. `shard.json`, a declared skills folder
+(and the folders leading to it), anything inside one and a prebuilt `entrypoint` that is a symbolic link (or a
+Windows junction) stops the install before you are asked to approve it, and so does a `build.artifact` the
+repository ships as a link.
+
 ## Topics
 
 `namespace:name`, lowercase letters, digits, `-`, `_` and `.` for sub-topics:

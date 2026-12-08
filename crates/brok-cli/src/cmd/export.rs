@@ -103,9 +103,10 @@ struct ShardEntry {
 
 pub fn run(workspace: &Workspace, args: &Args) -> Result<()> {
     let document = collect(workspace, args)?;
+    // Descriptions of shards and skills are in it, and it goes to a terminal.
     let text = match args.format {
-        Format::Md => markdown(&document),
-        Format::Json => serde_json::to_string_pretty(&document)? + "\n",
+        Format::Md => ui::printable_block(&markdown(&document)),
+        Format::Json => ui::printable_json(&serde_json::to_string_pretty(&document)?) + "\n",
     };
     let Some(path) = &args.output else {
         // A closed pipe is not an error.

@@ -26,6 +26,9 @@ brok setup agents            # detects your agents and asks which to connect
 brok setup agents -a claude -a cursor --yes
 ```
 
+Skill folders and MCP files are written inside the project only: one that is a link leading out of it (a
+`.mcp.json` kept with your dotfiles, say) is refused, since a repository can commit such a link too.
+
 ### Status, enable and disable
 
 ```sh

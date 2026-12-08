@@ -60,19 +60,30 @@ class Skip(Exception):
 
 _MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-.!|~>:])")
 
+# GitHub links mentions and references after it has decoded entities and
+# backslash escapes, so escaping cannot stop them. A word joiner (invisible,
+# no line break) does: after `@` (mentions, addresses, owner/repo@commit),
+# after `#` and `GH-` and before the number of an issue, pull request or
+# discussion URL. Around `$` it keeps the text from being read as math.
+JOINER = "\u2060"
+_AUTOLINK = re.compile(r"[@#]|(?<=\$)|(?=\$)|GH-(?=\d)|(?:issues|pull|discussions)/(?=\d)", re.IGNORECASE)
+
 
 def esc(value, limit=300):
     """One line of text, safe in Markdown and HTML: no links, images, code
-    spans, tags, mentions, tables or headings can come out of it."""
+    spans, tags, mentions, issue references, math, tables or headings can come
+    out of it."""
     text = str(value)
     text = "".join(" " if (ord(c) < 32 or ord(c) == 127 or 0x2028 <= ord(c) <= 0x2029) else c for c in text)
     text = " ".join(text.split())
     if len(text) > limit:
         text = text[: limit - 1] + "…"
+    # First, on the text as it is, so no entity written below is split.
+    text = _AUTOLINK.sub(lambda m: m[0] + JOINER, text)
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    text = text.replace('"', "&quot;").replace("'", "&#39;")
     text = _MD_SPECIAL.sub(r"\\\1", text)
-    # No @mentions or #references that ping or link.
+    # After the backslashes, which would break the `#` of `&#39;`.
+    text = text.replace('"', "&quot;").replace("'", "&#39;")
     return text.replace("@", "&#64;")
 
 
@@ -443,10 +454,15 @@ class GitHub:
                 return
             page += 1
 
-    def upsert_check(self, sha, payload):
+    def upsert_check(self, sha, number, payload):
+        # Check runs belong to commits, and two pull requests can have the same
+        # head: only the run marked as this one's is updated. `filter=all`, as
+        # `latest` would hide it behind a newer run of another pull request.
+        payload = dict(payload, external_id=f"pr-{int(number)}")
         existing = [
-            c for c in self.paged(f"/commits/{sha}/check-runs?check_name={urllib.parse.quote(CHECK_NAME)}&filter=latest", "check_runs")
+            c for c in self.paged(f"/commits/{sha}/check-runs?check_name={urllib.parse.quote(CHECK_NAME)}&filter=all", "check_runs")
             if c.get("app", {}).get("slug") == "github-actions" and c.get("name") == CHECK_NAME
+            and c.get("external_id") == payload["external_id"]
         ]
         if existing:
             return self.call("PATCH", f"/check-runs/{int(existing[0]['id'])}", payload)
@@ -504,7 +520,7 @@ def main():
             print(json.dumps(check, indent=1))
             print(comment_body(meta, report, run_url, run_url, gate))
             return 0
-        made = gh.upsert_check(meta["head_sha"], check)
+        made = gh.upsert_check(meta["head_sha"], meta["pr_number"], check)
         gh.upsert_comment(meta["pr_number"], comment_body(meta, report, run_url, made.get("html_url", run_url), gate))
         print(f"published on #{meta['pr_number']} at {meta['head_sha']}: {check['conclusion']}")
         return 0

@@ -238,7 +238,8 @@ fn current(workspace: Option<&Workspace>, policy: bool, json: bool) -> Result<()
     println!("{} ({})", selected.choice, where_set(selected.source));
     if policy {
         let catalog = workspace.map_or_else(Catalog::builtin, Catalog::load);
-        println!("\n{}", brok_skills::level_policy(&catalog, selected.choice)?);
+        // A workspace or a shard can replace the `level` skill.
+        println!("\n{}", ui::printable_block(&brok_skills::level_policy(&catalog, selected.choice)?));
     }
     Ok(())
 }

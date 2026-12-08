@@ -720,6 +720,7 @@ pub(crate) const LOCK_FILE: &str = ".lock";
 fn acquire_write_lock(paths: &WorkspacePaths) -> Result<File> {
     std::fs::create_dir_all(&paths.databases)?;
     let path = paths.databases.join(LOCK_FILE);
+    brok_core::fsutil::not_a_link(&path).with_context(|| format!("locking {}", path.display()))?;
     let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
     match file.try_lock() {
         Ok(()) => Ok(file),

@@ -9,6 +9,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import unittest
 import urllib.error
 import zipfile
@@ -177,6 +178,62 @@ class Publishing(unittest.TestCase):
             fake = FakeGitHub()
             publish(fake, gate=gate)
             self.assertEqual(fake.checks[0]["conclusion"], conclusion)
+
+
+    def test_two_pull_requests_with_one_head_keep_their_own_check(self):
+        fake = FakeGitHub()
+        publish(fake)
+        fake.upload(a_report(findings=0), a_metadata(pr_number=8, exit_code=0))
+        publish(fake)
+        self.assertEqual([c["external_id"] for c in fake.checks], ["pr-7", "pr-8"])
+        self.assertEqual([c["conclusion"] for c in fake.checks], ["neutral", "success"])
+        fake.upload(a_report(), a_metadata())
+        publish(fake)
+        self.assertEqual([c["writes"] for c in fake.checks], [2, 1])
+
+
+class Escaping(unittest.TestCase):
+    """GitHub links what it decodes: no report string may leave anything it
+    turns into a mention, a reference or math (checked with its Markdown API)."""
+
+    JOINED = {
+        "@octocat": "&#64;\u2060octocat",
+        "@octo/team": "&#64;\u2060octo/team",
+        "a@example.com": "a&#64;\u2060example\\.com",
+        "#1": "\\#\u20601",
+        "octo/repo#2": "octo/repo\\#\u20602",
+        "GH-3": "GH\\-\u20603",
+        "gh-3": "gh\\-\u20603",
+        "https://github.com/o/r/issues/1": "https\\://github\\.com/o/r/issues/\u20601",
+        "github.com/o/r/Pull/22": "github\\.com/o/r/Pull/\u206022",
+        "//github.com/o/r/discussions/4": "//github\\.com/o/r/discussions/\u20604",
+        "$x$": "\u2060$\u2060x\u2060$\u2060",
+    }
+    # Where a link could start: nothing but a joiner may stand between.
+    LIVE = re.compile(r"(&#64;|@|\\#|(?i:GH\\-)|(?i:issues|pull|discussions)/)(?=[A-Za-z0-9])")
+
+    def test_what_github_would_link_is_broken_up(self):
+        for text, escaped in self.JOINED.items():
+            with self.subTest(text):
+                self.assertEqual(pub.esc(text), escaped)
+
+    def test_entities_stay_whole(self):
+        self.assertEqual(pub.esc("it's \"a\" <b> & c"), "it&#39;s &quot;a&quot; &lt;b&gt; &amp; c")
+
+    def test_every_report_string_reaches_markdown_escaped(self):
+        hostile = "@octocat #1 GH-2 o/r/issues/3 $x$"
+        report = a_report()
+        report["status"] = hostile
+        report["analyzers"] = [{"id": hostile, "status": hostile}]
+        report["findings"][0]["title"] = hostile
+        report["findings"][0]["location"]["path"] = "@octocat/#1/GH-2/issues/3/credentials"
+        meta = a_metadata(brok_version=hostile)
+        summary = pub.check_output(meta, report, "https://run.invalid", False)["summary"]
+        comment = pub.comment_body(meta, report, "https://run.invalid", "https://check.invalid", False)
+        for markdown in (summary, comment):
+            self.assertIn("octocat", markdown)
+            self.assertIsNone(self.LIVE.search(markdown), markdown)
+            self.assertNotRegex(markdown, r"(?<!\u2060)\$|\$(?!\u2060)")
 
 
 class Contract(unittest.TestCase):

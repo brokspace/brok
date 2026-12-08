@@ -113,14 +113,15 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
     let workspace = super::workspace(cwd)?;
     let catalog = Catalog::load(&workspace);
     for error in catalog.errors() {
-        ui::warn(&format!("skipped skill: {error}"));
+        ui::warn(&format!("skipped skill: {}", ui::printable(error)));
     }
     match command {
         Command::List { json } => list(&catalog, json),
         Command::Show { name } => {
             let skill = catalog.require(&name)?;
-            println!("{}", style(format!("{} ({}, {})", skill.name, invocation(skill), skill.source)).dim());
-            println!("{}", skill.body);
+            let title = format!("{} ({}, {})", skill.name, invocation(skill), skill.source);
+            println!("{}", style(ui::printable(&title)).dim());
+            println!("{}", ui::printable_block(&skill.body));
             Ok(())
         }
         Command::Run { name, input, provider, level, json, events } => {
@@ -194,6 +195,8 @@ fn export(
         let trust = brok_core::trust::Trust::user();
         for destination in destinations.iter_mut().filter(|d| d.needs_consent()) {
             let shown = destination.dir.display().to_string();
+            // `brok.yml` chose the folder: the question must say it as it is.
+            let asked = ui::printable(&shown);
             let granted = trust.as_ref().is_some_and(|t| t.folder(root, &shown));
             let agreed = granted
                 || allow_outside
@@ -201,8 +204,8 @@ fn export(
                     && ui::interactive()
                     && dialoguer::Confirm::new()
                         .with_prompt(format!(
-                            "brok.yml sends {}'s Quick Skills to {shown}, outside this workspace. Write there?",
-                            destination.agent
+                            "brok.yml sends {}'s Quick Skills to {asked}, outside this workspace. Write there?",
+                            ui::printable(&destination.agent)
                         ))
                         .default(false)
                         .interact()?);
@@ -219,7 +222,7 @@ fn export(
     }
     let summaries = skill_export::export(root, catalog, &destinations, |event| {
         if json && let Ok(line) = serde_json::to_string(event) {
-            println!("{line}");
+            println!("{}", ui::printable_json(&line));
         }
     });
     let failed = summaries.iter().any(|s| !s.errors.is_empty());
@@ -235,18 +238,20 @@ fn export(
                 ui::success(&format!(
                     "Exported {} Quick Skills to {} ({})",
                     summary.exported.len(),
-                    summary.dir,
+                    ui::printable(&summary.dir),
                     agents.join(", ")
                 ));
             }
             for skipped in &summary.skipped {
-                ui::warn(&format!("{}: skipped {}: {}", summary.dir, skipped.skill, skipped.reason));
+                let line = format!("{}: skipped {}: {}", summary.dir, skipped.skill, skipped.reason);
+                ui::warn(&ui::printable(&line));
             }
             for error in &summary.errors {
-                match &error.skill {
-                    Some(skill) => ui::warn(&format!("{}: {skill}: {}", summary.dir, error.error)),
-                    None => ui::warn(&format!("{}: {}", summary.dir, error.error)),
-                }
+                let line = match &error.skill {
+                    Some(skill) => format!("{}: {skill}: {}", summary.dir, error.error),
+                    None => format!("{}: {}", summary.dir, error.error),
+                };
+                ui::warn(&ui::printable(&line));
             }
         }
         ui::hint("Re-run after `brok` upgrades or Quick Skill changes; folders brok did not create are never touched.");
@@ -283,20 +288,20 @@ fn list(catalog: &Catalog, json: bool) -> Result<()> {
                 })
             })
             .collect();
-        println!("{}", serde_json::to_string_pretty(&rows)?);
+        println!("{}", ui::printable_json(&serde_json::to_string_pretty(&rows)?));
         return Ok(());
     }
     for (title, user_invoked) in [("User-invoked (type /name in your agent)", true), ("Model-invoked", false)] {
         ui::header(title);
         for skill in catalog.iter().filter(|s| s.user_invoked == user_invoked) {
-            let mut description = skill.description.clone();
+            let mut description = ui::printable(&skill.description);
             if description.chars().count() > 90 {
                 description = description.chars().take(87).collect::<String>() + "...";
             }
             println!(
                 "  {:<22} {:<12} {}",
                 style(&skill.name).cyan(),
-                style(skill.source.to_string()).dim(),
+                style(ui::printable(&skill.source.to_string())).dim(),
                 description
             );
         }
@@ -366,18 +371,16 @@ fn import(
                 })
             })
             .collect();
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
-                "skills": rows, "rejected": rejected(&scan), "skill_shard": scan.is_shard,
-            }))?
-        );
+        let result = serde_json::json!({
+            "skills": rows, "rejected": rejected(&scan), "skill_shard": scan.is_shard,
+        });
+        println!("{}", ui::printable_json(&serde_json::to_string_pretty(&result)?));
         return Ok(());
     }
 
     if scan.candidates.is_empty() {
         for (location, why) in &scan.rejected {
-            ui::warn(&format!("{location}: {why}"));
+            ui::warn(&ui::printable(&format!("{location}: {why}")));
         }
         bail!("no skills found in {source}");
     }
@@ -390,11 +393,11 @@ fn import(
                 style(&c.name).cyan(),
                 c.files,
                 human(c.bytes),
-                c.description
+                ui::printable(&c.description)
             );
         }
         for (location, why) in &scan.rejected {
-            ui::warn(&format!("not importable, {location}: {why}"));
+            ui::warn(&ui::printable(&format!("not importable, {location}: {why}")));
         }
         for name in &scan.duplicates {
             ui::hint(&format!("{name} appears more than once; the first one is used"));
@@ -435,7 +438,7 @@ fn import(
             bail!("confirm with --yes");
         }
         if !dialoguer::Confirm::new()
-            .with_prompt(format!("Import {} into {}?", names.join(", "), skills_dir.display()))
+            .with_prompt(ui::printable(&format!("Import {} into {}?", names.join(", "), skills_dir.display())))
             .default(false)
             .interact()?
         {
@@ -446,7 +449,10 @@ fn import(
     let (mut imported, mut failed) = (Vec::new(), Vec::new());
     for name in names {
         let Some(candidate) = scan.candidates.iter().find(|c| c.name == name) else { continue };
-        match brok_skills::import::import(candidate, &skills_dir, source, force) {
+        let result = brok_core::fsutil::not_out_of_project(workspace.root(), &skills_dir.join(name))
+            .map_err(anyhow::Error::from)
+            .and_then(|()| brok_skills::import::import(candidate, &skills_dir, source, force));
+        match result {
             Ok(target) => {
                 // What is checked is the copy the agent will read.
                 let report = brok_skills::check::skill(&target);
@@ -457,7 +463,7 @@ fn import(
                 imported.push(serde_json::json!({ "name": name, "dir": target, "validation": report }));
             }
             Err(e) => {
-                ui::warn(&format!("{name}: {e}"));
+                ui::warn(&ui::printable(&format!("{name}: {e}")));
                 failed.push(serde_json::json!({ "name": name, "error": format!("{e:#}") }));
             }
         }
@@ -466,7 +472,7 @@ fn import(
         let result = serde_json::json!({
             "imported": imported, "failed": failed, "rejected": rejected(&scan), "skill_shard": scan.is_shard,
         });
-        println!("{}", serde_json::to_string_pretty(&result)?);
+        println!("{}", ui::printable_json(&serde_json::to_string_pretty(&result)?));
     } else if !imported.is_empty() {
         ui::hint("Try `brok skill list`; `brok skill export` makes them available to your coding agent.");
     }

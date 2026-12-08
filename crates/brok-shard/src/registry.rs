@@ -123,12 +123,13 @@ impl InstalledShard {
 #[derive(Debug, Clone)]
 pub struct Registry {
     dir: PathBuf,
+    root: PathBuf,
 }
 
 impl Registry {
     /// Registry of the workspace described by `paths`.
     pub fn new(paths: &WorkspacePaths) -> Self {
-        Self { dir: paths.shards.clone() }
+        Self { dir: paths.shards.clone(), root: paths.root.clone() }
     }
 
     /// Registry directory.
@@ -177,6 +178,7 @@ impl Registry {
         }
         let mut lock = self.read_lock()?;
         let dir = self.dir.join(name);
+        brok_core::fsutil::not_out_of_project(&self.root, &dir)?;
         let existed = dir.exists();
         if existed {
             std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
@@ -198,6 +200,7 @@ impl Registry {
         // safely must stop the install before anything is replaced.
         let mut lock = self.read_lock()?;
         let target = self.dir.join(&manifest.name);
+        brok_core::fsutil::not_out_of_project(&self.root, &target)?;
         if target.exists() {
             std::fs::remove_dir_all(&target).with_context(|| format!("replacing {}", target.display()))?;
         }
@@ -254,7 +257,7 @@ mod lock_tests {
 
     fn registry() -> (tempfile::TempDir, Registry) {
         let tmp = tempfile::tempdir().unwrap();
-        let registry = Registry { dir: tmp.path().to_path_buf() };
+        let registry = Registry { dir: tmp.path().to_path_buf(), root: tmp.path().to_path_buf() };
         (tmp, registry)
     }
 

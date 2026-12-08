@@ -171,6 +171,11 @@ the same name, so you can tailor any built-in to your team. Keep skills
 short and explicit: small local models follow them too. The built-in
 `write-skill` skill walks your agent through it.
 
+brok follows no links inside a skill folder, so a `SKILL.md` or reference file has to be in it, not linked to
+(`brok skill export` and `brok skill run` refuse the skill and say which file). A skill folder, or
+`.brokspace/skills/` itself, may be a link to another folder of the workspace, not to one outside it: copy such
+skills in with `brok skill import <folder>` instead.
+
 ## Importing skills from a repository or folder
 
 ```sh

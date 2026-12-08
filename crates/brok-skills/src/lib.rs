@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use brok_core::Workspace;
+use brok_core::fsutil::{path_without_links, refuse_link};
 use brok_core::level::Choice;
+use brok_core::workspace::{BROKSPACE_DIR, dunce_canonicalize};
 use include_dir::{Dir, include_dir};
 
 pub mod check;
@@ -89,13 +91,19 @@ impl Catalog {
     /// Workspace, shard and built-in skills, with that precedence.
     pub fn load(workspace: &Workspace) -> Self {
         let mut catalog = Self::default();
-        catalog.add_dir(&workspace_skills_dir(workspace), &SkillSource::Workspace);
+        catalog.add_dir(&workspace_skills_dir(workspace), &SkillSource::Workspace, Some(workspace.root()));
         match brok_shard::Registry::new(workspace.paths()).list() {
             Ok(shards) => {
                 for shard in shards {
                     let source = SkillSource::Shard(shard.manifest.name.clone());
-                    for dir in shard.skill_dirs() {
-                        catalog.add_dir(&dir, &source);
+                    for dir in &shard.manifest.skills {
+                        if shard.dir.join(dir).symlink_metadata().is_err() {
+                            continue;
+                        }
+                        match path_without_links(&shard.dir, Path::new(dir)) {
+                            Ok(dir) => catalog.add_dir(&dir, &source, None),
+                            Err(e) => catalog.errors.push(e.to_string()),
+                        }
                     }
                 }
             }
@@ -160,12 +168,27 @@ impl Catalog {
         }
     }
 
-    fn add_dir(&mut self, dir: &Path, source: &SkillSource) {
+    /// Adds the skills in `dir`. A skills folder or a skill that is a link is
+    /// loaded only when `workspace` is given and the link stays inside it;
+    /// shards (`None`) may not use links at all.
+    fn add_dir(&mut self, dir: &Path, source: &SkillSource, workspace: Option<&Path>) {
+        let allowed = |path: &Path| match refuse_link(path) {
+            Err(_) if workspace.is_some_and(|root| link_stays_inside(root, path)) => Ok(()),
+            result => result,
+        };
+        if let Err(e) = allowed(dir) {
+            self.errors.push(e.to_string());
+            return;
+        }
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         let mut folders: Vec<PathBuf> =
             entries.flatten().map(|e| e.path()).filter(|p| p.join(SKILL_FILE).is_file()).collect();
         folders.sort();
         for folder in folders {
+            if let Err(e) = allowed(&folder) {
+                self.errors.push(e.to_string());
+                continue;
+            }
             match Skill::load(&folder, source.clone()) {
                 Ok(skill) => self.insert(skill),
                 Err(e) => self.errors.push(format!("{e:#}")),
@@ -191,6 +214,13 @@ impl Catalog {
             }
         }
     }
+}
+
+/// Whether the link at `path` leads to somewhere in the workspace that is not
+/// the whole of it (nor `.brokspace/`, which a skill would then copy).
+fn link_stays_inside(root: &Path, path: &Path) -> bool {
+    let (Ok(root), Ok(target)) = (dunce_canonicalize(root), dunce_canonicalize(path)) else { return false };
+    target.starts_with(&root) && !root.join(BROKSPACE_DIR).starts_with(&target)
 }
 
 /// Where workspace-specific skills live.
@@ -368,5 +398,91 @@ mod tests {
         assert!(catalog.require("deplo").unwrap_err().to_string().contains("deploy"));
         assert!(scaffold(&skills, "tdd", false).is_err());
         assert!(scaffold(&skills, "Bad_Name", false).is_err());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn links_in_skills_never_reach_an_export_or_a_model() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("private.md"), "not part of any skill").unwrap();
+        let elsewhere = scaffold(&outside, "elsewhere", false).unwrap();
+        let workspace = brok_core::init::init_workspace(&root, Default::default()).unwrap().workspace;
+        let skills = workspace_skills_dir(&workspace);
+
+        // A file and a folder linked inside a skill.
+        let with_file = scaffold(&skills, "with-file", false).unwrap();
+        symlink(outside.join("private.md"), with_file.join("private.md")).unwrap();
+        let with_folder = scaffold(&skills, "with-folder", false).unwrap();
+        symlink(&outside, with_folder.join("refs")).unwrap();
+        // A SKILL.md and a whole skill from outside the workspace.
+        std::fs::create_dir_all(skills.join("borrowed")).unwrap();
+        std::fs::write(outside.join("borrowed.md"), "---\nname: borrowed\ndescription: x\n---\n").unwrap();
+        symlink(outside.join("borrowed.md"), skills.join("borrowed").join(SKILL_FILE)).unwrap();
+        symlink(&elsewhere, skills.join("elsewhere")).unwrap();
+        // The whole workspace as a skill.
+        std::fs::write(root.join(SKILL_FILE), "---\nname: everything\ndescription: x\n---\n").unwrap();
+        symlink("../..", skills.join("everything")).unwrap();
+        // A skill the project keeps in another of its folders stays usable.
+        let shared = scaffold(&root.join("team-skills"), "shared", false).unwrap();
+        symlink(&shared, skills.join("shared")).unwrap();
+
+        let catalog = Catalog::load(&workspace);
+        for refused in ["borrowed", "elsewhere", "everything"] {
+            assert!(catalog.get(refused).is_none(), "{refused}");
+        }
+        assert_eq!(catalog.errors().len(), 3, "{:?}", catalog.errors());
+        assert!(catalog.errors().iter().all(|e| e.contains("link")), "{:?}", catalog.errors());
+        assert!(catalog.get("shared").unwrap().files().is_ok());
+        let target = dir.path().join("export");
+        for name in ["with-file", "with-folder"] {
+            let skill = catalog.require(name).unwrap();
+            assert!(skill.instructions_with_references().is_err(), "{name}");
+            let error = format!("{:#}", skill.export_to(&target).unwrap_err());
+            assert!(error.contains("link"), "{error}");
+            assert!(!target.join(name).exists(), "{name}: nothing is written");
+        }
+
+        // The skills folder itself: followed inside the workspace only.
+        std::fs::remove_dir_all(&skills).unwrap();
+        symlink(&outside, &skills).unwrap();
+        let catalog = Catalog::load(&workspace);
+        assert!(catalog.get("elsewhere").is_none());
+        assert_eq!(catalog.errors().len(), 1, "{:?}", catalog.errors());
+        std::fs::remove_file(&skills).unwrap();
+        symlink(root.join("team-skills"), &skills).unwrap();
+        assert!(Catalog::load(&workspace).get("shared").is_some());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn links_in_an_installed_shard_are_not_followed() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = brok_core::init::init_workspace(dir.path(), Default::default()).unwrap().workspace;
+        // As a repository could ship it, or an older brok left it: even a link
+        // into the workspace is not followed in a shard.
+        scaffold(&dir.path().join("team-skills"), "shared", false).unwrap();
+        let shard = workspace.paths().shards.join("acme-skills");
+        std::fs::create_dir_all(shard.join("nested")).unwrap();
+        std::fs::write(
+            shard.join("shard.json"),
+            r#"{ "name": "acme-skills", "version": "1.0.0", "skills": ["skills", "nested/more", "mine"] }"#,
+        )
+        .unwrap();
+        symlink(dir.path().join("team-skills"), shard.join("skills")).unwrap();
+        std::fs::remove_dir_all(shard.join("nested")).unwrap();
+        scaffold(&dir.path().join("other/more"), "deeper", false).unwrap();
+        symlink(dir.path().join("other"), shard.join("nested")).unwrap();
+        std::fs::create_dir_all(shard.join("mine")).unwrap();
+        symlink(dir.path().join("team-skills/shared"), shard.join("mine/shared")).unwrap();
+
+        let catalog = Catalog::load(&workspace);
+        assert!(catalog.get("shared").is_none() && catalog.get("deeper").is_none());
+        assert_eq!(catalog.errors().len(), 3, "{:?}", catalog.errors());
     }
 }

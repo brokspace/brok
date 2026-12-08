@@ -140,7 +140,7 @@ fn write_quietly(workspace: &Workspace, args: &Args) -> Result<Option<serde_json
     if !args.no_skills {
         let catalog = Catalog::load(workspace);
         let dirs: Vec<_> = args.agent.iter().map(|a| a.skills_dir(root, false)).collect();
-        integrations::export_skills(&catalog, &dirs)?;
+        integrations::export_skills(root, &catalog, &dirs)?;
     }
     if !args.no_mcp {
         for agent in &args.agent {
@@ -178,7 +178,7 @@ pub fn configure(workspace: &Workspace, args: &Args) -> Result<()> {
     if !args.no_skills {
         let catalog = Catalog::load(workspace);
         let dirs: Vec<_> = agents.iter().map(|a| a.skills_dir(root, false)).collect();
-        for (dir, count) in integrations::export_skills(&catalog, &dirs)? {
+        for (dir, count) in integrations::export_skills(root, &catalog, &dirs)? {
             let shown =
                 brok_core::fsutil::to_workspace_relative(root, &dir).unwrap_or_else(|| dir.display().to_string());
             ui::success(&format!("{count} skills in {shown}"));

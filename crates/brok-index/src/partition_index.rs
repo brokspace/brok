@@ -87,7 +87,9 @@ impl PartitionIndex {
     pub(crate) fn discard(paths: &WorkspacePaths, partition: &Partition, backend: StoreBackend) -> Result<()> {
         // A build that cannot write this store must not remove it.
         resolve_backend(backend)?;
-        wipe(&partition.database_dir(paths))
+        let dir = partition.database_dir(paths);
+        brok_core::fsutil::not_out_of_project(&paths.root, &dir)?;
+        wipe(&dir)
     }
 
     /// Opens the partition. In write mode, an index built with other
@@ -101,6 +103,10 @@ impl PartitionIndex {
         writable: bool,
     ) -> Result<Self> {
         let dir = partition.database_dir(paths);
+        if writable {
+            // Writing an index also removes what it replaces.
+            brok_core::fsutil::not_out_of_project(&paths.root, &dir)?;
+        }
         let stored: Option<Manifest> =
             std::fs::read(dir.join(MANIFEST_FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
         let requested = backend;

@@ -100,7 +100,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         }
         let pending = super::trust::Pending::of(&workspace)?;
         for line in pending.lines() {
-            ui::warn(&line);
+            ui::warn(&ui::printable(&line));
         }
         for shard in Registry::new(&paths).list()? {
             let name = shard.manifest.name.clone();

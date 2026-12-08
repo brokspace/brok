@@ -477,6 +477,8 @@ elsewhere on your network is asked about once.
 And to what is read: a link, a Meta Workspace member or an Obsidian vault **outside the project folder**, or
 a git link to a repository on this machine, is not read until you approve it with `brok trust`. Adding it
 with `brok link add` or `brok workspace add` is that approval. Git repositories on other machines need none.
+An Obsidian vault **inside** the project folder is not written until you approve it the same way (see
+[obsidian.md](obsidian.md)).
 
 A local-only setup, and one that adds a hosted model for the roles that need it (the key stays in the environment):
 

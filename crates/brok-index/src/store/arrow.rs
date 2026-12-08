@@ -463,7 +463,7 @@ fn read_generation(dir: &Path, generation: u64) -> Result<Vec<Segment>> {
 
 fn write_ipc(path: &Path, schema: &arrow_schema::Schema, batches: &[RecordBatch]) -> Result<()> {
     let tmp = path.with_extension("arrow.tmp");
-    let file = File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+    let file = brok_core::fsutil::create_replacing(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
     let mut writer = FileWriter::try_new(BufWriter::new(file), schema)?;
     for batch in batches {
         for start in (0..batch.num_rows()).step_by(WRITE_BATCH_ROWS) {

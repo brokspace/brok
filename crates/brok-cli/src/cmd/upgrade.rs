@@ -116,7 +116,7 @@ pub async fn run(_cwd: &Path, args: Args) -> Result<()> {
 
     for step in &steps {
         let from = step.from.as_ref().map_or_else(|| "not installed".to_owned(), ToString::to_string);
-        ui::step(&format!("{}: {from} → {}", step.program, style(&step.to).bold()));
+        ui::step(&format!("{}: {from} → {}", step.program, step.to));
     }
     if target > current {
         print_changes(&current, &target).await;

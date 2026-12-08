@@ -86,8 +86,11 @@ pub fn display_command(step: &ValidationStep) -> String {
 pub fn visible(text: &str) -> String {
     text.chars()
         .map(|c| {
+            // Zero-width, line and direction characters, interlinear
+            // annotations and the invisible "tag" copies of ASCII.
             let hidden = c.is_control()
-                || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+                || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}')
+                || matches!(c, '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}');
             if hidden { c.escape_unicode().to_string() } else { c.to_string() }
         })
         .collect()
