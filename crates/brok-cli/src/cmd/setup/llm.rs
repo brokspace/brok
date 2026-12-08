@@ -159,13 +159,16 @@ fn save_cli(workspace: &mut Workspace, command: &str, path: Option<&Path>, model
     };
     let program = crate::agent_cli::executable(&provider)?;
     crate::agent_cli::outside_workspace(&program, workspace.root())?;
-    // The user chose it here: that is the approval a repository's brok.yml
-    // would otherwise need (`brok trust`).
-    let trust = brok_core::trust::Trust::user().context("no configuration directory to record the approval in")?;
-    trust.allow_server(workspace.root(), &provider.endpoint())?;
+    let endpoint = provider.endpoint();
     let mut config = workspace.config().clone();
     config.llm.providers.insert(command.to_owned(), provider);
     config.llm.default = command.to_owned();
+    // Nothing is approved for a configuration that cannot be saved.
+    config.validate()?;
+    // The user chose it here: that is the approval a repository's brok.yml
+    // would otherwise need (`brok trust`).
+    let trust = brok_core::trust::Trust::user().context("no configuration directory to record the approval in")?;
+    trust.allow_server(workspace.root(), &endpoint)?;
     workspace.save_config(config)?;
     ui::success(&format!("brok ask will use {} ({})", spec.name, program.display()));
     ui::hint(&format!("not logged in yet? run `{}` in a terminal: brok never sees your login", spec.login));

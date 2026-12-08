@@ -112,7 +112,9 @@ pub struct InitReport {
 /// directories, unless `force` is set, in which case `brok.yml` is reset.
 pub fn init_workspace(root: &Path, options: InitOptions) -> Result<InitReport> {
     std::fs::create_dir_all(root).map_err(|e| CoreError::io(root, e))?;
-    let paths = WorkspacePaths::new(dunce_canonicalize(root)?);
+    let root = dunce_canonicalize(root)?;
+    crate::workspace::project_folder_stays(&root)?;
+    let paths = WorkspacePaths::new(root);
     let mut created = Vec::new();
 
     let config_exists = paths.config_file.is_file();

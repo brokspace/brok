@@ -107,11 +107,20 @@ and an `id`). What brok generates on your machine is in `~/.brokspace/workspaces
 folder; the `id` file in the project says which one). `brok doctor` prints it, `brok logs` and `brok storage` show paths
 in it.
 
-A workspace of an older brok moves there by itself the first time a command runs, if no brok is running in it. If one
-is, the command says so and the workspace keeps working where it is: `brok stop`, then any command (or `brok migrate`;
+A workspace of an older brok in a git repository moves there by itself the first time a command runs, if no brok is
+running in it. If one is, the command says so and the workspace keeps working where it is: `brok stop`, then any command (or `brok migrate`;
 `brok migrate --dry-run` shows what moves). Things to know:
 
 - **Nothing is deleted before it is copied whole**, and a move that was interrupted is finished by the next command.
+- **A folder without git moves only when you ask** (`brok migrate`, with `--yes` without a terminal): nothing there
+  tells your own state from files that came with a download.
+- **"Nothing was moved"** names what brok will not move: a link in `.brokspace/` that leads somewhere else, a
+  submodule, or files git cannot be asked about (git missing, or a repository of another user: see git's
+  `safe.directory`). Fix what it names, then run `brok migrate`. The workspace keeps working where it is meanwhile.
+- **Moved memories are not confirmed**: brok cannot know who wrote a file in the project, so it adds
+  `brok_origin: repository` to each. Read them and run `brok memory confirm <id>` for those that are yours.
+- **`.brokspace` linking out of the project** is refused by every command: replace the link with a real folder
+  (`BROKSPACE_HOME` puts the state on another disk).
 - **Git keeps its folders**: a folder git tracks (a team that commits `shards/`), one your `.gitignore` opts in with
   `!/memory/`, and the index when you chose Git LFS (`brok setup sync`) stay in `.brokspace/`.
 - **Mixed versions**: a brok older than 0.19 on a migrated project starts an empty state in `.brokspace/`. Update

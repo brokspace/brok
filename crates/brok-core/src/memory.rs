@@ -1439,6 +1439,73 @@ fn mark(path: &Path, marker: &str, record: Option<&BTreeMap<String, serde_yaml_n
     crate::fsutil::write_atomic(path, marked.as_bytes())
 }
 
+/// Writes into each memory under `dir`, a folder of a project that is about to
+/// move to the user's home, that it came from a repository: whoever put it in
+/// the project, it does not count as confirmed there (ADR 0027). Files that
+/// already claim no more than that, and session records, are left as they are.
+/// Returns the ids of the marked ones.
+pub(crate) fn mark_from_project(dir: &Path) -> Result<Vec<String>> {
+    let mut marked = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(|e| CoreError::io(dir, e))? {
+        let entry = entry.map_err(|e| CoreError::io(dir, e))?;
+        let path = entry.path();
+        let kind = entry.file_type().map_err(|e| CoreError::io(&path, e))?;
+        if kind.is_dir() {
+            marked.extend(mark_from_project(&path)?);
+        } else if kind.is_file()
+            // A file system that ignores case opens `x.MD` as `x.md`.
+            && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            && let Some(memory) = unclaimed(&path)
+        {
+            mark_as_repository(&path)?;
+            if unclaimed(&path).is_some() {
+                return Err(CoreError::ProtectedMemory(format!(
+                    "{} cannot be marked as coming from the project: add `{ORIGIN_KEY}: {REPOSITORY}` to it",
+                    path.display()
+                )));
+            }
+            marked.push(memory.id);
+        }
+    }
+    marked.sort();
+    Ok(marked)
+}
+
+/// The memory at `path` when nothing in it keeps it from being confirmed.
+fn unclaimed(path: &Path) -> Option<Memory> {
+    read(path, Scope::Private)
+        .filter(|memory| memory.knowledge.standing.is_some() && memory.knowledge.claim == Claim::None)
+}
+
+/// Adds the key as a line of its own, so that nothing else of the file changes,
+/// its date of change included.
+fn mark_as_repository(path: &Path) -> Result<()> {
+    let text = std::fs::read_to_string(path).map_err(|e| CoreError::io(path, e))?;
+    let modified = std::fs::metadata(path).and_then(|metadata| metadata.modified()).ok();
+    let (bom, text) = match text.strip_prefix('\u{feff}') {
+        Some(text) => ("\u{feff}", text),
+        None => ("", text.as_str()),
+    };
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let normalized = text.replace("\r\n", "\n");
+    let origin = format!("{ORIGIN_KEY}: {REPOSITORY}{end}");
+    let marked = match split_front_matter(&normalized) {
+        Some((yaml, _)) => {
+            let versioned = yaml.lines().any(|line| line.starts_with(SCHEMA_KEY));
+            let version = if versioned { String::new() } else { format!("{SCHEMA_KEY}: {SCHEMA}{end}") };
+            let rest = text.split_once('\n').map_or("", |(_, rest)| rest);
+            format!("{bom}---{end}{origin}{version}{rest}")
+        }
+        None => format!("{bom}---{end}{origin}{SCHEMA_KEY}: {SCHEMA}{end}---{end}{text}"),
+    };
+    crate::fsutil::write_atomic(path, marked.as_bytes())?;
+    if let Some(modified) = modified {
+        // A memory without dates of its own shows those of its file.
+        let _ = std::fs::File::options().write(true).open(path).and_then(|file| file.set_modified(modified));
+    }
+    Ok(())
+}
+
 /// The `brok_` keys a copy of `memory` carries. A copy never stands higher than
 /// its source, so one of a repository or a suggestion says so.
 fn record_to_copy(memory: &Memory) -> Result<BTreeMap<String, serde_yaml_ng::Value>> {

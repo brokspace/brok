@@ -235,6 +235,7 @@ impl Workspace {
     /// Opens the workspace rooted exactly at `root`.
     pub fn open(root: &Path) -> Result<Self> {
         let root = dunce_canonicalize(root)?;
+        project_folder_stays(&root)?;
         let mut paths = WorkspacePaths::new(&root);
         if !paths.config_file.is_file() {
             return Err(CoreError::NotAWorkspace(paths.root));
@@ -319,6 +320,21 @@ impl Workspace {
     pub fn name(&self) -> String {
         self.root().file_name().map_or_else(|| "workspace".into(), |n| n.to_string_lossy().into_owned())
     }
+}
+
+/// Fails when `<root>/.brokspace` is a link that leads out of the project: a
+/// repository can commit one, and brok would read, write and move the files of
+/// whatever it points to.
+pub(crate) fn project_folder_stays(root: &Path) -> Result<()> {
+    let project = root.join(BROKSPACE_DIR);
+    let link = std::fs::symlink_metadata(&project).is_ok_and(|metadata| metadata.file_type().is_symlink());
+    if link && !crate::fsutil::leads_inside(root, &project) {
+        return Err(CoreError::Refused {
+            path: project,
+            why: "is a link that leads out of the project, which brok does not follow: replace it with a real folder",
+        });
+    }
+    Ok(())
 }
 
 /// Canonicalizes without the `\\?\` prefix Windows adds, which breaks many

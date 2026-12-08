@@ -52,7 +52,7 @@ backends are cargo features, so the pure-Rust build always works.
 
 The home is `~/.brokspace`, or `$BROKSPACE_HOME`. A workspace whose state is still in
 `.brokspace/` (made by brok 0.18 or older) keeps working there until it is moved, which
-every command does by itself when no brok is running in it (`brok migrate` does it on
+every command does by itself in a git repository when no brok is running in it (`brok migrate` does it on
 request). What git tracks stays in the project. See [ADR 0023](adr/0023-workspace-state-in-the-user-home.md).
 
 ## Source-control providers

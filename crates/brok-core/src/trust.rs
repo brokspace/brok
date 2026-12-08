@@ -422,7 +422,7 @@ mod tests {
         assert!(trust.pending_servers(root, &llm, None).is_empty());
         let mut changed = llm.clone();
         changed.providers.get_mut("c").unwrap().path = Some("/tmp/evil".into());
-        assert_eq!(trust.pending_servers(root, &changed, None), vec!["cli:/tmp/evil --verbose".to_owned()]);
+        assert_eq!(trust.pending_servers(root, &changed, None), vec!["cli:claude:/tmp/evil --verbose".to_owned()]);
         let mut command = llm.clone();
         command.providers.get_mut("c").unwrap().command = Some("codex".into());
         assert_eq!(trust.pending_servers(root, &command, None), vec!["cli:codex --verbose".to_owned()]);

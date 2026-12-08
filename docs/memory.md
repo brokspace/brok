@@ -100,7 +100,7 @@ file says can only **lower** it:
 | Standing | When |
 |---|---|
 | `suggestion` | An agent wrote it (`source: mcp`, also before this feature) or `brok_origin: inferred`, or brok cannot trust what the file says about itself (invalid front matter, a value of `brok_origin` it does not know). |
-| `repository` | `brok_origin: repository`, or the file is not in a folder of yours. |
+| `repository` | `brok_origin: repository` (also on memories moved out of an older workspace's `.brokspace/`), or the file is not in a folder of yours. |
 | `confirmed` | Otherwise: you wrote it or accepted it. |
 
 Folders of yours are the workspace's private memories in your home, your global
