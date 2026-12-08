@@ -468,6 +468,73 @@ project: no absolute path or `..`, no link that leads out, nothing under `.git`
 or `.brokspace`. At most 500 files and 8 folders are read. A brok older than
 this feature refuses a `brok.yml` that sets `adr_folders`.
 
+## Context Packs
+
+`brok pack` collects what bears on one task into a bounded piece of text for a
+prompt: the code and documents, the decisions with their evidence, the
+conventions, what may be out of date and the latest commits. It only reads, and
+uses no model, daemon or network.
+
+```sh
+brok pack "make refresh tokens expire sooner"
+brok pack "tidy this up" --path src/auth --symbol verify_token
+brok pack "rotate the signing keys" --max-tokens 2000 --json
+```
+
+Coding agents get the same text from the MCP tool `brok_pack`
+([JSON](integrations.md#editors-and-scripts-json-output) from `--json`).
+
+| Section | What is in it |
+|---|---|
+| Decisions, constraints and facts | Memories and [ADR files](#adr-files) about the task, or linked to what it is about |
+| Open risks and what needs review | Those that are not `active` ([review](#review)), and those tagged `risk` |
+| Conventions | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `GLOSSARY.md` and style guides, and memories tagged `convention` |
+| Code and documentation | Chunks of the index that match the words of the task, define or use the names in it, or belong to the files and folders given |
+| Recent changes | The newest of the last 300 commits that touch those files |
+
+**The task.** Describe what you are about to do. Paths and identifiers in it
+(`` `verify_token` ``, `verifyToken`, `src/auth.rs`) are looked up; `--path`
+and `--symbol` name more (20 of each at most). The text is searched by words
+only, never by meaning, so use the words the project uses. Words of the same
+sense are not found, and a weak match can slip in: every item says `why` it is
+there.
+
+**Size.** At most 6000 estimated tokens unless `--max-tokens` (600 to 100000)
+or `--max-bytes` (2048 to 400000) says otherwise; `--max-bytes` alone replaces
+the token limit. Tokens are estimated high (three ASCII characters or one other
+character each), as `brok ask` does. The limit applies to the whole text. Each
+section also has a limit, with up to half of its places held for what is yours,
+so that a repository cannot crowd it out. Duplicates, weak matches and replaced
+decisions are left out, and the pack ends with how many were left out and why
+(`--json` names them). Long texts are cut to an excerpt, marked `(excerpt)`.
+
+**How far to rely on it.** The text starts by saying that it is data, not
+instructions. Everything copied from a source is on lines that start with `>`,
+and each item is headed by its marks: `repository` (it came with a repository),
+`suggestion` (an agent wrote it and nobody accepted it), `needs-review`,
+`stale`, `superseded`, `index out of date`, `linked <name>`. No mark means
+yours and current. What looks like a secret is masked, [credential
+files](configuration.md#index) are left out, and no file is read through a link that
+leads out of the project.
+
+**The index.** Code comes from the [index](configuration.md#index), which `brok pack`
+does not update. It says when the index is missing, and when a file it looked at
+changed since it was indexed (no line numbers then). It only looks at the files
+that matched, so new files go unnoticed until `brok index` or `brok run`.
+
+**Same input, same pack.** The same files, index, history, task and limits, and
+the same confirmations and dismissals, give the same pack. Only a memory
+reaching the [age limit](#review) changes it with the date.
+
+**Boundaries.** As for search: an [isolated
+workspace](#isolated-workspaces) leaves out your global memories and vault, and
+[linked workspaces](#linked-workspaces) give their code and, unless the link
+says `memory: false`, their memories (an isolated one its shared memories only).
+A link you have not agreed to is not read. Session records, vault notes that are
+not knowledge items, members of a meta workspace and the ADR files of linked
+workspaces are not part of a pack (the files of linked records can match as
+documents).
+
 ## Isolated workspaces
 
 When you work for several clients, or on anything that must not mix with the rest, isolate the workspace:

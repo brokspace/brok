@@ -128,6 +128,10 @@ _Avoid_: "review" alone for this (that is `brok review`, of a pull request)
 **Decision**:
 What was decided and why: a memory of kind `decision`, or an **ADR** file. Both are explored with `brok memory decisions`; there is no separate decision store.
 
+**Context Pack**:
+What bears on one task, collected within a size limit from the index, memories, ADRs and git, each item with its source, **Evidence** and standing. Built by `brok pack` or `brok_pack`, with no model; it is not stored.
+_Avoid_: "context" alone, "bundle"
+
 **ADR**:
 An architecture decision record: a Markdown file in the project (`docs/adr/NNNN-title.md`). The file is the source of truth; brok reads it and never writes it.
 

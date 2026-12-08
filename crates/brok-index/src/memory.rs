@@ -221,6 +221,30 @@ impl MemorySearch {
             .collect()
     }
 
+    /// Every knowledge item that is searched (no sessions, linked workspace
+    /// descriptions or other notes of a vault), in an order that does not
+    /// depend on how folders are listed.
+    pub(crate) fn items(&self) -> Vec<Entry> {
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let stamp = state.sources.stamp();
+        let loaded = state.sources.load(stamp);
+        let mut items: Vec<Entry> =
+            loaded.entries.iter().filter(|entry| entry.memory.knowledge.standing.is_some()).cloned().collect();
+        items.sort_by_cached_key(chunk_id);
+        state.loaded = Some(loaded);
+        items
+    }
+
+    /// The knowledge of each of `entries` (from [`Self::items`]) with its
+    /// evidence looked up and, for those of this workspace, what should be
+    /// reviewed. Evidence is checked in the order given.
+    pub(crate) fn assess(&self, entries: &[&Entry]) -> Vec<Knowledge> {
+        let mut found: Vec<(SearchHit, Knowledge)> =
+            entries.iter().map(|entry| (hit(entry, 0.0), entry.memory.knowledge.clone())).collect();
+        self.check(&mut found, false);
+        found.into_iter().map(|(_, knowledge)| knowledge).collect()
+    }
+
     /// Looks up the evidence of `found`, each in the workspace its memory
     /// belongs to, and marks those of this workspace that should be reviewed.
     /// Only what was found is looked at. A `quick` check is for the memories of
@@ -446,6 +470,6 @@ pub fn check_memory_hits(workspace: &Workspace, hits: &mut [SearchHit]) -> HashM
     evidence
 }
 
-fn shown_links(workspace: &Workspace) -> Vec<(Link, String)> {
+pub(crate) fn shown_links(workspace: &Workspace) -> Vec<(Link, String)> {
     Link::all(workspace).into_iter().map(|link| (link.clone(), crate::links::prefix(&link, workspace))).collect()
 }

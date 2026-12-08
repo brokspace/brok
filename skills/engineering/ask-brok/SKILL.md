@@ -47,6 +47,7 @@ Each step is optional; enter wherever the work already is.
 | "Does this spec still match the code?" / "Would a newcomer follow this design?" | `/goldfish-review` |
 | "Write the PR description" | the `pr` skill |
 | "Where is X handled in this codebase?" | the `brok-context` skill, or `brok search "X"` |
+| "What should I know before changing this?" | `brok pack "<the task>"` |
 | "I need to stop and continue later" | `/handoff` |
 | "I want to automate something on file changes" | the `write-shard` skill, then `brok shard new <name>` |
 | "Explain more as you go" / "Check with me at each step" / "Just get on with it" | `brok level set guided\|copilot\|autonomous` (add `--focus security` to go deep on a domain; the `level` skill follows it) |
