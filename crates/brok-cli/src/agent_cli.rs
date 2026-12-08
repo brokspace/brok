@@ -627,7 +627,10 @@ mod tests {
             assert!(text.contains(NO_TOOLS) && text.contains(NO_FILE_READS), "{text}");
             let attachments_off = if command == "claude" { "1" } else { "" };
             let trusted = if command == "gemini" { "true" } else { "" };
-            assert_eq!(text.lines().last().unwrap(), format!("{}|{attachments_off}|{trusted}", folder.display()));
+            assert_eq!(
+                text.lines().last().unwrap(),
+                format!("{}|{attachments_off}|{trusted}", canonical(&folder).display())
+            );
         }
     }
 
