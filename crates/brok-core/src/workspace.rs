@@ -291,6 +291,11 @@ impl Workspace {
         self
     }
 
+    /// Whether another workspace opened this one to search it.
+    pub fn is_visited(&self) -> bool {
+        self.visited
+    }
+
     /// Whether only what an isolated workspace gives to others may be read:
     /// its code and shared memories.
     pub fn shielded(&self) -> bool {

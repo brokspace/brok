@@ -95,9 +95,17 @@ brok memory export --obsidian
 
 It copies the private and shared memories (not session records), keeping ids and dates, with secrets masked. Running it again only writes what changed since; a note in the vault that is newer is left alone.
 
-Export replaces only its own copies, and only while you have not edited them. It marks each with a `brok_export` property; a note you wrote, one saved with `--scope obsidian`, or a copy whose title, kind, tags, source or text you changed is kept and listed (`kept` in `--json`). Rename or delete it to export that memory again. Properties you add do not count as an edit. Copies made by brok 0.21 or older are marked the next time you export while they still match their memory; one whose memory changed before that is kept.
+Export replaces only its own copies, and only while you have not edited them. It marks each with a `brok_export` property; a note you wrote, one saved with `--scope obsidian`, or a copy whose title, kind, tags, source, text or `brok_` knowledge keys you changed (confirming it counts) is kept and listed (`kept` in `--json`). Rename or delete it to export that memory again. Properties you add do not count as an edit. Copies made by brok 0.21 or older are marked the next time you export while they still match their memory; one whose memory changed before that is kept.
 
 Saving by id (`--scope obsidian --id a`) never replaces a file `a.md` whose `id` property says something else.
+
+## Knowledge properties
+
+The [`brok_` keys](memory.md#engineering-knowledge) are ordinary text and list properties in Obsidian. A note in the memory folder with none of them, written by you, is `confirmed`; what an agent saves is a `suggestion` until you run `brok memory confirm`. Notes elsewhere in the vault are never `confirmed`, and in a vault that several workspaces use, an agent's suggestion is marked in each.
+
+A copy made by export never stands higher than its source: a copy of a shared memory gets `brok_origin: repository`, a copy of a suggestion `brok_origin: inferred`, and status, evidence and references are carried over. Confirm a copy to make it yours; export then leaves it alone.
+
+A note written by hand without an `id` property is known by its file name, so renaming it leaves references to it unresolved, and only names made of letters, digits, `-` and `_` can be referred to.
 
 ## A read-only vault
 
@@ -180,6 +188,9 @@ using `scope: "obsidian"` and `kind: "decision"`. Keep everything else
 in the default private scope.
 ```
 
+What an agent saves is a [suggestion](memory.md#standing): run `brok memory
+confirm <id>` for the ones you agree with.
+
 Practical ways to use the vault together with Brokspace:
 
 - **Decision log.** Decisions the agents and you take land in
@@ -187,7 +198,7 @@ Practical ways to use the vault together with Brokspace:
 
   ````markdown
   ```dataview
-  TABLE kind, tags, updated
+  TABLE kind, tags, brok_origin, updated
   FROM "Brokspace"
   WHERE kind = "decision"
   SORT updated DESC

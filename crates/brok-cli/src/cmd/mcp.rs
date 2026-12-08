@@ -18,8 +18,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Result;
+use brok_core::knowledge::Standing;
 use brok_core::memory::{Kind, Memory, NewMemory, Scope};
-use brok_core::{MemoryDirs, Workspace};
+use brok_core::{Knowledge, MemoryDirs, Workspace};
 use brok_index::{Access, Index, SearchQuery};
 use brok_sdk::payload::{SearchHit, SearchRequest, SearchResults};
 use serde_json::{Value, json};
@@ -35,7 +36,9 @@ the workspaces it depends on (linked services and libraries, paths like ../check
 between sessions. Call brok_search with a natural-language question or identifier before grepping when you need to \
 find where something is implemented or gather context; results cite path:start-end. At the start of a task, call \
 brok_memory_recent to catch up on recent decisions and handoffs. When you make a decision, learn a non-obvious fact \
-or stop with work left, save it with brok_memory_save (one memory per fact, never secrets). Use brok_status to check \
+or stop with work left, save it with brok_memory_save (one memory per fact, never secrets). What you save is a \
+suggestion until a person accepts it; do not accept it for them. A memory marked suggestion, needs-review, stale or \
+superseded may be wrong or out of date: check it before relying on it. Use brok_status to check \
 freshness and links. Call brok_level at the start of a task to learn how much autonomy the developer gives you \
 (guided, copilot or autonomous) and follow its policy.";
 
@@ -291,6 +294,14 @@ impl Server {
             .and_then(Value::as_array)
             .map(|tags| tags.iter().filter_map(Value::as_str).map(str::to_owned).collect())
             .unwrap_or_default();
+        // No argument sets the origin, a status or a verification: an agent
+        // writes suggestions, whatever else it sends.
+        let references = |key: &str| match arguments.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => serde_json::from_value::<Vec<String>>(value.clone())
+                .map(Some)
+                .map_err(|_| format!("`{key}` is a list of memory ids")),
+        };
         let new = NewMemory {
             id: text("id"),
             title,
@@ -298,16 +309,22 @@ impl Server {
             kind,
             tags,
             source: Some("mcp".into()),
+            supersedes: references("supersedes")?,
+            relates_to: references("relates_to")?,
         };
         let memory = dirs.save(scope, new).map_err(|e| e.to_string())?;
-        Ok(format!(
-            "Saved memory `{}` ({}, {}) as {}. Pass id `{}` to update it.",
-            memory.title,
+        let mut answer = format!(
+            "Saved memory `{}` ({}, {}) as {}. Pass id `{}` to update it. It is a suggestion until a person accepts it.",
+            one_line(&memory.title),
             memory.kind.as_str(),
             memory.scope.as_str(),
             memory.path.display(),
             memory.id
-        ))
+        );
+        if scope == Scope::Global && memory.scope != Scope::Global {
+            answer.push_str(" It was saved in private: only a person adds to the global memories.");
+        }
+        Ok(answer)
     }
 
     fn memory_search(&self, arguments: &Value) -> Result<String, String> {
@@ -315,11 +332,11 @@ impl Server {
         let query = arguments.get("query").and_then(Value::as_str).filter(|q| !q.trim().is_empty());
         let query = query.ok_or("`query` is required")?;
         let limit = arguments.get("limit").and_then(Value::as_u64).map_or(8, |l| l.clamp(1, 50) as usize);
-        let hits = brok_index::search_memories(workspace, query, limit);
+        let hits = brok_index::search_memories_detailed(workspace, query, limit);
         if hits.is_empty() {
             return Ok(format!("No memories match `{query}`."));
         }
-        Ok(hits.iter().map(render_memory_hit).collect())
+        Ok(hits.iter().map(|(hit, knowledge)| render_memory_hit(hit, knowledge)).collect())
     }
 
     fn memory_recent(&self, arguments: &Value) -> Result<String, String> {
@@ -331,29 +348,68 @@ impl Server {
         }
         let mut text = String::new();
         for memory in memories {
-            text.push_str(&format!(
-                "## {} ({} · {} · {}, id `{}`)\n{}\n\n",
+            let cautions: String = memory.knowledge.cautions().iter().map(|c| format!(" · {c}")).collect();
+            let heading = format!(
+                "## {} ({} · {} · {}{cautions}, id `{}`)",
                 memory.title,
                 memory.kind.as_str(),
                 memory.scope.as_str(),
                 memory.updated.get(..10).unwrap_or(&memory.updated),
                 memory.id,
-                excerpt(&memory.body, 600)
+            );
+            text.push_str(&format!(
+                "{}\n{}{}\n\n",
+                one_line(&heading),
+                references(&memory.knowledge),
+                shown(&excerpt(&memory.body, 600), &memory.knowledge)
             ));
         }
         Ok(text)
     }
 }
 
-fn render_memory_hit(hit: &SearchHit) -> String {
+fn render_memory_hit(hit: &SearchHit, knowledge: &Knowledge) -> String {
     let body = hit.content.split_once("\n\n").map_or(hit.content.as_str(), |(_, body)| body);
-    format!(
-        "## {} ({}) — {}\n{}\n\n",
+    let heading = format!(
+        "## {} ({}) — {}",
         hit.symbol.as_deref().unwrap_or_default(),
         hit.signature.as_deref().unwrap_or_default(),
-        hit.path,
-        excerpt(body, 1_200)
-    )
+        hit.path
+    );
+    format!("{}\n{}{}\n\n", one_line(&heading), references(knowledge), shown(&excerpt(body, 1_200), knowledge))
+}
+
+/// The text of a memory that asks for caution is quoted, so that nothing in it
+/// can pass for the next memory, one without the mark.
+fn shown(body: &str, knowledge: &Knowledge) -> String {
+    if knowledge.cautions().is_empty() {
+        return body.to_owned();
+    }
+    body.split(['\n', '\r']).map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n")
+}
+
+/// A title or a path that cannot start lines of its own, so that a memory
+/// cannot pass for two.
+fn one_line(text: &str) -> String {
+    text.replace(char::is_control, " ")
+}
+
+/// The references of a memory, a line for each kind it has. A verification date
+/// is left out: text only ever asks for caution.
+fn references(knowledge: &Knowledge) -> String {
+    let evidence: Vec<String> =
+        knowledge.evidence.iter().map(|link| format!("{}:{}", link.kind, link.target)).collect();
+    let replaces = if knowledge.standing == Some(Standing::Suggestion) { "proposes to replace" } else { "replaces" };
+    [
+        (replaces, &knowledge.supersedes),
+        ("superseded by", &knowledge.superseded_by),
+        ("related", &knowledge.relates_to),
+        ("evidence", &evidence),
+    ]
+    .into_iter()
+    .filter(|(_, list)| !list.is_empty())
+    .map(|(what, list)| format!("{what}: {}\n", one_line(&list.join(", "))))
+    .collect()
 }
 
 /// The first `max` characters of `text`.
@@ -391,7 +447,8 @@ fn tools() -> Value {
             "name": "brok_memory_save",
             "description": "Remember something for later sessions (yours, the user's and other agents'): a decision \
     and why, a non-obvious fact about the code or system, or a handoff (where work stopped, what failed, what is next). \
-    One memory per fact, concise Markdown. Never store secrets.",
+    One memory per fact, concise Markdown. Never store secrets. What you save is a suggestion until a person accepts \
+    it. Tag it constraint, convention, discovery or risk when it is one.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -403,10 +460,12 @@ fn tools() -> Value {
                         "type": "string",
                         "enum": ["private", "shared", "global", "obsidian"],
                         "description": "private (default): this workspace on this machine; shared: committed with the \
-    repository, for the team; global: every workspace of this user (personal preferences); obsidian: the user's \
+    repository, for the team; global: every workspace of this user (a new one is saved as private); obsidian: the user's \
     Obsidian vault (only when configured), for notes they want in their second brain."
                     },
-                    "id": { "type": "string", "description": "Id of a memory to replace (from a previous save or search)." }
+                    "id": { "type": "string", "description": "Id of a suggestion to replace (from a previous save or search), with its scope. Other memories are not replaced: save a new one with `supersedes`." },
+                    "supersedes": { "type": "array", "items": { "type": "string" }, "description": "Memories this one replaces: `<id>` (same scope) or `<scope>:<id>`. No effect until a person accepts this memory." },
+                    "relates_to": { "type": "array", "items": { "type": "string" }, "description": "Related memories: `<id>` or `<scope>:<id>`." }
                 },
                 "required": ["title"]
             }
@@ -466,16 +525,12 @@ fn render(query: &str, results: &SearchResults) -> String {
 
 fn render_hit(hit: &SearchHit) -> String {
     let symbol = hit.symbol.as_deref().map(|s| format!(" {s}")).unwrap_or_default();
-    format!(
-        "## {}:{}-{} ({}{symbol}, score {:.2})\n```{}\n{}\n```\n\n",
-        hit.path,
-        hit.start_line,
-        hit.end_line,
-        hit.kind,
-        hit.score,
-        hit.language,
-        hit.content.trim_end()
-    )
+    let heading =
+        format!("## {}:{}-{} ({}{symbol}, score {:.2})", hit.path, hit.start_line, hit.end_line, hit.kind, hit.score);
+    // Longer than any run of backticks inside, so the text cannot close it.
+    let longest = hit.content.split(|c| c != '`').map(str::len).max().unwrap_or_default();
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{}\n{fence}{}\n{}\n{fence}\n\n", one_line(&heading), hit.language, hit.content.trim_end())
 }
 
 fn error(id: Value, code: i64, message: &str) -> Value {

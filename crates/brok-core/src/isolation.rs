@@ -271,8 +271,7 @@ mod tests {
                 title: "x".into(),
                 body: String::new(),
                 kind: Some(crate::memory::Kind::Note),
-                tags: Vec::new(),
-                source: None,
+                ..NewMemory::default()
             };
             let error = dirs.save(scope, new).unwrap_err().to_string();
             assert!(error.contains("isolated"), "{error}");

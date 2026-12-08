@@ -1971,8 +1971,9 @@ fn replacing_a_memory_keeps_what_brok_does_not_know() {
     workspace_with(root, "main.rs", "fn main() {}\n");
     let file = root.join(".brokspace-memory/item.md");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "---\r\ntitle: Old\r\nkind: constraint\r\nreviewers:\r\n- ana\r\n---\r\n\r\nbody\r\n")
-        .unwrap();
+    // An agent saved it, so one may replace it.
+    let text = "---\r\ntitle: Old\r\nkind: constraint\r\nsource: mcp\r\nreviewers:\r\n- ana\r\n---\r\n\r\nbody\r\n";
+    std::fs::write(&file, text).unwrap();
     let kept = |kind: &str| {
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains(&format!("kind: {kind}\n")) && text.contains("reviewers:\n- ana\n"), "{text}");

@@ -16,6 +16,7 @@ brok memory add "Profiles are cached for 5 minutes" --kind decision --tag cache 
 brok memory list
 brok memory search "cache"
 brok memory show <id>
+brok memory confirm <id>            # accept what an agent suggested
 brok memory forget <id>
 brok memory export --obsidian       # copy memories into your vault (see obsidian.md)
 ```
@@ -57,7 +58,7 @@ the title.
 ### What a rewrite keeps
 
 Replacing a memory (`brok memory add --id <id>`, or `brok_memory_save` with
-`id`) sets the title, body, kind, tags, source and update time from what you
+`id`, which [replaces suggestions only](#what-agents-can-do)) sets the title, body, kind, tags, source and update time from what you
 pass. The creation time stays, and so does every other key of the front
 matter, in all four scopes: yours, another tool's or one a newer brok wrote.
 In the `obsidian` scope brok also owns `id`, `related`, `files` and
@@ -69,11 +70,146 @@ keeps your `aliases`.
 - **Not kept:** comments, the order of the keys and the YAML formatting. brok
   writes the values again in its own style, so quote a value that must stay
   text, such as `"1.10"`.
+- **The [`brok_` keys](#engineering-knowledge)** stay too. A change of the title
+  or text removes `brok_verified`, and a suggestion stays one.
 - **Copies.** `brok memory export --obsidian` copies the keys of brok only.
   Properties already in the vault note stay.
 
 Versions up to 0.21 delete unknown keys when they replace a `private`,
 `shared` or `global` memory.
+
+## Engineering knowledge
+
+A memory is also a piece of engineering knowledge: a decision, a fact, a
+convention. brok says how far it can be relied on and what replaced it
+([ADR 0027](adr/0027-engineering-knowledge-model.md)). Nothing here needs
+setting up, and files you already have are not rewritten.
+
+Use the kinds as before (a rationale is the body of a `decision`), and these
+tags when they apply: `constraint`, `convention`, `discovery`, `risk`.
+
+`session` records and linked workspace descriptions are not knowledge items:
+they have none of what follows.
+
+### Standing
+
+Shared memories arrive with a clone, and agents save memories. So no key in a
+file can say that you confirmed it. brok works the standing out, and what a
+file says can only **lower** it:
+
+| Standing | When |
+|---|---|
+| `suggestion` | An agent wrote it (`source: mcp`, also before this feature) or `brok_origin: inferred`, or brok cannot trust what the file says about itself (invalid front matter, a value of `brok_origin` it does not know). |
+| `repository` | `brok_origin: repository`, or the file is not in a folder of yours. |
+| `confirmed` | Otherwise: you wrote it or accepted it. |
+
+Folders of yours are the workspace's private memories in your home, your global
+memories and the memory folder of your vault. Everything under the project
+folder is the repository's whatever its scope (private memories not yet
+[migrated](troubleshooting.md#where-did-the-index-memory-and-logs-of-brokspace-go),
+a vault inside the project), and so is everything from a linked workspace, a
+member, or the rest of a searched vault. A teammate therefore sees a shared
+memory as `repository`, never `confirmed`: reviewing the pull request is what
+accepts it.
+
+Text (MCP answers, search hits, `brok ask`) only marks what asks for caution:
+`suggestion`, `needs-review`, `stale`, `superseded`. It never says that
+something is confirmed. Programs read `standing` in
+[`--json`](integrations.md#editors-and-scripts-json-output).
+
+This is not protection from a program that runs as you: it can edit your files
+or run `brok memory confirm --yes`.
+
+### Confirming
+
+```sh
+brok memory confirm <id>                 # shows it, then asks
+brok memory confirm <id> --scope shared  # when two scopes have the id
+brok memory confirm <id> --to global     # and move it to your global memories
+brok memory confirm <id> --yes           # without a terminal
+```
+
+You see the whole memory and what accepting it supersedes. Confirming removes
+`brok_origin`, sets `source` to the client you used and `brok_verified` to now.
+If the file changes while you read, nothing is confirmed. On a shared memory it
+edits the committed file, so your team sees it in the diff, and the standing
+stays `repository`. `--to global` removes the original file, and names the old
+scope in references that left it out.
+
+### What agents can do
+
+- `brok_memory_save` always saves a suggestion (`brok_origin: inferred`). It
+  takes no argument for the origin, a status or a verification.
+- With `id` it replaces suggestions only, in the scope given, and never creates
+  a second memory with the id of another scope. For anything else an agent
+  saves a new memory with `supersedes`, which has no effect until you confirm
+  it.
+- A new memory asked for in `global` is saved in `private`.
+- A shared memory refers only to shared memories: your private ids stay out of
+  git.
+- There is no MCP tool to confirm, dismiss or change a status.
+
+### Keys
+
+All are optional, in all four scopes, and prefixed so that your own properties
+(`status`, `type`) stay yours:
+
+```yaml
+---
+title: Orders are idempotent per cart id
+kind: decision
+tags: [checkout, constraint]
+source: cli
+brok_schema: 1
+brok_supersedes:
+- 20261101-orders-may-retry
+brok_evidence:
+- file:src/orders.rs#L10-40
+- commit:1a2b3c4
+---
+```
+
+| Key | Value | Absent means |
+|---|---|---|
+| `brok_schema` | `1`, written only next to another key of this table. A higher number is [not rewritten](#files-brok-does-not-rewrite). | version 0 |
+| `brok_origin` | `inferred` or `repository` | nothing is claimed against the file |
+| `brok_status` | `needs-review`, `stale` or `superseded` | `active` |
+| `brok_verified` | Date of the last confirmation (not shown for a suggestion) | never confirmed explicitly |
+| `brok_supersedes` | Memories this one replaces | none |
+| `brok_relates_to` | Related memories | none |
+| `brok_evidence` | Links to code, commits and documents | none |
+| `brok_export` | Set by `memory export` on its vault copies ([obsidian.md](obsidian.md)) | not a copy of brok |
+
+A **reference** to a memory is `<id>` (same scope) or `<scope>:<id>`, never a
+file name.
+
+**Evidence** is one line each, `<type>:<target>`, optionally followed by a
+space and `@<algorithm>:<hex>`. Types are `file`, `symbol`, `commit`, `pr`,
+`test`, `doc` and `memory`; other types are kept and shown. Paths are relative
+to the workspace, without `..`. It names things and holds none of their
+content. brok reads, keeps and shows the links; it does not check them yet.
+
+**Status** is stated by you, in the file. brok never writes one. It also shows
+a memory as `superseded` when another one names it in `brok_supersedes`, is not
+a suggestion and has at least its standing. A memory of standing `repository`
+never retires one in a folder of yours (unless that one says
+`brok_origin: repository` itself), and references from a
+linked workspace or a member stay inside it. A suggestion only proposes
+(`brok memory show` says so on both). Forgetting the newer memory brings the
+older one back, and nothing about it is stored.
+
+A bad value costs its key, not the file: `brok memory show` and `brok doctor`
+report it, and it never helps the file (an unknown `brok_origin` counts as a
+suggestion, an unknown `brok_status` as `needs-review`).
+
+**Merging.** One file per memory, and nothing computed is stored, so checks make
+no diffs. Resolve conflicts as for any file; do not use `merge=union`, which can
+duplicate keys.
+
+**Older versions.** brok 0.22 and older ignore these keys and show no marks.
+Copies that their `memory export --obsidian` made of shared memories count as
+yours until you export again with a newer brok (an untouched copy then gets
+`brok_origin: repository`).
 
 ### Files brok does not rewrite
 
@@ -86,12 +222,15 @@ it as it is. Export still copies the other memories.
   conflict markers, or an opening `---` followed by a property and never
   closed by a line that is exactly `---`. As before, brok may ignore the keys
   of such a front matter (the title then comes from a heading or the file
-  name). `brok memory show` and `brok doctor` say what is wrong, and `brok
-  memory list`, `add` and `show --json` carry it in `warnings`. Fix the file in
-  an editor.
+  name), and it counts as a `suggestion` that `needs-review`. `brok memory
+  show` and `brok doctor` say what is wrong, and `brok memory list`, `add` and
+  `show --json` carry it in `warnings`. Fix the file in an editor.
 - **A newer version:** a `brok_schema` number higher than 1, written by a
   later brok. Update brok.
 - **A file that cannot be read** as UTF-8 text.
+
+A single value of the wrong type does not put a file in this list: it costs
+that key only, and is reported the same way.
 
 A Markdown file without front matter is not one of them, also when it starts
 with a `---` rule. `brok memory forget` still works on all of them: it moves or
@@ -102,7 +241,8 @@ deletes the file without changing it.
 - **By you**, with `brok memory add` or in your editor.
 - **By your coding agents**: `brok mcp` offers `brok_memory_save`,
   `brok_memory_search` and `brok_memory_recent`, and tells agents to catch up
-  at the start of a task and to save decisions and handoffs.
+  at the start of a task and to save decisions and handoffs. What they save is a
+  [suggestion](#standing) until you confirm it.
 - **By your editor**: each chat with the Brokspace agent is saved as a `session`
   memory, so later questions can build on it. Turn this off with
   `memory.sessions: false`.
