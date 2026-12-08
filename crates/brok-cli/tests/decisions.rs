@@ -281,6 +281,7 @@ fn json_is_the_documented_contract_and_the_mcp_tool_gives_the_same() {
             vec!["--tag", "security", "--evidence", "src/auth.rs", "--limit", "30"],
         ),
         (json!({ "id": "adr:2" }), vec!["show", "adr:2"]),
+        (json!({ "id": 2 }), vec!["show", "2"]),
     ] {
         let (text, error) = setup.mcp(arguments.clone());
         assert!(!error, "{text}");

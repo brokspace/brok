@@ -361,7 +361,9 @@ impl Server {
         let workspace = self.workspace()?;
         let text = |key: &str| arguments.get(key).and_then(Value::as_str).filter(|v| !v.trim().is_empty());
         let scope = text("scope").map(str::parse::<DecisionScope>).transpose()?;
-        let json = if let Some(id) = text("id") {
+        // The number of a record may come as a number.
+        let number = arguments.get("id").and_then(Value::as_u64).map(|number| number.to_string());
+        let json = if let Some(id) = text("id").or(number.as_deref()) {
             serde_json::to_string(&brok_index::decision(workspace, id, scope)?.0)
         } else {
             let limit = arguments.get("limit").and_then(Value::as_u64).map_or(30, |l| l.clamp(1, 100) as usize);
