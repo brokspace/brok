@@ -103,6 +103,7 @@ brok_verified: 2026-12-07T09:30:00Z
 | `brok_supersedes` | list of references to items this one replaces | none |
 | `brok_relates_to` | list of references | none |
 | `brok_evidence` | list of references to code, commits and documents | none |
+| `brok_export` | set by `memory export --obsidian` on its own copies (brok 0.22), owned only in the vault; it does not bring `brok_schema` with it | not a copy brok may replace |
 
 All four scopes store the same keys. In Obsidian they are text and list properties; title-named notes, `aliases`,
 wikilinks, `related` and `files` behave as before, and a renamed note keeps its keys and its `id`.

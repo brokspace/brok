@@ -34,6 +34,10 @@ project with only its settings.
    off. Each folder moves whole: a rename, or a copy to a temporary name that is renamed once complete and only then
    removed from the project, under a lock file; an interrupted run is finished by the next one. `run/` is discarded
    (sockets and tokens of a daemon that is not running).
+   What is in the project may have come with it, so the move trusts nothing by where it is (GHSA-j33w-w7gx-6wf3):
+   it goes through no link, takes only what git names as untracked and nothing when git does not answer, is made only
+   on request in a folder without git, and marks the memories it moves `brok_origin: repository`
+   ([0027](0027-engineering-knowledge-model.md)).
 6. **What git keeps on purpose stays in the project**: a folder tracked by git (a team that commits `shards/`),
    one the `.gitignore` opts in with `!/memory/`, and the index of a workspace that chose Git LFS (`brok setup sync`
    with `git-lfs` brings it back to `.brokspace/databases/`). The migration records these folders in

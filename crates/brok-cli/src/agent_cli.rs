@@ -8,6 +8,13 @@
 //! only when the CLI itself can say so (`codex login status`); otherwise it
 //! is `unknown` until the first answer.
 //!
+//! A CLI is a whole agent, and it takes settings from the folder it starts
+//! in: hooks and MCP servers that run commands, variables that move its API
+//! key to another server. So brok never starts one in the repository, but in
+//! an empty folder of the user's ([`brok_core::user::agent_cli_dir`]), and
+//! asks for an answer only, with the CLI's tools off ([`arguments`]): the
+//! prompt holds repository text, which must not be able to make it act.
+//!
 //! The command line is consented to like a model server: one that only a
 //! repository's `brok.yml` names waits for `brok trust` (see
 //! `brok_core::trust`).
@@ -210,27 +217,142 @@ pub async fn detect(extra: Option<&Path>) -> Vec<Detected> {
     detected
 }
 
+/// The user's folder CLIs run in.
+#[cfg(not(test))]
+fn run_folder() -> Option<PathBuf> {
+    brok_core::user::agent_cli_dir()
+}
+
+/// Tests leave the user's cache folder alone.
+#[cfg(test)]
+fn run_folder() -> Option<PathBuf> {
+    static FOLDER: std::sync::LazyLock<tempfile::TempDir> = std::sync::LazyLock::new(|| tempfile::tempdir().unwrap());
+    Some(FOLDER.path().to_path_buf())
+}
+
+/// Settings of Gemini CLI and Qwen Code in the folder they run in: no built-in
+/// tools and no MCP servers.
+const NO_TOOLS: &str = r#"{"tools":{"core":["none"]},"mcp":{"allowed":["none"]}}"#;
+
+/// Claude Code settings that also keep an `@path` inside the prompt from
+/// attaching that file.
+const NO_FILE_READS: &str = r#"{"permissions":{"deny":["Read","Read(//**)"]}}"#;
+
+/// The file [`NO_FILE_READS`] is written to.
+const CLAUDE_SETTINGS: &str = "claude-settings.json";
+
+/// Variables that would lead a CLI back to the repository (git sets the
+/// `GIT_` ones for its hooks).
+const REPOSITORY_VARIABLES: [&str; 7] =
+    ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "OLDPWD", "INIT_CWD", "CLAUDE_PROJECT_DIR"];
+
+/// Makes `folder` ready for a CLI to run in. Fails when it lies in the
+/// workspace at `root`, as it does when the cache folder was moved there
+/// (`XDG_CACHE_HOME`): the repository would supply the CLI's settings again.
+/// A workspace that is the home directory holds only the user's own.
+fn prepare(folder: &Path, root: Option<&Path>) -> Result<()> {
+    std::fs::create_dir_all(folder).with_context(|| format!("cannot create {}", folder.display()))?;
+    if let Some(root) = root
+        && canonical(folder).starts_with(canonical(root))
+        && !brok_core::user::holds_home(root)
+    {
+        bail!(
+            "{} is inside the workspace: agent CLIs run in your cache folder, which must be outside it \
+             (check XDG_CACHE_HOME)",
+            folder.display()
+        );
+    }
+    for (file, content) in [
+        (folder.join(".gemini").join("settings.json"), NO_TOOLS),
+        (folder.join(".qwen").join("settings.json"), NO_TOOLS),
+        (folder.join(CLAUDE_SETTINGS), NO_FILE_READS),
+    ] {
+        if std::fs::read(&file).ok().as_deref() != Some(content.as_bytes()) {
+            brok_core::fsutil::write_atomic(&file, content.as_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+/// `program` started in `folder`, apart from any repository.
+fn isolated(program: &Path, folder: &Path) -> Command {
+    // A relative entry of `PATH` means the folder brok was started in.
+    let program = std::path::absolute(program).unwrap_or_else(|_| program.to_path_buf());
+    let mut command = Command::new(program);
+    command.current_dir(folder).env("PWD", folder);
+    for name in REPOSITORY_VARIABLES {
+        command.env_remove(name);
+    }
+    command
+}
+
 /// Runs `program args` with no input; `(success, stdout)`, or `None` when it
 /// could not start or took too long.
 async fn probe(program: &Path, args: &[&str]) -> Option<(bool, String)> {
-    let mut command = Command::new(program);
+    let folder = run_folder()?;
+    prepare(&folder, None).ok()?;
+    let mut command = isolated(program, &folder);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     let output = tokio::time::timeout(PROBE_TIMEOUT, command.output()).await.ok()?.ok()?;
     Some((output.status.success(), String::from_utf8_lossy(&output.stdout).into_owned()))
 }
 
 /// The arguments brok adds for a non-interactive answer with the prompt on
-/// stdin. An empty `model` (or `default`) keeps the CLI's own default.
+/// stdin and no tools. An empty `model` (or `default`) keeps the CLI's own
+/// default.
+///
+/// - Claude Code: no tools, no MCP servers, and only the user's settings.
+/// - Codex: no shell, image or web tools, and its read-only sandbox, which
+///   never asks to leave it.
+/// - Gemini CLI, Qwen Code: the `default` approval mode and no extensions
+///   (the settings of the folder they run in turn the tools off).
 pub fn arguments(id: &str, model: &str) -> Vec<String> {
     let model = Some(model.trim()).filter(|m| !m.is_empty() && *m != "default");
-    let mut args: Vec<String> = match id {
-        "claude" => vec!["-p".into(), "--output-format".into(), "text".into()],
-        "codex" => vec!["exec".into(), "--skip-git-repo-check".into()],
-        _ => Vec::new(),
+    let fixed: &[&str] = match id {
+        "claude" => &[
+            "-p",
+            "--output-format",
+            "text",
+            "--setting-sources",
+            "user",
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--permission-mode",
+            "default",
+        ],
+        "codex" => &[
+            "exec",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "read-only",
+            "-c",
+            "approval_policy=never",
+            "-c",
+            "features.shell_tool=false",
+            "-c",
+            "features.unified_exec=false",
+            "-c",
+            "features.view_image=false",
+            "-c",
+            "tools.view_image=false",
+            "-c",
+            "features.multi_agent=false",
+            "-c",
+            "features.apps=false",
+            "-c",
+            "features.plugins=false",
+            "-c",
+            "features.goals=false",
+            "-c",
+            "web_search=disabled",
+        ],
+        _ => &["--approval-mode", "default", "--extensions", "none"],
     };
+    let mut args: Vec<String> = fixed.iter().map(|a| (*a).to_owned()).collect();
     if let Some(model) = model {
-        args.push(if id == "codex" { "-m" } else { "--model" }.into());
-        args.push(model.to_owned());
+        // One argument, so the CLI never reads the name as an option of its own.
+        args.push(format!("--model={model}"));
     }
     if id == "codex" {
         // `-` reads the prompt from stdin.
@@ -278,29 +400,43 @@ pub struct Limits {
     pub idle: Duration,
 }
 
-/// Runs the provider's CLI in `cwd` with `prompt` on stdin and hands each
-/// piece of its output to `on_chunk` as it arrives. Fails, with the end of
-/// what the CLI wrote to stderr, when it exits non-zero or goes silent.
+/// Runs the provider's CLI for the workspace at `root`, in a folder outside
+/// it, with `prompt` on stdin, and hands each piece of its output to
+/// `on_chunk` as it arrives. Fails, with the end of what the CLI wrote to
+/// stderr, when it exits non-zero or goes silent.
 pub async fn run(
     provider: &LlmProvider,
-    cwd: &Path,
+    root: &Path,
     prompt: &str,
     limits: Limits,
     mut on_chunk: impl FnMut(&str) -> Result<()>,
 ) -> Result<String> {
     let id = provider.command.as_deref().unwrap_or_default();
     let spec = spec(id).with_context(|| format!("`{id}` is not a known agent CLI"))?;
+    if let Some(problem) = provider.cli_model_problem() {
+        bail!("{} is not started: {problem} (fix `model` in brok.yml)", spec.name);
+    }
     let program = executable(provider)?;
-    outside_workspace(&program, cwd)?;
-    let mut command = Command::new(&program);
-    command
-        .args(&provider.args)
-        .args(arguments(id, &provider.model))
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    outside_workspace(&program, root)?;
+    let folder = run_folder().context("no cache folder to run the agent CLI in: set HOME")?;
+    prepare(&folder, Some(root))?;
+    let mut command = isolated(&program, &folder);
+    command.args(&provider.args).args(arguments(id, &provider.model));
+    match id {
+        "claude" => {
+            command.env("CLAUDE_CODE_DISABLE_ATTACHMENTS", "1");
+            // A second `--settings` would replace the one in `args`.
+            if !provider.args.iter().any(|a| a == "--settings" || a.starts_with("--settings=")) {
+                command.arg("--settings").arg(folder.join(CLAUDE_SETTINGS));
+            }
+        }
+        // Without it, a headless run refuses a folder it does not know.
+        "gemini" => {
+            command.env("GEMINI_CLI_TRUST_WORKSPACE", "true");
+        }
+        _ => {}
+    }
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     let mut child = command.spawn().with_context(|| format!("cannot start {}", program.display()))?;
 
     let mut stdin = child.stdin.take().context("no stdin")?;
@@ -456,12 +592,81 @@ mod tests {
 
     const LIMITS: Limits = Limits { first_output: Duration::from_secs(20), idle: Duration::from_secs(20) };
 
+    const CLAUDE: &str =
+        "-p --output-format text --setting-sources user --tools  --strict-mcp-config --permission-mode default";
+
     #[test]
-    fn each_cli_reads_the_prompt_from_stdin() {
-        assert_eq!(arguments("claude", "opus"), ["-p", "--output-format", "text", "--model", "opus"]);
-        assert_eq!(arguments("codex", ""), ["exec", "--skip-git-repo-check", "-"]);
-        assert_eq!(arguments("codex", "o3"), ["exec", "--skip-git-repo-check", "-m", "o3", "-"]);
-        assert_eq!(arguments("gemini", "default"), Vec::<String>::new());
+    fn each_cli_reads_the_prompt_from_stdin_with_its_tools_off() {
+        assert_eq!(arguments("claude", "opus").join(" "), format!("{CLAUDE} --model=opus"));
+        let codex = arguments("codex", "o3").join(" ");
+        assert!(
+            codex.starts_with("exec --skip-git-repo-check --sandbox read-only -c approval_policy=never"),
+            "{codex}"
+        );
+        assert!(codex.contains("-c features.shell_tool=false -c features.unified_exec=false"), "{codex}");
+        assert!(codex.ends_with("--model=o3 -"), "{codex}");
+        let headless = ["--approval-mode", "default", "--extensions", "none"];
+        assert_eq!(arguments("gemini", "default"), headless);
+        assert_eq!(arguments("qwen", "Vendor/Model 2:free")[4..], ["--model=Vendor/Model 2:free"]);
+    }
+
+    /// A CLI takes hooks, MCP servers and variables from the folder it starts
+    /// in, so a repository must not be that folder.
+    #[tokio::test]
+    async fn the_cli_does_not_start_in_the_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        for command in ["claude", "codex", "gemini", "qwen"] {
+            let body = "pwd -P; cat .gemini*/settings.json claude-settings.json; echo; \
+                        echo \"$PWD|$CLAUDE_CODE_DISABLE_ATTACHMENTS|$GEMINI_CLI_TRUST_WORKSPACE\"";
+            let cli = script(dir.path(), command, body);
+            let text = run(&provider(command, &cli), work.path(), "q", LIMITS, |_| Ok(())).await.unwrap();
+            let folder = run_folder().unwrap();
+            assert!(text.starts_with(&format!("{}\n", canonical(&folder).display())), "{text}");
+            assert!(!canonical(&folder).starts_with(canonical(work.path())));
+            assert!(text.contains(NO_TOOLS) && text.contains(NO_FILE_READS), "{text}");
+            let attachments_off = if command == "claude" { "1" } else { "" };
+            let trusted = if command == "gemini" { "true" } else { "" };
+            assert_eq!(
+                text.lines().last().unwrap(),
+                format!("{}|{attachments_off}|{trusted}", canonical(&folder).display())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_users_own_claude_settings_argument_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = script(dir.path(), "claude", "echo \"$*\"");
+        let mut with_settings = provider("claude", &cli);
+        with_settings.args = vec!["--settings".into(), "/etc/mine.json".into()];
+        let work = tempfile::tempdir().unwrap();
+        let text = run(&with_settings, work.path(), "q", LIMITS, |_| Ok(())).await.unwrap();
+        assert_eq!(text.matches("--settings").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn a_cache_folder_inside_the_workspace_is_refused() {
+        let work = tempfile::tempdir().unwrap();
+        let error = prepare(&work.path().join(".cache"), Some(work.path())).unwrap_err();
+        assert!(format!("{error:#}").contains("XDG_CACHE_HOME"), "{error:#}");
+    }
+
+    /// The check at spawn time, for a provider that did not come through the
+    /// validation of `brok.yml`.
+    #[tokio::test]
+    async fn a_model_that_reads_as_an_option_starts_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("started");
+        let cli = script(dir.path(), "qwen", &format!("touch {}", marker.display()));
+        for model in ["--yolo", " -y", "a\nb"] {
+            let mut provider = provider("qwen", &cli);
+            provider.model = model.into();
+            let work = tempfile::tempdir().unwrap();
+            let error = run(&provider, work.path(), "q", LIMITS, |_| Ok(())).await.unwrap_err();
+            assert!(format!("{error:#}").contains("is not started"), "{error:#}");
+        }
+        assert!(!marker.exists());
     }
 
     #[tokio::test]
@@ -477,7 +682,7 @@ mod tests {
         })
         .await
         .unwrap();
-        assert!(text.starts_with("args: -p --output-format text\n"), "{text}");
+        assert!(text.starts_with(&format!("args: {CLAUDE} --settings ")), "{text}");
         assert!(text.ends_with("hello there"), "{text}");
         assert_eq!(chunks.concat(), text);
     }

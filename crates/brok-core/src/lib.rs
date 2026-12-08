@@ -11,6 +11,7 @@ pub mod fsutil;
 pub mod git;
 pub mod init;
 pub mod isolation;
+pub mod knowledge;
 pub mod level;
 pub mod links;
 pub mod members;
@@ -29,6 +30,7 @@ pub mod workspace;
 
 pub use config::BrokConfig;
 pub use error::{CoreError, Result};
+pub use knowledge::Knowledge;
 pub use links::Link;
 pub use memory::{Memory, MemoryDirs};
 pub use partition::{Partition, PartitionMap, Tier};

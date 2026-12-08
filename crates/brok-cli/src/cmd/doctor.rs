@@ -393,7 +393,11 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
                     Status::Warn,
                     "memory",
                     &format!("{}: {warning}", memory.path.display()),
-                    Some("fix the file in an editor (brok does not rewrite it until then)"),
+                    Some(if memory.knowledge.broken {
+                        "fix the file in an editor (brok does not rewrite it until then)"
+                    } else {
+                        "fix the property in an editor"
+                    }),
                 );
             }
         }

@@ -1247,6 +1247,9 @@ fn an_older_workspace_moves_by_itself_and_keeps_working() {
     assert!(brok(dir.path(), &["memory", "add", "kept-note", "--body", "an older memory"]).status.success());
     make_legacy(dir.path());
     assert!(dir.path().join(".brokspace/databases/cold").is_dir());
+    // In a repository, which tells brok that none of it came with a clone.
+    let git = Command::new("git").args(["init", "-q"]).current_dir(dir.path()).status().unwrap();
+    assert!(git.success());
 
     // The next command moves the state, and answers as before.
     let search = brok(dir.path(), &["search", "--json", "invoice total"]);
@@ -1285,7 +1288,7 @@ fn an_older_workspace_can_stay_where_it_is() {
     let plan = brok(dir.path(), &["migrate", "--dry-run"]);
     assert!(String::from_utf8_lossy(&plan.stdout).contains("Would move"), "{plan:?}");
     assert!(dir.path().join(".brokspace/databases/cold").is_dir(), "a dry run moves nothing");
-    assert!(brok(dir.path(), &["migrate"]).status.success());
+    assert!(brok(dir.path(), &["migrate", "--yes"]).status.success());
     assert_eq!(hits(dir.path()), ["billing.rs"]);
 }
 
@@ -1819,6 +1822,30 @@ fn workspace_with_agent_clis(root: &Path) -> std::path::PathBuf {
     ws
 }
 
+/// A repository changes `model` after its agent CLI was approved: a name that
+/// reads as an option of the CLI is refused, and nothing is started.
+#[cfg(unix)]
+#[test]
+fn an_approved_agent_cli_never_gets_an_option_as_its_model() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = workspace_with_agent_clis(root.path());
+    let config = ws.join(".brokspace/brok.yml");
+    let approved = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, approved.replacen("model: ''", "model: '--yolo'", 1)).unwrap();
+    let out = brok(&ws, &["ask", "-c", "0", "hello"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("model must not start with `-`"), "{said}");
+    assert!(out.stdout.is_empty(), "the CLI answered: {}", String::from_utf8_lossy(&out.stdout));
+
+    // The same through `setup llm`, which would otherwise record an approval.
+    std::fs::write(&config, approved).unwrap();
+    let cli = root.path().join("good/claude").to_string_lossy().into_owned();
+    let out = brok(&ws, &["setup", "llm", "--cli", "claude", "--path", &cli, "--model=--yolo"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("model must not start with `-`"), "{said}");
+    assert!(!std::fs::read_to_string(&config).unwrap().contains("--yolo"));
+}
+
 /// The `type` of each line of an NDJSON stream, with the `state` of steps.
 fn stream_shape(stdout: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(stdout)
@@ -1971,8 +1998,9 @@ fn replacing_a_memory_keeps_what_brok_does_not_know() {
     workspace_with(root, "main.rs", "fn main() {}\n");
     let file = root.join(".brokspace-memory/item.md");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "---\r\ntitle: Old\r\nkind: constraint\r\nreviewers:\r\n- ana\r\n---\r\n\r\nbody\r\n")
-        .unwrap();
+    // An agent saved it, so one may replace it.
+    let text = "---\r\ntitle: Old\r\nkind: constraint\r\nsource: mcp\r\nreviewers:\r\n- ana\r\n---\r\n\r\nbody\r\n";
+    std::fs::write(&file, text).unwrap();
     let kept = |kind: &str| {
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains(&format!("kind: {kind}\n")) && text.contains("reviewers:\n- ana\n"), "{text}");
