@@ -22,6 +22,7 @@ pub mod partition;
 pub mod provider;
 pub mod review;
 pub mod secrets;
+pub mod signals;
 pub mod state;
 pub mod trust;
 pub mod user;

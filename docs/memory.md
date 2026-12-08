@@ -17,6 +17,7 @@ brok memory list
 brok memory search "cache"
 brok memory show <id>
 brok memory confirm <id>            # accept what an agent suggested
+brok memory review                  # what may be out of date, and why (see Review)
 brok memory link <id> src/auth.rs:10-40   # what it is about (see Evidence)
 brok memory forget <id>
 brok memory decisions               # why the code is this way (see Decisions)
@@ -131,9 +132,12 @@ brok memory confirm <id> --to global     # and move it to your global memories
 brok memory confirm <id> --yes           # without a terminal
 ```
 
-You see the whole memory and what accepting it supersedes. Confirming removes
-`brok_origin`, sets `source` to the client you used and `brok_verified` to now.
-If the file changes while you read, nothing is confirmed. On a shared memory it
+You see the whole memory, why it is [up for review](#review) and what accepting
+it supersedes. Confirming removes `brok_origin` and a `brok_status` of
+`needs-review` or `stale`, sets `source` to the client you used and
+`brok_verified` to now, and renews the fingerprint of evidence that changed. The
+text is not changed (secrets are masked, as in every write). If the file changes
+while you read, nothing is confirmed. On a shared memory it
 edits the committed file, so your team sees it in the diff, and the standing
 stays `repository`. `--to global` removes the original file, and names the old
 scope in references that left it out.
@@ -150,7 +154,9 @@ scope in references that left it out.
 - A new memory asked for in `global` is saved in `private`.
 - A shared memory refers only to shared memories: your private ids stay out of
   git.
-- There is no MCP tool to confirm, dismiss or change a status.
+- `brok_memory_review` lists what is [up for review](#review). There is no MCP
+  tool to confirm, dismiss or change a status: to correct a memory, an agent
+  saves a new one with `supersedes`, which waits for you.
 
 ### Keys
 
@@ -186,8 +192,9 @@ brok_evidence:
 A **reference** to a memory is `<id>` (same scope) or `<scope>:<id>`, never a
 file name.
 
-**Status** is stated by you, in the file. brok never writes one. It also shows
-a memory as `superseded` when another one names it in `brok_supersedes`, is not
+**Status** is stated by you, in the file or with [`brok memory mark`](#review).
+brok never writes one on its own. It also works out `needs-review` and `stale`
+when reading ([Review](#review)), and shows a memory as `superseded` when another one names it in `brok_supersedes`, is not
 a suggestion and has at least its standing. A memory of standing `repository`
 never retires one in a folder of yours (unless that one says
 `brok_origin: repository` itself), and references from a
@@ -247,8 +254,10 @@ keeps the list.
 - **State**, worked out each time and never stored: `resolved`, `moved` (found
   elsewhere: a renamed file with the same content, a symbol in another file, a
   memory now in another scope) or `unresolved` (with why). `changed since
-  linked` means the content no longer matches the fingerprint. Nothing is ever
-  removed for you. Line numbers of a `file` reference are not followed.
+  linked` means the content no longer matches the fingerprint, and a commit may
+  be `not on the current branch`. Nothing is ever removed for you. Line numbers
+  of a `file` reference are not followed, and its fingerprint is of the whole
+  file.
 - **The index** (`brok index`, or `brok run`) is needed to find what moved, and
   to find a symbol named without its file. Without one, or before it sees a
   change, those read as `unresolved`; files and symbols with a path are still
@@ -266,6 +275,78 @@ workspace](#linked-workspaces) or a member, only inside theirs), never through a
 link that leads out, never in `.git` or `.brokspace`, and a credential file is
 not read. A shared memory refers only to shared memories. One memory holds 32
 references, and one command checks 200 at most.
+
+### Review
+
+Knowledge goes out of date. brok says which memories to look at again and why,
+and never rewrites one for you.
+
+```sh
+brok memory review                      # what to look at (--json, --scope)
+brok memory show <id>                   # one, with its reasons
+brok memory confirm <id>                # it still holds
+brok memory dismiss <id>                # stop telling me about this
+brok memory dismiss <id> --signal not-verified
+brok memory dismiss <id> --undo         # tell me again
+brok memory mark <id> stale             # or needs-review, superseded, active
+brok memory link <id> src/auth.rs       # point it at the right place (--remove)
+brok memory add "..." --id <id>         # or write it anew, or edit the file
+```
+
+| Signal | When | Suggests |
+|---|---|---|
+| `superseded` | Another memory [replaced it](#keys) | `superseded` |
+| `marked` | Its file states a `brok_status`, or has invalid front matter | that status |
+| `evidence-unresolved` | A file, symbol, heading or memory it is linked to is gone. A renamed file or moved symbol is not gone | `stale` |
+| `evidence-changed` | What it is linked to no longer matches the fingerprint | `needs-review` |
+| `commit-not-on-branch` | A commit it names is not in the history of the current branch (rebased away, squash merged, or on another branch) | `needs-review` |
+| `not-verified` | It was neither written nor checked for `memory.review_after` days (180; `0` turns this off) | `needs-review` |
+
+A memory has the most cautious of what its file states and what its signals
+suggest. `brok memory show` and `search`, `brok search`, `brok ask`, `brok
+memory decisions show` and `search`, and the MCP tools show it; `brok memory
+list` shows only what files state and what was superseded. A superseded memory
+raises no signals about its links or age. An editor's chat and `brok ask` get a
+quick check of the memories they use, without the index: there, a renamed file
+is marked `needs-review` too.
+
+**Verified** is not a status: it is the date a person last confirmed the memory
+(`verified`, from `brok_verified` in the file, and `verified_here`, from your own
+record).
+
+**Confirm** says that the memory holds. What it showed as changed is recorded in
+the file; what is gone, and a commit off the branch, stays in the file and is not
+reported to you again. It does not lift what superseded the memory: for that,
+forget or edit the newer one.
+
+**Dismiss** changes no file. It covers what you were shown: another change of the
+same code, or another text of the memory, is reported again. A dismissed
+`not-verified` comes back after another period. Dismissing never removes the mark
+of what superseded a memory or of what its file states.
+
+**What is yours stays yours.** Confirmations and dismissals are kept in
+`reviews.json` in your [user configuration directory](#where-memories-live), per
+project folder, never in the repository nor in the workspace state, which for an
+older workspace is still inside the project. So nothing a repository or an agent
+writes can say that you checked or dismissed something, and your teammates
+review shared memories for themselves. This record only decides what is reported
+to you: it never raises a [standing](#standing). It does not follow you to
+another machine or clone, and a moved project folder starts again. In particular, `brok_verified` counts
+towards the age only in a file of your own, and a date in the future never
+counts. The age of a shared memory starts at the `updated` date its file states.
+`memory.review_after` is a project setting: a repository can set it, and `brok
+memory review` says which one it used. This is not protection from a program
+that runs as you: it can run `brok memory dismiss --yes`.
+
+**Global and vault memories** are read against the workspace you are in, and may
+be about another project. So a file or commit that is not here raises nothing,
+and confirming one does not renew its fingerprints.
+
+**Cost.** Signals are worked out when reading and not stored. A search looks only
+at the memories it returns; `brok memory review` reads the files your memories
+are linked to, not the whole repository (at most 5000 references a run, yours
+first, and it says when it stopped). Memories of linked workspaces and members
+are reviewed there. ADR files are not reviewed: their status is theirs.
 
 ### Files brok does not rewrite
 

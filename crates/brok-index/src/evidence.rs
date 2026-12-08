@@ -22,7 +22,7 @@ use brok_core::knowledge::{
     Evidence, EvidenceState, MAX_EVIDENCE, Resolution, Within, is_commit_hash, lines_of, locate_within,
     normalize_evidence, parse_reference,
 };
-use brok_core::memory::{Memory, Scope};
+use brok_core::memory::Scope;
 use brok_core::review::definition_name;
 use brok_core::workspace::dunce_canonicalize;
 use brok_core::{Link, MemoryDirs, Workspace, git};
@@ -45,11 +45,25 @@ const MAX_POSTINGS: usize = 500;
 pub(crate) struct Budget {
     references: usize,
     bytes: u64,
+    /// References left unchecked because nothing was left to spend.
+    pub(crate) skipped: usize,
 }
 
 impl Default for Budget {
     fn default() -> Self {
-        Self { references: 200, bytes: 32 * 1024 * 1024 }
+        Self { references: 200, bytes: 32 * 1024 * 1024, skipped: 0 }
+    }
+}
+
+impl Budget {
+    /// For the marks of one search, which must stay quick.
+    pub(crate) fn search() -> Self {
+        Self { references: 64, bytes: 8 * 1024 * 1024, skipped: 0 }
+    }
+
+    /// For a review of every memory, which a person asks for.
+    pub(crate) fn review() -> Self {
+        Self { references: 5_000, bytes: 256 * 1024 * 1024, skipped: 0 }
     }
 }
 
@@ -89,6 +103,10 @@ pub(crate) struct Resolver {
     /// The memories its `memory:` references can name.
     memories: BTreeSet<(Scope, String)>,
     commits: HashMap<String, bool>,
+    /// Those of them that are not in the history of the current branch.
+    off_branch: HashSet<String>,
+    /// Git cannot say what is in the history (a shallow clone, no commit yet).
+    history_unknown: bool,
     index: Option<Rc<Vec<Part>>>,
     definitions: HashMap<String, Rc<Vec<Definition>>>,
 }
@@ -105,6 +123,8 @@ impl Resolver {
             git: true,
             memories,
             commits: HashMap::new(),
+            off_branch: HashSet::new(),
+            history_unknown: false,
             index: None,
             definitions: HashMap::new(),
         }
@@ -119,13 +139,21 @@ impl Resolver {
         Self { root, databases, prefix: prefix.to_owned(), git, ..Self::of(parent, memories) }
     }
 
+    /// Without the index: nothing is looked for elsewhere, and nothing large
+    /// is loaded.
+    pub(crate) fn without_index(mut self) -> Self {
+        self.databases = None;
+        self
+    }
+
     /// Fills the resolution of the evidence of each memory.
     pub(crate) fn resolve(&mut self, items: Vec<(Scope, &mut Vec<Evidence>)>, budget: &mut Budget) {
-        self.look_up_commits(&items);
+        self.look_up_commits(&items, budget.references);
         for (scope, evidence) in items {
             for (n, link) in evidence.iter_mut().enumerate() {
                 if n >= MAX_EVIDENCE || budget.references == 0 {
                     link.resolution = said("not checked: too many references");
+                    budget.skipped += 1;
                     continue;
                 }
                 budget.references -= 1;
@@ -135,18 +163,27 @@ impl Resolver {
     }
 
     /// Asks git once about every commit named.
-    fn look_up_commits(&mut self, items: &[(Scope, &mut Vec<Evidence>)]) {
+    fn look_up_commits(&mut self, items: &[(Scope, &mut Vec<Evidence>)], most: usize) {
         let hashes: BTreeSet<&str> = items
             .iter()
             .flat_map(|(_, evidence)| evidence.iter().take(MAX_EVIDENCE))
             .filter(|link| link.kind == "commit" && is_commit_hash(&link.target))
             .map(|link| link.target.as_str())
-            .take(Budget::default().references)
+            .take(most)
             .collect();
         let hashes: Vec<&str> = hashes.into_iter().collect();
         let Some(root) = self.root.as_deref().filter(|_| self.git && !hashes.is_empty()) else { return };
         if let Some(known) = git::commits_known(root, &hashes) {
             self.commits = hashes.iter().map(|hash| (*hash).to_owned()).zip(known).collect();
+        } else {
+            return;
+        }
+        match git::commits_off_branch(root, &hashes) {
+            Some(off) => {
+                let off = hashes.iter().zip(off).filter(|(_, off)| *off == Some(true));
+                self.off_branch = off.map(|(hash, _)| (*hash).to_owned()).collect();
+            }
+            None => self.history_unknown = true,
         }
     }
 
@@ -163,9 +200,17 @@ impl Resolver {
             "symbol" => self.symbol(path, fragment.unwrap_or_default(), fingerprint, budget),
             "commit" if !is_commit_hash(&link.target) => unresolved("a commit is named by its hash"),
             "commit" => match self.commits.get(&link.target) {
-                Some(true) => Resolution { state: Some(EvidenceState::Resolved), ..Resolution::default() },
-                Some(false) => unresolved("no such commit here"),
-                None => unresolved("no git repository to look in"),
+                Some(true) => {
+                    let off_branch = self.off_branch.contains(&link.target);
+                    Resolution {
+                        state: Some(EvidenceState::Resolved),
+                        detail: off_branch.then(|| "not on the current branch".to_owned()),
+                        off_branch,
+                        ..Resolution::default()
+                    }
+                }
+                Some(false) => Resolution { unknown: self.history_unknown, ..unresolved("no such commit here") },
+                None => Resolution { unknown: true, ..unresolved("no git repository to look in") },
             },
             "memory" => self.memory(scope, &link.target),
             _ => Resolution::default(),
@@ -214,9 +259,9 @@ impl Resolver {
                     if lines.is_some_and(|(_, end)| end > count) {
                         return unresolved(&format!("the file has {count} lines"));
                     }
-                    let changed =
-                        fingerprint.filter(|f| f.0 == FILE_HASH).map(|f| !f.1.eq_ignore_ascii_case(&hash(&bytes)));
-                    Resolution { changed, ..self.at(EvidenceState::Resolved, path, lines) }
+                    let wanted = fingerprint.filter(|f| f.0 == FILE_HASH).map(|f| f.1);
+                    let now = wanted.map(|_| hash(&bytes));
+                    compared(self.at(EvidenceState::Resolved, path, lines), wanted, now.as_deref())
                 }
             },
         }
@@ -284,7 +329,7 @@ impl Resolver {
                 return file;
             }
             if let Some(found) = self.definition_in(path, name, None, budget) {
-                return Resolution { changed: file.changed, ..found };
+                return Resolution { changed: file.changed, found: file.found, ..found };
             }
             // Many test frameworks name a test with a string.
             let Ok(bytes) = self.read(&real, budget) else { return file };
@@ -293,6 +338,7 @@ impl Resolver {
                 let line = u32::try_from(at + 1).unwrap_or(u32::MAX);
                 return Resolution {
                     changed: file.changed,
+                    found: file.found,
                     ..self.at(EvidenceState::Resolved, path, Some((line, line)))
                 };
             }
@@ -311,27 +357,31 @@ impl Resolver {
     ) -> Resolution {
         let fingerprint = fingerprint.filter(|f| f.0 == DEFINITION_HASH).map(|f| f.1);
         if let Some(path) = path {
+            let mut unread = false;
             match self.locate(path) {
                 Located::Refused(why) => return unresolved(why),
                 Located::File { credential: true, .. } => {
-                    return unresolved("a credential file: brok does not read it");
+                    return Resolution { unknown: true, ..unresolved("a credential file: brok does not read it") };
                 }
-                Located::File { .. } => {
+                Located::File { real, .. } => {
                     if let Some(found) = self.definition_in(path, name, fingerprint, budget) {
                         return found;
                     }
+                    unread = self.definitions_of(path, &real, budget).is_none();
                 }
                 Located::Missing => {}
             }
-            return self.moved_definition(path, name, fingerprint, budget);
+            let found = self.moved_definition(path, name, fingerprint, budget);
+            let unknown = unread && found.state == Some(EvidenceState::Unresolved);
+            return Resolution { unknown, ..found };
         }
-        let (found, why) = self.elsewhere(name, None, budget);
+        let (found, why, looked) = self.elsewhere(name, None, budget);
         let Some(best) = pick(&found, fingerprint).or_else(|| found.first()) else {
-            return unresolved(why);
+            return Resolution { unknown: !looked, ..unresolved(why) };
         };
         let detail = (found.len() > 1).then(|| format!("{} definitions have this name", found.len()));
-        let changed = changed(fingerprint, best.1.as_deref());
-        Resolution { detail, changed, ..self.at(EvidenceState::Resolved, &best.0, Some(best.2)) }
+        let at = Resolution { detail, ..self.at(EvidenceState::Resolved, &best.0, Some(best.2)) };
+        compared(at, fingerprint, best.1.as_deref())
     }
 
     /// The definition `name` of the file at `path`.
@@ -349,8 +399,7 @@ impl Resolver {
             .map(|d| (path.to_owned(), d.hash.clone(), (d.start, d.end)))
             .collect();
         let best = pick(&found, fingerprint).or_else(|| found.first())?;
-        let changed = changed(fingerprint, best.1.as_deref());
-        Some(Resolution { changed, ..self.at(EvidenceState::Resolved, path, Some(best.2)) })
+        Some(compared(self.at(EvidenceState::Resolved, path, Some(best.2)), fingerprint, best.1.as_deref()))
     }
 
     /// A definition that is not in `path` any more.
@@ -361,30 +410,29 @@ impl Resolver {
         fingerprint: Option<&str>,
         budget: &mut Budget,
     ) -> Resolution {
-        let (found, why) = self.elsewhere(name, Some(path), budget);
+        let (found, why, _) = self.elsewhere(name, Some(path), budget);
         let best = pick(&found, fingerprint).or(match found.as_slice() {
             [only] => Some(only),
             _ => None,
         });
         match best {
-            Some(best) => Resolution {
-                changed: changed(fingerprint, best.1.as_deref()),
-                ..self.at(EvidenceState::Moved, &best.0, Some(best.2))
-            },
+            Some(best) => {
+                compared(self.at(EvidenceState::Moved, &best.0, Some(best.2)), fingerprint, best.1.as_deref())
+            }
             None if found.is_empty() => unresolved(why),
             None => unresolved(&format!("{} other definitions have this name", found.len())),
         }
     }
 
     /// The definitions named `name` in the files the index says mention it,
-    /// and what to say when there is none.
-    fn elsewhere(&mut self, name: &str, not: Option<&str>, budget: &mut Budget) -> (Vec<Place>, &'static str) {
+    /// what to say when there is none, and whether all of those were read.
+    fn elsewhere(&mut self, name: &str, not: Option<&str>, budget: &mut Budget) -> (Vec<Place>, &'static str, bool) {
         let index = self.index();
         if index.is_empty() {
-            return (Vec::new(), "not found, and no index to look elsewhere in: run `brok index`");
+            return (Vec::new(), "not found, and no index to look elsewhere in: run `brok index`", false);
         }
         let Some(term) = Bm25Index::term_of(leaf(name).0) else {
-            return (Vec::new(), "not found, and the name cannot be looked up elsewhere: give its file");
+            return (Vec::new(), "not found, and the name cannot be looked up elsewhere: give its file", false);
         };
         let paths: BTreeSet<String> = index
             .iter()
@@ -393,16 +441,20 @@ impl Resolver {
             .filter(|path| not != Some(path.as_str()))
             .collect();
         let mut found = Vec::new();
+        let mut looked = paths.len() <= MAX_CANDIDATES;
         for path in paths.into_iter().take(MAX_CANDIDATES) {
             let Located::File { real, credential: false } = self.locate(&path) else { continue };
-            let Some(definitions) = self.definitions_of(&path, &real, budget) else { continue };
+            let Some(definitions) = self.definitions_of(&path, &real, budget) else {
+                looked = false;
+                continue;
+            };
             found.extend(
                 matching(&definitions, &path, name)
                     .into_iter()
                     .map(|d| (path.clone(), d.hash.clone(), (d.start, d.end))),
             );
         }
-        (found, "no definition of that name was found")
+        (found, "no definition of that name was found", looked)
     }
 
     fn definitions_of(&mut self, path: &str, real: &Path, budget: &mut Budget) -> Option<Rc<Vec<Definition>>> {
@@ -487,6 +539,13 @@ fn pick<'p>(found: &'p [Place], fingerprint: Option<&str>) -> Option<&'p Place> 
 
 fn changed(fingerprint: Option<&str>, now: Option<&str>) -> Option<bool> {
     Some(!fingerprint?.eq_ignore_ascii_case(now?))
+}
+
+/// `found`, saying whether what is there differs from what was fingerprinted.
+fn compared(mut found: Resolution, wanted: Option<&str>, now: Option<&str>) -> Resolution {
+    found.changed = changed(wanted, now);
+    found.found = now.filter(|_| found.changed == Some(true)).map(str::to_owned);
+    found
 }
 
 fn unresolved(why: &str) -> Resolution {
@@ -622,20 +681,6 @@ pub(crate) fn known(dirs: &MemoryDirs) -> BTreeSet<(Scope, String)> {
     dirs.list().into_iter().filter(|m| m.knowledge.standing.is_some()).map(|m| (m.scope, m.id)).collect()
 }
 
-/// Fills the resolution of the evidence of `memories`, all of `workspace`.
-pub fn resolve_evidence<'m>(workspace: &Workspace, memories: impl IntoIterator<Item = &'m mut Memory>) {
-    let items: Vec<(Scope, &mut Vec<Evidence>)> = memories
-        .into_iter()
-        .filter(|memory| !memory.knowledge.evidence.is_empty())
-        .map(|memory| (memory.scope, &mut memory.knowledge.evidence))
-        .collect();
-    if items.is_empty() {
-        return;
-    }
-    let dirs = MemoryDirs::of(workspace.paths(), workspace.config());
-    Resolver::of(workspace, known(&dirs)).resolve(items, &mut Budget::default());
-}
-
 /// Evidence about to be written in `scope` of `workspace`, in the form brok
 /// writes, each with the fingerprint of what it names now. A symbol named
 /// alone is pinned to the file that defines it when only one does. Fails on
@@ -703,6 +748,21 @@ impl Resolver {
         }
         let fingerprint = fingerprint.map(|f| format!(" @{f}")).unwrap_or_default();
         Ok(format!("{kind}:{target}{fingerprint}"))
+    }
+
+    /// `<type>:<target>` with the fingerprint found when `link` was read, to
+    /// write in `scope` in place of the one that no longer matches. Without it
+    /// where a fingerprint may not be written.
+    pub(crate) fn renewed(&mut self, scope: Scope, link: &Evidence, budget: &mut Budget) -> Option<String> {
+        if link.resolution.state != Some(EvidenceState::Resolved) {
+            return None;
+        }
+        let (algorithm, _) = link.fingerprint.as_deref()?.split_once(':')?;
+        let found = link.resolution.found.as_deref()?;
+        let path = link.parts().0.or(link.resolution.path.as_deref())?;
+        let written = self.fingerprinted(scope, path, budget).is_some();
+        let fingerprint = if written { format!(" @{algorithm}:{found}") } else { String::new() };
+        Some(format!("{}{fingerprint}", link.reference()))
     }
 
     /// The content of the file at `path`, when a fingerprint of it may be

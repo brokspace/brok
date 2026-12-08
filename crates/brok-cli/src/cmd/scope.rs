@@ -105,7 +105,7 @@ pub async fn search_members(workspace: &Workspace, text: &str, limit: usize) -> 
 /// member's evidence finds is named `member:path` like its hits.
 pub fn hit_evidence(
     workspace: &Workspace,
-    hits: &[brok_sdk::prelude::SearchHit],
+    hits: &mut [brok_sdk::prelude::SearchHit],
     owners: &[Option<String>],
 ) -> Vec<Vec<Evidence>> {
     let mut found = vec![Vec::new(); hits.len()];
@@ -129,9 +129,12 @@ pub fn hit_evidence(
                 Some(visited.visited())
             }
         };
-        let theirs: Vec<_> = asked.iter().map(|&i| hits[i].clone()).collect();
-        let evidence = brok_index::memory_hit_evidence(visited.as_ref().unwrap_or(workspace), &theirs);
-        for i in asked {
+        let mut theirs: Vec<_> = asked.iter().map(|&i| hits[i].clone()).collect();
+        let evidence = brok_index::check_memory_hits(visited.as_ref().unwrap_or(workspace), &mut theirs);
+        for (i, checked) in asked.into_iter().zip(theirs) {
+            hits[i].signature = checked.signature;
+            hits[i].content = checked.content;
+            hits[i].end_line = checked.end_line;
             found[i] = evidence.get(&hits[i].chunk_id).cloned().unwrap_or_default();
             if let Some(id) = owner {
                 for path in found[i].iter_mut().filter_map(|link| link.resolution.path.as_mut()) {

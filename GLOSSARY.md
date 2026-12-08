@@ -121,6 +121,10 @@ _Avoid_: mode, collaboration mode (the 0.21.0 name), role
 A typed reference from a memory to what it is about (file, symbol, commit, pull request, test, document or another memory). It holds no content; whether it still resolves is worked out when reading (see [docs/memory.md](docs/memory.md#evidence)).
 _Avoid_: "link" (that is a linked workspace)
 
+**Review signal**:
+A reason to look at a memory again (superseded, marked, evidence gone or changed, commit off the branch, not verified for long), worked out when reading and never stored. What the user dismisses or confirms is kept in their configuration directory (see [docs/memory.md](docs/memory.md#review)).
+_Avoid_: "review" alone for this (that is `brok review`, of a pull request)
+
 **Decision**:
 What was decided and why: a memory of kind `decision`, or an **ADR** file. Both are explored with `brok memory decisions`; there is no separate decision store.
 

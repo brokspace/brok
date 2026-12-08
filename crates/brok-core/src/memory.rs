@@ -43,7 +43,7 @@ use crate::error::{CoreError, Result};
 use crate::isolation::Isolation;
 use crate::knowledge::{
     self, Claim, EVIDENCE_KEY, INFERRED, Knowledge, MAX_EVIDENCE, ORIGIN_KEY, RECORD_KEYS, RELATES_KEY, REPOSITORY,
-    Record, SCHEMA, SCHEMA_KEY, STATUS_KEY, SUPERSEDES_KEY, Standing, VERIFIED_KEY, is_agent_source,
+    Record, SCHEMA, SCHEMA_KEY, STATUS_KEY, SUPERSEDES_KEY, Standing, Status, VERIFIED_KEY, is_agent_source,
 };
 use crate::workspace::WorkspacePaths;
 
@@ -170,6 +170,9 @@ pub struct Review {
     pub replaces: Vec<Memory>,
     /// It also moves to the global memories.
     pub to_global: bool,
+    /// Evidence that changed, as it was found when shown (`<type>:<target>`,
+    /// with its new fingerprint): accepting writes these in its place.
+    pub renew: Vec<String>,
     /// The file as shown.
     text: String,
 }
@@ -908,7 +911,7 @@ impl MemoryDirs {
         front_to_replace(&memory.path)?;
         let text = std::fs::read_to_string(&memory.path).map_err(|e| CoreError::io(&memory.path, e))?;
         let replaces = self.would_replace(&memory, to_global)?;
-        Ok(Review { memory, replaces, to_global, text })
+        Ok(Review { memory, replaces, to_global, renew: Vec::new(), text })
     }
 
     /// What `memory` supersedes once a person has accepted it.
@@ -942,8 +945,9 @@ impl MemoryDirs {
     }
 
     /// Accepts the memory a person was shown by [`Self::review`]: removes
-    /// `brok_origin`, sets `source` to the confirming client and
-    /// `brok_verified` to now. In a folder of a repository the standing stays
+    /// `brok_origin` and a `brok_status` of `needs-review` or `stale`, sets
+    /// `source` to the confirming client and `brok_verified` to now, and
+    /// writes the fingerprints of [`Review::renew`]. In a folder of a repository the standing stays
     /// `repository`: there, reviewing the change is what accepts it. Fails if
     /// the file changed since it was shown.
     pub fn confirm(&self, review: &Review, source: &str) -> Result<Memory> {
@@ -985,6 +989,19 @@ impl MemoryDirs {
             )));
         }
         front.shift_remove(ORIGIN_KEY);
+        // The person says it holds. What replaced it is not theirs to lift here.
+        if front.get(STATUS_KEY).is_some_and(|status| status.as_str() != Some("superseded")) {
+            front.shift_remove(STATUS_KEY);
+        }
+        if let Some(Value::Sequence(list)) = front.get_mut(EVIDENCE_KEY) {
+            for renewed in checked_evidence(&review.renew, memory.scope)? {
+                for item in list.iter_mut() {
+                    if item.as_str().is_some_and(|old| reference_of(old) == reference_of(&renewed)) {
+                        *item = Value::String(renewed.clone());
+                    }
+                }
+            }
+        }
         front.insert("source".into(), source.into());
         for (key, value) in [("created", &memory.created), ("updated", &memory.updated)] {
             if !front.contains_key(key) {
@@ -1040,11 +1057,81 @@ impl MemoryDirs {
     /// `<type>:<target>` is replaced, so its fingerprint is renewed. Fails as
     /// [`Self::review`] does, and when there is nothing to take away.
     pub fn link(&self, id: &str, scope: Option<Scope>, evidence: &[String], remove: bool) -> Result<Memory> {
-        use serde_yaml_ng::{Mapping, Value};
+        use serde_yaml_ng::Value;
         let memory = self.one(id, scope)?;
         if memory.knowledge.standing.is_none() {
             return Err(CoreError::Config(format!("`{id}` is a session record: it has no evidence")));
         }
+        self.edit(&memory, |front| {
+            let mut list = match front.get(EVIDENCE_KEY) {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Sequence(items)) => items.clone(),
+                Some(_) => {
+                    return Err(CoreError::ProtectedMemory(format!(
+                        "{} was not replaced: brok_evidence is not a list. Fix the file in an editor, then try again",
+                        memory.path.display()
+                    )));
+                }
+            };
+            if remove {
+                for entry in evidence {
+                    let before = list.len();
+                    list.retain(|item| item.as_str().is_none_or(|item| reference_of(item) != reference_of(entry)));
+                    if list.len() == before {
+                        return Err(CoreError::Config(format!(
+                            "`{id}` has no evidence `{}` (see `brok memory show {id}`)",
+                            mask_reference(&reference_of(entry))
+                        )));
+                    }
+                }
+            } else {
+                for entry in checked_evidence(evidence, memory.scope)? {
+                    let same =
+                        |item: &Value| item.as_str().is_some_and(|item| reference_of(item) == reference_of(&entry));
+                    match list.iter().position(same) {
+                        Some(at) => list[at] = Value::String(entry),
+                        None => list.push(Value::String(entry)),
+                    }
+                }
+                if list.len() > MAX_EVIDENCE {
+                    return Err(CoreError::Config(format!("a memory holds at most {MAX_EVIDENCE} pieces of evidence")));
+                }
+            }
+            if list.is_empty() {
+                front.shift_remove(EVIDENCE_KEY);
+            } else {
+                front.insert(EVIDENCE_KEY.into(), Value::Sequence(list));
+            }
+            Ok(())
+        })
+    }
+
+    /// States where the memory `id` is in its life: writes `brok_status`, or
+    /// removes it for `active`, leaving its text as it is. Only a person asks
+    /// for this. Fails as [`Self::review`] does.
+    pub fn mark(&self, id: &str, scope: Option<Scope>, status: Status) -> Result<Memory> {
+        let memory = self.one(id, scope)?;
+        if memory.knowledge.standing.is_none() {
+            return Err(CoreError::Config(format!("`{id}` is a session record: it has no status")));
+        }
+        // Nothing to say, so the file and its date stay as they are.
+        if status == Status::Active && memory.knowledge.stated() == Status::Active && !memory.knowledge.broken {
+            return Ok(memory);
+        }
+        self.edit(&memory, |front| {
+            if status == Status::Active {
+                front.shift_remove(STATUS_KEY);
+            } else {
+                front.insert(STATUS_KEY.into(), status.as_str().into());
+            }
+            Ok(())
+        })
+    }
+
+    /// Changes the front matter of `memory` and its update date, and nothing
+    /// of its text.
+    fn edit(&self, memory: &Memory, change: impl FnOnce(&mut serde_yaml_ng::Mapping) -> Result<()>) -> Result<Memory> {
+        use serde_yaml_ng::{Mapping, Value};
         let dir = self.dir(memory.scope)?;
         if leaves_project(dir, dir, memory.scope) {
             return Err(CoreError::Config(format!("{} is a link to a folder outside the project", dir.display())));
@@ -1057,52 +1144,17 @@ impl MemoryDirs {
             Some((yaml, body)) => (yaml, body.to_owned()),
             None => ("", format!("\n{text}")),
         };
-        let unwritable = |why: &str| CoreError::ProtectedMemory(format!("{} was not replaced: {why}", path.display()));
         let mut front = match serde_yaml_ng::from_str::<Value>(yaml) {
             Ok(Value::Mapping(map)) => map,
             Ok(Value::Null) => Mapping::new(),
-            _ => return Err(unwritable("its front matter is not a list of properties brok can write back")),
-        };
-        let mut list = match front.get(EVIDENCE_KEY) {
-            None | Some(Value::Null) => Vec::new(),
-            Some(Value::Sequence(items)) => items.clone(),
-            Some(_) => {
-                return Err(unwritable("brok_evidence is not a list. Fix the file in an editor, then try again"));
+            _ => {
+                return Err(CoreError::ProtectedMemory(format!(
+                    "{} was not replaced: its front matter is not a list of properties brok can write back",
+                    path.display()
+                )));
             }
         };
-        // `<type>:<target>`, in the form brok writes when it is one.
-        let target = |entry: &str| {
-            let entry = knowledge::normalize_evidence(entry).unwrap_or_else(|_| entry.trim().to_owned());
-            entry.split_once(" @").map_or(entry.as_str(), |(reference, _)| reference).to_owned()
-        };
-        if remove {
-            for entry in evidence {
-                let before = list.len();
-                list.retain(|item| item.as_str().is_none_or(|item| target(item) != target(entry)));
-                if list.len() == before {
-                    return Err(CoreError::Config(format!(
-                        "`{id}` has no evidence `{}` (see `brok memory show {id}`)",
-                        mask_reference(&target(entry))
-                    )));
-                }
-            }
-        } else {
-            for entry in checked_evidence(evidence, memory.scope)? {
-                let same = |item: &Value| item.as_str().is_some_and(|item| target(item) == target(&entry));
-                match list.iter().position(same) {
-                    Some(at) => list[at] = Value::String(entry),
-                    None => list.push(Value::String(entry)),
-                }
-            }
-            if list.len() > MAX_EVIDENCE {
-                return Err(CoreError::Config(format!("a memory holds at most {MAX_EVIDENCE} pieces of evidence")));
-            }
-        }
-        if list.is_empty() {
-            front.shift_remove(EVIDENCE_KEY);
-        } else {
-            front.insert(EVIDENCE_KEY.into(), Value::Sequence(list));
-        }
+        change(&mut front)?;
         front.insert("updated".into(), now_rfc3339().into());
         for key in ["title", "tags", "source"].into_iter().chain(RECORD_KEYS) {
             if let Some(value) = front.get_mut(key) {
@@ -1129,10 +1181,10 @@ impl MemoryDirs {
             self.keep_out_of_git(path)?;
         }
         crate::fsutil::write_atomic(path, format!("---\n{yaml}---\n{body}").as_bytes())?;
-        let linked = self
+        let changed = self
             .find_here(dir, memory.scope, &memory.id)
             .ok_or_else(|| CoreError::Config(format!("{}: cannot read back the memory", path.display())))?;
-        Ok(self.related(linked))
+        Ok(self.related(changed))
     }
 
     /// The one memory with `id`: fails when more than one scope has it and
@@ -1699,6 +1751,12 @@ fn only_shared(references: &[String]) -> Result<()> {
          out of git"
             .into(),
     ))
+}
+
+/// `<type>:<target>` of a piece of evidence, in the form brok writes when it is one.
+fn reference_of(entry: &str) -> String {
+    let entry = knowledge::normalize_evidence(entry).unwrap_or_else(|_| entry.trim().to_owned());
+    entry.split_once(" @").map_or(entry.as_str(), |(reference, _)| reference).to_owned()
 }
 
 /// The evidence to write in `scope`, each in the form brok writes, once.
