@@ -1247,6 +1247,9 @@ fn an_older_workspace_moves_by_itself_and_keeps_working() {
     assert!(brok(dir.path(), &["memory", "add", "kept-note", "--body", "an older memory"]).status.success());
     make_legacy(dir.path());
     assert!(dir.path().join(".brokspace/databases/cold").is_dir());
+    // In a repository, which tells brok that none of it came with a clone.
+    let git = Command::new("git").args(["init", "-q"]).current_dir(dir.path()).status().unwrap();
+    assert!(git.success());
 
     // The next command moves the state, and answers as before.
     let search = brok(dir.path(), &["search", "--json", "invoice total"]);
@@ -1285,7 +1288,7 @@ fn an_older_workspace_can_stay_where_it_is() {
     let plan = brok(dir.path(), &["migrate", "--dry-run"]);
     assert!(String::from_utf8_lossy(&plan.stdout).contains("Would move"), "{plan:?}");
     assert!(dir.path().join(".brokspace/databases/cold").is_dir(), "a dry run moves nothing");
-    assert!(brok(dir.path(), &["migrate"]).status.success());
+    assert!(brok(dir.path(), &["migrate", "--yes"]).status.success());
     assert_eq!(hits(dir.path()), ["billing.rs"]);
 }
 

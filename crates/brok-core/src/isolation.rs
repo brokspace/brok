@@ -160,17 +160,25 @@ pub(crate) fn write_local(paths: &WorkspacePaths, file: &LocalFile) -> Result<()
 /// committed, so the repository's files stay as they are. Best effort: a
 /// committed local file could only turn isolation on.
 fn keep_out_of_git(paths: &WorkspacePaths) {
-    let state = &paths.brokspace;
-    if !crate::git::is_repository(state) || crate::git::run(state, &["check-ignore", "-q", LOCAL_FILE]).is_ok() {
+    // Git is asked from the folder that holds `.git`, never from inside
+    // `.brokspace/`, where the repository's files could pass for a repository.
+    let Ok(state) = crate::workspace::dunce_canonicalize(&paths.brokspace) else { return };
+    let Some(top) = crate::git::work_tree(&state) else { return };
+    let Ok(prefix) = state.strip_prefix(top) else { return };
+    let file: Vec<_> = prefix.iter().chain([LOCAL_FILE.as_ref()]).map(|part| part.to_string_lossy()).collect();
+    let file = file.join("/");
+    if !crate::git::query(top, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|out| out == "true")
+        || crate::git::query(top, &["check-ignore", "-q", "--", &file]).is_ok()
+    {
         return;
     }
-    let added = crate::git::run(state, &["rev-parse", "--show-prefix"]).and_then(|prefix| {
-        let exclude = state.join(crate::git::run(state, &["rev-parse", "--git-path", "info/exclude"])?);
+    let added = crate::git::query(top, &["rev-parse", "--git-path", "info/exclude"]).and_then(|exclude| {
+        let exclude = top.join(exclude);
         let mut text = std::fs::read_to_string(&exclude).unwrap_or_default();
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push_str(&format!("/{prefix}{LOCAL_FILE}\n"));
+        text.push_str(&format!("/{file}\n"));
         if let Some(dir) = exclude.parent() {
             std::fs::create_dir_all(dir).map_err(|e| CoreError::io(dir, e))?;
         }

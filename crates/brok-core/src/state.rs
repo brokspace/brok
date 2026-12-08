@@ -19,8 +19,15 @@
 //! still in the project, brok keeps using it there (the previous layout), so an
 //! update never loses or hides data. [`migrate`] moves it, and
 //! [`adopt`] gives a project without state its place straight away.
+//!
+//! What is in a project's `.brokspace/` may have come with the project, so
+//! [`migrate`] takes nothing for the user's own by where it is: it follows no
+//! link out of the folders it moves, it moves only what git says is none of the
+//! repository's files, and the memories it moves say that they came from a
+//! project folder, which keeps them from counting as confirmed.
 
-use std::path::{Path, PathBuf};
+use std::collections::HashSet;
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -223,7 +230,8 @@ pub fn unapproved_private(paths: &WorkspacePaths) -> Vec<(&'static str, String)>
 fn tracks_any(root: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(root) else { return false };
     let relative = relative.to_string_lossy().replace('\\', "/");
-    crate::git::run(root, &["ls-files", "--", &relative]).is_ok_and(|files| !files.is_empty())
+    crate::git::work_tree(root).is_some()
+        && crate::git::query(root, &["ls-files", "--", &relative]).is_ok_and(|files| !files.is_empty())
 }
 
 /// The folders of `project` that still hold state to move, in [`MOVED`] order.
@@ -317,6 +325,106 @@ pub struct Migration {
     pub moved: Vec<String>,
     /// Folders left in the project on purpose: git keeps them.
     pub kept: Vec<String>,
+    /// Ids of the moved memories that were marked as coming from the project
+    /// folder (`brok memory confirm` accepts one).
+    pub marked: Vec<String>,
+}
+
+/// Whether `root` is in a git repository, which can tell brok which files of
+/// `.brokspace/` came with the project. In a folder without one (an unpacked
+/// download, say) nothing can, so brok moves nothing out of it unless the user
+/// asks (`brok migrate`).
+pub fn in_repository(root: &Path) -> bool {
+    crate::git::work_tree(root).is_some()
+}
+
+fn not_moved(path: &Path, why: &str) -> CoreError {
+    CoreError::Config(format!("nothing was moved: {} {why}", path.display()))
+}
+
+/// Fails unless `parent` holds a folder of exactly this `name` that is no link.
+/// A file system that ignores case also answers to `.Brokspace`, which is not
+/// what git was asked about.
+fn real_folder(parent: &Path, name: &str) -> Result<()> {
+    let path = parent.join(name);
+    if !std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir()) {
+        return Err(not_moved(&path, "is not a folder (brok does not move through links)"));
+    }
+    let mut entries = std::fs::read_dir(parent).map_err(|e| CoreError::io(parent, e))?;
+    if !entries.any(|entry| entry.is_ok_and(|entry| entry.file_name() == name)) {
+        return Err(not_moved(&path, "is on disk under another spelling of its name"));
+    }
+    Ok(())
+}
+
+/// Every file and link under `dir`, without following a link.
+fn files_and_links(dir: &Path, found: &mut Vec<(PathBuf, bool)>) -> Result<()> {
+    for entry in std::fs::read_dir(dir).map_err(|e| CoreError::io(dir, e))? {
+        let entry = entry.map_err(|e| CoreError::io(dir, e))?;
+        let path = entry.path();
+        let kind = entry.file_type().map_err(|e| CoreError::io(&path, e))?;
+        if kind.is_dir() {
+            files_and_links(&path, found)?;
+        } else if kind.is_file() || kind.is_symlink() {
+            found.push((path, kind.is_symlink()));
+        }
+    }
+    Ok(())
+}
+
+/// Whether the link at `link`, under `folder`, still leads to the same place
+/// under it once the folder is somewhere else.
+fn stays_inside(folder: &Path, link: &Path) -> bool {
+    let (Ok(target), Ok(below)) = (std::fs::read_link(link), link.strip_prefix(folder)) else { return false };
+    let mut depth = below.components().count().saturating_sub(1);
+    for component in target.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(_) => depth += 1,
+            Component::ParentDir if depth > 0 => depth -= 1,
+            _ => return false,
+        }
+    }
+    // And where the system really goes, through the other links on the way.
+    std::fs::canonicalize(link)
+        .ok()
+        .zip(std::fs::canonicalize(folder).ok())
+        .is_some_and(|(real, folder)| real.starts_with(folder))
+}
+
+/// `path` under `root` as git writes it.
+fn as_git_writes(root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    relative.iter().map(|part| part.to_string_lossy()).collect::<Vec<_>>().join("/")
+}
+
+/// Whether git keeps files of `.brokspace/<name>/`. When it keeps none, it has
+/// to name every file there as untracked: a submodule or another spelling of a
+/// tracked name would otherwise pass for the user's own. Fails when git does
+/// not answer.
+fn tracked(root: &Path, name: &str, files: &[(PathBuf, bool)]) -> Result<bool> {
+    if !in_repository(root) {
+        return Ok(false);
+    }
+    let folder = format!("{}/{name}", crate::workspace::BROKSPACE_DIR);
+    if !crate::git::query(root, &["ls-files", "-z", "--cached", "--", &folder])?.is_empty() {
+        return Ok(true);
+    }
+    // Names as they are on disk, which macOS would otherwise rewrite.
+    let others =
+        crate::git::query(root, &["-c", "core.precomposeunicode=false", "ls-files", "-z", "--others", "--", &folder])?;
+    // A repository inside the folder is named as a whole, with a final `/`.
+    let (whole, single): (HashSet<&str>, HashSet<&str>) =
+        others.split('\0').filter(|path| !path.is_empty()).partition(|path| path.ends_with('/'));
+    for (path, _) in files {
+        let written = as_git_writes(root, path);
+        let named = single.contains(written.as_str())
+            || written.match_indices('/').any(|(end, _)| whole.contains(&written[..=end]));
+        if !named {
+            return Err(not_moved(path, "is not a file git calls untracked (a submodule, perhaps)"));
+        }
+    }
+    Ok(false)
 }
 
 /// Moves the state of the workspace at `root` from `<project>` to the home.
@@ -326,30 +434,52 @@ pub struct Migration {
 /// removed from the project), and `workspace.json`, which makes brok use the
 /// new place, is written last. Until then brok keeps reading the project.
 /// With `dry_run` nothing is changed.
+///
+/// It fails, and moves nothing, when `.brokspace/` or one of the folders is a
+/// link or holds a link that leads elsewhere, or when git cannot say what is in
+/// the repository. The caller decides about a folder that is not
+/// [in a repository](in_repository).
 pub fn migrate(root: &Path, project: &Path, dry_run: bool) -> Result<Migration> {
-    // What git tracks stays: a team that committed its shards or memories shares them that way.
-    let tracked = |name: &str| {
-        crate::git::run(root, &["ls-files", "--", &format!("{}/{name}", crate::workspace::BROKSPACE_DIR)])
-            .is_ok_and(|files| !files.trim().is_empty())
-    };
-    let mut entries = legacy_entries(project);
+    real_folder(root, crate::workspace::BROKSPACE_DIR)?;
     let mut kept: Vec<String> =
         MOVED.into_iter().filter(|n| project.join(n).exists() && pinned(project, n)).map(str::to_owned).collect();
-    entries.retain(|name| {
-        let stays = tracked(name);
-        if stays {
-            kept.push((*name).to_owned());
+    let mut entries = Vec::new();
+    for name in legacy_entries(project) {
+        let folder = project.join(name);
+        let mut files = Vec::new();
+        if std::fs::symlink_metadata(&folder).is_ok_and(|metadata| metadata.is_dir()) {
+            files_and_links(&folder, &mut files)?;
         }
-        !stays
-    });
+        // What git tracks stays: a team that committed its shards or memories shares them that way.
+        if tracked(root, name, &files)? {
+            kept.push(name.to_owned());
+            continue;
+        }
+        real_folder(project, name)?;
+        // brok makes no link among memories, and one could be read as a memory under another name.
+        if let Some((link, _)) =
+            files.iter().find(|(path, link)| *link && (name == "memory" || !stays_inside(&folder, path)))
+        {
+            return Err(not_moved(link, "is a link brok does not move: remove it, then `brok migrate`"));
+        }
+        entries.push(name);
+    }
     if dry_run {
         let id = read_id(project);
         let dir = workspaces_dir().zip(id).map(|(w, id)| w.join(id)).unwrap_or_default();
-        return Ok(Migration { dir, moved: entries.iter().map(|s| (*s).to_owned()).collect(), kept });
+        let moved = entries.iter().map(|s| (*s).to_owned()).collect();
+        return Ok(Migration { dir, moved, kept, marked: Vec::new() });
     }
     let identity = prepare(root, project)?;
     std::fs::create_dir_all(&identity.dir).map_err(|e| CoreError::io(&identity.dir, e))?;
     let _lock = Lock::take(&identity.dir)?;
+    // Before anything moves: no memory is ever in the home without its mark, and
+    // one that cannot be marked leaves the workspace as it was.
+    let marked = if entries.contains(&"memory") && !identity.dir.join("memory").exists() {
+        crate::memory::mark_from_project(&project.join("memory"))?
+    } else {
+        Vec::new()
+    };
     let mut moved = Vec::new();
     for name in entries {
         let source = project.join(name);
@@ -369,7 +499,7 @@ pub fn migrate(root: &Path, project: &Path, dry_run: bool) -> Result<Migration> 
         moved.push(name.to_owned());
     }
     register(root, &identity, kept.clone())?;
-    Ok(Migration { dir: identity.dir, moved, kept })
+    Ok(Migration { dir: identity.dir, moved, kept, marked })
 }
 
 /// Held while a migration runs, so two commands never move the same folders.
@@ -532,7 +662,9 @@ mod tests {
 
         let report = migrate(root.path(), &project, false).unwrap();
         assert_eq!(report.moved, ["databases", "memory", "shards"], "the run folder is discarded, not moved");
-        assert_eq!(std::fs::read_to_string(report.dir.join("memory/m.md")).unwrap(), "memory");
+        let memory = std::fs::read_to_string(report.dir.join("memory/m.md")).unwrap();
+        assert_eq!(memory, "---\nbrok_origin: repository\nbrok_schema: 1\n---\nmemory");
+        assert_eq!(report.marked, ["m"]);
         assert_eq!(std::fs::read_to_string(report.dir.join("databases/x")).unwrap(), "databases");
         assert!(!report.dir.join("run").exists() && !project.join("run").exists());
         for gone in ["databases", "memory", "shards"] {
@@ -605,6 +737,18 @@ mod tests {
         let paths = crate::workspace::WorkspacePaths::new(root.path());
         assert_eq!(paths.shards, project.join("shards"));
         assert!(paths.memory.starts_with(&located.dir));
+    }
+
+    #[test]
+    fn only_a_folder_of_the_exact_name_is_moved() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Memory")).unwrap();
+        std::fs::write(root.path().join("logs"), "a file").unwrap();
+        assert!(real_folder(root.path(), "Memory").is_ok());
+        // Not there where case counts, another spelling where it does not.
+        for name in ["memory", "logs"] {
+            assert!(real_folder(root.path(), name).is_err(), "{name}");
+        }
     }
 
     #[test]

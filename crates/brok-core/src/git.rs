@@ -8,6 +8,15 @@ use std::process::Command;
 
 use crate::error::{CoreError, Result};
 
+/// Git does not take a folder that looks like a bare repository for one just
+/// because it runs there: a repository can commit such a folder, and git would
+/// run the programs its `config` names. Git 2.38 and later.
+const NO_BARE_DISCOVERY: [&str; 2] = ["-c", "safe.bareRepository=explicit"];
+
+/// For the checks brok makes by itself: no program of the repository's
+/// configuration (a file system monitor) is run to answer them.
+const NO_PROGRAMS: [&str; 4] = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"];
+
 /// Runs `git -C <dir> <args>` and returns trimmed stdout.
 pub fn run(dir: &Path, args: &[&str]) -> Result<String> {
     run_raw(dir, args).map(|out| out.trim_end().to_owned())
@@ -19,6 +28,7 @@ pub(crate) fn run_raw(dir: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(dir)
+        .args(NO_BARE_DISCOVERY)
         .args(args)
         .output()
         .map_err(|e| CoreError::Git { args: args.join(" "), message: format!("cannot run git: {e}") })?;
@@ -43,6 +53,23 @@ pub(crate) fn run_in_clone(root: &Path, args: &[&str]) -> Result<String> {
     let mut all = vec!["--git-dir=.git", "--work-tree=."];
     all.extend(args);
     own_repository(root, &all)
+}
+
+/// The nearest folder at or above `dir` that holds `.git`: the work tree git
+/// is asked from. Never a folder inside it, where committed files can look like
+/// a repository of their own (nothing can commit a `.git`).
+pub(crate) fn work_tree(dir: &Path) -> Option<&Path> {
+    dir.ancestors().find(|dir| std::fs::symlink_metadata(dir.join(".git")).is_ok())
+}
+
+/// Like [`run`] for a check brok makes by itself, about the repository of the
+/// work tree `dir` and no other. Fails whenever git does not answer.
+pub(crate) fn query(dir: &Path, args: &[&str]) -> Result<String> {
+    let all: Vec<&str> = NO_BARE_DISCOVERY.iter().chain(&NO_PROGRAMS).chain(args).copied().collect();
+    own_repository(dir, &all).map_err(|e| match e {
+        CoreError::Git { message, .. } => CoreError::Git { args: args.join(" "), message },
+        other => other,
+    })
 }
 
 /// Runs `git clone` (the arguments) inside `dir`, unaffected by the caller's
@@ -80,11 +107,14 @@ pub fn would_commit(path: &Path) -> bool {
     let (Ok(rest), Ok(real)) = (path.strip_prefix(dir), crate::workspace::dunce_canonicalize(dir)) else {
         return false;
     };
+    let Some(top) = work_tree(&real) else { return false };
+    let Ok(prefix) = real.strip_prefix(top) else { return false };
     let mut command = Command::new("git");
     for name in REPOSITORY_VARIABLES {
         command.env_remove(name);
     }
-    let output = command.arg("-C").arg(real).args(["check-ignore", "-q", "--"]).arg(rest).output();
+    command.arg("-C").arg(top).args(NO_BARE_DISCOVERY).args(NO_PROGRAMS);
+    let output = command.args(["check-ignore", "-q", "--"]).arg(prefix.join(rest)).output();
     // 0 is ignored, 1 is not, anything else is no answer.
     output.is_ok_and(|output| output.status.code() == Some(1))
 }
