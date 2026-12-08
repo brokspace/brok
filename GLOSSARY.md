@@ -132,6 +132,10 @@ What was decided and why: a memory of kind `decision`, or an **ADR** file. Both 
 What bears on one task, collected within a size limit from the index, memories, ADRs and git, each item with its source, **Evidence** and standing. Built by `brok pack` or `brok_pack`, with no model; it is not stored.
 _Avoid_: "context" alone, "bundle"
 
+**Timeline**:
+How a workspace evolved, newest first: **Decisions** and other knowledge, and the commits and pull requests behind them, each entry with its sources. Shown by `brok timeline` or `brok_timeline`; a view over the files and the git history, not a stored event log.
+_Avoid_: "history" alone (that is git's), "activity" (that is metrics)
+
 **ADR**:
 An architecture decision record: a Markdown file in the project (`docs/adr/NNNN-title.md`). The file is the source of truth; brok reads it and never writes it.
 

@@ -164,6 +164,15 @@ fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a constant pattern")
 }
 
+/// The status the text of a record states, secrets masked, for a version of it
+/// read from history: empty when it states none, `None` when brok cannot make
+/// sense of the text.
+pub fn stated_status(text: &str) -> Option<String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text).replace("\r\n", "\n");
+    let parsed = parse(&text, "").ok()?;
+    Some(parsed.stated.map(|stated| mask_secrets(&stated)).unwrap_or_default())
+}
+
 /// Reads the records of the workspace at `paths`.
 pub fn read(paths: &WorkspacePaths, config: &BrokConfig) -> Records {
     let mut records = Records::default();

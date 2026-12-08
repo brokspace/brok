@@ -31,6 +31,7 @@ pub mod service;
 mod signals;
 pub mod storage;
 pub mod store;
+mod timeline;
 mod vault;
 
 pub use context::{ChangedFile, ContextRequest, review_context, unavailable as unavailable_context};
@@ -49,6 +50,12 @@ pub use search::SearchQuery;
 pub use signals::{
     Findings, ReviewItem, ReviewList, after_confirm, before_confirm, check_memories, dismiss_signals, needing_review,
     restore_dismissed,
+};
+
+pub use timeline::{
+    DEFAULT_TIMELINE_COMMITS, DEFAULT_TIMELINE_ENTRIES, HistoryState, StatusChange, TIMELINE_COMMITS, TIMELINE_ENTRIES,
+    TIMELINE_KINDS, TIMELINE_SCHEMA, Timeline, TimelineEntry, TimelineHistory, TimelineRequest, TimelineSource,
+    timeline, timeline_with,
 };
 
 /// Names of the optional backends compiled into this build.

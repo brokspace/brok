@@ -416,6 +416,22 @@ fn knowledge_of(front: &mut Known, broken: bool, item: bool, warnings: &mut Vec<
     Knowledge::read(&record, broken || front.unread, item, warnings)
 }
 
+/// The status the text of a memory file states, for a version of it read from
+/// history: `active` when it states none, `needs-review` for a value brok does
+/// not know, `None` when its front matter is not valid.
+pub fn stated_status(text: &str) -> Option<&'static str> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text).replace("\r\n", "\n");
+    if front_matter_problem(&text).is_some() {
+        return None;
+    }
+    let status = split_front_matter(&text).and_then(|(yaml, _)| known(yaml).brok_status);
+    let Some(status) = status else { return Some(Status::Active.as_str()) };
+    let named = [Status::Active, Status::Stale, Status::Superseded]
+        .into_iter()
+        .find(|named| status.as_str() == Some(named.as_str()));
+    Some(named.unwrap_or(Status::NeedsReview).as_str())
+}
+
 /// The memory folders of a workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryDirs {
@@ -2266,6 +2282,17 @@ mod tests {
         }
         assert!(is_within(&shared.join("docs.md"), &resolved(&project)));
         assert_eq!(load_dir(&shared, Scope::Global).len(), 4, "the user's own folders are theirs to arrange");
+    }
+
+    #[test]
+    fn reads_the_status_a_version_states() {
+        assert_eq!(stated_status("# no front matter"), Some("active"));
+        assert_eq!(stated_status("---\r\ntitle: a\r\nbrok_status: stale\r\n---\r\nx"), Some("stale"));
+        assert_eq!(stated_status("---\nbrok_status: nonsense\n---\n"), Some("needs-review"));
+        assert_eq!(stated_status("---\ntitle: [\n---\n"), None);
+        assert_eq!(crate::adr::stated_status("# A\r\n\r\n- Status: Proposed\r\n").as_deref(), Some("Proposed"));
+        assert_eq!(crate::adr::stated_status("# A\n").as_deref(), Some(""));
+        assert_eq!(crate::adr::stated_status(""), None);
     }
 
     #[test]

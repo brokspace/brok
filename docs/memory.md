@@ -21,6 +21,7 @@ brok memory review                  # what may be out of date, and why (see Revi
 brok memory link <id> src/auth.rs:10-40   # what it is about (see Evidence)
 brok memory forget <id>
 brok memory decisions               # why the code is this way (see Decisions)
+brok timeline                       # how it got this way (see Timeline)
 brok memory export --obsidian       # copy memories into your vault (see obsidian.md)
 ```
 
@@ -538,6 +539,79 @@ A link you have not agreed to is not read. Session records, vault notes that are
 not knowledge items, members of a meta workspace and the ADR files of linked
 workspaces are not part of a pack (the files of linked records can match as
 documents).
+
+## Timeline
+
+`brok timeline` shows how the project evolved, newest first: when decisions and
+other knowledge were written, confirmed or replaced, and the commits and pull
+requests behind them. It is a view over your memories, the [ADR
+files](#adr-files) and the local git history: nothing is stored, and it needs no
+index, model, daemon or network.
+
+```sh
+brok timeline                                       # the last 50 entries
+brok timeline --since 2026-01-01 --until 2026-03-31
+brok timeline --path src/auth                       # a file or folder (repeatable)
+brok timeline --kind decision,pr                    # also -n, --max-commits, --json
+```
+
+Coding agents get the same from the MCP tool `brok_timeline`
+([JSON](integrations.md#editors-and-scripts-json-output)).
+
+**What is in it:**
+
+| Entry | When |
+|---|---|
+| A decision, fact, note or handoff | The day it was written (`created`; the `Date:` of an ADR, else the commit that added the file), and the day it was last [confirmed](#confirming) (`brok_verified`) |
+| A replacement | With the item that replaced another: it names what it replaced |
+| A status change | A commit changed the status an ADR file or a shared memory states. Private memories keep no earlier versions |
+| A commit | Knowledge names it as [evidence](#evidence), it changes a file that evidence names or that knowledge is in, or it names a pull request |
+
+Other commits are not listed: that is `git log`. A pull request is read from the
+subject alone (`Merge pull request #12`, `... (#12)` of a squash merge, or
+`Merged PR 12:`), and nothing is asked of GitHub or any other server. `pr:`
+evidence is not matched to commits.
+
+**One entry for one thing.** A decision, the commit that added its file and the
+commits its evidence names are one entry with all of them as `sources`. So are
+the same text written twice on one day (a copy), a decision memory with the ADR
+file it names, written the same day, and a replacement with the commit of that
+day that marks the old one. An entry is dated by the earliest of what it records
+and its commits in the range asked. Every entry names its sources: a commit, a
+memory id or an ADR path.
+
+**Filters.** `--since` and `--until` take `YYYY-MM-DD` in UTC, both included.
+`--path` keeps entries whose commits change the file or something under the
+folder, or whose knowledge is there or names it. `--kind` keeps entries of any
+of: `recorded`, `status`, `verified`, `superseded`, `commit`, `pr` (what
+happened), `decision`, `fact`, `note`, `handoff` (what it is about; a commit that
+is only *about* a decision is not one).
+
+**Bounds.** The newest 2,000 commits of each repository in the range are looked
+at (`--max-commits`, up to 20,000), and the timeline says when there were more.
+With `--path`, the newest 2,000 that changed the path are looked at too, so an
+old change of a quiet file is still found.
+Commits that knowledge names are found however old (the first 500), and marked
+when they are not on the current branch. The repository of the workspace is
+read (only its folder, when the workspace is a folder of a larger one) and up to
+7 nested in it, none through a link. Status changes are read for the newest 200
+changes of knowledge files. Renames are not followed. A shallow clone has only
+the history it has. Git 2.31 or newer lists the files a merge changed.
+
+**What stays out.** `session` records are never read into it, and nobody is
+named: no author or committer, no fork owner of a merged branch, and e-mail
+addresses in subjects are masked, as secrets are. A subject or a title can still
+say a name. Your global and vault memories appear only when their evidence names
+a commit or a file that is here. Only this workspace is read, not its [linked
+workspaces](#linked-workspaces) or members; an [isolated
+workspace](#isolated-workspaces) leaves out global and vault memories, and with
+`memory.enabled: false` only ADR files and commits are used. The marks are those
+of `brok memory list`: what the files state and what was replaced, without
+checking the evidence ([review](#review) does that).
+
+A source-control provider without history reports it
+(`source control provider ... does not support history`), and the timeline then
+has the knowledge only.
 
 ## Isolated workspaces
 

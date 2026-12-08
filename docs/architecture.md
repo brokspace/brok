@@ -59,7 +59,7 @@ request). What git tracks stays in the project. See [ADR 0023](adr/0023-workspac
 
 Brok talks to source control through the `SourceControl` trait in `brok-core` (`provider.rs`, [ADR 0015](adr/0015-provider-registry-and-source-control-contract.md)). Git is the built-in, default provider and wraps the same `git` calls as before, so single-repository and Git workflows behave exactly as they did. Using brok never requires configuring a provider.
 
-A provider declares a contract version and its capabilities (`status`, `history`, `submodules`, and later `diff`, `watch`, `worktrees`). Only `is_repository` and `nested_repositories` are required; any other operation on a provider that lacks the capability returns `ProviderError::Unsupported`, never an empty success. Revisions are opaque strings. Provider settings may hold credential references, never secret values.
+A provider declares a contract version and its capabilities (`status`, `history`, `submodules`, and later `diff`, `watch`, `worktrees`). Only `is_repository` and `nested_repositories` are required; any other operation on a provider that lacks the capability returns `ProviderError::Unsupported`, never an empty success. The `history` capability lists revisions (a range, paths, dates and a limit) with a summary line and what they changed, never who made them, and reads files as they were; [`brok timeline`](memory.md#timeline) is built on it. Revisions are opaque strings. Provider settings may hold credential references, never secret values.
 
 These call Git directly and are Git-specific on purpose:
 

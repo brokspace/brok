@@ -634,7 +634,7 @@ fn limits_of(request: &PackRequest) -> Result<PackLimits, String> {
 }
 
 /// A given path as a path of the workspace with `/`.
-fn given_path(root: &Path, real_root: &Path, given: &str) -> Result<String, String> {
+pub(crate) fn given_path(root: &Path, real_root: &Path, given: &str) -> Result<String, String> {
     let wrong = || format!("`{}` is not a file or folder inside the workspace", line(given));
     let mut path = given.trim().to_owned();
     // Looking at a path of another machine (`\\host\share`) would connect to it.

@@ -104,6 +104,57 @@ pub struct Change {
     pub unstaged: bool,
 }
 
+/// Which revisions [`SourceControl::history`] lists. Every field narrows the
+/// answer, except [`Self::only`], which replaces the walk.
+#[derive(Debug, Clone, Default)]
+pub struct HistoryQuery {
+    /// Leave out this revision and what led to it.
+    pub from: Option<Revision>,
+    /// Walk back from this revision (the current one).
+    pub to: Option<Revision>,
+    /// Exactly these, where the repository has them, instead of a walk: also
+    /// ones that are not on the current branch.
+    pub only: Vec<Revision>,
+    /// Only those that changed these files or folders, relative to `root` with
+    /// `/` (none: everything under `root`). Taken as names, never as patterns.
+    pub paths: Vec<String>,
+    /// Made at or after this time, in seconds since 1970 (UTC).
+    pub since: Option<i64>,
+    /// Made at or before this time.
+    pub until: Option<i64>,
+    /// Most revisions listed.
+    pub limit: usize,
+}
+
+/// One revision of the history. It says what changed and when, never who.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevisionSummary {
+    /// The whole identifier.
+    pub id: Revision,
+    /// What it was made on top of, the first parent first: several for a merge.
+    pub parents: Vec<Revision>,
+    /// When it was committed, in seconds since 1970 (UTC).
+    pub committed: i64,
+    /// First line of the message, as written: untrusted text.
+    pub summary: String,
+    /// What it changed under `root` compared with its first parent, relative
+    /// to `root` with `/`. Empty when that is not known.
+    pub changes: Vec<(ChangeKind, String)>,
+    /// Asked for with [`HistoryQuery::only`] and not on the current branch.
+    pub off_branch: bool,
+}
+
+/// The answer of [`SourceControl::history`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct History {
+    /// Newest first.
+    pub revisions: Vec<RevisionSummary>,
+    /// There are more than were listed.
+    pub truncated: bool,
+    /// The repository does not hold its whole history (a shallow clone).
+    pub shallow: bool,
+}
+
 /// Errors of a provider.
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
@@ -134,6 +185,23 @@ pub trait SourceControl: Send + Sync {
 
     /// Current revision, or `None` when there is none yet.
     fn head_revision(&self, _root: &Path) -> Result<Option<Revision>, ProviderError> {
+        Err(self.unsupported(Capability::History))
+    }
+
+    /// Revisions of the repository holding `root`, of what is under `root`.
+    fn history(&self, _root: &Path, _query: &HistoryQuery) -> Result<History, ProviderError> {
+        Err(self.unsupported(Capability::History))
+    }
+
+    /// The text of files as they were: each is a revision and a path relative
+    /// to `root`. `None` for one that was not there, is not text or is larger
+    /// than `max_bytes`.
+    fn contents_at(
+        &self,
+        _root: &Path,
+        _files: &[(Revision, String)],
+        _max_bytes: u64,
+    ) -> Result<Vec<Option<String>>, ProviderError> {
         Err(self.unsupported(Capability::History))
     }
 
@@ -198,6 +266,19 @@ impl SourceControl for GitProvider {
             Err(CoreError::Git { message, .. }) if message.is_empty() => Ok(None),
             Err(e) => Err(e.into()),
         }
+    }
+
+    fn history(&self, root: &Path, query: &HistoryQuery) -> Result<History, ProviderError> {
+        Ok(crate::git::history(root, query)?)
+    }
+
+    fn contents_at(
+        &self,
+        root: &Path,
+        files: &[(Revision, String)],
+        max_bytes: u64,
+    ) -> Result<Vec<Option<String>>, ProviderError> {
+        Ok(crate::git::contents_at(root, files, max_bytes)?)
     }
 
     fn status(&self, root: &Path) -> Result<Vec<Change>, ProviderError> {
@@ -378,6 +459,12 @@ mod tests {
         assert_eq!(err.to_string(), "source control provider `minimal` does not support `status`");
         assert!(provider.submodules(Path::new(".")).is_err());
         assert!(provider.head_revision(Path::new(".")).is_err());
+        let err = provider.history(Path::new("."), &HistoryQuery::default()).unwrap_err();
+        assert_eq!(err.to_string(), "source control provider `minimal` does not support `history`");
+        assert!(matches!(
+            provider.contents_at(Path::new("."), &[], 1),
+            Err(ProviderError::Unsupported { capability: Capability::History, .. })
+        ));
     }
 
     #[test]
