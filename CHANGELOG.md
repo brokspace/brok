@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-08
+
 ### Security
 
 - `brok shard install` followed symbolic links in a shard, so a shard could have a file from elsewhere on your machine copied into the installed shard, from where `brok skill export` wrote it into your agents' skill folders. A shard with a link in its skills folders (or on the way to them), as `shard.json` or as its prebuilt program is now refused before you are asked to approve it (GHSA-r74j-625p-4ffc).
