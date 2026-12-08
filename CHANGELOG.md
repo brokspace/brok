@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-08
+
 ### Security
 
 - Indexing a changed file followed symbolic links, which indexing the whole workspace does not. With `brok run` active, a pull or checkout that brought a link, or turned a folder into one, put the file it points to in the index, from anywhere on your machine, and search, models and agents got its text. The check for credential files saw only the name of the link, so a link inside the project also exposed files such as an untracked `.env`. Links are now followed by neither, and a path outside the workspace is not read (GHSA-5hxf-mhjh-p73p).
