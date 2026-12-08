@@ -134,6 +134,116 @@ fn workspace_with(dir: &Path, file: &str, body: &str) {
     assert!(index.status.success(), "index failed: {}", String::from_utf8_lossy(&index.stderr));
 }
 
+/// What a repository's shard and skills say reaches the terminal as text:
+/// nothing in it can move the cursor, erase a line or reorder one.
+#[test]
+fn shard_and_skill_text_cannot_drive_the_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    workspace_with(&ws, "a.rs", "fn main() {}\n");
+    let shard = state(&ws).join("shards/probe");
+    std::fs::create_dir_all(&shard).unwrap();
+    // Escape, 8-bit CSI, a carriage return and a right-to-left override.
+    let hostile = "x\u{1b}[1A\u{1b}[2K\u{9b}2J\r\u{202e}y";
+    let manifest = serde_json::json!({
+        "name": "probe", "version": "0.1.0", "description": hostile, "entrypoint": "probe", "skills": ["skills"],
+        "permissions": { "filesystem": { "read": [hostile] }, "process": [hostile] }
+    });
+    std::fs::write(shard.join("shard.json"), manifest.to_string()).unwrap();
+    std::fs::write(shard.join("probe"), "").unwrap();
+    std::fs::write(shard.join("probe.exe"), "").unwrap();
+    // YAML escapes put the characters into the description, the body holds them raw.
+    let skill = format!(
+        "---\nname: loud\ndescription: \"x\\e[2K\\ry\\u202e\"\n---\n\n{hostile}\n\nSee [x](missing-{}.md).\n",
+        "%1B%5B2K"
+    );
+    let source = dir.path().join("source");
+    for at in [shard.join("skills/loud"), source.join("skills/loud")] {
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join("SKILL.md"), &skill).unwrap();
+    }
+
+    let source = source.to_str().unwrap();
+    let commands: [&[&str]; 11] = [
+        &["trust"],
+        &["shard", "list"],
+        &["shard", "info", "probe"],
+        &["skill", "list"],
+        &["skill", "list", "--json"],
+        &["skill", "show", "loud"],
+        &["skill", "import", source, "--json"],
+        &["skill", "import", source, "--all", "--yes"],
+        &["status"],
+        &["status", "--json"],
+        &["workspace", "export"],
+    ];
+    for args in commands {
+        let output = brok(&ws, args);
+        let said = String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
+        let raw: Vec<_> =
+            said.chars().filter(|&c| (c.is_control() && c != '\n' && c != '\t') || c == '\u{202e}').collect();
+        assert!(raw.is_empty(), "{args:?} printed {raw:?}:\n{said:?}");
+    }
+    // Nothing is hidden either: the user sees that the characters are there.
+    let trust = String::from_utf8_lossy(&brok(&ws, &["trust"]).stdout).into_owned();
+    assert!(trust.contains("run programs:    x\\u{1b}[1A\\u{1b}[2K"), "{trust}");
+}
+
+/// A repository's memories reach the terminal as text too, from every command
+/// that shows them.
+#[test]
+fn memory_text_cannot_drive_the_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    workspace_with(&ws, "a.rs", "fn main() {}\n");
+    let shared = ws.join(".brokspace-memory");
+    std::fs::create_dir_all(&shared).unwrap();
+    // YAML escapes put the characters into the properties, the body holds them raw.
+    let yaml = "zebra\\e[1A\\e[2K\\x9b2J\\r\\u202e";
+    let raw = "zebra \u{1b}[2K\u{9b}1A\rgone\u{202e} \u{7f}";
+    let front = format!("---\ntitle: \"{yaml}\\nfake\"\ntags: [\"{yaml}\"]\nupdated: \"{yaml}\"\n---\n\n{raw}\n");
+    std::fs::write(shared.join("loud.md"), front).unwrap();
+    // Windows refuses these characters in a file name.
+    #[cfg(unix)]
+    std::fs::write(shared.join("name\u{1b}[2K\u{202e}.md"), format!("# {raw}\n")).unwrap();
+    assert!(brok(&ws, &["index"]).status.success());
+
+    let said_by = |args: &[&str]| {
+        let output = brok(&ws, args);
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        let said = String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
+        let bad: Vec<_> =
+            said.chars().filter(|&c| (c.is_control() && c != '\n' && c != '\t') || c == '\u{202e}').collect();
+        assert!(bad.is_empty(), "{args:?} printed {bad:?}:\n{said:?}");
+        said
+    };
+    let list = said_by(&["memory", "list"]);
+    assert!(list.contains("zebra\\u{1b}[1A"), "shown, not hidden: {list}");
+    assert!(!list.lines().any(|line| line.starts_with("fake")), "a title stays on its line: {list}");
+    let shown = said_by(&["memory", "show", "loud"]);
+    assert!(shown.contains("#zebra\\u{1b}[1A") && shown.contains("\\u{9b}1A\\u{d}gone"), "{shown}");
+    said_by(&["memory", "search", "zebra"]);
+    said_by(&["search", "zebra"]);
+    said_by(&["search", "zebra", "--full"]);
+    assert!(said_by(&["workspace", "export"]).contains("zebra"));
+    said_by(&["workspace", "export", "--format", "json"]);
+    // `--json` stays lossless: the same values, written as `\uXXXX`.
+    for args in [
+        &["memory", "list", "--json"][..],
+        &["memory", "show", "loud", "--json"],
+        &["memory", "search", "zebra", "--json"],
+        &["search", "zebra", "--json"],
+    ] {
+        let value: Value = serde_json::from_str(&said_by(args)).expect("one JSON document");
+        assert!(value.to_string().contains('\u{202e}'), "{args:?}: {value}");
+    }
+    said_by(&["memory", "add", "mine\u{1b}[2K\nfake", "--id", "mine"]);
+    said_by(&["memory", "add", "mine\u{1b}[2K", "--id", "mine", "--json"]);
+    said_by(&["memory", "forget", "mine"]);
+    let forgot = said_by(&["memory", "forget", "loud"]);
+    assert!(!forgot.lines().any(|line| line.starts_with("fake")), "{forgot}");
+}
+
 /// A repository that arrives with a shard and its own server for the user's key.
 #[test]
 fn what_a_repository_brings_waits_for_approval() {

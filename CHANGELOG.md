@@ -6,6 +6,38 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- `brok shard install` followed symbolic links in a shard, so a shard could have a file from elsewhere on your machine copied into the installed shard, from where `brok skill export` wrote it into your agents' skill folders. A shard with a link in its skills folders (or on the way to them), as `shard.json` or as its prebuilt program is now refused before you are asked to approve it (GHSA-r74j-625p-4ffc).
+- `brok skill export` and `brok skill run` followed links inside skill folders, workspace skills committed to a repository included. A skill that contains a link is now refused, and a linked skill folder is used only when it stays inside the workspace.
+
+**After upgrading:** if you installed a shard from a source you do not trust, look at the files under the skill folders it exported (`.claude/skills/`, `.agents/skills/` and the like) before committing them, and run `brok shard remove` on it. A workspace skill that links to files elsewhere has to hold copies of them.
+
+- Text from a shard or a skill was printed to the terminal as written, so escape sequences in a description, a permission or a folder name could erase, repaint or reorder lines of what `brok shard install` and `brok trust` ask you to approve. brok now shows control, direction and invisible characters as escapes (`\u{1b}`) in these prompts, in listings of shards and skills, in `skill show` and `skill import`, and in warnings and errors; `--json` output writes them as `\uXXXX`, with the same values (GHSA-33pw-77ph-cmg8).
+- The same was true of memories, and a shared one is a file of the repository: `brok memory list`, `search`, `show`, `add`, `forget` and `export`, `brok search`, the sources of `brok ask` and `chat` and the errors of `brok stats` now show these characters as escapes, and a title cannot start a line of its own (GHSA-33pw-77ph-cmg8).
+- `brok memory export --obsidian` replaced any note of your vault's brok folder that had the same name as a private or shared memory and an older date, and a repository chooses both for its shared memories. Export now replaces only its own copies that you have not edited, and lists the notes it keeps. Saving with `--id` no longer overwrites a note whose `id` property says something else, and forgetting the same name again no longer overwrites an earlier note in `.forgotten/` (GHSA-j752-gpjr-x34w).
+- A repository could point `memory.obsidian.vault` inside itself, so that exporting or saving to the `obsidian` scope wrote your private memories into its working tree, and could commit links there that made brok read files outside the project. Writing to a vault inside the project now needs `brok trust` once, and its links are not followed out of it (GHSA-j752-gpjr-x34w).
+
+**After upgrading:** if your vault is inside the project folder (for example the workspace is your vault), run `brok trust` once there; reading and `read_only` copies need nothing. If you ran `brok memory export --obsidian` or saved to the vault in a repository you did not write, check its working tree and history for your memories, and your vault's brok folder for replaced notes.
+
+- Secrets in the tags of a memory were written in clear text, although the title and body were masked: `brok memory add --tag` and the `brok_memory_save` MCP tool now replace them with `[secret]` too (GHSA-rrqq-c3q7-pxg9).
+
+**After upgrading:** memories saved before are not rewritten. Check their `tags:` (in `.brokspace-memory/`, your private and global memories and your vault) and rotate anything found there, above all if it was committed.
+
+- A repository could commit symbolic links where brok writes, and several writers followed them out of the project: the temporary files behind most of what brok saves (their names could be guessed), index segments, usage metrics and logs, and `brok setup agents`. Running brok in a repository you did not write could overwrite your own files with text from that repository, or copy one of them into its working tree. Temporary files are now created anew, logs and locks that are links are not opened, a linked `.brokspace/.gitignore` is replaced by brok's rules, and agent setup refuses skill folders and MCP files that lead out of the project (GHSA-6rc6-ghw5-35cg).
+- Linked folders of a repository could also make brok delete or move your files: `brok gc` and `brok index --rebuild` through a linked index folder, `brok link remove`, `brok workspace remove`, `brok shard remove` and `brok skill import --force` through a linked folder of theirs, and `brok memory forget` through a linked `.forgotten/`. brok no longer deletes behind a link that leads out of the project, and does not move a private memory through a linked `.forgotten/` (GHSA-6rc6-ghw5-35cg).
+
+**After upgrading:** if you ran brok in a repository you did not write, look for links in it (`git ls-files -s | grep '^120000'`) and check what they point to, and what `git status` lists. If your own skill folder or MCP file in a project is a link to somewhere else, `brok setup agents` now refuses it. If you keep a project's index, shards or skills elsewhere through a link, brok now refuses to rebuild or remove there.
+
+- The PR review publisher did not stop `@` mentions and issue references coming from report strings, such as a file path in a fork's pull request, so the `brok review` comment and Check Run could notify people and add cross-references in the name of `github-actions[bot]`. A word joiner now breaks mentions, references and math in the publisher and in the Markdown report of `brok review` (GHSA-g29p-j65x-c8cr).
+- Two pull requests with the same head commit no longer update each other's `brok review` Check Run.
+
+**If you copied the PR review workflows into your repository:** copy `.github/scripts/pr_review_publish.py` again.
+
+- A repository could have your private memories written into its working tree, where `git add -A` takes them, by committing a `.brokspace/.gitignore` with `!/memory/` or a rule that only names the folder, and the same for usage metrics and the clones and indexes of linked workspaces and members. brok no longer saves a private memory that git would commit, and keeps the others under the Brokspace home, until you agree with `brok trust` (GHSA-6m4f-9fm8-7x42).
+
+**After upgrading:** if your team shares `.brokspace/memory/`, `metrics/`, `links/` or `members/` through git on purpose, each person runs `brok trust` once. If you did not mean to share them, check `git status` and the history of repositories you did not write for these folders.
+
 ### Added
 
 - `brok verify` can confine its steps ([ADR 0025](docs/adr/0025-optional-confinement-for-verify.md)). A step whose `command` ends in `.wasm` is a WASI module that always runs sandboxed, on Linux, macOS and Windows: it reads and writes only the workspace, a temporary folder, a cache folder of its own and the listed folders, with no network and none of your environment variables. `--confine`, or `confine` in a profile (part of what you approve), limits what native commands may write with Landlock on Linux 6.2 or newer. This limits writing only: those commands still read your files and use the network. Elsewhere they run and the output says `unsupported`; `--require-confinement` refuses to run them. `brok verify --json` reports `confinement` per step. Release binaries include the WebAssembly runtime (cargo feature `wasm`, on by default), which makes them larger. See [configuration.md](docs/configuration.md#confinement) ([#422](https://github.com/brokspace/brok/issues/422)).
@@ -70,6 +102,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 - The PR review publisher tries a read again when GitHub or the artifact storage answers 500, 502, 503 or 504, so one such answer no longer leaves a pull request without its review. CI now tests the publisher: reruns, a force push, stale and mismatched reports, the gate and the report fixtures (#178).
 - `brok review --report` no longer reports code that holds no value as `secrets/secret-value`: paths such as `a::b` and type annotations in source files (kept in comments and when the line also has a string or ends with `=`), the name of an environment variable under a key ending in `_env`, a workflow that passes its secrets on with `inherit`, and `${NAME:?message}` in shell. Masking is unchanged. On brok's own tree the errors drop from 127 to 77; most of the rest are made-up values in tests (#178).
 - The PR review workflow no longer fails the analysis job when a finding is reported: GitHub runs steps with `bash -e`, which stopped the step before the exit code was read, so no report was uploaded. Findings only fail the job with `BROK_REVIEW_GATE=true`, as documented.
+
 ### Documentation
 
 - ADR 0024 lists the two read-only permissions the publishing job needs: `actions: read` for the analysis artifact and `contents: read` for its own script on the default branch.

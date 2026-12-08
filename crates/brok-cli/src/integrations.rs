@@ -70,11 +70,25 @@ pub fn detect(root: &Path) -> Vec<Agent> {
     agents
 }
 
-/// Exports every skill of `catalog` into each distinct directory. Returns
-/// the directories written with the number of skills in each.
-pub fn export_skills(catalog: &Catalog, dirs: &[PathBuf]) -> Result<Vec<(PathBuf, usize)>> {
+/// Fails when a link takes `path`, a file or folder of the project, out of it:
+/// the repository chose the link, and what brok writes or reads there would be
+/// somebody else's.
+fn stays_in_project(root: &Path, path: &Path) -> Result<()> {
+    if !brok_core::fsutil::leads_inside(root, path) {
+        bail!("{} is a link that leads out of the project; replace it with a real file or folder", path.display());
+    }
+    Ok(())
+}
+
+/// Exports every skill of `catalog` into each distinct directory of the
+/// project at `root`. Returns the directories written with the number of
+/// skills in each.
+pub fn export_skills(root: &Path, catalog: &Catalog, dirs: &[PathBuf]) -> Result<Vec<(PathBuf, usize)>> {
     let unique: BTreeSet<&PathBuf> = dirs.iter().collect();
     let mut written = Vec::new();
+    for dir in &unique {
+        stays_in_project(root, dir)?;
+    }
     for dir in unique {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         let mut count = 0;
@@ -142,6 +156,7 @@ pub fn configure_mcp(root: &Path, agent: Agent) -> Result<Option<McpSetup>> {
         Agent::Vscode => ("servers", server(true)),
     };
     let Some(file) = mcp_file(root, agent) else { return Ok(None) };
+    stays_in_project(root, &file)?;
     Ok(Some(McpSetup::Written(merge_server(&file, key, entry)?)))
 }
 
@@ -281,12 +296,14 @@ pub struct Removed {
 /// `agents`. Idempotent.
 pub fn disable(root: &Path, agent: Agent) -> Result<Removed> {
     let mut removed = Removed::default();
-    if let (Some(file), Some(key)) = (mcp_file(root, agent), mcp_key(agent))
-        && remove_server(&file, key)?
-    {
-        removed.mcp = brok_core::fsutil::to_workspace_relative(root, &file);
+    if let (Some(file), Some(key)) = (mcp_file(root, agent), mcp_key(agent)) {
+        stays_in_project(root, &file)?;
+        if remove_server(&file, key)? {
+            removed.mcp = brok_core::fsutil::to_workspace_relative(root, &file);
+        }
     }
     if matches!(agent, Agent::Claude | Agent::Agents) {
+        stays_in_project(root, &agent.skills_dir(root, false))?;
         for dir in managed_skills(&agent.skills_dir(root, false)) {
             std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
             removed.skills += 1;
@@ -529,7 +546,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let catalog = Catalog::builtin();
         let dirs = [Agent::Agents, Agent::Cursor, Agent::Claude].map(|a| a.skills_dir(dir.path(), false));
-        let written = export_skills(&catalog, &dirs).unwrap();
+        let written = export_skills(dir.path(), &catalog, &dirs).unwrap();
         assert_eq!(written.len(), 2, "cursor shares .agents/skills");
         assert!(dir.path().join(".claude/skills/tdd/SKILL.md").is_file());
         assert!(dir.path().join(".agents/skills/brok-context/agents/openai.yaml").is_file());
@@ -565,7 +582,7 @@ mod tests {
         std::fs::write(root.join(".claude/skills/mine/SKILL.md"), "hand written").unwrap();
         let catalog = Catalog::builtin();
         for _ in 0..2 {
-            export_skills(&catalog, &[Agent::Claude.skills_dir(root, false)]).unwrap();
+            export_skills(root, &catalog, &[Agent::Claude.skills_dir(root, false)]).unwrap();
             configure_mcp(root, Agent::Claude).unwrap();
             configure_mcp(root, Agent::Vscode).unwrap();
         }
@@ -601,7 +618,7 @@ mod tests {
     fn shared_skills_left_by_disable_are_reported() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        export_skills(&Catalog::builtin(), &[Agent::Cursor.skills_dir(root, false)]).unwrap();
+        export_skills(root, &Catalog::builtin(), &[Agent::Cursor.skills_dir(root, false)]).unwrap();
         configure_mcp(root, Agent::Cursor).unwrap();
         let removed = disable(root, Agent::Cursor).unwrap();
         assert_eq!(removed.skills, 0);

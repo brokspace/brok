@@ -104,7 +104,7 @@ impl ModelFiles {
             let response = client.get(url).send().await?.error_for_status().with_context(|| format!("GET {url}"))?;
             let total = response.content_length();
             let partial = path.with_extension("part");
-            let mut file = tokio::fs::File::create(&partial).await?;
+            let mut file = tokio::fs::File::from_std(brok_core::fsutil::create_replacing(&partial)?);
             let mut stream = response.bytes_stream();
             let mut downloaded = 0u64;
             while let Some(chunk) = stream.next().await {

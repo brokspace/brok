@@ -67,13 +67,8 @@ struct Prompt;
 
 impl Consent for Prompt {
     fn approve(&self, manifest: &ShardManifest, report: &[String]) -> bool {
-        println!("{} {} {}", style("Installing").bold(), style(&manifest.name).cyan().bold(), manifest.version);
-        if !manifest.description.is_empty() {
-            println!("  {}", style(&manifest.description).dim());
-        }
-        for line in report {
-            let line = if line.starts_with("warning") { style(line).yellow().to_string() } else { line.clone() };
-            println!("  {line}");
+        for line in consent_lines(manifest, report) {
+            println!("{line}");
         }
         dialoguer::Confirm::new()
             .with_prompt("Grant these capabilities and install?")
@@ -81,6 +76,22 @@ impl Consent for Prompt {
             .interact()
             .unwrap_or(false)
     }
+}
+
+/// What the user reads before approving. The description and the report quote
+/// `shard.json`, which must not be able to repaint or hide any of it.
+fn consent_lines(manifest: &ShardManifest, report: &[String]) -> Vec<String> {
+    let mut lines =
+        vec![format!("{} {} {}", style("Installing").bold(), style(&manifest.name).cyan().bold(), manifest.version)];
+    if !manifest.description.is_empty() {
+        lines.push(format!("  {}", style(ui::printable(&manifest.description)).dim()));
+    }
+    for line in report {
+        let shown = ui::printable(line);
+        let shown = if line.starts_with("warning") { style(shown).yellow().to_string() } else { shown };
+        lines.push(format!("  {shown}"));
+    }
+    lines
 }
 
 pub async fn run(cwd: &Path, command: Command) -> Result<()> {
@@ -152,24 +163,24 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                     "{:<24} {:<10} {}",
                     style(&shard.manifest.name).cyan(),
                     shard.manifest.version,
-                    style(source).dim()
+                    style(ui::printable(&source)).dim()
                 );
             }
         }
         Command::Info { name } => {
             let Some(shard) = registry.get(&name)? else { bail!("shard `{name}` is not installed") };
-            println!("{}", shard.manifest.to_json_pretty());
+            println!("{}", ui::printable_json(&shard.manifest.to_json_pretty()));
             if let Some(purpose) = brok_shard::manifest::purpose(&shard.dir) {
                 println!();
                 println!("purpose: {}", ui::printable(&purpose));
             }
             if let Some(lock) = &shard.lock {
                 println!();
-                println!("source:  {}", lock.source);
-                println!("sha256:  {}", lock.binary_sha256);
+                println!("source:  {}", ui::printable(&lock.source.to_string()));
+                println!("sha256:  {}", ui::printable(&lock.binary_sha256));
             }
             match shard.executable() {
-                Some(path) => println!("binary:  {}", path.display()),
+                Some(path) => println!("binary:  {}", ui::printable(&path.display().to_string())),
                 None => println!("binary:  none (skill-only shard)"),
             }
             if shard.executable().is_some() {
@@ -189,7 +200,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 }
             }
             for dir in shard.skill_dirs() {
-                println!("skills:  {}", dir.display());
+                println!("skills:  {}", ui::printable(&dir.display().to_string()));
             }
         }
         Command::New { .. } => unreachable!("handled above"),
@@ -529,5 +540,36 @@ mod tests {
             assert!(can_ask(&manifest(asking)), "{asking}");
         }
         assert!(!can_ask(&manifest("agent:ask.*")), "answering is not asking");
+    }
+
+    #[test]
+    fn the_consent_prompt_cannot_be_repainted_by_the_manifest() {
+        let json = serde_json::json!({
+            "name": "acme",
+            "version": "1.0.0",
+            "description": "A helper\u{1b}[8m\nsecond line\u{202e}",
+            "entrypoint": "bin/x",
+            "permissions": {
+                "filesystem": { "read": ["src\r  read files:      none"], "write": ["."] },
+                "process": ["sh\u{1b}[1A\u{1b}[2Knothing", "x\u{9b}2J"],
+                "network": true
+            },
+            "skills": ["skills\u{1b}]0;title\u{7}"],
+            "build": { "command": ["make", "\u{1b}[3A"], "artifact": "bin/x" }
+        });
+        let manifest = ShardManifest::from_json(&json.to_string()).unwrap();
+        let mut report = manifest.capability_report();
+        report.push("will run:        make \u{1b}[3A (in /tmp)".to_owned());
+        let lines = consent_lines(&manifest, &report);
+        assert_eq!(lines.len(), 2 + report.len(), "one line each, whatever the values hold");
+        for line in &lines {
+            // Without colors, brok adds no control character of its own.
+            let line = console::strip_ansi_codes(line);
+            assert!(!line.chars().any(|c| c.is_control() || c == '\u{202e}'), "{line:?}");
+        }
+        let all = lines.join("\n");
+        for kept in ["network access:  yes", "\\u{1b}[1A", "\\u{9b}2J", "\\u{1b}[8m second line\\u{202e}"] {
+            assert!(all.contains(kept), "{kept} missing from {all}");
+        }
     }
 }

@@ -14,7 +14,7 @@ use indicatif::HumanBytes;
 use serde::Serialize;
 
 use crate::integrations::{self, Agent};
-use crate::{daemon, local_llm};
+use crate::{daemon, local_llm, ui};
 
 /// Arguments of `brok doctor`.
 #[derive(Debug, clap::Args)]
@@ -78,9 +78,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             Status::Warn => style("!").yellow().bold(),
             Status::Fail => style("✗").red().bold(),
         };
-        println!("{mark} {:<14} {}", style(&check.name).bold(), check.detail);
+        println!("{mark} {:<14} {}", style(&check.name).bold(), ui::printable_block(&check.detail));
         if let Some(fix) = &check.fix {
-            println!("  {:<14} {}", "", style(format!("fix: {fix}")).dim());
+            println!("  {:<14} {}", "", style(ui::printable_block(&format!("fix: {fix}"))).dim());
         }
     }
     let count = |status| checks.iter().filter(|c| c.status == status).count();

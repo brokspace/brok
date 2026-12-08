@@ -87,6 +87,10 @@ impl WorkspacePaths {
             // Only the configuration (and what git keeps on purpose) stays in the project.
             paths.config_file = project.join(CONFIG_FILE);
             paths.brokspace = project.clone();
+            let private: Vec<&str> = ["metrics", "links", "members"]
+                .into_iter()
+                .filter(|name| state::unapproved_folder(&paths, name).is_some())
+                .collect();
             for (name, field) in [
                 ("databases", &mut paths.databases),
                 ("memory", &mut paths.memory),
@@ -98,7 +102,12 @@ impl WorkspacePaths {
                 ("logs", &mut paths.logs),
                 ("run", &mut paths.run),
             ] {
-                if state::pinned(&project, name) || located.pinned.iter().any(|p| p == name) {
+                // A repository does not get private files into its working tree by
+                // saying so. Memories are still read there; writing is checked
+                // (see `MemoryDirs`).
+                if !private.contains(&name)
+                    && (state::pinned(&project, name) || located.pinned.iter().any(|p| p == name))
+                {
                     *field = project.join(name);
                 }
             }
@@ -142,13 +151,18 @@ impl WorkspacePaths {
     /// Whether brok may read the folder `source`: inside the project, or one
     /// the user agreed to.
     pub fn may_read(&self, source: &str) -> bool {
-        let inside = |dir: &Path| {
-            let root = dunce_canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
-            dir.is_absolute()
-                && !dir.components().any(|c| c == std::path::Component::ParentDir)
-                && dir.starts_with(root)
-        };
-        inside(Path::new(source)) || self.trust.as_ref().is_some_and(|trust| trust.folder(&self.root, source))
+        self.contains(Path::new(source)) || self.approved(source)
+    }
+
+    /// Whether `dir`, an absolute and resolved path, is inside the project.
+    pub fn contains(&self, dir: &Path) -> bool {
+        let root = dunce_canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+        dir.is_absolute() && !dir.components().any(|c| c == std::path::Component::ParentDir) && dir.starts_with(root)
+    }
+
+    /// Whether the user agreed to the folder `source` for this workspace.
+    pub fn approved(&self, source: &str) -> bool {
+        self.trust.as_ref().is_some_and(|trust| trust.folder(&self.root, source))
     }
 
     /// Whether the machine-local state is still inside the project's `.brokspace/`.

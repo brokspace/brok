@@ -216,7 +216,7 @@ pub async fn start(workspace: &Workspace) -> Result<u32> {
     crate::cmd::trust::warn_pending(workspace);
     let log_path = log_file(workspace);
     std::fs::create_dir_all(&workspace.paths().logs)?;
-    let log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path)?;
+    let log = brok_core::fsutil::open_append(&log_path).with_context(|| format!("opening {}", log_path.display()))?;
     let exe = std::env::current_exe().context("cannot locate the brok executable")?;
 
     let mut command = std::process::Command::new(exe);

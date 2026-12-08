@@ -32,6 +32,9 @@ pub struct Pending {
     pub servers: Vec<String>,
     /// Folders outside the project that are not read, with what asks for them.
     pub folders: Vec<(String, String)>,
+    /// The Obsidian vault brok does not write to, or read when it is outside
+    /// the project.
+    pub vault: Option<String>,
 }
 
 impl Pending {
@@ -51,12 +54,17 @@ impl Pending {
             Some(trust) => trust.pending_keys(workspace.root(), llm, UserConfig::load().llm.as_ref()),
             None => Trust::at(Path::new("")).pending_keys(workspace.root(), llm, None),
         };
-        Ok(Self { shards, keys, servers: pending_servers(workspace), folders: pending_folders(workspace) })
+        let vault = brok_core::memory::unapproved_vault(workspace.paths(), workspace.config());
+        Ok(Self { shards, keys, servers: pending_servers(workspace), folders: pending_folders(workspace), vault })
     }
 
     /// Whether there is nothing to agree to.
     pub fn is_empty(&self) -> bool {
-        self.shards.is_empty() && self.keys.is_empty() && self.servers.is_empty() && self.folders.is_empty()
+        self.shards.is_empty()
+            && self.keys.is_empty()
+            && self.servers.is_empty()
+            && self.folders.is_empty()
+            && self.vault.is_none()
     }
 
     /// One line per thing waiting.
@@ -64,6 +72,10 @@ impl Pending {
         let shards = self.shards.iter().map(|shard| {
             format!("shard `{}` is not started: you have not approved it on this machine", shard.manifest.name)
         });
+        let private = self.folders.iter().filter(|(asked, _)| asked.starts_with(PRIVATE));
+        let shards = shards.chain(private.map(|(what, folder)| {
+            format!("brok does not write {what} into the repository: you have not approved {folder} on this machine")
+        }));
         let keys = self.keys.iter().map(|used| {
             format!(
                 "{} is withheld: brok.yml sends it to {}, which you have not approved",
@@ -79,8 +91,12 @@ impl Pending {
         let folders = self
             .folders
             .iter()
+            .filter(|(asked, _)| !asked.starts_with(PRIVATE))
             .map(|(asked, source)| format!("{asked} is not read: you have not approved {source} on this machine"));
-        shards.chain(keys).chain(servers).chain(folders).collect()
+        let vault = self.vault.iter().map(|source| {
+            format!("the Obsidian vault waits for your approval: {source} is not approved on this machine")
+        });
+        shards.chain(keys).chain(servers).chain(folders).chain(vault).collect()
     }
 }
 
@@ -89,15 +105,17 @@ fn pending_servers(workspace: &Workspace) -> Vec<String> {
     trust.pending_servers(workspace.root(), &workspace.config().llm, UserConfig::load().llm.as_ref())
 }
 
+/// Starts the name of an entry of [`Pending::folders`] that is about writing
+/// private data into the project, not reading a folder.
+const PRIVATE: &str = "your ";
+
 fn pending_folders(workspace: &Workspace) -> Vec<(String, String)> {
+    let private = brok_core::state::unapproved_private(workspace.paths());
+    let private = private.into_iter().map(|(what, folder)| (format!("{PRIVATE}{what}"), folder));
     let links = Link::all(workspace).into_iter().filter_map(|l| Some((format!("link `{}`", l.name), l.blocked?)));
+    let links = private.chain(links);
     let members = Member::all(workspace).into_iter().filter_map(|m| Some((format!("member `{}`", m.id), m.blocked?)));
-    let obsidian = &workspace.config().memory.obsidian;
-    let vault = obsidian.vault.as_deref().map(str::trim).filter(|v| !v.is_empty()).and_then(|vault| {
-        let source = brok_core::links::absolute(workspace.root(), vault).to_string_lossy().into_owned();
-        (!workspace.paths().may_read(&source)).then(|| ("the Obsidian vault".to_owned(), source))
-    });
-    links.chain(members).chain(vault).collect()
+    links.chain(members).collect()
 }
 
 /// `llm` as shards receive it: without the providers whose server the user has
@@ -168,7 +186,7 @@ pub fn approve_folder(workspace: &Workspace, source: &str) -> Result<()> {
 pub fn warn_pending(workspace: &Workspace) {
     let Ok(pending) = Pending::of(workspace) else { return };
     for line in pending.lines() {
-        ui::warn(&line);
+        ui::warn(&ui::printable(&line));
     }
     if !pending.is_empty() {
         ui::hint("brok trust    # see what this repository asks for, and approve it");
@@ -201,30 +219,46 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
     }
     let trust = Trust::user().context("no configuration directory to record the approval in")?;
     println!("{}", style("This repository asks for:").bold());
+    let (private, folders): (Vec<_>, Vec<_>) =
+        pending.folders.iter().cloned().partition(|(asked, _)| asked.starts_with(PRIVATE));
+    let pending = Pending { folders, ..pending };
+    for (what, folder) in &private {
+        println!("\n  keep {} in {}", style(what).cyan().bold(), style(folder).bold());
+        println!("    it is inside this repository: git commits what is there with it");
+    }
     for shard in &pending.shards {
         println!("\n  run the shard {} {}", style(&shard.manifest.name).cyan().bold(), shard.manifest.version);
-        println!("  from {}", shard.dir.display());
+        println!("  from {}", ui::printable(&shard.dir.display().to_string()));
         for line in shard.manifest.capability_report() {
-            println!("    {line}");
+            println!("    {}", ui::printable(&line));
         }
         if !shard.secrets.is_empty() {
-            println!("    secrets:         {} (consent, not protection)", shard.secrets.join(", "));
+            let secrets = ui::printable(&shard.secrets.join(", "));
+            println!("    secrets:         {secrets} (consent, not protection)");
         }
     }
     for used in &pending.keys {
-        println!("\n  send your {} to {}", style(&used.variable).cyan().bold(), style(&used.base_url).bold());
+        let (variable, url) = (ui::printable(&used.variable), ui::printable(&used.base_url));
+        println!("\n  send your {} to {}", style(variable).cyan().bold(), style(url).bold());
     }
     for url in &pending.servers {
         match url.strip_prefix("cli:") {
             Some(command) => println!(
                 "\n  run the agent CLI {} with your questions and what brok read",
-                style(command).cyan().bold()
+                style(ui::printable(command)).cyan().bold()
             ),
-            None => println!("\n  send your questions, with what brok read, to {}", style(url).bold()),
+            None => println!("\n  send your questions, with what brok read, to {}", style(ui::printable(url)).bold()),
         }
     }
     for (asked, source) in &pending.folders {
-        println!("\n  read {} ({asked})", style(source).bold());
+        println!("\n  read {} ({})", style(ui::printable(source)).bold(), ui::printable(asked));
+    }
+    if let Some(source) = &pending.vault {
+        let can = if workspace.config().memory.obsidian.read_only { "read" } else { "read and write notes in" };
+        println!("\n  {can} {} (the Obsidian vault)", style(ui::printable(source)).bold());
+        if workspace.paths().contains(Path::new(source)) {
+            println!("    it is inside this repository: memories saved or exported there can be committed with it");
+        }
     }
     println!("\nA shard or an agent CLI is a program that runs as you. Approve only what you trust.");
     if !args.yes {
@@ -236,6 +270,9 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
             bail!("nothing was approved");
         }
     }
+    for (_, folder) in &private {
+        trust.allow_folder(workspace.root(), folder)?;
+    }
     for shard in &pending.shards {
         approve_shard(workspace.root(), shard)?;
     }
@@ -245,7 +282,7 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
     for url in &pending.servers {
         trust.allow_server(workspace.root(), url)?;
     }
-    for (_, source) in &pending.folders {
+    for source in pending.folders.iter().map(|(_, source)| source).chain(&pending.vault) {
         trust.allow_folder(workspace.root(), source)?;
     }
     ui::success("Approved. Run `brok restart` to apply it.");

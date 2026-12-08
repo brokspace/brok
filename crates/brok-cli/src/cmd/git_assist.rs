@@ -228,7 +228,9 @@ pub async fn commit(cwd: &Path, args: CommitArgs) -> Result<()> {
     }
 
     let file = tempfile_path(&workspace);
-    std::fs::write(&file, format!("{message}\n"))?;
+    brok_core::fsutil::create_replacing(&file)
+        .and_then(|mut created| std::io::Write::write_all(&mut created, format!("{message}\n").as_bytes()))
+        .with_context(|| format!("writing {}", file.display()))?;
     let mut command = std::process::Command::new("git");
     command.arg("-C").arg(cwd).arg("commit").arg("-F").arg(&file);
     if action == 1 {

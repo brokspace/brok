@@ -260,7 +260,11 @@ fn remove(workspace: &mut Workspace, args: &RemoveArgs) -> Result<()> {
     workspace.save_config(config)?;
     // Only what brok made, `members/<id>/` of the workspace state. A member's own directory is never touched.
     let dir = Member::managed_dir(workspace.root(), &args.id);
-    let had_state = dir.is_dir();
+    let mut had_state = dir.is_dir();
+    if had_state && let Err(e) = brok_core::fsutil::not_out_of_project(workspace.root(), &dir) {
+        ui::warn(&e.to_string());
+        had_state = false;
+    }
     if had_state {
         std::fs::remove_dir_all(&dir).map_err(|e| anyhow::anyhow!("cannot remove {}: {e}", dir.display()))?;
     }

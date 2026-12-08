@@ -60,8 +60,9 @@ Replacing a memory (`brok memory add --id <id>`, or `brok_memory_save` with
 `id`) sets the title, body, kind, tags, source and update time from what you
 pass. The creation time stays, and so does every other key of the front
 matter, in all four scopes: yours, another tool's or one a newer brok wrote.
-In the `obsidian` scope brok also owns `id`, `related` and `files`, and keeps
-your `aliases`.
+In the `obsidian` scope brok also owns `id`, `related`, `files` and
+`brok_export` (set by `memory export`, see [obsidian.md](obsidian.md)), and
+keeps your `aliases`.
 
 - **Kinds.** A `kind` brok does not know reads as `note`. It stays in the file
   unless you choose a kind (`--kind`, or `kind` over MCP).

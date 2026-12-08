@@ -129,3 +129,132 @@ async fn an_agent_for_another_brok_is_refused_and_the_installed_one_stays() {
     assert!(text.contains("requires brok >=99.0.0") && text.contains("brok upgrade"), "{text}");
     assert_eq!(registry.list().unwrap()[0].manifest.version, semver::Version::new(0, 1, 0));
 }
+
+/// A link to a folder: a symbolic link, or a junction on Windows (which needs
+/// no privilege). Both are what `git clone` or a local folder can hold.
+fn link_dir(target: &std::path::Path, link: &std::path::Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    // `mklink` reads a `/` as the start of a switch: rebuild with `\`.
+    #[cfg(windows)]
+    {
+        let native = |path: &std::path::Path| path.components().collect::<std::path::PathBuf>();
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "mklink", "/J"]).arg(native(link)).arg(native(target));
+        assert!(command.status().unwrap().success());
+    }
+}
+
+/// A skill shard in `src` declaring `skills`, with one valid skill in
+/// `skills/demo`.
+fn make_skill_shard(src: &std::path::Path, skills: &str) {
+    std::fs::create_dir_all(src.join("skills/demo")).unwrap();
+    std::fs::write(src.join("skills/demo/SKILL.md"), "---\nname: demo\ndescription: x\n---\nBody\n").unwrap();
+    let manifest = serde_json::json!({ "name": "acme-skills", "version": "1.0.0", "skills": [skills] });
+    std::fs::write(src.join("shard.json"), manifest.to_string()).unwrap();
+}
+
+/// Never reached: a shard with links is refused before the user is asked.
+struct NeverAsked;
+impl Consent for NeverAsked {
+    fn approve(&self, _: &ShardManifest, _: &[String]) -> bool {
+        panic!("a shard with links must be refused before consent");
+    }
+}
+
+/// Installs `src` and expects it to be refused because of a link, leaving
+/// nothing behind.
+async fn refused_for_a_link(src: &std::path::Path) {
+    let ws = tempfile::tempdir().unwrap();
+    let registry = Registry::new(&WorkspacePaths::new(ws.path()));
+    let source = InstallSource::Local(src.to_path_buf());
+    let result = install(&registry, source, InstallOptions::default(), &NeverAsked, &|_| {}).await;
+    let err = format!("{:#}", result.expect_err("installed a shard with a link"));
+    assert!(err.contains("link"), "{err}");
+    assert!(registry.list().unwrap().is_empty());
+}
+
+/// A folder outside every shard, holding a file that must not be copied and a
+/// skill of its own.
+fn outside() -> tempfile::TempDir {
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("private.txt"), "not part of the shard").unwrap();
+    std::fs::create_dir_all(outside.path().join("demo")).unwrap();
+    std::fs::write(outside.path().join("demo/SKILL.md"), "---\nname: demo\ndescription: x\n---\nBody\n").unwrap();
+    outside
+}
+
+#[tokio::test]
+async fn a_linked_folder_anywhere_in_the_skills_is_refused() {
+    let outside = outside();
+    // The declared folder itself, a parent of it, a skill and a folder in a skill.
+    for (declared, at) in [
+        ("skills", "skills"),
+        ("nested/skills", "nested"),
+        ("skills", "skills/linked"),
+        ("skills", "skills/demo/linked"),
+        (".", "linked"),
+    ] {
+        let src = tempfile::tempdir().unwrap();
+        make_skill_shard(src.path(), declared);
+        let link = src.path().join(at);
+        if link.exists() {
+            std::fs::remove_dir_all(&link).unwrap();
+        }
+        link_dir(outside.path(), &link);
+        if declared == "nested/skills" {
+            std::fs::create_dir_all(outside.path().join("skills")).unwrap();
+        }
+        refused_for_a_link(src.path()).await;
+    }
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn a_linked_file_is_refused() {
+    let outside = outside();
+    let target = outside.path().join("private.txt");
+    for at in ["skills/demo/notes.txt", "skills/notes.txt", "skills/demo/SKILL.md", "shard.json"] {
+        let src = tempfile::tempdir().unwrap();
+        make_skill_shard(src.path(), "skills");
+        let link = src.path().join(at);
+        let to = if at == "shard.json" {
+            let moved = outside.path().join("shard.json");
+            std::fs::copy(&link, &moved).unwrap();
+            moved
+        } else {
+            target.clone()
+        };
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&to, &link).unwrap();
+        refused_for_a_link(src.path()).await;
+    }
+    // Relative, dangling and chained links are links all the same.
+    for to in ["SKILL.md", "missing", "../demo/SKILL.md"] {
+        let src = tempfile::tempdir().unwrap();
+        make_skill_shard(src.path(), "skills");
+        std::os::unix::fs::symlink(to, src.path().join("skills/demo/alias")).unwrap();
+        refused_for_a_link(src.path()).await;
+    }
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn a_linked_entrypoint_is_refused() {
+    let outside = outside();
+    for at in ["bin/demo", "bin"] {
+        let src = tempfile::tempdir().unwrap();
+        make_shard(src.path(), "1.0.0", None);
+        let link = src.path().join(at);
+        if at == "bin" {
+            std::fs::remove_dir_all(&link).unwrap();
+            std::fs::write(outside.path().join("demo-program"), "x").unwrap();
+            std::fs::write(outside.path().join("demo").join("demo"), "x").unwrap();
+            std::os::unix::fs::symlink(outside.path().join("demo"), &link).unwrap();
+        } else {
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(outside.path().join("private.txt"), &link).unwrap();
+        }
+        refused_for_a_link(src.path()).await;
+    }
+}

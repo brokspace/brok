@@ -131,7 +131,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         Command::Show(args) => {
             let memory = find(&dirs, &args)?;
             if args.json {
-                println!("{}", serde_json::to_string_pretty(&memory)?);
+                print_json(&memory)?;
             } else {
                 print_memory(&memory);
             }
@@ -143,22 +143,31 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             }
             let export = dirs.export_to_obsidian()?;
             if args.json {
-                println!("{}", serde_json::to_string_pretty(&export)?);
+                print_json(&export)?;
             } else {
                 ui::success(&format!(
                     "Exported {} memories to the vault ({} already up to date)",
                     export.written, export.unchanged
                 ));
-                ui::hint(&dirs.dir(Scope::Obsidian)?.display().to_string());
+                ui::hint(&ui::printable(&dirs.dir(Scope::Obsidian)?.display().to_string()));
+            }
+            // On stderr, so `--json` stays one document.
+            for kept in &export.kept {
+                ui::warn(&format!(
+                    "kept {}: the memory is newer, but export did not write this note or it was edited since. \
+                     Rename or delete it to export again",
+                    ui::printable(&kept.display().to_string())
+                ));
             }
             Ok(())
         }
         Command::Forget(args) => {
             let memory = dirs.forget(&args.id, args.scope)?;
             if args.json {
-                println!("{}", json!({ "forgotten": memory.id, "scope": memory.scope }));
+                let forgotten = json!({ "forgotten": memory.id, "scope": memory.scope });
+                println!("{}", ui::printable_json(&forgotten.to_string()));
             } else {
-                ui::success(&format!("Forgot `{}` ({})", memory.title, memory.scope.as_str()));
+                ui::success(&format!("Forgot `{}` ({})", ui::printable(&memory.title), memory.scope.as_str()));
             }
             Ok(())
         }
@@ -200,10 +209,11 @@ fn add(workspace: &Workspace, dirs: &MemoryDirs, args: AddArgs) -> Result<()> {
         },
     )?;
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&memory)?);
+        print_json(&memory)?;
     } else {
-        ui::success(&format!("Remembered `{}` ({}, {})", memory.title, memory.kind.as_str(), memory.scope.as_str()));
-        ui::hint(&memory.path.display().to_string());
+        let title = ui::printable(&memory.title);
+        ui::success(&format!("Remembered `{title}` ({}, {})", memory.kind.as_str(), memory.scope.as_str()));
+        ui::hint(&ui::printable(&memory.path.display().to_string()));
         if memory.scope == Scope::Shared {
             ui::hint("shared memories are files in .brokspace-memory/: commit them to share them");
         }
@@ -219,8 +229,7 @@ fn list(dirs: &MemoryDirs, args: &ListArgs) -> Result<()> {
         .take(args.limit.unwrap_or(usize::MAX))
         .collect();
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&memories)?);
-        return Ok(());
+        return print_json(&memories);
     }
     if memories.is_empty() {
         ui::step("no memories yet: `brok memory add \"...\"`, or ask your coding agent to remember something");
@@ -229,10 +238,10 @@ fn list(dirs: &MemoryDirs, args: &ListArgs) -> Result<()> {
     for memory in &memories {
         println!(
             "{} {} {} {}",
-            style(memory.updated.get(..10).unwrap_or_default()).dim(),
+            style(ui::printable(memory.updated.get(..10).unwrap_or_default())).dim(),
             style(format!("{:<8}", memory.kind.as_str())).magenta(),
-            style(&memory.title).bold(),
-            style(format!("({}, {})", memory.scope.as_str(), memory.id)).dim()
+            style(ui::printable(&memory.title)).bold(),
+            style(ui::printable(&format!("({}, {})", memory.scope.as_str(), memory.id))).dim()
         );
     }
     Ok(())
@@ -241,8 +250,7 @@ fn list(dirs: &MemoryDirs, args: &ListArgs) -> Result<()> {
 fn search(workspace: &Workspace, args: &SearchArgs) -> Result<()> {
     let hits = brok_index::search_memories(workspace, &args.query.join(" "), args.limit.max(1));
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&hits)?);
-        return Ok(());
+        return print_json(&hits);
     }
     if hits.is_empty() {
         ui::step("no matching memories");
@@ -252,11 +260,17 @@ fn search(workspace: &Workspace, args: &SearchArgs) -> Result<()> {
         println!(
             "{} {} {}",
             style(format!("{:.2}", hit.score)).dim(),
-            style(hit.symbol.as_deref().unwrap_or_default()).bold(),
-            style(format!("({})", hit.signature.as_deref().unwrap_or_default())).dim()
+            style(ui::printable(hit.symbol.as_deref().unwrap_or_default())).bold(),
+            style(ui::printable(&format!("({})", hit.signature.as_deref().unwrap_or_default()))).dim()
         );
-        println!("    {}", style(&hit.path).cyan());
+        println!("    {}", style(ui::printable(&hit.path)).cyan());
     }
+    Ok(())
+}
+
+/// `--json`, with what a terminal would act on written as `\uXXXX`.
+fn print_json<T: serde::Serialize>(value: &T) -> Result<()> {
+    println!("{}", ui::printable_json(&serde_json::to_string_pretty(value)?));
     Ok(())
 }
 
@@ -265,16 +279,17 @@ fn find(dirs: &MemoryDirs, args: &IdArgs) -> Result<Memory> {
 }
 
 fn print_memory(memory: &Memory) {
-    println!("{}", style(&memory.title).bold());
+    // A shared memory is a file of the repository: every part of it is.
+    println!("{}", style(ui::printable(&memory.title)).bold());
     let mut meta = vec![memory.kind.as_str().to_owned(), memory.scope.as_str().to_owned(), memory.updated.clone()];
     if !memory.tags.is_empty() {
         meta.push(format!("#{}", memory.tags.join(" #")));
     }
-    println!("{}", style(meta.join(" · ")).dim());
+    println!("{}", style(ui::printable(&meta.join(" · "))).dim());
     if !memory.body.is_empty() {
-        println!("\n{}", memory.body);
+        println!("\n{}", ui::printable_block(&memory.body));
     }
-    println!("\n{}", style(memory.path.display()).dim());
+    println!("\n{}", style(ui::printable(&memory.path.display().to_string())).dim());
     for warning in &memory.warnings {
         ui::warn(&format!("{warning}. brok does not rewrite this file until it is fixed."));
     }

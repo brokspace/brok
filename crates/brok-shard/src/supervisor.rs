@@ -143,7 +143,7 @@ pub async fn supervise(spec: LaunchSpec, shutdown: CancellationToken) {
 }
 
 async fn forward(shard: String, stream: impl AsyncRead + Unpin, log_path: PathBuf) {
-    let mut log = tokio::fs::OpenOptions::new().create(true).append(true).open(&log_path).await.ok();
+    let mut log = brok_core::fsutil::open_append(&log_path).ok().map(tokio::fs::File::from_std);
     let mut lines = BufReader::new(stream).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         if let Some(file) = log.as_mut() {

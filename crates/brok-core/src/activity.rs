@@ -76,8 +76,8 @@ fn append(dir: &Path, line: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     // The folder ignores itself, so no tracked file of the repository changes.
     let ignore = dir.join(".gitignore");
-    if !ignore.exists() {
-        std::fs::write(ignore, "*\n")?;
+    if !ignore.exists() && !ignore.is_symlink() {
+        crate::fsutil::create_replacing(&ignore)?.write_all(b"*\n")?;
     }
     let path = dir.join("shards.jsonl");
     if std::fs::metadata(&path).is_ok_and(|m| m.len() >= MAX_BYTES) {
@@ -89,7 +89,7 @@ fn append(dir: &Path, line: &str) -> std::io::Result<()> {
         std::fs::rename(&path, numbered(1))?;
     }
     // One write per line: lines of two processes do not interleave.
-    std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(line.as_bytes())
+    crate::fsutil::open_append(&path)?.write_all(line.as_bytes())
 }
 
 #[cfg(test)]

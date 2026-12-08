@@ -199,6 +199,11 @@ already tracks:
 To share one of these folders on purpose, add a rule such as `!/memory/` to `.brokspace/.gitignore`.
 Shared memories belong in `.brokspace-memory/`.
 
+The rule is not enough for private memories, usage metrics and the clones and indexes of linked workspaces
+and members: a repository you cloned can carry it too. Each person agrees once with `brok trust`. Until then
+brok reads the memories already there, refuses to save one that git would commit, and keeps the rest under
+the Brokspace home.
+
 ## Search finds words but not meaning
 
 While a workspace is first being indexed, results come from keywords only: vectors are still being

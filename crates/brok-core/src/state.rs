@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
 use crate::fsutil::write_atomic;
+use crate::workspace::WorkspacePaths;
 
 /// Overrides the Brokspace home directory (default `~/.brokspace`).
 pub const HOME_ENV: &str = "BROKSPACE_HOME";
@@ -178,6 +179,51 @@ pub fn pinned(project: &Path, name: &str) -> bool {
         && !rules.is_empty()
         && !rules.iter().any(|rule| matches!(*rule, "databases/" | "/databases/" | "/databases" | "databases" | "*"))
         && project.join("databases").is_dir()
+}
+
+/// The folders of the project's `.brokspace/` that hold private data, with
+/// what they hold.
+const PRIVATE_STATE: [(&str, &str); 4] = [
+    ("memory", "private memories"),
+    ("metrics", "usage metrics"),
+    ("links", "clones and indexes of linked workspaces"),
+    ("members", "clones and indexes of members"),
+];
+
+/// The project's own `.brokspace/<name>/`, when the user has not agreed
+/// (`brok trust`) to private files being kept there for git to commit. What a
+/// repository's `.gitignore` or its committed files say is not that agreement.
+pub(crate) fn unapproved_folder(paths: &WorkspacePaths, name: &str) -> Option<PathBuf> {
+    let folder = paths.root.join(crate::workspace::BROKSPACE_DIR).join(name);
+    let approved = paths.trust.as_ref().is_some_and(|trust| trust.folder(&paths.root, &folder.to_string_lossy()));
+    (!approved).then_some(folder)
+}
+
+/// The private data the repository wants in its working tree, where git would
+/// commit it, that the user has not agreed to: what it is and the folder.
+pub fn unapproved_private(paths: &WorkspacePaths) -> Vec<(&'static str, String)> {
+    let project = paths.root.join(crate::workspace::BROKSPACE_DIR);
+    let located = locate(&paths.root, &project);
+    PRIVATE_STATE
+        .into_iter()
+        .filter_map(|(name, what)| {
+            let folder = unapproved_folder(paths, name)?;
+            let asked = if name == "memory" {
+                paths.memory == folder
+                    && (crate::git::would_commit(&folder.join("new-memory.md")) || tracks_any(&paths.root, &folder))
+            } else {
+                located.as_ref().is_some_and(|l| pinned(&project, name) || l.pinned.iter().any(|p| p == name))
+            };
+            asked.then(|| (what, folder.to_string_lossy().into_owned()))
+        })
+        .collect()
+}
+
+/// Whether git tracks anything at `path`.
+fn tracks_any(root: &Path, path: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(root) else { return false };
+    let relative = relative.to_string_lossy().replace('\\', "/");
+    crate::git::run(root, &["ls-files", "--", &relative]).is_ok_and(|files| !files.is_empty())
 }
 
 /// The folders of `project` that still hold state to move, in [`MOVED`] order.
