@@ -130,7 +130,8 @@ pub struct StatusChange {
 /// One thing that happened.
 #[derive(Debug, Clone, Serialize)]
 pub struct TimelineEntry {
-    /// `YYYY-MM-DD`, UTC: of the earliest of its sources in the range asked.
+    /// `YYYY-MM-DD`, UTC: the earliest of what it records and its commits in
+    /// the range asked.
     pub date: String,
     /// What happened and what it is about ([`TIMELINE_KINDS`]).
     pub kinds: Vec<&'static str>,
@@ -649,10 +650,18 @@ fn commits(source: &dyn SourceControl, root: &Path, asked: &Asked, items: &[Item
             }
         };
         read.history.repositories += 1;
-        read.history.commits += walked.revisions.len();
         read.history.truncated |= walked.truncated;
         read.history.shallow |= walked.shallow;
+        let more = walked.truncated;
         take(&mut read, walked, prefix, true);
+        // A quiet file of a busy repository: its own commits reach further.
+        let paths = paths_in(&asked.paths, prefix);
+        if more && !paths.is_empty() {
+            match source.history(dir, &HistoryQuery { paths, ..query.clone() }) {
+                Ok(history) => take(&mut read, history, prefix, true),
+                Err(_) => notes.push("the older commits of the paths could not be read".into()),
+            }
+        }
         if !referenced.is_empty() {
             let query = HistoryQuery { only: referenced.to_vec(), ..HistoryQuery::default() };
             match source.history(dir, &query) {
@@ -661,6 +670,7 @@ fn commits(source: &dyn SourceControl, root: &Path, asked: &Asked, items: &[Item
             }
         }
     }
+    read.history.commits = read.commits.iter().filter(|commit| commit.walked).count();
     if read.history.repositories == 0 && read.history.state == HistoryState::Read {
         read.history.state = HistoryState::None;
         notes.push("this workspace is not a git repository, so there are no commits".into());
@@ -676,6 +686,16 @@ fn commits(source: &dyn SourceControl, root: &Path, asked: &Asked, items: &[Item
         notes.push("this is a shallow clone: older history is not here".into());
     }
     read
+}
+
+/// The paths of `asked` inside the repository at `prefix`, as it names them.
+/// None when nothing narrows it: no path asked, or one that holds it whole.
+fn paths_in(asked: &[String], prefix: &str) -> Vec<String> {
+    let repository = prefix.trim_end_matches('/');
+    if !prefix.is_empty() && asked.iter().any(|path| under(repository, std::slice::from_ref(path))) {
+        return Vec::new();
+    }
+    asked.iter().filter_map(|path| path.strip_prefix(prefix)).map(str::to_owned).collect()
 }
 
 /// What commits did to the files knowledge is in.
@@ -837,7 +857,7 @@ fn build(
         .collect();
     let undated = written.iter().filter(|time| time.is_none()).count();
     if undated > 0 {
-        notes.push(format!("{undated} items state no date and have no commit that adds them"));
+        notes.push(format!("{undated} items state no date, and no commit looked at adds them"));
     }
 
     let mut drafts: Vec<Draft> = Vec::new();
@@ -900,18 +920,25 @@ fn build(
         if !in_range(&c) {
             continue;
         }
-        // A commit that adds a replacement and marks the old one says one thing.
-        let told = drafts
-            .iter()
-            .any(|draft| draft.commits.contains(&c) && draft.entry.supersedes.contains(&items[i].reference));
-        if told {
+        // A replacement and the commit that marks the old one say one thing:
+        // the commit that adds it, or one of the same day.
+        let superseded = change.to.to_ascii_lowercase().contains("superseded");
+        let day = date_of(commits[c].time());
+        let told = drafts.iter_mut().find(|draft| {
+            draft.entry.supersedes.contains(&items[i].reference)
+                && (draft.commits.contains(&c) || (superseded && draft.entry.date == day))
+        });
+        if let Some(draft) = told {
+            if !draft.commits.contains(&c) {
+                draft.commits.push(c);
+            }
             continue;
         }
         let mut draft = Draft::new(commits[c].time(), 0);
         draft.items.push(i);
         draft.commits.push(c);
         draft.kind("status");
-        if change.to.to_ascii_lowercase().contains("superseded") {
+        if superseded {
             draft.kind("superseded");
         }
         draft.entry.change = Some(change);
@@ -926,6 +953,13 @@ fn build(
                 let mut draft = Draft::new(time, 0);
                 draft.items.push(i);
                 draft.kind("verified");
+                // The commit that wrote the confirmation into the file.
+                let wrote = committed.modified.iter().find(|&&(item, c)| {
+                    item == i
+                        && date_of(commits[c].time()) == date_of(time)
+                        && !drafts.iter().any(|draft| draft.commits.contains(&c))
+                });
+                draft.commits.extend(wrote.map(|&(_, c)| c));
                 drafts.push(draft);
             }
         }

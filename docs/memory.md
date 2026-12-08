@@ -574,9 +574,10 @@ evidence is not matched to commits.
 
 **One entry for one thing.** A decision, the commit that added its file and the
 commits its evidence names are one entry with all of them as `sources`. So are
-the same text written twice on one day (a copy), and a decision memory with the
-ADR file it names, written the same day. An entry is dated by the earliest of
-its sources in the range asked. Every entry names its sources: a commit, a
+the same text written twice on one day (a copy), a decision memory with the ADR
+file it names, written the same day, and a replacement with the commit of that
+day that marks the old one. An entry is dated by the earliest of what it records
+and its commits in the range asked. Every entry names its sources: a commit, a
 memory id or an ADR path.
 
 **Filters.** `--since` and `--until` take `YYYY-MM-DD` in UTC, both included.
@@ -588,6 +589,8 @@ is only *about* a decision is not one).
 
 **Bounds.** The newest 2,000 commits of each repository in the range are looked
 at (`--max-commits`, up to 20,000), and the timeline says when there were more.
+With `--path`, the newest 2,000 that changed the path are looked at too, so an
+old change of a quiet file is still found.
 Commits that knowledge names are found however old (the first 500), and marked
 when they are not on the current branch. The repository of the workspace is
 read (only its folder, when the workspace is a folder of a larger one) and up to

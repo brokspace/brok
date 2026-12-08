@@ -114,7 +114,7 @@ fn print(entry: &TimelineEntry) {
                 let off = if source.off_branch { " (not on this branch)" } else { "" };
                 // The subject of the only commit of a commit entry is its title.
                 let subject = if source.title == entry.title { "" } else { source.title.as_str() };
-                line(format!("{}{off}  {} {subject}", source.reference, source.date));
+                line(format!("{}{off}  {} {subject}", source.reference, source.date).trim_end().to_owned());
             }
         }
     }

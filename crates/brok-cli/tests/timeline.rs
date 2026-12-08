@@ -322,6 +322,9 @@ fn queried_by_date_path_and_kind() {
     assert_eq!(bounded["history"]["truncated"], true);
     assert_eq!(bounded["history"]["commits"], 2);
     assert!(bounded["notes"].to_string().contains("only the newest 2 commits"), "{bounded}");
+    // A path asked about reaches further back than the newest commits.
+    let quiet = s.timeline(&["--max-commits", "2", "--path", "docs/adr"]);
+    assert!(entries(&quiet).iter().any(|e| e["change"]["to"] == "accepted"), "{quiet}");
     // A commit that knowledge names is found however old it is.
     assert!(titles(&bounded).contains(&"Tokens expire after an hour"));
     assert_eq!(refs(entry(&bounded, "Tokens expire after an hour")).len(), 2);
@@ -402,6 +405,25 @@ fn without_a_repository_there_are_no_commits() {
     let notes = found["notes"].to_string();
     assert!(notes.contains("not a git repository"), "{notes}");
     assert!(notes.contains("1 items state no date"), "{notes}");
+}
+
+#[test]
+fn a_replacement_and_a_confirmation_are_one_entry_with_their_commits() {
+    let s = Setup::new();
+    s.file("docs/adr/0001-a.md", "# Use a\n\n- Status: accepted\n- Date: 2026-01-02\n");
+    s.shared("rule", "A rule", "2026-01-02", "kind: fact\n");
+    s.commit("2026-01-02", "docs: use a");
+    s.file("docs/adr/0002-b.md", "# Use b\n\n- Status: accepted\n- Date: 2026-02-03\n- Supersedes: ADR-0001\n");
+    let added = s.commit("2026-02-03", "docs: use b");
+    s.file("docs/adr/0001-a.md", "# Use a\n\n- Status: superseded by ADR-0002\n- Date: 2026-01-02\n");
+    let marked = s.commit("2026-02-03", "docs: mark a");
+    s.shared("rule", "A rule", "2026-01-02", "kind: fact\nbrok_verified: 2026-03-04T10:00:00Z\n");
+    let confirmed = s.commit("2026-03-04", "docs: still true");
+    let found = s.timeline(&["--since", "2026-02-01"]);
+    assert_eq!(titles(&found), ["A rule", "Use b"]);
+    assert_eq!(refs(&entries(&found)[0]), ["shared:rule".to_owned(), commit_ref(&confirmed)]);
+    let replacement = refs(&entries(&found)[1]);
+    assert!(replacement.contains(&commit_ref(&added)) && replacement.contains(&commit_ref(&marked)), "{found}");
 }
 
 #[test]
