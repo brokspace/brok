@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-08
+
 ### Security
 
 - A repository could make brok run a command of its choice: it committed, under `.brokspace/`, files that git takes for a repository when it runs inside that folder, with a program named in their configuration. `brok doctor`, `brok trust`, `brok memory add` and `forget` (also what agents save through MCP) and `brok level set` ran git there. brok now asks git only from the folder that holds `.git`, and tells it not to take other folders for repositories (GHSA-r2v7-hf8c-w6c6).
