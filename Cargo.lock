@@ -842,7 +842,7 @@ dependencies = [
 
 [[package]]
 name = "brok-bench"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -854,7 +854,7 @@ dependencies = [
 
 [[package]]
 name = "brok-bus"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "brok-sdk",
  "futures",
@@ -871,7 +871,7 @@ dependencies = [
 
 [[package]]
 name = "brok-cli"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "anyhow",
  "brok-bus",
@@ -906,7 +906,7 @@ dependencies = [
 
 [[package]]
 name = "brok-core"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "brok-sdk",
  "chacha20poly1305",
@@ -930,7 +930,7 @@ dependencies = [
 
 [[package]]
 name = "brok-index"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "anyhow",
  "arrow-array",
@@ -953,6 +953,7 @@ dependencies = [
  "ort",
  "postcard",
  "rayon",
+ "regex",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -977,9 +978,9 @@ dependencies = [
 
 [[package]]
 name = "brok-sdk"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0d5e65fb814362e23406a4abf59f8f872d3635b40fbcc566aaa66fb8cf70561"
+checksum = "0e00887dd8d86c74c0cf2ff9d53d4ceca12d3515462853c5f0cfcdfe341b3633"
 dependencies = [
  "bytes",
  "futures-util",
@@ -995,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "brok-shard"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "anyhow",
  "brok-core",
@@ -1020,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "brok-skills"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "anyhow",
  "brok-core",

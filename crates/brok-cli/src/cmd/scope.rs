@@ -24,6 +24,18 @@ pub struct Found {
     pub rank: f32,
 }
 
+/// Counts the memories of this workspace among `hits` as returned, when the
+/// user turned insights on ([`brok_core::insights`]). Those of a link or a
+/// member are counted nowhere.
+pub fn count_hits<'h>(
+    workspace: &Workspace,
+    hits: impl IntoIterator<Item = (&'h brok_sdk::prelude::SearchHit, Option<&'h str>)>,
+) {
+    let own = hits.into_iter().filter(|(hit, member)| member.is_none() && hit.partition == "memory");
+    let references = own.filter_map(|(hit, _)| hit.chunk_id.strip_prefix("memory::").map(str::to_owned));
+    brok_core::insights::record_retrieved(workspace, references);
+}
+
 /// What to say about a member whose index needs converting, and how.
 pub fn conversion_hint(workspace: &Workspace, member: &Member) -> String {
     let fix = if member.as_link(workspace.root()).is_some() {

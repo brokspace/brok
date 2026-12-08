@@ -49,6 +49,7 @@ ignore.workspace = true
 memmap2.workspace = true
 postcard.workspace = true
 rayon.workspace = true
+regex.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
