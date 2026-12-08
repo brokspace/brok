@@ -47,6 +47,8 @@ enum Command {
     Search(cmd::search::Args),
     /// A Context Pack for a task: code, decisions, conventions, risks and recent changes, within a size limit.
     Pack(cmd::pack::Args),
+    /// How the project evolved: decisions, knowledge and the commits and pull requests behind them, newest first.
+    Timeline(cmd::timeline::Args),
     /// Ask a question about the workspace (starts brok in the background if needed).
     Ask(cmd::ask::Args),
     /// Chat about the workspace, with follow-up questions.
@@ -214,6 +216,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Index(args) => cmd::index::run(&cwd, args).await,
         Command::Search(args) => cmd::search::run(&cwd, args).await,
         Command::Pack(args) => cmd::pack::run(&cwd, args).await,
+        Command::Timeline(args) => cmd::timeline::run(&cwd, args),
         Command::Ask(args) => cmd::ask::run(&cwd, args).await,
         Command::Chat(args) => cmd::chat::run(&cwd, args).await,
         // Its exit code says what the review found.
@@ -271,6 +274,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Index(_) => "index",
         Command::Search(_) => "search",
         Command::Pack(_) => "pack",
+        Command::Timeline(_) => "timeline",
         Command::Ask(_) => "ask",
         Command::Chat(_) => "chat",
         Command::Review(_) => "review",

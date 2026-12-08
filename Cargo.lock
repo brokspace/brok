@@ -953,6 +953,7 @@ dependencies = [
  "ort",
  "postcard",
  "rayon",
+ "regex",
  "reqwest 0.13.5",
  "serde",
  "serde_json",

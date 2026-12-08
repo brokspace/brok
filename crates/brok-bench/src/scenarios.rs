@@ -16,7 +16,7 @@ use crate::measure::{self, Measured, Sandbox, dir_size};
 use crate::report::{Environment, FixtureInfo, Report, SCHEMA_VERSION, Scenario, Status};
 
 /// Scenario names, in execution order.
-pub const ALL: [&str; 11] = [
+pub const ALL: [&str; 12] = [
     "init",
     "index-initial",
     "index-noop",
@@ -24,6 +24,7 @@ pub const ALL: [&str; 11] = [
     "search",
     "idle-daemon",
     "review",
+    "timeline",
     "multi-repo",
     "multi-workspace-idle",
     "model-cache",
@@ -173,7 +174,7 @@ pub fn run(opts: &Options) -> Result<Report> {
     }
     let skip_rest = |name: &str| Scenario::skipped(name, "init failed, so nothing else could run");
 
-    for name in ["index-initial", "index-noop", "index-incremental", "search", "idle-daemon", "review"] {
+    for name in ["index-initial", "index-noop", "index-incremental", "search", "idle-daemon", "review", "timeline"] {
         if !wanted(opts, name) {
             continue;
         }
@@ -190,6 +191,7 @@ pub fn run(opts: &Options) -> Result<Report> {
             }
             "search" => search(&ctx, &ws, &fixture)?,
             "review" => review(&ctx, &ws, base.path())?,
+            "timeline" => timeline(&ctx, &ws, opts.size)?,
             _ => idle_daemon(&ctx, &ws)?,
         };
         scenarios.push(s);
@@ -311,6 +313,61 @@ fn review(ctx: &Ctx<'_>, ws: &Path, out: &Path) -> Result<Scenario> {
     s.extra.insert("p50_ms".into(), percentile(&times, 50) as f64);
     s.extra.insert("p95_ms".into(), percentile(&times, 95) as f64);
     s.reason = failed.then(|| "a review exited with an error".to_owned());
+    Ok(s)
+}
+
+/// Runs of `brok timeline` in the timeline scenario.
+const TIMELINE_RUNS: usize = 10;
+
+/// `brok timeline` on a history longer than it looks at (but for the small
+/// size), with decisions whose evidence names files that history changes
+/// (brokspace/brok#374).
+fn timeline(ctx: &Ctx<'_>, ws: &Path, size: Size) -> Result<Scenario> {
+    let commits = match size {
+        Size::Small => 500,
+        Size::Medium => 5_000,
+        Size::Large => 25_000,
+    };
+    fixture::add_history(ws, commits)?;
+    let shared = ws.join(".brokspace-memory");
+    std::fs::create_dir_all(&shared)?;
+    for n in 0..10 {
+        let memory = format!(
+            "---\ntitle: Decision {n}\nkind: decision\ncreated: 2023-11-15T00:00:00Z\n\
+             brok_evidence:\n- file:history/file_{n}.txt\n---\n\nWhy {n}.\n"
+        );
+        std::fs::write(shared.join(format!("decision-{n}.md")), memory)?;
+    }
+    let before = ctx.sandbox.git_calls();
+    let mut times: Vec<u64> = Vec::new();
+    let (mut cpu, mut peak, mut read, mut write) = (0, 0, 0, 0);
+    let mut failed = false;
+    for _ in 0..TIMELINE_RUNS {
+        let m = measure::run_to_completion(&mut ctx.brok(ws, &["timeline", "--json"]))?;
+        failed |= !m.success;
+        times.push(m.wall.as_millis() as u64);
+        cpu += m.cpu_ms;
+        peak = peak.max(m.peak_rss);
+        read += m.read_bytes;
+        write += m.write_bytes;
+    }
+    let git_calls = ctx.sandbox.git_calls().zip(before).map(|(a, b)| a - b);
+    std::fs::remove_dir_all(&shared)?;
+    times.sort_unstable();
+    let total: u64 = times.iter().sum();
+    let mut s = Scenario::new("timeline", if failed { Status::Failed } else { Status::Passed });
+    s.wall_ms = Some(total);
+    s.cpu_ms = Some(cpu);
+    s.cpu_percent = Some(if total == 0 { 0.0 } else { (cpu as f64 / total as f64 * 1000.0).round() / 10.0 });
+    s.peak_rss_bytes = Some(peak);
+    s.io_read_bytes = Some(read);
+    s.io_write_bytes = Some(write);
+    s.git_subprocesses = git_calls;
+    s.extra.insert("runs".into(), times.len() as f64);
+    s.extra.insert("commits".into(), commits as f64);
+    s.extra.insert("p50_ms".into(), percentile(&times, 50) as f64);
+    s.extra.insert("p95_ms".into(), percentile(&times, 95) as f64);
+    s.reason = failed.then(|| "a timeline exited with an error".to_owned());
     Ok(s)
 }
 
