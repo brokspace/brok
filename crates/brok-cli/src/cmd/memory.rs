@@ -43,6 +43,8 @@ pub enum Command {
     Confirm(ConfirmArgs),
     /// Copy the private and shared memories into your Obsidian vault.
     Export(ExportArgs),
+    /// Explore decisions: decision memories and the project's ADR files.
+    Decisions(super::decisions::Args),
 }
 
 /// Arguments of `brok memory add`.
@@ -180,6 +182,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
     let workspace = super::workspace(cwd)?;
     let dirs = MemoryDirs::of(workspace.paths(), workspace.config());
     match command {
+        Command::Decisions(args) => super::decisions::run(&workspace, args),
         Command::Add(args) => add(&workspace, &dirs, args),
         Command::List(args) => list(&dirs, &args),
         Command::Link(args) => link(&workspace, &dirs, &args),
@@ -394,7 +397,7 @@ fn search(workspace: &Workspace, args: &SearchArgs) -> Result<()> {
 }
 
 /// `--json`, with what a terminal would act on written as `\uXXXX`.
-fn print_json<T: serde::Serialize>(value: &T) -> Result<()> {
+pub(super) fn print_json<T: serde::Serialize>(value: &T) -> Result<()> {
     println!("{}", ui::printable_json(&serde_json::to_string_pretty(value)?));
     Ok(())
 }

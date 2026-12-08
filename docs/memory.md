@@ -19,6 +19,7 @@ brok memory show <id>
 brok memory confirm <id>            # accept what an agent suggested
 brok memory link <id> src/auth.rs:10-40   # what it is about (see Evidence)
 brok memory forget <id>
+brok memory decisions               # why the code is this way (see Decisions)
 brok memory export --obsidian       # copy memories into your vault (see obsidian.md)
 ```
 
@@ -307,6 +308,84 @@ passwords in `KEY=value` form, credentials in URLs) is replaced with
 `[secret]` before a memory is written. Forgetting a private or global
 memory moves it to `.forgotten/` next to it, so nothing is lost by mistake;
 a shared memory is deleted (git keeps its history).
+
+## Decisions
+
+`brok memory decisions` shows why the code is the way it is: your `decision`
+memories and the project's architecture decision records (ADR files), as one
+list. It only reads. Nothing new is stored: decisions are memory files or ADR
+files.
+
+```sh
+brok memory decisions                          # all, most recent first
+brok memory decisions search "token expiry"    # by topic
+brok memory decisions --status superseded      # also --tag, --scope and --limit
+brok memory decisions --evidence src/auth.rs   # what was decided about this file
+brok memory decisions show adr:0007            # one, with why and what is related
+```
+
+A decision is named `<scope>:<id>`; the scope of an ADR file is `adr`. `show`
+takes that, a memory id, or the number of an ADR (`show 7`). It prints the
+status, what replaced it or what it replaces, related decisions, each piece of
+[evidence](#evidence) with its state, the decisions about the same things, and
+the text as written. Superseded decisions stay listed, with what replaced them.
+Coding agents get the same from the MCP tool `brok_decisions`
+([JSON](integrations.md#editors-and-scripts-json-output)).
+
+**Following the links.** From a decision to its evidence, and from there to the
+other decisions about the same file, symbol, commit or pull request. The other
+way round, `--evidence` takes a path, `symbol:name`, `commit:hash`, ... and
+lists the decisions about it, also where a linked file or symbol has moved to
+(with the [index](#evidence)). A memory whose evidence names an ADR file
+(`-e doc:docs/adr/0007-tokens.md`) is related to it, in both directions.
+
+Only this workspace is read, not its [linked workspaces](#linked-workspaces) or
+members. In an [isolated workspace](#isolated-workspaces) your global memories
+and vault are left out, and with `memory.enabled: false` only ADR files are
+shown.
+
+### ADR files
+
+Files named by number or date (`0007-tokens.md`, `ADR-7.md`,
+`2026-01-05-tokens.md`) in `docs/adr/`, `doc/adr/` and `docs/decisions/` (not
+their subfolders). Choose other folders in `brok.yml`:
+
+```yaml
+memory:
+  adr_folders: [docs/architecture/decisions]   # [] reads none
+```
+
+The files stay the source of truth and are never changed. What looks like a
+secret is masked, as in memories. brok reads:
+
+- **Title:** the first `# ` heading, or `title` in the front matter.
+- **Status:** a `Status:` line before the first section (also `- **Status**:`),
+  a `## Status` section, or `status` in the front matter.
+- **Supersession:** `Superseded by ...` and `Supersedes ...` there, naming
+  another record by link or number.
+- **Date and tags:** `Date:` and `Tags:` lines, or the front matter.
+- **Related records:** links to them and mentions such as `ADR 7`.
+- **Evidence:** relative links to other files, and paths written as code that
+  exist (`` `src/auth.rs` ``).
+
+| Written status | `standing` | `status` |
+|---|---|---|
+| Accepted, approved, implemented, or none | `repository` | `active` |
+| Proposed, draft | `suggestion` | `active` |
+| Superseded by, replaced by | `repository` | `superseded` |
+| Deprecated, obsolete | `repository` | `stale` |
+| Rejected, withdrawn | `suggestion` | `stale` |
+| Anything else | `repository` | `needs-review` |
+
+A file that brok cannot make sense of (no title, invalid front matter, merge
+conflict markers, not UTF-8, over 128 KiB) is skipped with a warning.
+
+An ADR comes with the repository, so it is never `confirmed`, and what it says
+about other decisions reaches other ADR files only: it cannot retire a memory.
+A proposed or rejected one retires nothing. The folders must be inside the
+project: no absolute path or `..`, no link that leads out, nothing under `.git`
+or `.brokspace`. At most 500 files and 8 folders are read. A brok older than
+this feature refuses a `brok.yml` that sets `adr_folders`.
 
 ## Isolated workspaces
 

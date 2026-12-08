@@ -14,6 +14,7 @@
 pub mod bm25;
 pub mod chunk;
 pub mod context;
+mod decisions;
 pub mod embed;
 mod evidence;
 mod index;
@@ -31,6 +32,7 @@ pub mod store;
 mod vault;
 
 pub use context::{ChangedFile, ContextRequest, review_context, unavailable as unavailable_context};
+pub use decisions::{Decision, DecisionQuery, DecisionScope, Decisions, Sharing, decision, decisions, parse_status};
 pub use embed::{EmbedKind, Embedder, ModelFiles, load_embedder};
 pub use evidence::{prepare_evidence, resolve_evidence};
 pub use index::{Access, EXACT_SEARCH_CHUNKS, Index, IndexReport, PartitionStatus, Progress, VectorBatch, VectorJob};

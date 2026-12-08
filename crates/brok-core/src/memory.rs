@@ -1814,7 +1814,7 @@ fn front_to_replace(path: &Path) -> Result<BTreeMap<String, serde_yaml_ng::Value
 
 /// What is invalid in the front matter of `text` (without BOM, with `\n` line
 /// ends), `None` when it is valid or there is none.
-fn front_matter_problem(text: &str) -> Option<String> {
+pub(crate) fn front_matter_problem(text: &str) -> Option<String> {
     let Some((yaml, _)) = split_front_matter(text) else {
         let mut lines = text.lines();
         let first = lines.next()?;
@@ -1950,7 +1950,7 @@ fn mentioned_files(body: &str) -> Vec<String> {
     files
 }
 
-fn split_front_matter(text: &str) -> Option<(&str, &str)> {
+pub(crate) fn split_front_matter(text: &str) -> Option<(&str, &str)> {
     let rest = text.strip_prefix("---\n")?;
     if let Some(body) = rest.strip_prefix("---\n") {
         return Some(("", body));

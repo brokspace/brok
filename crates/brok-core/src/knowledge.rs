@@ -6,6 +6,7 @@
 //! where the file is, and what a file says can only lower it.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -13,6 +14,7 @@ use serde::Serialize;
 use serde_yaml_ng::Value;
 
 use crate::memory::{Memory, Scope, is_id, mask_reference};
+use crate::workspace::dunce_canonicalize;
 
 /// The version of these keys this brok knows. brok writes it only next to
 /// another of them, and never replaces a file with a higher one.
@@ -301,6 +303,57 @@ fn workspace_path(path: &str) -> Result<String, String> {
 /// Whether evidence never looks into a folder of this name.
 pub fn is_private_folder(name: &str) -> bool {
     name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case(crate::workspace::BROKSPACE_DIR)
+}
+
+/// What a path inside a root leads to ([`locate_within`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Within {
+    /// It is there: with links followed, and as the names under the root.
+    There(PathBuf, String),
+    /// There is nothing at it.
+    Missing,
+    /// It does not stay inside, and why.
+    Refused(&'static str),
+}
+
+/// Looks up `path` (with `/`) under `root`, which has its links followed. It
+/// comes from a repository or an agent, so it is walked one folder at a time:
+/// nothing past a link that leads out is even asked about, and nothing under
+/// `.git` or `.brokspace` is reached.
+pub fn locate_within(root: &Path, path: &str) -> Within {
+    let outside = "it leads outside the workspace";
+    let parts: Vec<&str> = path.split('/').collect();
+    let plain = |part: &&str| {
+        !matches!(*part, "" | "." | "..") && !part.contains(['\\', ':']) && !part.chars().any(char::is_control)
+    };
+    if !parts.iter().all(plain) {
+        return Within::Refused("not a path inside the workspace");
+    }
+    // The names under the root, or `None` for a place brok does not look in.
+    let inside = |real: &Path| -> Option<String> {
+        let rest = real.strip_prefix(root).ok()?;
+        let hidden = rest.components().any(|c| is_private_folder(&c.as_os_str().to_string_lossy()));
+        (!hidden).then(|| rest.to_string_lossy().replace('\\', "/"))
+    };
+    let mut at = root.to_path_buf();
+    for part in parts {
+        if is_private_folder(part) {
+            return Within::Refused("brok does not look into `.git` or `.brokspace`");
+        }
+        at.push(part);
+        let Ok(metadata) = std::fs::symlink_metadata(&at) else { return Within::Missing };
+        if metadata.file_type().is_symlink() {
+            match dunce_canonicalize(&at) {
+                Ok(real) if inside(&real).is_some() => at = real,
+                _ => return Within::Refused(outside),
+            }
+        }
+    }
+    let Ok(real) = dunce_canonicalize(&at) else { return Within::Missing };
+    match inside(&real) {
+        Some(name) => Within::There(real, name),
+        None => Within::Refused(outside),
+    }
 }
 
 /// What a file says against itself.

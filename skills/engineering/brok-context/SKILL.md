@@ -15,6 +15,7 @@ files blindly.
 | Need | Use |
 |---|---|
 | A concept or behavior ("where are tokens validated") | `brok search "<question>"` or the `brok_search` tool |
+| Why it is this way (decisions, ADRs) | `brok memory decisions search "<topic>"`, `--evidence <path>`, or the `brok_decisions` tool |
 | An identifier you half remember | `brok search "parse config"` (matches `parseConfig`, `parse_config`) |
 | An exact string, regex or every occurrence | `grep` / `rg`, not the index |
 | A summarized answer with sources | `brok ask "<question>"` (needs `brok run`) |

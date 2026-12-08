@@ -329,11 +329,16 @@ pub struct MemoryConfig {
     pub global: bool,
     /// An Obsidian vault used as one more memory store (the `obsidian` scope).
     pub obsidian: ObsidianConfig,
+    /// Folders of the project whose architecture decision records `brok memory
+    /// decisions` reads, relative to the workspace root. Absent reads
+    /// `docs/adr`, `doc/adr` and `docs/decisions`; an empty list reads none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adr_folders: Option<Vec<String>>,
 }
 
 impl Default for MemoryConfig {
     fn default() -> Self {
-        Self { enabled: true, sessions: true, global: true, obsidian: ObsidianConfig::default() }
+        Self { enabled: true, sessions: true, global: true, obsidian: ObsidianConfig::default(), adr_folders: None }
     }
 }
 
