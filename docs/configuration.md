@@ -456,7 +456,7 @@ llm:
 | `providers.<name>.kind` | `openai` (the default: an OpenAI-compatible endpoint) or `cli`: an installed agent CLI that brok runs as a subprocess. See [Agent CLIs as models](local-llm.md#agent-clis-as-models). |
 | `providers.<name>.command` | `kind: cli`: `claude` (Claude Code), `codex`, `gemini` (Gemini CLI) or `qwen` (Qwen Code). |
 | `providers.<name>.path` | `kind: cli`: the absolute path of the executable (or its folder) when it is not on `PATH`, outside the workspace. |
-| `providers.<name>.args` | `kind: cli`: extra arguments placed before brok's own. |
+| `providers.<name>.args` | `kind: cli`: extra arguments placed before brok's own. The CLI does not run in the workspace, so give absolute paths. |
 | `fallback` | Provider **on this machine**, or an ordered list of them, that answers when the provider asked is out of quota or rate limited, unreachable or too slow to respond. Off unless set. See [Switching to a local model](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out). |
 
 | `roles.<role>` | Names the provider a model workflow uses for a role: `primary`, `planner`, `reviewer` or `synthesizer` ([ADR 0022](adr/0022-orchestration-boundary.md)). A role is only an alias for an entry of `providers`; one that is not set uses `default`. brok-agent 0.7 or newer reads roles when its orchestration is on ([several models for one answer](local-llm.md#several-models-for-one-answer)); `brok config set llm.roles.reviewer ollama` checks the name and the provider. |

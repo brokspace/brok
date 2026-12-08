@@ -8,7 +8,7 @@
 //! - **Level**: the default of `brok level set <level> --user`,
 //!   used where a workspace sets none ([`crate::level`]).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +28,22 @@ pub fn models_dir() -> Option<PathBuf> {
     std::env::var_os(MODELS_DIR_ENV)
         .map(PathBuf::from)
         .or_else(|| dirs::cache_dir().map(|dir| dir.join("brokspace").join("models")))
+}
+
+/// The folder agent CLIs (`kind: cli`) run in, so that they find no
+/// repository's settings: `~/.cache/brokspace/agent-cli` on Linux,
+/// `~/Library/Caches/brokspace/agent-cli` on macOS,
+/// `%LOCALAPPDATA%\brokspace\agent-cli` on Windows. Not the system's
+/// temporary folder, where other users of the machine can put files that a CLI
+/// finds by looking in the folders above its own.
+pub fn agent_cli_dir() -> Option<PathBuf> {
+    dirs::cache_dir().map(|dir| dir.join("brokspace").join("agent-cli"))
+}
+
+/// Whether `folder` is the user's home directory or holds it.
+pub fn holds_home(folder: &Path) -> bool {
+    let canonical = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    dirs::home_dir().is_some_and(|home| canonical(&home).starts_with(canonical(folder)))
 }
 
 /// Directory of the user configuration.
