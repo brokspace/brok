@@ -71,13 +71,14 @@ agent gets these tools:
 |---|---|
 | `brok_search` | Hybrid search over the local index, the [linked workspaces](memory.md#linked-workspaces) and the memories; returns whole functions/classes with `path:start-end` |
 | `brok_status` | What is indexed and linked, how many memories, and whether `brok run` is active |
-| `brok_memory_save` | Saves a [memory](memory.md) (decision, fact, note, handoff) for later sessions, always as a [suggestion](memory.md#what-agents-can-do); takes `supersedes` and `relates_to` |
+| `brok_memory_save` | Saves a [memory](memory.md) (decision, fact, note, handoff) for later sessions, always as a [suggestion](memory.md#what-agents-can-do); takes `supersedes`, `relates_to` and [`evidence`](memory.md#evidence) |
 | `brok_memory_search` | Searches the memories of this workspace, your global ones and the linked workspaces' |
 | `brok_memory_recent` | The latest memories: agents call it at the start of a task to catch up |
 | `brok_level` | The developer's [level](levels.md) (Guided, Copilot, Autonomous) and the policy to follow |
 
 Memories in these answers are marked when they ask for caution (`suggestion`, `needs-review`, `stale`,
-`superseded`), with their references (`superseded by`, `replaces`, `related`, `evidence`). The text of a marked
+`superseded`), with their references (`superseded by`, `replaces`, `related`) and one `evidence:` line for each
+piece of [evidence](memory.md#evidence), with its state. The text of a marked
 memory is quoted. No tool confirms a memory or changes its status.
 
 | Agent | File written |
@@ -118,10 +119,10 @@ Editor extensions, scripts and CI read brok through
 | Command | Output |
 |---|---|
 | `brok status --json` | One document: `version`, `initialized`, `root`, `daemon.running`, `backends`, `embeddings`, `llm` (`provider`, `model`, `base_url`), `index[]` (`tier`, `path`, `files`, `chunks`, `backend`, `semantic`, `embedded`, `waiting`), `readiness` ([below](#readiness)), `shards[]` (`name`, `version`, `description`, `state`, `source`), `links[]` (as `brok link list --json`), `memory` (`enabled`, `sessions`, `global`, `counts.private`, `counts.shared`, `counts.global`). Present only when they apply: `members[]` (`id`, `root`, `state`, `has_brokspace`, `git`, and `indexed` for a member brok indexes itself), `isolated`, `shard_log`, `llm.fallback` (the first fallback) and, with more than one, `llm.fallback_chain` (all of them, in order). Outside a workspace: `{"version": ..., "initialized": false}`. |
-| `brok search <query> --json` | One document: `hits[]` with `path`, `start_line`, `end_line`, `kind`, `symbol`, `score`, `content`, `partition` (`@<link>` for linked workspaces, `memory` for memories). A memory that asks for caution says so at the end of `signature` and in a first line of `content`, `[brok: suggestion]`. |
+| `brok search <query> --json` | One document: `hits[]` with `path`, `start_line`, `end_line`, `kind`, `symbol`, `score`, `content`, `partition` (`@<link>` for linked workspaces, `memory` for memories). A memory that asks for caution says so at the end of `signature` and in a first line of `content`, `[brok: suggestion]`. A memory hit with [evidence](memory.md#evidence) also has `evidence[]`, as below. |
 | `brok skill list --json` | One array: `name`, `description`, `user_invoked`, `source`, `bucket` per skill. |
-| `brok memory list --json` | One array of memories: `id`, `title`, `kind`, `scope`, `tags`, `created`, `updated`, `source`, `body`, `path`, and the [knowledge fields](memory.md#engineering-knowledge): `standing` (`confirmed`, `repository`, `suggestion`) and `status` (`active`, `needs-review`, `stale`, `superseded`), absent on session records (treat a missing `standing` as not confirmed). Present only when they apply: `verified`, `supersedes`, `superseded_by`, `relates_to`, `evidence[]` (`type`, `target`, `fingerprint`) and `warnings` (what is wrong in the file; brok does not rewrite one whose front matter is invalid). `brok memory add/show ... --json` print one, as does `brok memory confirm <id> --yes --json`. |
-| `brok memory search <query> --json` | One array of hits, shaped like `brok search` hits (`kind: "memory"`, the title as `symbol`), plus `standing` and `status`. |
+| `brok memory list --json` | One array of memories: `id`, `title`, `kind`, `scope`, `tags`, `created`, `updated`, `source`, `body`, `path`, and the [knowledge fields](memory.md#engineering-knowledge): `standing` (`confirmed`, `repository`, `suggestion`) and `status` (`active`, `needs-review`, `stale`, `superseded`), absent on session records (treat a missing `standing` as not confirmed). Present only when they apply: `verified`, `supersedes`, `superseded_by`, `relates_to`, `evidence[]` (`type`, `target`, `fingerprint`) and `warnings` (what is wrong in the file; brok does not rewrite one whose front matter is invalid). `brok memory add/show/link ... --json` print one, as does `brok memory confirm <id> --yes --json`. These (not `list`) add to each `evidence` entry what looking it up found: `state` (`resolved`, `moved`, `unresolved`; absent when brok does not check it, such as `pr`), and when they apply `path` (where it is now), `start_line`, `end_line`, `changed` (differs from the fingerprint) and `detail`. |
+| `brok memory search <query> --json` | One array of hits, shaped like `brok search` hits (`kind: "memory"`, the title as `symbol`), plus `standing`, `status` and, when the memory has any, `evidence[]` with its state. |
 | `brok link list --json` | One array: `name`, `kind` (`local`, `git`), `root`, `path`, `git`, `branch`, `description`, `memory`, `index` (`own`, `managed`), `exists`, `files`, `chunks`, `error`. |
 | `brok link add/remove/sync ... --json` | One document (`sync`: one result per link with `commit`, `files_indexed` or `error`). |
 | `brok doctor --json` | One array of checks: `status` (`ok`, `warn`, `fail`), `name`, `detail`, `fix`. Exits 0 whatever the checks say. |

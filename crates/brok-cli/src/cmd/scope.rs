@@ -2,6 +2,7 @@
 //! and the MCP `brok_search` tool.
 
 use brok_core::Workspace;
+use brok_core::knowledge::Evidence;
 use brok_core::members::Member;
 use brok_index::{Access, Index, SearchQuery};
 
@@ -99,27 +100,72 @@ pub async fn search_members(workspace: &Workspace, text: &str, limit: usize) -> 
     (found, skipped)
 }
 
+/// The evidence of each memory hit, looked up in the workspace it comes from:
+/// `owners` names the member of each hit (`None`: this workspace), and what a
+/// member's evidence finds is named `member:path` like its hits.
+pub fn hit_evidence(
+    workspace: &Workspace,
+    hits: &[brok_sdk::prelude::SearchHit],
+    owners: &[Option<String>],
+) -> Vec<Vec<Evidence>> {
+    let mut found = vec![Vec::new(); hits.len()];
+    let memory = |hit: &brok_sdk::prelude::SearchHit| hit.kind == "memory";
+    if !workspace.config().memory.enabled || !hits.iter().any(memory) {
+        return found;
+    }
+    let members: std::collections::BTreeSet<Option<&str>> = owners.iter().map(Option::as_deref).collect();
+    for owner in members {
+        let asked: Vec<usize> = (0..hits.len())
+            .filter(|&i| memory(&hits[i]) && owners.get(i).map(Option::as_deref) == Some(owner))
+            .collect();
+        if asked.is_empty() {
+            continue;
+        }
+        let visited = match owner {
+            None => None,
+            Some(id) => {
+                let member = Member::all(workspace).into_iter().find(|member| member.id == id);
+                let Some(Ok(visited)) = member.and_then(|member| member.searchable(workspace)) else { continue };
+                Some(visited.visited())
+            }
+        };
+        let theirs: Vec<_> = asked.iter().map(|&i| hits[i].clone()).collect();
+        let evidence = brok_index::memory_hit_evidence(visited.as_ref().unwrap_or(workspace), &theirs);
+        for i in asked {
+            found[i] = evidence.get(&hits[i].chunk_id).cloned().unwrap_or_default();
+            if let Some(id) = owner {
+                for path in found[i].iter_mut().filter_map(|link| link.resolution.path.as_mut()) {
+                    *path = format!("{id}:{path}");
+                }
+            }
+        }
+    }
+    found
+}
+
 /// `results` of `workspace` merged with those of its members: member hits are
-/// named `member:path`. The notes about members that were skipped are
-/// returned separately.
+/// named `member:path`. The member of each hit and the notes about members
+/// that were skipped are returned separately.
 pub async fn widen(
     workspace: &Workspace,
     text: &str,
     limit: usize,
     results: brok_sdk::prelude::SearchResults,
-) -> (brok_sdk::prelude::SearchResults, Vec<String>) {
+) -> (brok_sdk::prelude::SearchResults, Vec<Option<String>>, Vec<String>) {
     let mut all = rank(results.hits, None);
     let (members, skipped) = search_members(workspace, text, limit).await;
     all.extend(members);
     let mut merged = brok_sdk::prelude::SearchResults { hits: Vec::new(), semantic: results.semantic };
+    let mut owners = Vec::new();
     for found in merge(all, limit) {
         let mut hit = found.hit;
-        if let Some(member) = found.member {
+        if let Some(member) = &found.member {
             hit.path = format!("{member}:{}", hit.path);
         }
+        owners.push(found.member);
         merged.hits.push(hit);
     }
-    (merged, skipped)
+    (merged, owners, skipped)
 }
 
 /// The hook `brok run` gives the index service for `scope: workspace` requests.
@@ -127,7 +173,7 @@ pub fn widener(workspace: Workspace) -> brok_index::service::Widen {
     std::sync::Arc::new(move |text, limit, results| {
         let workspace = workspace.clone();
         Box::pin(async move {
-            let (merged, skipped) = widen(&workspace, &text, limit, results).await;
+            let (merged, _, skipped) = widen(&workspace, &text, limit, results).await;
             for note in skipped {
                 tracing::debug!(%note, "member skipped in a workspace search");
             }

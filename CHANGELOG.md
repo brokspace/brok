@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Evidence links from memories to code, commits and documents ([ADR 0027](docs/adr/0027-engineering-knowledge-model.md)), in every scope: `brok memory add --evidence src/auth.rs:10-40 --evidence symbol:verify_token`, `brok memory link <id> <evidence>...` (`--remove` takes them away) and `evidence` on `brok_memory_save`. Types are `file`, `symbol`, `commit`, `pr`, `test`, `doc` and `memory`. A file keeps the reference and a fingerprint, never content. See [memory.md](docs/memory.md#evidence) ([#370](https://github.com/brokspace/brok/issues/370)).
+- Reading looks each reference up and says `resolved`, `moved` (a renamed file or a symbol in another file, found through the index) or `unresolved`, and whether it changed since it was linked; nothing is removed from the file. `brok memory show` and `search`, `brok search` and the MCP tools show it, and `--json` carries it in `evidence[]`. Evidence is looked up only inside the workspace its memory belongs to ([#370](https://github.com/brokspace/brok/issues/370)).
+
+### Changed
+
+- The `files` property of Obsidian notes lists the files of the evidence first, then those the text mentions ([#370](https://github.com/brokspace/brok/issues/370)).
+- In `brok memory show` and MCP answers each piece of evidence is on its own `evidence:` line, without the fingerprint (`--json` has it) ([#370](https://github.com/brokspace/brok/issues/370)).
+
 ## [0.23.0] - 2026-12-08
 
 ### Security

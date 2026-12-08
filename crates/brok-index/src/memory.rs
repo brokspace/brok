@@ -13,18 +13,19 @@
 //! line of its content. Which items replace which is worked out per workspace,
 //! and what comes from a linked workspace or a member is never confirmed here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 use brok_core::isolation::Isolation;
-use brok_core::knowledge::{Knowledge, relate};
+use brok_core::knowledge::{Evidence, Knowledge, relate};
 use brok_core::memory::{Kind, Memory, Scope, is_within, load_dir, obsidian_vault, place};
 use brok_core::{Link, MemoryDirs, Workspace};
 use brok_sdk::payload::SearchHit;
 
 use crate::bm25::Bm25Index;
+use crate::evidence::{Budget, Resolver};
 use crate::vault::Vault;
 
 /// Characters of a memory returned in a search hit.
@@ -213,6 +214,37 @@ impl MemorySearch {
             })
             .collect()
     }
+
+    /// Looks up the evidence of `found`, each in the workspace its memory
+    /// belongs to.
+    fn resolve(&self, found: &mut [(SearchHit, Knowledge)]) {
+        let guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(loaded) = guard.loaded.as_ref() else { return };
+        let mut budget = Budget::default();
+        let mut origins: BTreeMap<Option<&str>, Vec<(Scope, &mut Vec<Evidence>)>> = BTreeMap::new();
+        let entries: HashMap<String, &Entry> = loaded.entries.iter().map(|e| (chunk_id(e), e)).collect();
+        for (hit, knowledge) in found {
+            let Some(entry) = entries.get(&hit.chunk_id).filter(|_| !knowledge.evidence.is_empty()) else { continue };
+            let items = origins.entry(entry.origin.as_deref()).or_default();
+            items.push((entry.memory.scope, &mut knowledge.evidence));
+        }
+        for (origin, items) in origins {
+            let known = loaded
+                .entries
+                .iter()
+                .filter(|e| e.origin.as_deref() == origin && e.memory.knowledge.standing.is_some())
+                .map(|e| (e.memory.scope, e.memory.id.clone()))
+                .collect();
+            let mut resolver = match origin {
+                None => Resolver::of(&self.workspace, known),
+                Some(name) => match self.links.iter().find(|(link, _)| link.name == name) {
+                    Some((link, prefix)) => Resolver::linked(&self.workspace, link, prefix, known),
+                    None => continue,
+                },
+            };
+            resolver.resolve(items, &mut budget);
+        }
+    }
 }
 
 impl Sources {
@@ -301,7 +333,7 @@ pub(crate) fn hit(entry: &Entry, score: f32) -> SearchHit {
         signature.push_str(&format!(" · {cautions}"));
     }
     SearchHit {
-        chunk_id: format!("memory:{}:{}:{}", entry.origin.as_deref().unwrap_or(""), memory.scope.as_str(), memory.id),
+        chunk_id: chunk_id(entry),
         partition,
         path: entry.path.clone(),
         language: "markdown".into(),
@@ -315,6 +347,12 @@ pub(crate) fn hit(entry: &Entry, score: f32) -> SearchHit {
     }
 }
 
+/// The id of the hit of a memory.
+fn chunk_id(entry: &Entry) -> String {
+    let memory = &entry.memory;
+    format!("memory:{}:{}:{}", entry.origin.as_deref().unwrap_or(""), memory.scope.as_str(), memory.id)
+}
+
 /// A title that cannot start lines of its own in the text of a hit.
 fn one_line(text: &str) -> String {
     text.replace(char::is_control, " ")
@@ -323,13 +361,50 @@ fn one_line(text: &str) -> String {
 /// Searches the memories of `workspace` and of its linked workspaces,
 /// without opening the index (`brok memory search`).
 pub fn search_memories(workspace: &Workspace, query: &str, limit: usize) -> Vec<SearchHit> {
-    search_memories_detailed(workspace, query, limit).into_iter().map(|(hit, _)| hit).collect()
+    MemorySearch::new(workspace, &shown_links(workspace)).search(query, limit)
 }
 
 /// [`search_memories`], with the knowledge fields (standing, status, ...) of
-/// each hit, which [`SearchHit`] does not carry.
+/// each hit, which [`SearchHit`] does not carry. Its evidence is looked up.
 pub fn search_memories_detailed(workspace: &Workspace, query: &str, limit: usize) -> Vec<(SearchHit, Knowledge)> {
-    let links: Vec<(Link, String)> =
-        Link::all(workspace).into_iter().map(|link| (link.clone(), crate::links::prefix(&link, workspace))).collect();
-    MemorySearch::new(workspace, &links).search_detailed(query, limit)
+    let search = MemorySearch::new(workspace, &shown_links(workspace));
+    let mut found = search.search_detailed(query, limit);
+    search.resolve(&mut found);
+    found
+}
+
+/// The evidence of the memory hits of a search of `workspace`, looked up, by
+/// [`SearchHit::chunk_id`]. [`SearchHit`] does not carry it, and a search may
+/// have run in another process.
+pub fn memory_hit_evidence(workspace: &Workspace, hits: &[SearchHit]) -> HashMap<String, Vec<Evidence>> {
+    let wanted: HashSet<&str> = hits.iter().filter(|h| h.kind == "memory").map(|h| h.chunk_id.as_str()).collect();
+    if wanted.is_empty() {
+        return HashMap::new();
+    }
+    let search = MemorySearch::new(workspace, &shown_links(workspace));
+    let mut found: Vec<(SearchHit, Knowledge)> = {
+        let mut state = search.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A whole vault is read again only for a hit that is not a memory file.
+        let vault = state.sources.vault.take();
+        let mut loaded = state.sources.load(Vec::new());
+        let ids: HashSet<String> = loaded.entries.iter().map(chunk_id).collect();
+        if vault.is_some() && !wanted.iter().all(|id| ids.contains(*id)) {
+            state.sources.vault = vault;
+            loaded = state.sources.load(Vec::new());
+        }
+        let found = loaded
+            .entries
+            .iter()
+            .filter(|e| !e.memory.knowledge.evidence.is_empty() && wanted.contains(chunk_id(e).as_str()))
+            .map(|e| (hit(e, 0.0), e.memory.knowledge.clone()))
+            .collect();
+        state.loaded = Some(loaded);
+        found
+    };
+    search.resolve(&mut found);
+    found.into_iter().map(|(hit, knowledge)| (hit.chunk_id, knowledge.evidence)).collect()
+}
+
+fn shown_links(workspace: &Workspace) -> Vec<(Link, String)> {
+    Link::all(workspace).into_iter().map(|link| (link.clone(), crate::links::prefix(&link, workspace))).collect()
 }

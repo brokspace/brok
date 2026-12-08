@@ -4,7 +4,7 @@
 //! own git (credentials helpers, LFS, `safe.directory`, ...).
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::error::{CoreError, Result};
 
@@ -58,7 +58,7 @@ pub(crate) fn run_in_clone(root: &Path, args: &[&str]) -> Result<String> {
 /// The nearest folder at or above `dir` that holds `.git`: the work tree git
 /// is asked from. Never a folder inside it, where committed files can look like
 /// a repository of their own (nothing can commit a `.git`).
-pub(crate) fn work_tree(dir: &Path) -> Option<&Path> {
+pub fn work_tree(dir: &Path) -> Option<&Path> {
     dir.ancestors().find(|dir| std::fs::symlink_metadata(dir.join(".git")).is_ok())
 }
 
@@ -117,6 +117,44 @@ pub fn would_commit(path: &Path) -> bool {
     let output = command.args(["check-ignore", "-q", "--"]).arg(prefix.join(rest)).output();
     // 0 is ignored, 1 is not, anything else is no answer.
     output.is_ok_and(|output| output.status.code() == Some(1))
+}
+
+/// Which of `hashes` name a commit of the repository holding `dir`, in their
+/// order. `None` when there is no repository or git does not answer. Nothing
+/// but hexadecimal reaches git, which is asked from the folder holding `.git`,
+/// and fetches nothing to answer.
+pub fn commits_known(dir: &Path, hashes: &[&str]) -> Option<Vec<bool>> {
+    use std::io::Write as _;
+    if !hashes.iter().all(|hash| crate::knowledge::is_commit_hash(hash)) {
+        return None;
+    }
+    let top = work_tree(dir)?;
+    let mut command = Command::new("git");
+    for name in REPOSITORY_VARIABLES {
+        command.env_remove(name);
+    }
+    let mut child = command
+        .arg("-C")
+        .arg(top)
+        .args(NO_BARE_DISCOVERY)
+        .args(NO_PROGRAMS)
+        .args(["cat-file", "--batch-check"])
+        // A partial clone would otherwise go to its remote for a missing one.
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let asked: String = hashes.iter().map(|hash| format!("{hash}^{{commit}}\n")).collect();
+    // Written while the answers are read: either pipe may be small.
+    let mut input = child.stdin.take()?;
+    let writer = std::thread::spawn(move || input.write_all(asked.as_bytes()));
+    let output = child.wait_with_output().ok().filter(|output| output.status.success())?;
+    writer.join().ok()?.ok()?;
+    let answers = String::from_utf8_lossy(&output.stdout);
+    let known: Vec<bool> = answers.lines().map(|line| line.split(' ').nth(1) == Some("commit")).collect();
+    (known.len() == hashes.len()).then_some(known)
 }
 
 /// Whether `dir` is inside a git work tree.
