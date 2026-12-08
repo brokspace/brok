@@ -18,7 +18,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Result;
-use brok_core::knowledge::Standing;
+use brok_core::knowledge::{Evidence, Standing};
 use brok_core::memory::{Kind, Memory, NewMemory, Scope};
 use brok_core::{Knowledge, MemoryDirs, Workspace};
 use brok_index::{Access, Index, SearchQuery};
@@ -228,14 +228,15 @@ impl Server {
                 .map_err(|e| format!("{e:#}"))?
         };
         if arguments.get("scope").and_then(Value::as_str) == Some("workspace") {
-            let (merged, skipped) = scope::widen(workspace, &query, limit, results).await;
-            let mut text = render(&query, &merged);
+            let (merged, owners, skipped) = scope::widen(workspace, &query, limit, results).await;
+            let mut text = render(&query, &merged, &scope::hit_evidence(workspace, &merged.hits, &owners));
             for note in skipped {
                 text.push_str(&format!("(member skipped, {note})\n"));
             }
             return Ok(text);
         }
-        Ok(render(&query, &results))
+        let owners = vec![None; results.hits.len()];
+        Ok(render(&query, &results, &scope::hit_evidence(workspace, &results.hits, &owners)))
     }
 
     async fn status(&self) -> Result<String, String> {
@@ -281,7 +282,7 @@ impl Server {
     }
 
     fn memory_save(&self, arguments: &Value) -> Result<String, String> {
-        let (_, dirs) = self.memory_dirs()?;
+        let (workspace, dirs) = self.memory_dirs()?;
         let text = |key: &str| arguments.get(key).and_then(Value::as_str).map(str::to_owned);
         let title = text("title").filter(|t| !t.trim().is_empty()).ok_or("`title` is required")?;
         let kind = text("kind").map(|kind| kind.parse::<Kind>()).transpose()?;
@@ -296,12 +297,16 @@ impl Server {
             .unwrap_or_default();
         // No argument sets the origin, a status or a verification: an agent
         // writes suggestions, whatever else it sends.
-        let references = |key: &str| match arguments.get(key) {
+        let list = |key: &str, of: &str| match arguments.get(key) {
             None | Some(Value::Null) => Ok(None),
             Some(value) => serde_json::from_value::<Vec<String>>(value.clone())
                 .map(Some)
-                .map_err(|_| format!("`{key}` is a list of memory ids")),
+                .map_err(|_| format!("`{key}` is a list of {of}")),
         };
+        let references = |key: &str| list(key, "memory ids");
+        let evidence = list("evidence", "references such as `file:src/a.rs#L1-9`")?
+            .map(|given| brok_index::prepare_evidence(workspace, scope, &given))
+            .transpose()?;
         let new = NewMemory {
             id: text("id"),
             title,
@@ -311,8 +316,10 @@ impl Server {
             source: Some("mcp".into()),
             supersedes: references("supersedes")?,
             relates_to: references("relates_to")?,
+            evidence,
         };
-        let memory = dirs.save(scope, new).map_err(|e| e.to_string())?;
+        let mut memory = dirs.save(scope, new).map_err(|e| e.to_string())?;
+        brok_index::resolve_evidence(workspace, [&mut memory]);
         let mut answer = format!(
             "Saved memory `{}` ({}, {}) as {}. Pass id `{}` to update it. It is a suggestion until a person accepts it.",
             one_line(&memory.title),
@@ -323,6 +330,10 @@ impl Server {
         );
         if scope == Scope::Global && memory.scope != Scope::Global {
             answer.push_str(" It was saved in private: only a person adds to the global memories.");
+        }
+        for line in evidence_lines(&memory.knowledge.evidence).lines() {
+            answer.push('\n');
+            answer.push_str(line);
         }
         Ok(answer)
     }
@@ -340,9 +351,10 @@ impl Server {
     }
 
     fn memory_recent(&self, arguments: &Value) -> Result<String, String> {
-        let (_, dirs) = self.memory_dirs()?;
+        let (workspace, dirs) = self.memory_dirs()?;
         let limit = arguments.get("limit").and_then(Value::as_u64).map_or(10, |l| l.clamp(1, 50) as usize);
-        let memories: Vec<Memory> = dirs.list().into_iter().take(limit).collect();
+        let mut memories: Vec<Memory> = dirs.list().into_iter().take(limit).collect();
+        brok_index::resolve_evidence(workspace, &mut memories);
         if memories.is_empty() {
             return Ok("No memories yet. Save decisions, facts and handoffs with brok_memory_save.".into());
         }
@@ -394,22 +406,21 @@ fn one_line(text: &str) -> String {
     text.replace(char::is_control, " ")
 }
 
-/// The references of a memory, a line for each kind it has. A verification date
-/// is left out: text only ever asks for caution.
+/// The evidence of a memory, a line for each, with what looking it up found.
+fn evidence_lines(evidence: &[Evidence]) -> String {
+    evidence.iter().map(|link| format!("evidence: {}\n", one_line(&link.describe()))).collect()
+}
+
+/// The references of a memory, a line for each kind it has, then its evidence.
+/// A verification date is left out: text only ever asks for caution.
 fn references(knowledge: &Knowledge) -> String {
-    let evidence: Vec<String> =
-        knowledge.evidence.iter().map(|link| format!("{}:{}", link.kind, link.target)).collect();
     let replaces = if knowledge.standing == Some(Standing::Suggestion) { "proposes to replace" } else { "replaces" };
-    [
-        (replaces, &knowledge.supersedes),
-        ("superseded by", &knowledge.superseded_by),
-        ("related", &knowledge.relates_to),
-        ("evidence", &evidence),
-    ]
-    .into_iter()
-    .filter(|(_, list)| !list.is_empty())
-    .map(|(what, list)| format!("{what}: {}\n", one_line(&list.join(", "))))
-    .collect()
+    [(replaces, &knowledge.supersedes), ("superseded by", &knowledge.superseded_by), ("related", &knowledge.relates_to)]
+        .into_iter()
+        .filter(|(_, list)| !list.is_empty())
+        .map(|(what, list)| format!("{what}: {}\n", one_line(&list.join(", "))))
+        .collect::<String>()
+        + &evidence_lines(&knowledge.evidence)
 }
 
 /// The first `max` characters of `text`.
@@ -465,7 +476,8 @@ fn tools() -> Value {
                     },
                     "id": { "type": "string", "description": "Id of a suggestion to replace (from a previous save or search), with its scope. Other memories are not replaced: save a new one with `supersedes`." },
                     "supersedes": { "type": "array", "items": { "type": "string" }, "description": "Memories this one replaces: `<id>` (same scope) or `<scope>:<id>`. No effect until a person accepts this memory." },
-                    "relates_to": { "type": "array", "items": { "type": "string" }, "description": "Related memories: `<id>` or `<scope>:<id>`." }
+                    "relates_to": { "type": "array", "items": { "type": "string" }, "description": "Related memories: `<id>` or `<scope>:<id>`." },
+                    "evidence": { "type": "array", "maxItems": 32, "items": { "type": "string" }, "description": "What this memory is about, so it can be checked: `file:src/auth.rs#L10-40`, `symbol:verify_token` or `symbol:src/auth.rs#verify_token`, `test:path#name`, `doc:path#heading`, `commit:<hash>`, `pr:<url>`, `memory:<id>`. Paths are relative to the workspace root. With `id`, leaving it out keeps what the memory has." }
                 },
                 "required": ["title"]
             }
@@ -509,13 +521,13 @@ fn tools() -> Value {
     ])
 }
 
-fn render(query: &str, results: &SearchResults) -> String {
+fn render(query: &str, results: &SearchResults, evidence: &[Vec<Evidence>]) -> String {
     if results.hits.is_empty() {
         return format!("No results for `{query}`. The index may be empty or stale: run `brok index`.");
     }
     let mut text = String::new();
-    for hit in &results.hits {
-        text.push_str(&render_hit(hit));
+    for (i, hit) in results.hits.iter().enumerate() {
+        text.push_str(&render_hit(hit, evidence.get(i).map_or(&[], Vec::as_slice)));
     }
     if !results.semantic {
         text.push_str("(text search only: semantic search is off)\n");
@@ -523,14 +535,15 @@ fn render(query: &str, results: &SearchResults) -> String {
     text
 }
 
-fn render_hit(hit: &SearchHit) -> String {
+fn render_hit(hit: &SearchHit, evidence: &[Evidence]) -> String {
     let symbol = hit.symbol.as_deref().map(|s| format!(" {s}")).unwrap_or_default();
     let heading =
         format!("## {}:{}-{} ({}{symbol}, score {:.2})", hit.path, hit.start_line, hit.end_line, hit.kind, hit.score);
     // Longer than any run of backticks inside, so the text cannot close it.
     let longest = hit.content.split(|c| c != '`').map(str::len).max().unwrap_or_default();
     let fence = "`".repeat(longest.max(2) + 1);
-    format!("{}\n{fence}{}\n{}\n{fence}\n\n", one_line(&heading), hit.language, hit.content.trim_end())
+    let evidence = evidence_lines(evidence);
+    format!("{}\n{evidence}{fence}{}\n{}\n{fence}\n\n", one_line(&heading), hit.language, hit.content.trim_end())
 }
 
 fn error(id: Value, code: i64, message: &str) -> Value {

@@ -77,9 +77,51 @@ impl Status {
     }
 }
 
+/// The types of evidence brok writes. Others are kept and shown as they are.
+pub const EVIDENCE_TYPES: [&str; 7] = ["file", "symbol", "commit", "pr", "test", "doc", "memory"];
+
+/// Most evidence brok writes in one item, and checks when reading one.
+pub const MAX_EVIDENCE: usize = 32;
+
+/// Whether what a piece of evidence names is still there. Worked out when
+/// reading, never stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EvidenceState {
+    /// It is where the reference says.
+    Resolved,
+    /// It was found somewhere else.
+    Moved,
+    /// It was not found, or brok does not look there.
+    Unresolved,
+}
+
+/// What reading a piece of evidence found. Empty when brok did not check it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Resolution {
+    /// Absent when brok did not or cannot check (`pr`, a type it does not know).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<EvidenceState>,
+    /// Where it is now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// First line there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_line: Option<u32>,
+    /// Last line there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<u32>,
+    /// Whether it differs from the fingerprint. Absent without one to compare.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changed: Option<bool>,
+    /// Why, when there is something to say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
 /// A link from an item to code, a commit or a document: `<type>:<target>`,
-/// optionally followed by ` @<algorithm>:<hex>`. It is read and shown, not
-/// resolved.
+/// optionally followed by ` @<algorithm>:<hex>`. It names something and holds
+/// none of its content.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Evidence {
     /// `file`, `symbol`, `commit`, `pr`, `test`, `doc`, `memory`, or a type
@@ -91,6 +133,174 @@ pub struct Evidence {
     /// `<algorithm>:<hex>` of what it pointed at.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
+    /// What reading it found.
+    #[serde(flatten)]
+    pub resolution: Resolution,
+}
+
+impl Evidence {
+    /// `<type>:<target>`, without the fingerprint.
+    pub fn reference(&self) -> String {
+        format!("{}:{}", self.kind, self.target)
+    }
+
+    /// The workspace path the target names, and what in it.
+    pub fn parts(&self) -> (Option<&str>, Option<&str>) {
+        parts(&self.kind, &self.target)
+    }
+
+    /// The reference and what reading it found, as text shows it.
+    pub fn describe(&self) -> String {
+        let found = &self.resolution;
+        let place = found.path.as_deref().map(|path| match (found.start_line, found.end_line) {
+            (Some(start), Some(end)) if end > start => format!("{path}:{start}-{end}"),
+            (Some(start), _) => format!("{path}:{start}"),
+            _ => path.to_owned(),
+        });
+        let mut said = Vec::new();
+        match found.state {
+            Some(EvidenceState::Resolved) => match place {
+                // A file reference already says where.
+                Some(place) if self.kind != "file" => said.push(format!("resolved at {place}")),
+                _ => said.push("resolved".to_owned()),
+            },
+            Some(EvidenceState::Moved) => {
+                said.push(place.map_or_else(|| "moved".to_owned(), |place| format!("moved to {place}")));
+            }
+            Some(EvidenceState::Unresolved) => said.push("unresolved".to_owned()),
+            None => {}
+        }
+        if found.changed == Some(true) {
+            said.push("changed since linked".to_owned());
+        }
+        said.extend(found.detail.clone());
+        if said.is_empty() { self.reference() } else { format!("{} ({})", self.reference(), said.join(", ")) }
+    }
+}
+
+/// The path and the fragment of a target: `src/a.rs#L1-2`, `src/a.rs#name`.
+/// A symbol may be named alone.
+fn parts<'t>(kind: &str, target: &'t str) -> (Option<&'t str>, Option<&'t str>) {
+    match kind {
+        // A `#` of a file name is not a range.
+        "file" => match target.rsplit_once('#') {
+            Some((path, range)) if lines_of(range).is_some() => (Some(path), Some(range)),
+            _ => (Some(target), None),
+        },
+        "doc" | "test" => match target.split_once('#') {
+            Some((path, fragment)) => (Some(path), Some(fragment)),
+            None => (Some(target), None),
+        },
+        "symbol" => match target.split_once('#') {
+            Some((path, name)) => (Some(path), Some(name)),
+            None => (None, Some(target)),
+        },
+        _ => (None, None),
+    }
+}
+
+/// The workspace path `<kind>:<target>` names, if it names one.
+pub fn path_of<'t>(kind: &str, target: &'t str) -> Option<&'t str> {
+    parts(kind, target).0
+}
+
+/// The first and last line of a range: `L10`, `L10-40` or `L10-L40`.
+pub fn lines_of(range: &str) -> Option<(u32, u32)> {
+    let range = range.strip_prefix('L')?;
+    let (start, end) = match range.split_once('-') {
+        Some((start, end)) => (start, end.strip_prefix('L').unwrap_or(end)),
+        None => (range, range),
+    };
+    let number = |text: &str| text.bytes().all(|b| b.is_ascii_digit()).then(|| text.parse::<u32>().ok()).flatten();
+    let (start, end) = (number(start)?, number(end)?);
+    (start >= 1 && end >= start).then_some((start, end))
+}
+
+/// Whether `commit` is a hash of a commit, whole or abbreviated. Nothing else
+/// is looked up: no name, and nothing git could take for an option.
+pub fn is_commit_hash(commit: &str) -> bool {
+    (4..=64).contains(&commit.len()) && commit.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Evidence as a person or an agent gives it, in the form brok writes:
+/// `<type>:<target>`, with an optional ` @<algorithm>:<hex>`. A path alone,
+/// also as `src/a.rs:10-40`, is a `file`. Errors say what is wrong.
+pub fn normalize_evidence(text: &str) -> Result<String, String> {
+    let text = text.trim();
+    if text.len() > MAX_REFERENCE_BYTES || text.chars().any(char::is_control) {
+        return Err("evidence is one line that names something, not a copy of it".into());
+    }
+    let (reference, fingerprint) = match FINGERPRINT.captures(text) {
+        Some(found) => (found.get(1).map_or("", |m| m.as_str()), Some(found[2].to_owned())),
+        None => (text, None),
+    };
+    // Said without the text, which may hold a secret.
+    let wrong = |why: &str| Err(format!("evidence is not usable: {why}"));
+    let (kind, target) = match reference.split_once(':') {
+        Some((kind, target)) if EVIDENCE_TYPES.contains(&kind) => (kind, target.trim()),
+        Some((kind, rest)) if TYPE_NAME.is_match(kind) && lines_of(&format!("L{rest}")).is_none() => {
+            return wrong(&format!("the types are {}", EVIDENCE_TYPES.join(", ")));
+        }
+        _ => ("file", reference),
+    };
+    if target.is_empty() {
+        return wrong("it names nothing");
+    }
+    let target = match kind {
+        "file" => {
+            let (path, range) = match RANGE.captures(target) {
+                Some(found) => {
+                    let end = found.get(3).map_or(&found[2], |m| m.as_str());
+                    let Some((start, end)) = lines_of(&format!("L{}-{end}", &found[2])) else {
+                        return wrong("a line range goes from 1 up, as `#L10-40`");
+                    };
+                    let range = if start == end { format!("#L{start}") } else { format!("#L{start}-{end}") };
+                    (found.get(1).map_or("", |m| m.as_str()), range)
+                }
+                None => (target, String::new()),
+            };
+            format!("{}{range}", workspace_path(path)?)
+        }
+        "doc" | "test" | "symbol" => match target.split_once('#') {
+            Some((_, "")) => return wrong("nothing follows `#`"),
+            Some((path, fragment)) => format!("{}#{fragment}", workspace_path(path)?),
+            None if kind != "symbol" => workspace_path(target)?,
+            None if target.contains('/') => return wrong("a symbol in a file is `symbol:path#name`"),
+            None => target.to_owned(),
+        },
+        "commit" if is_commit_hash(target) => target.to_ascii_lowercase(),
+        "commit" => return wrong("a commit is its hash (`git rev-parse --short HEAD`)"),
+        "memory" if parse_reference(target).is_some() => target.to_owned(),
+        "memory" => return wrong("a memory is `memory:<id>` or `memory:<scope>:<id>`"),
+        _ => target.to_owned(),
+    };
+    let fingerprint = fingerprint.map(|f| format!(" @{f}")).unwrap_or_default();
+    Ok(mask_reference(&format!("{kind}:{target}{fingerprint}")))
+}
+
+/// A path of the workspace with `/`, without `.` segments.
+fn workspace_path(path: &str) -> Result<String, String> {
+    let path = path.trim().replace('\\', "/");
+    let wrong = |why: &str| Err(format!("evidence is not usable: {why}"));
+    if leaves_workspace(&path) {
+        return wrong("a path is relative to the workspace: not absolute and without `..`");
+    }
+    if path.ends_with('/') {
+        return wrong("a path names a file, not a folder");
+    }
+    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty() && *part != ".").collect();
+    if parts.is_empty() {
+        return wrong("it names no file");
+    }
+    if parts.iter().any(|part| is_private_folder(part)) {
+        return wrong("brok does not look into `.git` or `.brokspace`");
+    }
+    Ok(parts.join("/"))
+}
+
+/// Whether evidence never looks into a folder of this name.
+pub fn is_private_folder(name: &str) -> bool {
+    name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case(crate::workspace::BROKSPACE_DIR)
 }
 
 /// What a file says against itself.
@@ -397,6 +607,14 @@ static DATE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid date pattern")
 });
 
+static FINGERPRINT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(.*?) @([a-z0-9-]+:[0-9a-fA-F]+)$").expect("valid fingerprint pattern"));
+
+static TYPE_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]*$").expect("valid type pattern"));
+
+static RANGE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(.*?)(?::|#L)(\d+)(?:-L?(\d+))?$").expect("valid range pattern"));
+
 static EVIDENCE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^([a-z][a-z0-9_-]*):(.+?)(?: @([a-z0-9-]+:[0-9a-fA-F]+))?$").expect("valid evidence pattern")
 });
@@ -422,7 +640,8 @@ fn evidence(text: &str) -> Result<Evidence, &'static str> {
     if names_a_path && leaves_workspace(path) {
         return Err("a path is relative to the workspace: not absolute and without `..`");
     }
-    Ok(Evidence { kind, target, fingerprint: found.get(3).map(|f| f.as_str().to_owned()) })
+    let fingerprint = found.get(3).map(|f| f.as_str().to_owned());
+    Ok(Evidence { kind, target, fingerprint, resolution: Resolution::default() })
 }
 
 fn leaves_workspace(path: &str) -> bool {
@@ -482,6 +701,61 @@ mod tests {
             let read = evidence(&text).unwrap();
             assert!(!read.target.contains("notareal"), "{}", read.target);
         }
+    }
+
+    #[test]
+    fn evidence_is_written_in_one_form() {
+        for (given, written) in [
+            ("src/auth.rs", "file:src/auth.rs"),
+            ("src/auth.rs:10-40", "file:src/auth.rs#L10-40"),
+            ("file:src/auth.rs#L10-L40", "file:src/auth.rs#L10-40"),
+            ("file:src/auth.rs:7", "file:src/auth.rs#L7"),
+            ("./src\\auth.rs#L5-5", "file:src/auth.rs#L5"),
+            ("Makefile:3", "file:Makefile#L3"),
+            ("readme:3", "file:readme#L3"),
+            ("docs/c#.md", "file:docs/c#.md"),
+            ("symbol:verify_token", "symbol:verify_token"),
+            ("symbol:auth::Kind::Access", "symbol:auth::Kind::Access"),
+            ("symbol:./src/auth.rs#verify_token", "symbol:src/auth.rs#verify_token"),
+            ("test:tests/auth.rs#rejects expired", "test:tests/auth.rs#rejects expired"),
+            ("commit:1A2B3C4", "commit:1a2b3c4"),
+            ("pr:acme/shop#12", "pr:acme/shop#12"),
+            ("memory:shared:a-1", "memory:shared:a-1"),
+            ("file:a.rs @sha256:0aF9", "file:a.rs @sha256:0aF9"),
+        ] {
+            let normal = normalize_evidence(given).unwrap_or_else(|e| panic!("{given}: {e}"));
+            assert_eq!(normal, written, "{given}");
+            assert_eq!(normalize_evidence(&normal).as_deref(), Ok(written), "stable: {given}");
+            assert!(evidence(&normal).is_ok(), "{given}");
+        }
+        for given in [
+            "",
+            "file:",
+            "ticket:ABC-1",
+            "/etc/passwd",
+            "~/notes",
+            "C:\\x",
+            "../outside.rs",
+            "src/../../x",
+            "file:.git/config",
+            "doc:a/.Brokspace/memory/x.md",
+            "src/",
+            "src/a.rs:0",
+            "src/a.rs:9-2",
+            "symbol:src/a.rs",
+            "symbol:a.rs#",
+            "commit:HEAD",
+            "commit:--output=x",
+            "commit:abc",
+            "memory:../x",
+            "file:a.rs\nfn main() {}",
+        ] {
+            assert!(normalize_evidence(given).is_err(), "{given:?}");
+        }
+        let token = "ghp_notarealtokennotarealtokennotreal";
+        let masked = normalize_evidence(&format!("pr:https://bob:{token}@x.dev/1")).unwrap();
+        assert!(!masked.contains("notareal"), "{masked}");
+        assert!(!normalize_evidence(&format!("{token}:x y")).unwrap_err().contains("notareal"));
     }
 
     #[test]

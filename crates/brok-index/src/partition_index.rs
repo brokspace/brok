@@ -213,6 +213,14 @@ impl PartitionIndex {
     }
 }
 
+/// The files and terms of the partition kept in `dir`, without opening its
+/// store. `None` when there is no index there.
+pub(crate) fn indexed(dir: &Path) -> Option<(BTreeMap<String, FileRecord>, Bm25Index)> {
+    let bytes = std::fs::read(dir.join(MANIFEST_FILE)).ok()?;
+    let manifest: Manifest = serde_json::from_slice(&bytes).ok()?;
+    Some((manifest.files, Bm25Index::load(&dir.join(BM25_FILE))))
+}
+
 /// The store of a partition: what the settings ask for, and with `auto` what
 /// the index was made with, so an index made with LanceDB keeps working
 /// (ADR 0021). A build without LanceDB does not touch such an index when it

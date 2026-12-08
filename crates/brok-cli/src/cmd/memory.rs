@@ -7,12 +7,15 @@
 //!
 //! `brok memory confirm` is how a person accepts what an agent suggested (ADR
 //! 0027). There is no MCP tool for it.
+//!
+//! Evidence (`--evidence`, `brok memory link`) names the code, commits and
+//! documents a memory is about. Reading looks them up (`brok_index`).
 
 use std::io::Read;
 use std::path::Path;
 
 use anyhow::{Result, bail};
-use brok_core::knowledge::Standing;
+use brok_core::knowledge::{Evidence, Standing};
 use brok_core::memory::{Kind, Memory, NewMemory, Review, Scope};
 use brok_core::{MemoryDirs, Workspace};
 use clap::Subcommand;
@@ -34,6 +37,8 @@ pub enum Command {
     Show(IdArgs),
     /// Forget a memory (private and global ones are moved to .forgotten/).
     Forget(IdArgs),
+    /// Link a memory to code, commits or documents (its evidence).
+    Link(LinkArgs),
     /// Accept a memory, such as a suggestion an agent saved, after reading it.
     Confirm(ConfirmArgs),
     /// Copy the private and shared memories into your Obsidian vault.
@@ -64,6 +69,9 @@ pub struct AddArgs {
     /// Replace the memory with this id instead of adding one.
     #[arg(long)]
     id: Option<String>,
+    /// Code, a commit or a document it is about (repeat): `src/auth.rs:10-40`, `symbol:verify_token`, `commit:1a2b3c4`. See `brok memory link`.
+    #[arg(short, long = "evidence", value_name = "EVIDENCE")]
+    evidence: Vec<String>,
     /// Who writes it (`ide`, `mcp`, ...).
     #[arg(long, default_value = "cli", hide = true)]
     source: String,
@@ -125,6 +133,25 @@ pub struct ConfirmArgs {
     json: bool,
 }
 
+/// Arguments of `brok memory link`.
+#[derive(Debug, clap::Args)]
+pub struct LinkArgs {
+    /// Memory id (see `brok memory list`).
+    id: String,
+    /// What it is about: `file:path#L10-40` (or `path:10-40`), `symbol:name` or `symbol:path#name`, `commit:hash`, `pr:url`, `test:path#name`, `doc:path#heading`, `memory:id`. Paths are relative to the workspace root.
+    #[arg(required = true, num_args = 1.., value_name = "EVIDENCE")]
+    evidence: Vec<String>,
+    /// Take these away instead of adding them.
+    #[arg(long)]
+    remove: bool,
+    /// The scope of the memory, when more than one has this id.
+    #[arg(short, long)]
+    scope: Option<Scope>,
+    /// Print the memory as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
 /// Arguments of `brok memory export`.
 #[derive(Debug, clap::Args)]
 pub struct ExportArgs {
@@ -155,9 +182,11 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
     match command {
         Command::Add(args) => add(&workspace, &dirs, args),
         Command::List(args) => list(&dirs, &args),
+        Command::Link(args) => link(&workspace, &dirs, &args),
         Command::Search(args) => search(&workspace, &args),
         Command::Show(args) => {
-            let memory = find(&dirs, &args)?;
+            let mut memory = find(&dirs, &args)?;
+            brok_index::resolve_evidence(&workspace, [&mut memory]);
             if args.json {
                 print_json(&memory)?;
             } else {
@@ -169,7 +198,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             if !workspace.config().memory.enabled {
                 bail!("memory is off in this workspace (memory.enabled in brok.yml)");
             }
-            confirm(&dirs, &args)
+            confirm(&workspace, &dirs, &args)
         }
         Command::Export(args) => {
             if !workspace.config().memory.enabled {
@@ -231,9 +260,15 @@ fn add(workspace: &Workspace, dirs: &MemoryDirs, args: AddArgs) -> Result<()> {
         }
         (None, false) => String::new(),
     };
-    let memory = dirs.save(
+    // Absent keeps what a replaced memory has.
+    let evidence = match args.evidence.as_slice() {
+        [] => None,
+        given => Some(brok_index::prepare_evidence(workspace, args.scope, given).map_err(anyhow::Error::msg)?),
+    };
+    let mut memory = dirs.save(
         args.scope,
         NewMemory {
+            evidence,
             id: args.id,
             title: args.title.join(" "),
             body,
@@ -243,15 +278,52 @@ fn add(workspace: &Workspace, dirs: &MemoryDirs, args: AddArgs) -> Result<()> {
             ..NewMemory::default()
         },
     )?;
+    brok_index::resolve_evidence(workspace, [&mut memory]);
     if args.json {
         print_json(&memory)?;
     } else {
         let title = ui::printable(&memory.title);
         ui::success(&format!("Remembered `{title}` ({}, {})", memory.kind.as_str(), memory.scope.as_str()));
         ui::hint(&ui::printable(&memory.path.display().to_string()));
+        for line in evidence_lines(&memory.knowledge.evidence) {
+            ui::hint(&line);
+        }
         if memory.scope == Scope::Shared {
             ui::hint("shared memories are files in .brokspace-memory/: commit them to share them");
         }
+    }
+    Ok(())
+}
+
+/// One line for each piece of evidence, with what looking it up found.
+pub(super) fn evidence_lines(evidence: &[Evidence]) -> Vec<String> {
+    evidence.iter().map(|link| ui::printable(&format!("evidence: {}", link.describe()))).collect()
+}
+
+fn link(workspace: &Workspace, dirs: &MemoryDirs, args: &LinkArgs) -> Result<()> {
+    if !workspace.config().memory.enabled {
+        bail!("memory is off in this workspace (memory.enabled in brok.yml)");
+    }
+    let scope = dirs.one(&args.id, args.scope)?.scope;
+    let evidence = if args.remove {
+        args.evidence.clone()
+    } else {
+        brok_index::prepare_evidence(workspace, scope, &args.evidence).map_err(anyhow::Error::msg)?
+    };
+    let mut memory = dirs.link(&args.id, Some(scope), &evidence, args.remove)?;
+    brok_index::resolve_evidence(workspace, [&mut memory]);
+    if args.json {
+        return print_json(&memory);
+    }
+    let title = ui::printable(&memory.title);
+    let what = if args.remove { "Unlinked evidence from" } else { "Linked evidence to" };
+    ui::success(&format!("{what} `{title}` ({})", memory.scope.as_str()));
+    ui::hint(&ui::printable(&memory.path.display().to_string()));
+    for line in evidence_lines(&memory.knowledge.evidence) {
+        ui::hint(&line);
+    }
+    if memory.scope == Scope::Shared {
+        ui::hint("it is a file of the repository: commit the change, so that your team gets it");
     }
     Ok(())
 }
@@ -295,16 +367,18 @@ fn search(workspace: &Workspace, args: &SearchArgs) -> Result<()> {
                 value["standing"] = json!(standing);
                 value["status"] = json!(knowledge.status);
             }
+            if !knowledge.evidence.is_empty() {
+                value["evidence"] = json!(knowledge.evidence);
+            }
             hits.push(value);
         }
         return print_json(&hits);
     }
-    let hits: Vec<_> = found.into_iter().map(|(hit, _)| hit).collect();
-    if hits.is_empty() {
+    if found.is_empty() {
         ui::step("no matching memories");
         return Ok(());
     }
-    for hit in &hits {
+    for (hit, knowledge) in &found {
         println!(
             "{} {} {}",
             style(format!("{:.2}", hit.score)).dim(),
@@ -312,6 +386,9 @@ fn search(workspace: &Workspace, args: &SearchArgs) -> Result<()> {
             style(ui::printable(&format!("({})", hit.signature.as_deref().unwrap_or_default()))).dim()
         );
         println!("    {}", style(ui::printable(&hit.path)).cyan());
+        for line in evidence_lines(&knowledge.evidence) {
+            println!("    {}", style(line).dim());
+        }
     }
     Ok(())
 }
@@ -364,14 +441,7 @@ fn print_cautions(memory: &Memory) {
 /// The references of a memory, and what other memories say about it.
 fn print_record(memory: &Memory) {
     let knowledge = &memory.knowledge;
-    let evidence: Vec<String> = knowledge
-        .evidence
-        .iter()
-        .map(|link| {
-            let fingerprint = link.fingerprint.as_deref().map(|f| format!(" @{f}")).unwrap_or_default();
-            format!("{}:{}{fingerprint}", link.kind, link.target)
-        })
-        .collect();
+    let evidence: Vec<String> = knowledge.evidence.iter().map(Evidence::describe).collect();
     let suggestion = knowledge.standing == Some(Standing::Suggestion);
     let replaces = if suggestion { "proposes to replace" } else { "replaces" };
     let lines = [
@@ -399,11 +469,12 @@ fn print_record(memory: &Memory) {
 }
 
 /// Shows what would be accepted, then asks.
-fn confirm(dirs: &MemoryDirs, args: &ConfirmArgs) -> Result<()> {
+fn confirm(workspace: &Workspace, dirs: &MemoryDirs, args: &ConfirmArgs) -> Result<()> {
     if args.to.is_some_and(|to| to != Scope::Global) {
         bail!("--to takes `global`");
     }
-    let review = dirs.review(&args.id, args.scope, args.to.is_some())?;
+    let mut review = dirs.review(&args.id, args.scope, args.to.is_some())?;
+    brok_index::resolve_evidence(workspace, [&mut review.memory]);
     if !args.json {
         print_review(&review);
     }
@@ -415,7 +486,8 @@ fn confirm(dirs: &MemoryDirs, args: &ConfirmArgs) -> Result<()> {
             bail!("nothing was confirmed");
         }
     }
-    let memory = dirs.confirm(&review, &args.source)?;
+    let mut memory = dirs.confirm(&review, &args.source)?;
+    brok_index::resolve_evidence(workspace, [&mut memory]);
     if args.json {
         return print_json(&memory);
     }

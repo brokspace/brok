@@ -15,6 +15,7 @@ pub mod bm25;
 pub mod chunk;
 pub mod context;
 pub mod embed;
+mod evidence;
 mod index;
 pub mod language;
 mod links;
@@ -31,9 +32,10 @@ mod vault;
 
 pub use context::{ChangedFile, ContextRequest, review_context, unavailable as unavailable_context};
 pub use embed::{EmbedKind, Embedder, ModelFiles, load_embedder};
+pub use evidence::{prepare_evidence, resolve_evidence};
 pub use index::{Access, EXACT_SEARCH_CHUNKS, Index, IndexReport, PartitionStatus, Progress, VectorBatch, VectorJob};
 pub use links::LinkStatus;
-pub use memory::{search_memories, search_memories_detailed};
+pub use memory::{memory_hit_evidence, search_memories, search_memories_detailed};
 pub use partition_index::needs_conversion;
 pub use search::SearchQuery;
 

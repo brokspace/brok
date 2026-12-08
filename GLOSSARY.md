@@ -115,6 +115,12 @@ _Avoid_: mode, collaboration mode (the 0.21.0 name), role
 **MCP server**:
 `brok mcp`, the stdio Model Context Protocol server that exposes **Hybrid search** and workspace status to coding agents as tools.
 
+### Memory
+
+**Evidence**:
+A typed reference from a memory to what it is about (file, symbol, commit, pull request, test, document or another memory). It holds no content; whether it still resolves is worked out when reading (see [docs/memory.md](docs/memory.md#evidence)).
+_Avoid_: "link" (that is a linked workspace)
+
 ## Relationships
 
 - A **Workspace** has one **Brokspace dir** and one **Index**.

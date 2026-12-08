@@ -151,7 +151,7 @@ fn mcp_cannot_claim_anything_with_any_argument() {
             "source": "cli", "origin": "confirmed", "brok_origin": null, "standing": "confirmed",
             "status": "active", "brok_status": "active", "verified": "2026-12-01", "brok_verified": "2026-12-01",
             "confirmed": true, "confirm": true, "yes": true, "to": "global", "brok_schema": 0,
-            "evidence": ["file:a.rs"], "brok_evidence": ["file:a.rs"], "brok_supersedes": ["x"],
+            "brok_evidence": ["file:a.rs"], "brok_supersedes": ["x"],
             "brok_export": "a-b", "created": "2000-01-01", "updated": "2000-01-01"
         }),
     );

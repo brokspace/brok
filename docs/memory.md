@@ -17,6 +17,7 @@ brok memory list
 brok memory search "cache"
 brok memory show <id>
 brok memory confirm <id>            # accept what an agent suggested
+brok memory link <id> src/auth.rs:10-40   # what it is about (see Evidence)
 brok memory forget <id>
 brok memory export --obsidian       # copy memories into your vault (see obsidian.md)
 ```
@@ -139,7 +140,8 @@ scope in references that left it out.
 ### What agents can do
 
 - `brok_memory_save` always saves a suggestion (`brok_origin: inferred`). It
-  takes no argument for the origin, a status or a verification.
+  takes `supersedes`, `relates_to` and [`evidence`](#evidence), and no argument
+  for the origin, a status or a verification.
 - With `id` it replaces suggestions only, in the scope given, and never creates
   a second memory with the id of another scope. For anything else an agent
   saves a new memory with `supersedes`, which has no effect until you confirm
@@ -183,12 +185,6 @@ brok_evidence:
 A **reference** to a memory is `<id>` (same scope) or `<scope>:<id>`, never a
 file name.
 
-**Evidence** is one line each, `<type>:<target>`, optionally followed by a
-space and `@<algorithm>:<hex>`. Types are `file`, `symbol`, `commit`, `pr`,
-`test`, `doc` and `memory`; other types are kept and shown. Paths are relative
-to the workspace, without `..`. It names things and holds none of their
-content. brok reads, keeps and shows the links; it does not check them yet.
-
 **Status** is stated by you, in the file. brok never writes one. It also shows
 a memory as `superseded` when another one names it in `brok_supersedes`, is not
 a suggestion and has at least its standing. A memory of standing `repository`
@@ -210,6 +206,65 @@ duplicate keys.
 Copies that their `memory export --obsidian` made of shared memories count as
 yours until you export again with a newer brok (an untouched copy then gets
 `brok_origin: repository`).
+
+### Evidence
+
+A decision is more useful when you can check where it applies. Evidence links a
+memory to code, commits and documents, in every scope:
+
+```sh
+brok memory add "Tokens expire after an hour" --kind decision \
+  --evidence src/auth.rs:10-40 --evidence symbol:verify_token --evidence commit:1a2b3c4
+brok memory link <id> doc:docs/tokens.md#expiry test:tests/auth.rs#rejects_expired
+brok memory link <id> --remove commit:1a2b3c4
+brok memory add "..." --id <id> --evidence src/session.rs   # replaces the whole list
+```
+
+`brok memory link` changes the evidence and the update date, not your text.
+Agents pass `evidence` to `brok_memory_save`. Without `--evidence`, a rewrite
+keeps the list.
+
+| Write | Points at | Read as `resolved` when |
+|---|---|---|
+| `file:src/auth.rs#L10-40` (or `src/auth.rs:10-40`) | a file, optionally some lines | the file is there and long enough |
+| `symbol:src/auth.rs#verify_token`, `symbol:verify_token` | a function, type, class, heading, ... | a definition of that name is found |
+| `test:tests/auth.rs#rejects_expired` | a test file, optionally one test | the file is there, and the name is in it |
+| `doc:docs/tokens.md#expiry` | a document, optionally a heading | the file is there, with that heading |
+| `commit:1a2b3c4` | a commit, by its hash | this repository has it |
+| `memory:<id>`, `memory:<scope>:<id>` | another memory | it is there |
+| `pr:https://github.com/acme/shop/pull/12` | a pull request, stored as given | never checked |
+
+- **Paths** are relative to the workspace root (also when you run brok in a
+  subfolder), with `/`. A global or vault memory is read against the workspace
+  you are in.
+- **Stored in the file:** one line each, `<type>:<target>`, and for files and
+  symbols a fingerprint after a space, `@sha256:<hex>` (the file, line ends
+  aside) or `@def-sha256:<hex>` (the definition). Never any content. A symbol
+  you name alone gets the path of its file when only one defines it. There is no
+  fingerprint of a credential file (`.env`, keys), nor, in a shared memory, of a
+  file git ignores.
+- **State**, worked out each time and never stored: `resolved`, `moved` (found
+  elsewhere: a renamed file with the same content, a symbol in another file, a
+  memory now in another scope) or `unresolved` (with why). `changed since
+  linked` means the content no longer matches the fingerprint. Nothing is ever
+  removed for you. Line numbers of a `file` reference are not followed.
+- **The index** (`brok index`, or `brok run`) is needed to find what moved, and
+  to find a symbol named without its file. Without one, or before it sees a
+  change, those read as `unresolved`; files and symbols with a path are still
+  checked in the working tree. Builds without syntax-aware chunking recognize
+  definitions by patterns.
+
+`brok memory show` and `search`, `brok search` (on memory hits) and the MCP
+tools show each reference with its state;
+[`--json`](integrations.md#editors-and-scripts-json-output) carries it too,
+except `memory list`.
+
+**Where brok looks.** Evidence comes with a clone and from agents, so it is not
+trusted: only inside the workspace of the memory (for a [linked
+workspace](#linked-workspaces) or a member, only inside theirs), never through a
+link that leads out, never in `.git` or `.brokspace`, and a credential file is
+not read. A shared memory refers only to shared memories. One memory holds 32
+references, and one command checks 200 at most.
 
 ### Files brok does not rewrite
 
