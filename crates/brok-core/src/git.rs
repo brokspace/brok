@@ -150,6 +150,76 @@ pub fn commits_off_branch(dir: &Path, hashes: &[&str]) -> Option<Vec<Option<bool
     Some(ids.iter().map(|id| id.as_ref().map(|id| outside.contains(id))).collect())
 }
 
+/// A commit of the history of the current branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Commit {
+    /// Abbreviated hash.
+    pub id: String,
+    /// Committer date, `YYYY-MM-DD`.
+    pub date: String,
+    /// First line of the message, as written: untrusted text.
+    pub subject: String,
+    /// Paths it changed, relative to the work tree, with `/`.
+    pub files: Vec<String>,
+}
+
+/// Most of the output of `git log` read by [`recent_commits`].
+const MAX_LOG_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The last `count` commits of the current branch (merges left out), newest
+/// first, of the work tree `top` (see [`work_tree`]). `None` when git does not
+/// answer: no repository, no commit yet. Nothing of the repository's
+/// configuration is run to answer, and nothing is fetched. A very large answer
+/// is cut.
+pub fn recent_commits(top: &Path, count: usize) -> Option<Vec<Commit>> {
+    use std::io::Read as _;
+    let mut child = checking(top)
+        // No transport at all, so that no object can be asked of a remote.
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .args(["log", "--no-merges", "--no-renames", "--no-show-signature", "--no-ext-diff", "--no-textconv"])
+        .args(["--no-notes", "--no-decorate", "-z", "--name-only", "--format=%x00%x00%h%x00%cs%x00%s%x00"])
+        .arg(format!("--max-count={count}"))
+        .args(["HEAD", "--"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut out = Vec::new();
+    let read = child.stdout.take()?.take(MAX_LOG_BYTES).read_to_end(&mut out);
+    let cut = out.len() as u64 >= MAX_LOG_BYTES;
+    if cut {
+        let _ = child.kill();
+    }
+    let ok = child.wait().ok()?.success();
+    (read.is_ok() && (ok || cut)).then(|| parse_log(&String::from_utf8_lossy(&out)))
+}
+
+/// Reads what [`recent_commits`] asks for. NUL cannot be in a hash, a date, a
+/// message or a path, so nothing a commit says can pass for another one.
+fn parse_log(out: &str) -> Vec<Commit> {
+    let mut fields = out.split('\0').peekable();
+    let mut commits = Vec::new();
+    loop {
+        while fields.peek() == Some(&"") {
+            fields.next();
+        }
+        let (Some(id), Some(date), Some(subject)) = (fields.next(), fields.next(), fields.next()) else { break };
+        let mut files = Vec::new();
+        while fields.peek() == Some(&"") {
+            fields.next();
+        }
+        // The first path follows the line break that ends the header.
+        if let Some(first) = fields.peek().and_then(|field| field.strip_prefix('\n')) {
+            files.push(first.to_owned());
+            fields.next();
+            files.extend(std::iter::from_fn(|| fields.next_if(|field| !field.is_empty())).map(str::to_owned));
+        }
+        commits.push(Commit { id: id.to_owned(), date: date.to_owned(), subject: subject.to_owned(), files });
+    }
+    commits
+}
+
 /// The standard output of a check about the repository of the work tree `top`.
 fn answer(top: &Path, command: &[&str], args: &[&str]) -> Option<String> {
     let output = checking(top).args(command).args(args).stderr(Stdio::null()).output().ok()?;
@@ -295,6 +365,32 @@ mod tests {
         std::fs::create_dir_all(root.join("web")).unwrap();
         std::fs::write(root.join("web/.git"), "gitdir: ../.git/modules/web").unwrap(); // submodule style
         assert_eq!(nested_repositories(root, 4), vec!["api", "libs/ui", "libs/ui/vendor-x", "web"]);
+    }
+
+    #[test]
+    fn reads_recent_commits() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run(root, &["init", "-q"]).unwrap();
+        assert_eq!(recent_commits(root, 10), None, "no commit yet");
+        let commit = |message: &str, more: &[&str]| {
+            let who = ["-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false"];
+            run(root, &[&who[..], &["commit", "-q", "--cleanup=verbatim", "-m", message], more].concat()).unwrap();
+        };
+        std::fs::write(root.join("a b.txt"), "1").unwrap();
+        std::fs::write(root.join("c.txt"), "1").unwrap();
+        run(root, &["add", "-A"]).unwrap();
+        commit("first\n\nwith a body", &[]);
+        commit("empty one", &["--allow-empty"]);
+        std::fs::write(root.join("c.txt"), "2").unwrap();
+        run(root, &["add", "-A"]).unwrap();
+        commit("third", &[]);
+        let found = recent_commits(root, 10).unwrap();
+        let said: Vec<(&str, Vec<&str>)> =
+            found.iter().map(|c| (c.subject.as_str(), c.files.iter().map(String::as_str).collect())).collect();
+        assert_eq!(said, [("third", vec!["c.txt"]), ("empty one", vec![]), ("first", vec!["a b.txt", "c.txt"])]);
+        assert!(found.iter().all(|c| c.date.len() == 10 && c.id.len() >= 4));
+        assert_eq!(recent_commits(root, 1).unwrap().len(), 1);
     }
 
     #[test]

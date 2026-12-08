@@ -527,7 +527,7 @@ fn broad(link: &Evidence) -> Evidence {
 
 /// Whether `link` is about what `wanted` names: where it says it is, or where it
 /// was found.
-fn touches(link: &Evidence, wanted: &Evidence) -> bool {
+pub(crate) fn touches(link: &Evidence, wanted: &Evidence) -> bool {
     let (path, fragment) = link.parts();
     let found = link.resolution.path.as_deref();
     let (wanted_path, wanted_fragment) = wanted.parts();
