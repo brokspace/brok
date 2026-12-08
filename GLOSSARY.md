@@ -115,6 +115,30 @@ _Avoid_: mode, collaboration mode (the 0.21.0 name), role
 **MCP server**:
 `brok mcp`, the stdio Model Context Protocol server that exposes **Hybrid search** and workspace status to coding agents as tools.
 
+### Memory
+
+**Evidence**:
+A typed reference from a memory to what it is about (file, symbol, commit, pull request, test, document or another memory). It holds no content; whether it still resolves is worked out when reading (see [docs/memory.md](docs/memory.md#evidence)).
+_Avoid_: "link" (that is a linked workspace)
+
+**Review signal**:
+A reason to look at a memory again (superseded, marked, evidence gone or changed, commit off the branch, not verified for long), worked out when reading and never stored. What the user dismisses or confirms is kept in their configuration directory (see [docs/memory.md](docs/memory.md#review)).
+_Avoid_: "review" alone for this (that is `brok review`, of a pull request)
+
+**Decision**:
+What was decided and why: a memory of kind `decision`, or an **ADR** file. Both are explored with `brok memory decisions`; there is no separate decision store.
+
+**Context Pack**:
+What bears on one task, collected within a size limit from the index, memories, ADRs and git, each item with its source, **Evidence** and standing. Built by `brok pack` or `brok_pack`, with no model; it is not stored.
+_Avoid_: "context" alone, "bundle"
+
+**Timeline**:
+How a workspace evolved, newest first: **Decisions** and other knowledge, and the commits and pull requests behind them, each entry with its sources. Shown by `brok timeline` or `brok_timeline`; a view over the files and the git history, not a stored event log.
+_Avoid_: "history" alone (that is git's), "activity" (that is metrics)
+
+**ADR**:
+An architecture decision record: a Markdown file in the project (`docs/adr/NNNN-title.md`). The file is the source of truth; brok reads it and never writes it.
+
 ## Relationships
 
 - A **Workspace** has one **Brokspace dir** and one **Index**.

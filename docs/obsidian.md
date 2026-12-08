@@ -85,7 +85,7 @@ Every note brok writes to the vault also gets, when there is something to say:
 | Property | Content |
 |---|---|
 | `related` | Up to 5 `[[wikilinks]]` to memories in the folder whose title the note mentions, or that share two tags. Obsidian draws them in the graph. Links are made when a note is written, toward notes that already exist. |
-| `files` | Workspace files the text mentions (`src/auth.rs`), for Dataview. |
+| `files` | Workspace files of the note, for Dataview: those of its [evidence](memory.md#evidence) first, then those the text mentions (`src/auth.rs`). Derived: edit `brok_evidence`, not this list. |
 
 To bring the memories you already have into the vault:
 

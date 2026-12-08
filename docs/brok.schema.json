@@ -367,6 +367,16 @@
       "additionalProperties": false,
       "description": "`memory:` section.",
       "properties": {
+        "adr_folders": {
+          "description": "Folders of the project whose architecture decision records `brok memory\ndecisions` reads, relative to the workspace root. Absent reads\n`docs/adr`, `doc/adr` and `docs/decisions`; an empty list reads none.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "enabled": {
           "default": true,
           "description": "Search memories and let tools save them.",
@@ -387,6 +397,15 @@
             "search": "folder"
           },
           "description": "An Obsidian vault used as one more memory store (the `obsidian` scope)."
+        },
+        "review_after": {
+          "description": "Days after which a memory that was neither written nor checked is\nreported by `brok memory review`. Absent is 180; 0 turns it off.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "sessions": {
           "default": true,

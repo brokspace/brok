@@ -77,7 +77,7 @@ to these files out of what the model sees, and say so. After upgrading from brok
 |---|---|---|
 | `include` | `["**/*"]` | Globs (relative to the workspace root) of files to index. |
 | `exclude` | `.git`, `.brokspace`, `target`, `node_modules`, `dist`, `build`, lock files (`*.lock`, `pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`, `go.sum`), `*.min.js` | Globs to skip. `.gitignore` files are always honored on top of this. |
-| `max_file_kb` | `512` | Larger files are skipped. Binary files (NUL bytes) and non UTF-8 files are always skipped. |
+| `max_file_kb` | `512` | Larger files are skipped. Binary files (NUL bytes) and non UTF-8 files are always skipped, and symbolic links are never followed. |
 | `max_chunk_lines` | `120` | A syntactic unit longer than this is split: containers into members, other nodes at line boundaries. |
 | `store` | `auto` | `auto` (a new index uses the built-in store, `arrow`; an index made with LanceDB keeps it while this build has it), `lancedb` (needs a build with LanceDB: `cargo install brok-cli --features lancedb`) or `arrow` (memory-mapped Arrow IPC, exact vector search, up to about 100 000 chunks). |
 | `low_priority` | `true` | Background indexing (reading, chunking, embedding) runs on its own threads at low OS priority: nice 10 and best-effort I/O level 7 on Linux, background QoS on macOS, below normal on Windows. Searches keep normal priority. `false` turns it off. |
@@ -134,6 +134,8 @@ levels reads a user configuration holding one as unreadable and ignores it.
 | `obsidian.names` | `id` | `title` names new notes after their title (`Use Redis.md`). See [obsidian.md](obsidian.md#readable-names-links-and-export). |
 | `obsidian.read_only` | `false` | Never write into the vault, for a mirrored copy. Needs `search: vault`. |
 | `obsidian.exclude` | `[]` | Folders, files or globs of the vault never searched. |
+| `adr_folders` | `docs/adr`, `doc/adr`, `docs/decisions` | Folders of the project whose ADR files `brok memory decisions` reads, relative to the workspace root; `[]` reads none. See [ADR files](memory.md#adr-files). An older brok refuses a `brok.yml` with this key. |
+| `review_after` | `180` | Days after which a memory that was neither written nor checked is up for [review](memory.md#review); `0` turns it off. An older brok refuses a `brok.yml` with this key. |
 
 See [memory.md](memory.md) for where memories live and how they are captured.
 

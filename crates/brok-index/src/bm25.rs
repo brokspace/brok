@@ -154,6 +154,12 @@ impl Bm25Index {
         (found, total)
     }
 
+    /// Ids of the live chunks of `path`, in the order they were indexed.
+    pub fn of_path(&self, path: &str) -> Vec<String> {
+        let live = |slot: &u32| Some(&self.docs[*slot as usize]).filter(|doc| doc.live).map(|doc| doc.chunk_id.clone());
+        self.by_path.get(path).into_iter().flatten().filter_map(live).collect()
+    }
+
     /// Top `k` chunk ids for `query`, best first.
     pub fn search(&self, query: &str, k: usize) -> Vec<(String, f32)> {
         let (_, ranked) = self.score(query, k);

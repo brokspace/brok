@@ -369,7 +369,7 @@ fn collect(dir: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
 }
 
 /// The workspace as one directory, however it was reached.
-fn key(root: &Path) -> String {
+pub(crate) fn key(root: &Path) -> String {
     crate::workspace::dunce_canonicalize(root).unwrap_or_else(|_| root.to_path_buf()).to_string_lossy().into_owned()
 }
 

@@ -48,14 +48,14 @@ const MAX_CANDIDATES: usize = 200;
 const FIRST_DEFINITIONS: usize = 2;
 const FIRST_TESTS: usize = 2;
 /// Lines of a definition's excerpt.
-const DEFINITION_LINES: usize = 40;
+pub(crate) const DEFINITION_LINES: usize = 40;
 /// Lines of a reference's excerpt, and characters per line.
 const REFERENCE_LINES: usize = 3;
 const LINE_CHARS: usize = 200;
 /// Bytes of one excerpt.
 const MAX_EXCERPT_BYTES: usize = 2_048;
 /// Names shorter than this are too common to look up.
-const MIN_NAME: usize = 3;
+pub(crate) const MIN_NAME: usize = 3;
 
 /// A file of the reviewed change, with paths relative to the workspace root.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -122,16 +122,17 @@ pub fn unavailable(basis: ContextBasis, limits: &ReviewContextConfig, notes: Vec
     }
 }
 
-/// The partitions of the index, read only, and how they see the disk.
-struct View {
-    root: std::path::PathBuf,
-    parts: Vec<PartitionIndex>,
-    filter: FileFilter,
-    exclude: GlobSet,
-    max_file_bytes: u64,
+/// The partitions of an index, read only, and how they see the disk. Context
+/// Packs ([`crate::pack`]) look things up the same way.
+pub(crate) struct View<'a> {
+    pub(crate) root: std::path::PathBuf,
+    pub(crate) parts: &'a [PartitionIndex],
+    pub(crate) filter: FileFilter,
+    pub(crate) exclude: GlobSet,
+    pub(crate) max_file_bytes: u64,
 }
 
-impl View {
+impl View<'_> {
     fn record(&self, rel: &str) -> Option<&crate::partition_index::FileRecord> {
         self.parts.iter().find_map(|part| part.files().get(rel))
     }
@@ -139,7 +140,7 @@ impl View {
     /// Whether the index entry of `rel` is what is on disk now. A file that
     /// is neither indexed nor on disk is current; one on disk that the index
     /// would not take (excluded, too large, binary) too.
-    fn current(&self, rel: &str, binary: bool) -> bool {
+    pub(crate) fn current(&self, rel: &str, binary: bool) -> bool {
         match (self.record(rel), on_disk(&self.root, rel)) {
             (Some(record), Some((size, modified))) if record.size == size && record.modified == modified => true,
             // Same size, other time (a checkout rewrites files): compare the content.
@@ -157,18 +158,20 @@ impl View {
 
     /// Whether chunks of `rel` may be context: allowed by the index settings
     /// and `review.context.exclude`, and a path the report can hold.
-    fn usable(&self, rel: &str) -> bool {
+    pub(crate) fn usable(&self, rel: &str) -> bool {
         is_inside(rel) && self.filter.allows(rel) && !self.exclude.is_match(rel)
     }
 }
 
 /// Size and modification time (ns since the epoch, as the indexer records
-/// it) of a regular file inside `root`; never follows a symbolic link.
+/// it) of a regular file inside `root`; never follows a symbolic link, in the
+/// file or a folder on the way to it.
 fn on_disk(root: &Path, rel: &str) -> Option<(u64, u64)> {
     if !is_inside(rel) {
         return None;
     }
-    let meta = std::fs::symlink_metadata(root.join(rel)).ok().filter(std::fs::Metadata::is_file)?;
+    let meta =
+        brok_core::fsutil::metadata_without_links(root, &root.join(rel)).ok().filter(std::fs::Metadata::is_file)?;
     let modified = meta
         .modified()
         .ok()
@@ -178,13 +181,31 @@ fn on_disk(root: &Path, rel: &str) -> Option<(u64, u64)> {
 }
 
 /// A relative path with `/` that cannot leave the folder it is joined to.
-fn is_inside(rel: &str) -> bool {
+pub(crate) fn is_inside(rel: &str) -> bool {
     !rel.is_empty()
         && !rel.starts_with('/')
         && !rel.contains('\\')
         && rel.as_bytes().get(1) != Some(&b':')
         && !rel.chars().any(char::is_control)
         && rel.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+/// The indexed partitions of `workspace`, read only, and a note for each one
+/// that could not be read.
+pub(crate) async fn open_partitions(workspace: &Workspace) -> (Vec<PartitionIndex>, Vec<String>) {
+    let (paths, config) = (workspace.paths(), workspace.config());
+    let mut parts = Vec::new();
+    let mut failed = Vec::new();
+    for partition in PartitionMap::discover(workspace.root(), config.workspace.submodules).iter() {
+        if !partition.database_dir(paths).exists() {
+            continue;
+        }
+        match PartitionIndex::open(paths, partition.clone(), config.index.store, None, false).await {
+            Ok(part) => parts.push(part),
+            Err(e) => failed.push(format!("partition `{}` could not be read: {e:#}", partition.id)),
+        }
+    }
+    (parts, failed)
 }
 
 async fn lookup(
@@ -203,18 +224,10 @@ async fn lookup(
         );
         return Ok(());
     }
-    let mut parts = Vec::new();
-    for partition in PartitionMap::discover(workspace.root(), config.workspace.submodules).iter() {
-        if !partition.database_dir(paths).exists() {
-            continue;
-        }
-        match PartitionIndex::open(paths, partition.clone(), config.index.store, None, false).await {
-            Ok(part) => parts.push(part),
-            Err(e) => {
-                context.status = ContextStatus::Partial;
-                context.notes.push(format!("partition `{}` could not be read: {e:#}", partition.id));
-            }
-        }
+    let (parts, failed) = open_partitions(workspace).await;
+    for note in failed {
+        context.status = ContextStatus::Partial;
+        context.notes.push(note);
     }
     if parts.iter().all(|part| part.files().is_empty()) {
         context.status = ContextStatus::Unavailable;
@@ -227,7 +240,7 @@ async fn lookup(
     }
     let view = View {
         root: workspace.root().to_path_buf(),
-        parts,
+        parts: &parts,
         filter: FileFilter::new(&config.index)?,
         exclude: exclude.build()?,
         max_file_bytes: config.index.max_file_kb.saturating_mul(1024),
@@ -292,37 +305,23 @@ async fn lookup(
             break;
         }
         context.symbols.push((*name).to_owned());
-        let term = Bm25Index::term_of(name).expect("names without a term were left out above");
-        let mut chunks: Vec<Chunk> = Vec::new();
-        let mut unread = 0;
-        for part in &view.parts {
-            let (ids, total) = part.bm25.with_term(&term, MAX_CANDIDATES);
-            unread += total - ids.len();
-            let ids: Vec<String> = ids.into_iter().filter(|(_, path)| view.usable(path)).map(|(id, _)| id).collect();
-            chunks.extend(part.store.get(&ids).await?);
-        }
+        let (mentioned, unread) = mentions(&view, name).await?;
         if unread > 0 {
             context.status = ContextStatus::Partial;
             context.omitted += u32::try_from(unread).unwrap_or(u32::MAX);
             context.notes.push(format!("`{name}` is in more than {MAX_CANDIDATES} chunks; the others were not read"));
         }
-        chunks.sort_by(|a, b| (&a.path, a.start_line, &a.id).cmp(&(&b.path, b.start_line, &b.id)));
         let mut items = Vec::new();
-        let mut definitions: HashSet<String> = HashSet::new();
-        for chunk in chunks {
-            let Some(mut item) = classify(&chunk, name) else { continue };
-            // A long definition is cut in pieces: keep its first.
-            if item.kind == ContextKind::Definition && !definitions.insert(chunk.path.clone()) {
+        for (id, mut item) in mentioned {
+            if !seen.insert(id) {
                 continue;
             }
-            if !seen.insert(chunk.id.clone()) {
-                continue;
-            }
-            item.in_diff = changed.contains(chunk.path.as_str());
-            let current = !stale.contains(&chunk.path) && view.current(&chunk.path, false);
+            let path = item.location.path.clone();
+            item.in_diff = changed.contains(path.as_str());
+            let current = !stale.contains(&path) && view.current(&path, false);
             if !current {
                 item.stale = true;
-                stale.insert(chunk.path.clone());
+                stale.insert(path);
             }
             if !current || (item.in_diff && request.basis != ContextBasis::WorkingTree) {
                 item.location.start_line = None;
@@ -381,6 +380,32 @@ async fn lookup(
         );
     }
     Ok(())
+}
+
+/// What the chunks holding `name` are to it, in the order of their paths, each
+/// with its chunk id, and how many chunks were over the cap and not read.
+pub(crate) async fn mentions(view: &View<'_>, name: &str) -> Result<(Vec<(String, ContextItem)>, usize)> {
+    let Some(term) = Bm25Index::term_of(name) else { return Ok((Vec::new(), 0)) };
+    let mut chunks: Vec<Chunk> = Vec::new();
+    let mut unread = 0;
+    for part in view.parts {
+        let (ids, total) = part.bm25.with_term(&term, MAX_CANDIDATES);
+        unread += total - ids.len();
+        let ids: Vec<String> = ids.into_iter().filter(|(_, path)| view.usable(path)).map(|(id, _)| id).collect();
+        chunks.extend(part.store.get(&ids).await?);
+    }
+    chunks.sort_by(|a, b| (&a.path, a.start_line, &a.id).cmp(&(&b.path, b.start_line, &b.id)));
+    let mut definitions: HashSet<String> = HashSet::new();
+    let mut found = Vec::new();
+    for chunk in chunks {
+        let Some(item) = classify(&chunk, name) else { continue };
+        // A long definition is cut in pieces: keep its first.
+        if item.kind == ContextKind::Definition && !definitions.insert(chunk.path.clone()) {
+            continue;
+        }
+        found.push((chunk.id, item));
+    }
+    Ok((found, unread))
 }
 
 /// Definitions first, then tests, then references (places outside the diff
@@ -474,7 +499,7 @@ fn has_word(line: &str, name: &str) -> bool {
 }
 
 /// Secrets masked, then cut to [`MAX_EXCERPT_BYTES`] on a character boundary.
-fn excerpt_of(text: &str) -> String {
+pub(crate) fn excerpt_of(text: &str) -> String {
     let masked = mask_secrets(text);
     if masked.len() <= MAX_EXCERPT_BYTES {
         return masked;

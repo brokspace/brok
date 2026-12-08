@@ -6,6 +6,40 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `brok timeline` shows how a project evolved, newest first: when decisions and other knowledge were written, confirmed or replaced, status changes of ADR files and shared memories, and the commits and pull requests behind them, filtered with `--since`, `--until`, `--path` and `--kind`. A decision and the commits that carry it are one entry, and every entry names its sources. It reads memories, ADR files and local git only (the newest 2,000 commits of each repository, `--max-commits`), names no author and never reads session records. `--json` is the contract for editors and agents. See [memory.md](docs/memory.md#timeline) ([#374](https://github.com/brokspace/brok/issues/374)).
+- MCP tool `brok_timeline`, which returns the JSON of `brok timeline` ([#374](https://github.com/brokspace/brok/issues/374)).
+- The source-control contract lists history (`history` and `contents_at`, [ADR 0015](docs/adr/0015-provider-registry-and-source-control-contract.md)); a provider without it answers `Unsupported` ([#374](https://github.com/brokspace/brok/issues/374)).
+
+## [0.24.0] - 2026-12-08
+
+### Security
+
+- Indexing a changed file followed symbolic links, which indexing the whole workspace does not. With `brok run` active, a pull or checkout that brought a link, or turned a folder into one, put the file it points to in the index, from anywhere on your machine, and search, models and agents got its text. The check for credential files saw only the name of the link, so a link inside the project also exposed files such as an untracked `.env`. Links are now followed by neither, and a path outside the workspace is not read (GHSA-5hxf-mhjh-p73p).
+- A shared memory (`.brokspace-memory/`), or a note of an Obsidian vault inside the project, that is a link could name any file of the project, such as an untracked `.env` or `.git/config`, which memory search then returned. A linked memory is now read only when it names another Markdown file that is not a credential file (GHSA-5hxf-mhjh-p73p).
+
+**After upgrading:** if you ran brok in a repository you did not write, look for links in it (`git ls-files -s | grep '^120000'`) and run `brok index --rebuild`, also in linked workspaces and members. If you mirror the index to object storage or Git LFS, check what was copied there. Replace any key or token that a link named. Update brok-agent too, whose pre-indexation review followed the same links (GHSA-35jm-f3vx-v38w).
+
+### Added
+
+- `brok pack <task>` builds a Context Pack: the code and documents, decisions with their evidence, conventions, risks, items that need review and recent commits that bear on one task, with `--path`, `--symbol`, `--max-tokens` (6000 by default) and `--max-bytes`. It reads the index, memories, ADR files and git, with no model or network, says what it left out and when the index is missing or out of date, and gives the same pack for the same input. Each item names its source, standing and status. `--json` is the contract for editors and agents. See [memory.md](docs/memory.md#context-packs) ([#372](https://github.com/brokspace/brok/issues/372)).
+- MCP tool `brok_pack`, which returns the text of a Context Pack, and a `brok-context` skill that starts a task with it ([#372](https://github.com/brokspace/brok/issues/372)).
+- Evidence links from memories to code, commits and documents ([ADR 0027](docs/adr/0027-engineering-knowledge-model.md)), in every scope: `brok memory add --evidence src/auth.rs:10-40 --evidence symbol:verify_token`, `brok memory link <id> <evidence>...` (`--remove` takes them away) and `evidence` on `brok_memory_save`. Types are `file`, `symbol`, `commit`, `pr`, `test`, `doc` and `memory`. A file keeps the reference and a fingerprint, never content. See [memory.md](docs/memory.md#evidence) ([#370](https://github.com/brokspace/brok/issues/370)).
+- `brok memory decisions` explores why the code is the way it is: `decision` memories and the project's ADR files (`docs/adr/`, `doc/adr/`, `docs/decisions/`, or `memory.adr_folders` in `brok.yml`) as one list, with `search <topic>`, `show <id>`, and filters by `--tag`, `--scope`, `--status` and `--evidence` (what was decided about a file, symbol or commit). `show` gives the text, alternatives, status, what replaced it, related decisions, evidence with its state and the decisions about the same things. See [memory.md](docs/memory.md#decisions) ([#371](https://github.com/brokspace/brok/issues/371)).
+- ADR files are read as read-only decisions of standing `repository` (proposed and rejected ones are suggestions): `Status:` lines, `## Status` sections and front matter, with `Superseded by` and `Supersedes`. A file brok cannot read is skipped with a warning, and no ADR can retire a memory ([#371](https://github.com/brokspace/brok/issues/371)).
+- MCP tool `brok_decisions`, which returns the JSON of `brok memory decisions` ([#371](https://github.com/brokspace/brok/issues/371)).
+- `brok memory review` lists the memories that may be out of date and why: linked evidence changed or gone, a commit that is not on the current branch, replaced by another memory, marked, or neither written nor checked for `memory.review_after` days (180 by default, `0` turns it off; an older brok refuses a `brok.yml` with the key). Nothing is rewritten. Search results, `brok ask`, `show` and the MCP tools mark them `needs-review`, `stale` or `superseded`, so memories older than 180 days now show as `needs-review`. See [memory.md](docs/memory.md#review) ([#373](https://github.com/brokspace/brok/issues/373)).
+- `brok memory dismiss <id>` stops reporting what you were shown until it changes again, and `brok memory mark <id> needs-review|stale|superseded|active` states a status in the file. Dismissals and your own checks are kept in your configuration directory, never in the repository, and there is no MCP tool for them ([#373](https://github.com/brokspace/brok/issues/373)).
+- MCP tool `brok_memory_review`, read only, which returns the JSON of `brok memory review` ([#373](https://github.com/brokspace/brok/issues/373)).
+- Reading looks each reference up and says `resolved`, `moved` (a renamed file or a symbol in another file, found through the index) or `unresolved`, and whether it changed since it was linked; nothing is removed from the file. `brok memory show` and `search`, `brok search` and the MCP tools show it, and `--json` carries it in `evidence[]`. Evidence is looked up only inside the workspace its memory belongs to ([#370](https://github.com/brokspace/brok/issues/370)).
+
+### Changed
+
+- The `files` property of Obsidian notes lists the files of the evidence first, then those the text mentions ([#370](https://github.com/brokspace/brok/issues/370)).
+- In `brok memory show` and MCP answers each piece of evidence is on its own `evidence:` line, without the fingerprint (`--json` has it) ([#370](https://github.com/brokspace/brok/issues/370)).
+- `brok memory confirm` also shows why a memory is up for review, removes a `brok_status` of `needs-review` or `stale`, and renews the fingerprint of evidence that changed ([#373](https://github.com/brokspace/brok/issues/373)).
+
 ## [0.23.0] - 2026-12-08
 
 ### Security

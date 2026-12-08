@@ -13,18 +13,20 @@
 //! line of its content. Which items replace which is worked out per workspace,
 //! and what comes from a linked workspace or a member is never confirmed here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 use brok_core::isolation::Isolation;
-use brok_core::knowledge::{Knowledge, relate};
+use brok_core::knowledge::{Evidence, Knowledge, relate};
 use brok_core::memory::{Kind, Memory, Scope, is_within, load_dir, obsidian_vault, place};
 use brok_core::{Link, MemoryDirs, Workspace};
 use brok_sdk::payload::SearchHit;
 
 use crate::bm25::Bm25Index;
+use crate::evidence::{Budget, Resolver};
+use crate::signals::Assessor;
 use crate::vault::Vault;
 
 /// Characters of a memory returned in a search hit.
@@ -52,6 +54,8 @@ pub(crate) struct Entry {
     pub(crate) memory: Memory,
     pub(crate) origin: Option<String>,
     pub(crate) path: String,
+    /// A memory of this workspace's own folders: the ones that are reviewed.
+    pub(crate) mine: bool,
 }
 
 struct Loaded {
@@ -158,7 +162,7 @@ impl Sources {
                 };
                 let path = brok_core::fsutil::to_workspace_relative(root, &workspace.paths().config_file)
                     .unwrap_or_else(|| ".brokspace/brok.yml".into());
-                link_entries.push(Entry { memory, origin: Some(link.name.clone()), path });
+                link_entries.push(Entry { memory, origin: Some(link.name.clone()), path, mine: false });
             }
         }
         let vault = obsidian_vault(workspace.paths(), workspace.config()).map(|root| {
@@ -185,9 +189,12 @@ fn isolation_of(workspace: &Workspace, links: &[(Link, String)]) -> Vec<bool> {
 
 impl MemorySearch {
     /// The best memories for `query`, scored by their relevance (0 to 1,
-    /// see `Bm25Index::search_relevance`).
+    /// see `Bm25Index::search_relevance`). Those that should be reviewed say
+    /// so, from a quick look at what they are linked to.
     pub(crate) fn search(&self, query: &str, limit: usize) -> Vec<SearchHit> {
-        self.search_detailed(query, limit).into_iter().map(|(hit, _)| hit).collect()
+        let mut found = self.search_detailed(query, limit);
+        self.check(&mut found, true);
+        found.into_iter().map(|(hit, _)| hit).collect()
     }
 
     /// [`Self::search`], with the knowledge fields of each hit.
@@ -212,6 +219,83 @@ impl MemorySearch {
                 Some((hit(entry, relevance), entry.memory.knowledge.clone()))
             })
             .collect()
+    }
+
+    /// Every knowledge item that is searched (no sessions, linked workspace
+    /// descriptions or other notes of a vault), in an order that does not
+    /// depend on how folders are listed.
+    pub(crate) fn items(&self) -> Vec<Entry> {
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let stamp = state.sources.stamp();
+        let loaded = state.sources.load(stamp);
+        let mut items: Vec<Entry> =
+            loaded.entries.iter().filter(|entry| entry.memory.knowledge.standing.is_some()).cloned().collect();
+        items.sort_by_cached_key(chunk_id);
+        state.loaded = Some(loaded);
+        items
+    }
+
+    /// The knowledge of each of `entries` (from [`Self::items`]) with its
+    /// evidence looked up and, for those of this workspace, what should be
+    /// reviewed. Evidence is checked in the order given.
+    pub(crate) fn assess(&self, entries: &[&Entry]) -> Vec<Knowledge> {
+        let mut found: Vec<(SearchHit, Knowledge)> =
+            entries.iter().map(|entry| (hit(entry, 0.0), entry.memory.knowledge.clone())).collect();
+        self.check(&mut found, false);
+        found.into_iter().map(|(_, knowledge)| knowledge).collect()
+    }
+
+    /// Looks up the evidence of `found`, each in the workspace its memory
+    /// belongs to, and marks those of this workspace that should be reviewed.
+    /// Only what was found is looked at. A `quick` check is for the memories of
+    /// this workspace, without the index.
+    fn check(&self, found: &mut [(SearchHit, Knowledge)], quick: bool) {
+        let guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(loaded) = guard.loaded.as_ref() else { return };
+        if found.is_empty() {
+            return;
+        }
+        let mut budget = if quick { Budget::search() } else { Budget::default() };
+        let entries: HashMap<String, &Entry> = loaded.entries.iter().map(|e| (chunk_id(e), e)).collect();
+        let mut origins: BTreeMap<Option<&str>, Vec<(Scope, &mut Vec<Evidence>)>> = BTreeMap::new();
+        for (hit, knowledge) in found.iter_mut() {
+            let Some(entry) = entries.get(&hit.chunk_id).filter(|_| !knowledge.evidence.is_empty()) else { continue };
+            if quick && !entry.mine {
+                continue;
+            }
+            let items = origins.entry(entry.origin.as_deref()).or_default();
+            items.push((entry.memory.scope, &mut knowledge.evidence));
+        }
+        for (origin, items) in origins {
+            let known = loaded
+                .entries
+                .iter()
+                .filter(|e| e.origin.as_deref() == origin && e.memory.knowledge.standing.is_some())
+                .map(|e| (e.memory.scope, e.memory.id.clone()))
+                .collect();
+            let mut resolver = match origin {
+                None if quick => Resolver::of(&self.workspace, known).without_index(),
+                None => Resolver::of(&self.workspace, known),
+                Some(name) => match self.links.iter().find(|(link, _)| link.name == name) {
+                    Some((link, prefix)) => Resolver::linked(&self.workspace, link, prefix, known),
+                    None => continue,
+                },
+            };
+            resolver.resolve(items, &mut budget);
+        }
+        if !self.workspace.config().memory.enabled {
+            return;
+        }
+        let assessor = Assessor::of(&self.workspace);
+        for (hit_found, knowledge) in found {
+            let Some(entry) = entries.get(&hit_found.chunk_id).filter(|entry| entry.mine) else { continue };
+            let mut memory = entry.memory.clone();
+            memory.knowledge = knowledge.clone();
+            assessor.apply(&mut memory, quick);
+            *knowledge = memory.knowledge.clone();
+            let score = hit_found.score;
+            *hit_found = hit(&Entry { memory, ..(*entry).clone() }, score);
+        }
     }
 }
 
@@ -244,7 +328,8 @@ impl Sources {
                 place(&mut memory, &folder.project);
                 let file = memory.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let path = format!("{}/{file}", folder.shown_as.trim_end_matches('/'));
-                entries.push(Entry { memory, origin: folder.origin.clone(), path });
+                let mine = folder.origin.is_none() && !self.visited;
+                entries.push(Entry { memory, origin: folder.origin.clone(), path, mine });
             }
         }
         // References stay inside their workspace.
@@ -262,7 +347,7 @@ impl Sources {
         if let Some(vault) = &self.vault {
             entries.extend(vault.load().into_iter().map(|(memory, relative)| {
                 let path = format!("{}/{relative}", vault.shown_as());
-                Entry { memory, origin: None, path }
+                Entry { memory, origin: None, path, mine: false }
             }));
         }
         entries.extend(self.links.iter().cloned());
@@ -301,7 +386,7 @@ pub(crate) fn hit(entry: &Entry, score: f32) -> SearchHit {
         signature.push_str(&format!(" · {cautions}"));
     }
     SearchHit {
-        chunk_id: format!("memory:{}:{}:{}", entry.origin.as_deref().unwrap_or(""), memory.scope.as_str(), memory.id),
+        chunk_id: chunk_id(entry),
         partition,
         path: entry.path.clone(),
         language: "markdown".into(),
@@ -315,6 +400,12 @@ pub(crate) fn hit(entry: &Entry, score: f32) -> SearchHit {
     }
 }
 
+/// The id of the hit of a memory.
+fn chunk_id(entry: &Entry) -> String {
+    let memory = &entry.memory;
+    format!("memory:{}:{}:{}", entry.origin.as_deref().unwrap_or(""), memory.scope.as_str(), memory.id)
+}
+
 /// A title that cannot start lines of its own in the text of a hit.
 fn one_line(text: &str) -> String {
     text.replace(char::is_control, " ")
@@ -323,13 +414,62 @@ fn one_line(text: &str) -> String {
 /// Searches the memories of `workspace` and of its linked workspaces,
 /// without opening the index (`brok memory search`).
 pub fn search_memories(workspace: &Workspace, query: &str, limit: usize) -> Vec<SearchHit> {
-    search_memories_detailed(workspace, query, limit).into_iter().map(|(hit, _)| hit).collect()
+    MemorySearch::new(workspace, &shown_links(workspace)).search(query, limit)
 }
 
 /// [`search_memories`], with the knowledge fields (standing, status, ...) of
-/// each hit, which [`SearchHit`] does not carry.
+/// each hit, which [`SearchHit`] does not carry. Its evidence is looked up.
 pub fn search_memories_detailed(workspace: &Workspace, query: &str, limit: usize) -> Vec<(SearchHit, Knowledge)> {
-    let links: Vec<(Link, String)> =
-        Link::all(workspace).into_iter().map(|link| (link.clone(), crate::links::prefix(&link, workspace))).collect();
-    MemorySearch::new(workspace, &links).search_detailed(query, limit)
+    let search = MemorySearch::new(workspace, &shown_links(workspace));
+    let mut found = search.search_detailed(query, limit);
+    search.check(&mut found, false);
+    found
+}
+
+/// The memory hits of a search of `workspace`, checked: each one that should be
+/// reviewed says so in its signature and content, and the evidence of those that
+/// have some is returned by [`SearchHit::chunk_id`]. [`SearchHit`] does not
+/// carry it, and the search may have run in another process.
+pub fn check_memory_hits(workspace: &Workspace, hits: &mut [SearchHit]) -> HashMap<String, Vec<Evidence>> {
+    let wanted: HashSet<&str> = hits.iter().filter(|h| h.kind == "memory").map(|h| h.chunk_id.as_str()).collect();
+    if wanted.is_empty() {
+        return HashMap::new();
+    }
+    let search = MemorySearch::new(workspace, &shown_links(workspace));
+    let mut found: Vec<(SearchHit, Knowledge)> = {
+        let mut state = search.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A whole vault is read again only for a hit that is not a memory file.
+        let vault = state.sources.vault.take();
+        let mut loaded = state.sources.load(Vec::new());
+        let ids: HashSet<String> = loaded.entries.iter().map(chunk_id).collect();
+        if vault.is_some() && !wanted.iter().all(|id| ids.contains(*id)) {
+            state.sources.vault = vault;
+            loaded = state.sources.load(Vec::new());
+        }
+        let found = loaded
+            .entries
+            .iter()
+            .filter(|e| wanted.contains(chunk_id(e).as_str()))
+            .map(|e| (hit(e, 0.0), e.memory.knowledge.clone()))
+            .collect();
+        state.loaded = Some(loaded);
+        found
+    };
+    search.check(&mut found, false);
+    let mut evidence = HashMap::new();
+    for (checked, knowledge) in found {
+        for hit in hits.iter_mut().filter(|hit| hit.chunk_id == checked.chunk_id) {
+            hit.signature.clone_from(&checked.signature);
+            hit.content.clone_from(&checked.content);
+            hit.end_line = checked.end_line;
+        }
+        if !knowledge.evidence.is_empty() {
+            evidence.insert(checked.chunk_id, knowledge.evidence);
+        }
+    }
+    evidence
+}
+
+pub(crate) fn shown_links(workspace: &Workspace) -> Vec<(Link, String)> {
+    Link::all(workspace).into_iter().map(|link| (link.clone(), crate::links::prefix(&link, workspace))).collect()
 }

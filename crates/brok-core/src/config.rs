@@ -329,11 +329,34 @@ pub struct MemoryConfig {
     pub global: bool,
     /// An Obsidian vault used as one more memory store (the `obsidian` scope).
     pub obsidian: ObsidianConfig,
+    /// Folders of the project whose architecture decision records `brok memory
+    /// decisions` reads, relative to the workspace root. Absent reads
+    /// `docs/adr`, `doc/adr` and `docs/decisions`; an empty list reads none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adr_folders: Option<Vec<String>>,
+    /// Days after which a memory that was neither written nor checked is
+    /// reported by `brok memory review`. Absent is 180; 0 turns it off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_after: Option<u32>,
+}
+
+impl MemoryConfig {
+    /// The review period in days, `None` when it is off.
+    pub fn review_after_days(&self) -> Option<u32> {
+        Some(self.review_after.unwrap_or(crate::signals::REVIEW_AFTER_DAYS)).filter(|days| *days > 0)
+    }
 }
 
 impl Default for MemoryConfig {
     fn default() -> Self {
-        Self { enabled: true, sessions: true, global: true, obsidian: ObsidianConfig::default() }
+        Self {
+            enabled: true,
+            sessions: true,
+            global: true,
+            obsidian: ObsidianConfig::default(),
+            adr_folders: None,
+            review_after: None,
+        }
     }
 }
 
@@ -1003,6 +1026,9 @@ impl BrokConfig {
         }
         if !(1..=3650).contains(&self.metrics.retention_days) {
             errors.push("metrics.retention_days must be between 1 and 3650".into());
+        }
+        if self.memory.review_after.is_some_and(|days| days > 36_500) {
+            errors.push("memory.review_after is a number of days, at most 36500 (0 turns it off)".into());
         }
         for (name, link) in &self.workspace.links {
             if !is_link_name(name) {

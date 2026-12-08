@@ -204,6 +204,41 @@ pub fn change_for_review(root: &Path) -> Result<impl FnOnce() -> Result<()>> {
     Ok(move || std::fs::write(&path, text).with_context(|| format!("write {}", path.display())))
 }
 
+/// Files the commits of [`add_history`] take turns changing.
+const HISTORY_FILES: usize = 20;
+
+/// Adds `commits` commits to the current branch, one a minute, each changing
+/// one of [`HISTORY_FILES`] files under `history/`, every tenth naming a pull
+/// request. Made with `git fast-import`, which writes no files: the work tree
+/// stays as it was.
+pub fn add_history(root: &Path, commits: usize) -> Result<()> {
+    let mut stream = String::new();
+    for i in 0..commits {
+        let named = if i % 10 == 0 { format!(" (#{i})") } else { String::new() };
+        let message = format!("chore: change {i}{named}");
+        let (time, file, content) = (1_700_000_000 + i * 60, i % HISTORY_FILES, format!("change {i}\n"));
+        let _ = write!(
+            stream,
+            "commit refs/heads/main\ncommitter bench <bench@example.invalid> {time} +0000\ndata {}\n{message}\n",
+            message.len()
+        );
+        if i == 0 {
+            stream.push_str("from refs/heads/main^0\n");
+        }
+        let _ = write!(stream, "M 100644 inline history/file_{file}.txt\ndata {}\n{content}\n", content.len());
+    }
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .context("run git (is it installed?)")?;
+    std::io::Write::write_all(&mut child.stdin.take().context("git's input")?, stream.as_bytes())?;
+    anyhow::ensure!(child.wait()?.success(), "git fast-import failed");
+    git(root, &["reset", "-q"])
+}
+
 fn write_sources(dir: &Path, count: usize, rng: &mut Rng, prefix: &str) -> Result<(usize, u64)> {
     let mut bytes = 0;
     for i in 0..count {
@@ -363,6 +398,15 @@ mod tests {
         assert_eq!(fa.files, 50);
         assert!(fa.bytes > 10_000);
         assert!(a.path().join(".git").is_dir());
+    }
+
+    #[test]
+    fn adds_history() {
+        let tmp = tempfile::tempdir().unwrap();
+        generate(tmp.path(), Size::Small, 0).unwrap();
+        add_history(tmp.path(), 25).unwrap();
+        let out = Command::new("git").arg("-C").arg(tmp.path()).args(["rev-list", "--count", "main"]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "26");
     }
 
     #[test]

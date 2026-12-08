@@ -5,6 +5,7 @@
 #![warn(missing_docs)]
 
 pub mod activity;
+pub mod adr;
 pub mod config;
 mod error;
 pub mod fsutil;
@@ -21,6 +22,7 @@ pub mod partition;
 pub mod provider;
 pub mod review;
 pub mod secrets;
+pub mod signals;
 pub mod state;
 pub mod trust;
 pub mod user;

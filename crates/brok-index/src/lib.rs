@@ -14,28 +14,49 @@
 pub mod bm25;
 pub mod chunk;
 pub mod context;
+mod decisions;
 pub mod embed;
+mod evidence;
 mod index;
 pub mod language;
 mod links;
 mod memory;
 mod os;
+mod pack;
 pub mod partition_index;
 mod priority;
 pub mod schema;
 mod search;
 pub mod service;
+mod signals;
 pub mod storage;
 pub mod store;
+mod timeline;
 mod vault;
 
 pub use context::{ChangedFile, ContextRequest, review_context, unavailable as unavailable_context};
+pub use decisions::{Decision, DecisionQuery, DecisionScope, Decisions, Sharing, decision, decisions, parse_status};
 pub use embed::{EmbedKind, Embedder, ModelFiles, load_embedder};
+pub use evidence::prepare_evidence;
 pub use index::{Access, EXACT_SEARCH_CHUNKS, Index, IndexReport, PartitionStatus, Progress, VectorBatch, VectorJob};
 pub use links::LinkStatus;
-pub use memory::{search_memories, search_memories_detailed};
+pub use memory::{check_memory_hits, search_memories, search_memories_detailed};
+pub use pack::{
+    ContextPack, DEFAULT_PACK_TOKENS, IndexStatus, Left, Omitted, PACK_BYTES, PACK_SCHEMA, PACK_TOKENS, PackIndex,
+    PackItem, PackLimits, PackRequest, Reason, Section, context_pack, estimate_tokens,
+};
 pub use partition_index::needs_conversion;
 pub use search::SearchQuery;
+pub use signals::{
+    Findings, ReviewItem, ReviewList, after_confirm, before_confirm, check_memories, dismiss_signals, needing_review,
+    restore_dismissed,
+};
+
+pub use timeline::{
+    DEFAULT_TIMELINE_COMMITS, DEFAULT_TIMELINE_ENTRIES, HistoryState, StatusChange, TIMELINE_COMMITS, TIMELINE_ENTRIES,
+    TIMELINE_KINDS, TIMELINE_SCHEMA, Timeline, TimelineEntry, TimelineHistory, TimelineRequest, TimelineSource,
+    timeline, timeline_with,
+};
 
 /// Names of the optional backends compiled into this build.
 pub fn compiled_features() -> Vec<&'static str> {

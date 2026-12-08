@@ -259,6 +259,71 @@ pub fn path_without_links(root: &Path, relative: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// What is at `path`, a file or folder under `root`, unless it or a folder on
+/// the way to it is a symbolic link (on Windows, also a junction), or it is not
+/// under `root` at all. This is what a walk that follows no links reaches, for
+/// code that is handed one path instead. `root` itself is the caller's choice
+/// and is not checked, so a project opened through a link works.
+///
+/// Unlike [`path_without_links`], any name the file system allows passes: it is
+/// for the files of a project, not for names written in a manifest.
+pub fn metadata_without_links(root: &Path, path: &Path) -> std::io::Result<std::fs::Metadata> {
+    let outside = || std::io::Error::other("is not inside its folder");
+    let mut at = root.to_path_buf();
+    let mut found = None;
+    for component in path.strip_prefix(root).map_err(|_| outside())?.components() {
+        let Component::Normal(part) = component else { return Err(outside()) };
+        if cfg!(windows) && !plain_name(&part.to_string_lossy()) {
+            return Err(outside());
+        }
+        at.push(part);
+        let metadata = std::fs::symlink_metadata(&at)?;
+        if metadata.file_type().is_symlink() {
+            return Err(std::io::Error::other("is behind a symbolic link, which brok does not follow"));
+        }
+        found = Some(metadata);
+    }
+    found.ok_or_else(outside)
+}
+
+/// Opens the regular file at `path` under `root` for reading, following no link
+/// ([`metadata_without_links`]). What was opened is compared with what is at
+/// the path afterwards, so a file that a checkout replaces by a link between
+/// the look and the open is not read through it.
+pub fn open_without_links(root: &Path, path: &Path) -> std::io::Result<std::fs::File> {
+    // Editors save by replacing the file: look again before giving up.
+    for _ in 0..3 {
+        // Before opening: a pipe would block.
+        if !metadata_without_links(root, path)?.is_file() {
+            return Err(std::io::Error::other("is not a regular file"));
+        }
+        let file = std::fs::File::open(path)?;
+        if same_file(&file.metadata()?, &metadata_without_links(root, path)?) {
+            return Ok(file);
+        }
+    }
+    Err(std::io::Error::other("was replaced while it was being opened"))
+}
+
+#[cfg(unix)]
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    (a.dev(), a.ino()) == (b.dev(), b.ino())
+}
+
+/// The standard library has no file id for Windows yet; the time of creation
+/// tells another file apart.
+#[cfg(windows)]
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt as _;
+    b.is_file() && a.creation_time() == b.creation_time()
+}
+
+#[cfg(not(any(unix, windows)))]
+fn same_file(_: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    b.is_file()
+}
+
 /// Windows reads `.. ` as `..`, and `C:` replaces the path it is joined to.
 fn plain_name(name: &str) -> bool {
     !name.contains(':') && !name.trim_end_matches(['.', ' ']).is_empty()
@@ -427,6 +492,39 @@ mod tests {
             std::os::unix::fs::symlink(dir.path().join("a"), dir.path().join("link")).unwrap();
             assert!(path_without_links(dir.path(), Path::new("link")).is_err());
             assert!(path_without_links(dir.path(), Path::new("link/b")).is_err(), "a link on the way");
+        }
+    }
+
+    #[test]
+    fn opens_only_files_inside_their_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::write(root.join("a/file"), "mine").unwrap();
+        std::fs::write(dir.path().join("outside"), "theirs").unwrap();
+        assert!(open_without_links(&root, &root.join("a/file")).is_ok());
+        assert!(metadata_without_links(&root, &root.join("a")).unwrap().is_dir());
+        let outside = [root.join("../outside"), root.join("a/../../outside"), dir.path().join("outside"), root.clone()];
+        for path in outside.into_iter().chain([root.join("a"), root.join("missing")]) {
+            assert!(open_without_links(&root, &path).is_err(), "{}", path.display());
+        }
+        // Names a manifest may not use, which a project may have.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            std::fs::write(root.join("a/b:c "), "mine").unwrap();
+            assert!(open_without_links(&root, &root.join("a/b:c ")).is_ok());
+            symlink(dir.path().join("outside"), root.join("out")).unwrap();
+            symlink("a/file", root.join("in")).unwrap();
+            symlink(dir.path(), root.join("up")).unwrap();
+            symlink("a", root.join("alias")).unwrap();
+            for path in ["out", "in", "up/outside", "alias/file"] {
+                assert!(open_without_links(&root, &root.join(path)).is_err(), "{path}");
+            }
+            // The folder itself may be reached through a link, as `/var` is on macOS.
+            symlink(&root, dir.path().join("project-link")).unwrap();
+            let linked = dir.path().join("project-link");
+            assert!(open_without_links(&linked, &linked.join("a/file")).is_ok());
         }
     }
 
