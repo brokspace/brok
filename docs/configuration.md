@@ -148,6 +148,8 @@ See [memory.md](memory.md) for where memories live and how they are captured.
 
 See [troubleshooting.md](troubleshooting.md#metrics) for what is recorded.
 
+[Insights](memory.md#insights) are not a key of `brok.yml`: each user turns them on with `brok insights enable`. `metrics.enabled: false` also stops their retrieval counts.
+
 ## `storage`
 
 When `brok doctor` and `brok storage` warn about disk use. Both keys are in MiB; 0 turns a warning off.

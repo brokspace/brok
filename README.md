@@ -177,6 +177,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok pack <task> [--path P] [--symbol S] [--max-tokens N]` | A [Context Pack](docs/memory.md#context-packs): the code, decisions, conventions and risks for one task |
 | `brok memory decisions [search \| show]` | Why the code is this way: decision memories and ADR files |
 | `brok timeline [--since D] [--until D] [--path P] [--kind K]` | How it got this way: the [timeline](docs/memory.md#timeline) of decisions, knowledge, commits and pull requests |
+| `brok insights [--scope PATH]` | Where knowledge is thin: optional [insights](docs/memory.md#insights) you turn on, dismiss, save or turn into memories |
 | `brok link add \| list \| sync \| remove` | Workspaces this one depends on (a path or a git URL) |
 | `brok config get \| set \| unset` | Read and change `brok.yml` |
 | `brok setup llm \| agents \| sync` | Local LLM, coding agent integrations, index mirroring |

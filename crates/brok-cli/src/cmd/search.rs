@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::Result;
 use brok_index::{Access, Index, SearchQuery};
 
-use super::scope::{Scope, hit_evidence, merge, rank, search_members};
+use super::scope::{Scope, count_hits, hit_evidence, merge, rank, search_members};
 use brok_sdk::payload::{SearchRequest, SearchResults};
 use console::style;
 use serde_json::{Value, json};
@@ -65,6 +65,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     }
 
     let evidence = hit_evidence(&workspace, &mut results.hits, &owners);
+    count_hits(&workspace, results.hits.iter().zip(owners.iter().map(Option::as_deref)));
     if args.json {
         let mut value = serde_json::to_value(&results)?;
         if let Some(hits) = value.get_mut("hits").and_then(Value::as_array_mut) {

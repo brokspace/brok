@@ -294,6 +294,7 @@ async fn answer_with_cli(
             }
         }
     };
+    super::scope::count_hits(workspace, hits.iter().map(|hit| (hit, None)));
     let prompt = cli_prompt(request, &hits);
     let sources = hits
         .iter()

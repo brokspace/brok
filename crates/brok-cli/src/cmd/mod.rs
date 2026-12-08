@@ -11,6 +11,7 @@ pub mod export;
 pub mod git_assist;
 pub mod index;
 pub mod init;
+pub mod insights;
 pub mod isolate;
 pub mod level;
 pub mod link;
