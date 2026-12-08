@@ -482,7 +482,9 @@ brok pack "rotate the signing keys" --max-tokens 2000 --json
 ```
 
 Coding agents get the same text from the MCP tool `brok_pack`
-([JSON](integrations.md#editors-and-scripts-json-output) from `--json`).
+([JSON](integrations.md#editors-and-scripts-json-output) from `--json`), and
+[shards](shards.md#context-packs) over the bus, which is how `brok ask` can
+start from one.
 
 | Section | What is in it |
 |---|---|
@@ -534,6 +536,13 @@ A link you have not agreed to is not read. Session records, vault notes that are
 not knowledge items, members of a meta workspace and the ADR files of linked
 workspaces are not part of a pack (the files of linked records can match as
 documents).
+
+**In `brok ask`.** brok-agent 0.12 and newer puts the pack of your question in
+the prompt, within its context budget, next to the search results
+([how](https://github.com/brokspace/brok-agent#context-packs)); the answer's
+sources list its files, and a line says whether a pack was used. A question
+brok answers itself with an [agent CLI](local-llm.md#agent-clis-as-models) does
+not use packs yet.
 
 ## Isolated workspaces
 
