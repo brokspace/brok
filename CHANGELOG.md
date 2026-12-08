@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Engineering knowledge on top of memories ([ADR 0027](docs/adr/0027-engineering-knowledge-model.md)). Every memory now has a `standing` that brok works out, `confirmed` (yours), `repository` (it came with a repository) or `suggestion` (an agent wrote it), and a `status` (`active`, `needs-review`, `stale`, `superseded`). A file can state `brok_status`, `brok_supersedes`, `brok_relates_to` and `brok_evidence`; nothing it says raises its standing, and a memory of standing `repository` never retires one of your own. `brok memory list`, `show`, `add` and `search` carry these in `--json`, and MCP answers, search hits and `brok ask` mark what asks for caution. See [memory.md](docs/memory.md#engineering-knowledge) ([#369](https://github.com/brokspace/brok/issues/369)).
+- `brok memory confirm <id>` shows a memory and what it would supersede, then accepts it; `--to global` also moves it there, and `--yes` is needed without a terminal. There is no MCP tool for it ([#369](https://github.com/brokspace/brok/issues/369)).
+
+### Changed
+
+- `brok_memory_save` saves suggestions: it now replaces only suggestions (not memories you or your team wrote, nor session records), saves a new `global` memory as `private`, refuses an `id` that belongs to another scope, and takes `supersedes` and `relates_to`. Memories agents saved before show as suggestions ([#369](https://github.com/brokspace/brok/issues/369)).
+- `brok memory export --obsidian` copies the `brok_` keys: a copy of a shared memory says `brok_origin: repository`, so copying into your vault confirms nothing. Untouched copies made by earlier versions get that line on the next export ([#369](https://github.com/brokspace/brok/issues/369)).
+- A property of the wrong type in a memory's front matter now costs that property only, not the whole front matter, and `brok memory show` and `brok doctor` report it ([#369](https://github.com/brokspace/brok/issues/369)).
+
 ## [0.22.0] - 2026-12-08
 
 ### Security
