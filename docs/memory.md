@@ -40,6 +40,10 @@ Pick the scope with `--scope`. The user configuration directory is
 on macOS and `%APPDATA%\brokspace` on Windows (`BROK_CONFIG_DIR`
 overrides it).
 
+A memory of the project (`private`, `shared`, or a vault inside it) that is a
+symbolic link is read only when it names another Markdown file of the project
+that does not hold credentials.
+
 Memories are plain files with a YAML front matter, so you can also write,
 edit and review them by hand:
 

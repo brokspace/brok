@@ -1318,9 +1318,23 @@ fn resolved(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Whether `path`, with links followed, is under `root`.
+/// Whether `path`, a memory of a project's vault, may be read: with links
+/// followed it is under `root`, and a link names another memory.
 pub fn is_within(path: &Path, root: &Path) -> bool {
-    resolved(path).starts_with(root)
+    resolved(path).starts_with(root) && links_to_a_memory(path)
+}
+
+/// Whether `path` is a file of its own, or a link to another Markdown file. A
+/// repository can commit a link, and one that stays inside the project can still
+/// name what git leaves out of it, such as the user's `.env` or `.git/config`.
+fn links_to_a_memory(path: &Path) -> bool {
+    if !std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        return true;
+    }
+    crate::workspace::dunce_canonicalize(path).is_ok_and(|real| {
+        real.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            && !crate::fsutil::is_credential_file(&real.to_string_lossy())
+    })
 }
 
 /// The vault to search as a whole, when `memory.obsidian.search` is `vault`
@@ -1479,13 +1493,17 @@ pub fn read(path: &Path, scope: Scope) -> Option<Memory> {
     })
 }
 
-/// Whether `path` of a project's memory folder `dir` is somewhere else: a
+/// Whether `path` of a project's memory folder `dir` is not to be read: a
 /// repository can commit a symbolic link, and reading through it would take
-/// files of the user's that are not the project's. The user's own folders
-/// (global, Obsidian) may be links.
+/// files of the user's that are not the project's, or not memories
+/// ([`links_to_a_memory`]). The user's own folders (global, Obsidian) may be
+/// links.
 fn leaves_project(dir: &Path, path: &Path, scope: Scope) -> bool {
     if !matches!(scope, Scope::Private | Scope::Shared) {
         return false;
+    }
+    if !links_to_a_memory(path) {
+        return true;
     }
     let Some(Ok(base)) = dir.parent().map(crate::workspace::dunce_canonicalize) else { return false };
     crate::workspace::dunce_canonicalize(path).is_ok_and(|path| !path.starts_with(base))
@@ -2218,6 +2236,36 @@ mod tests {
             assert!(load_dir(&dir, Scope::Shared).is_empty(), "{}", dir.display());
         }
         assert_eq!(load_dir(&project.join("folder"), Scope::Global).len(), 1, "the user's own may be a link");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_what_is_no_memory_is_not_read() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("project");
+        let shared = project.join(".brokspace-memory");
+        for dir in [&shared, &project.join(".git"), &project.join("docs")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(project.join(".env"), "TOKEN=private\n").unwrap();
+        std::fs::write(project.join(".env.md"), "TOKEN=private\n").unwrap();
+        std::fs::write(project.join(".git/config"), "[remote]\n").unwrap();
+        std::fs::write(project.join("docs/onboarding.md"), "# onboarding\n").unwrap();
+        for (name, target) in
+            [("env", "../.env"), ("env-md", "../.env.md"), ("git", "../.git/config"), ("docs", "../docs/onboarding.md")]
+        {
+            symlink(target, shared.join(format!("{name}.md"))).unwrap();
+        }
+        let ids: Vec<String> = load_dir(&shared, Scope::Shared).into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["docs"], "a link to another Markdown file of the project is still a memory");
+        for name in ["env", "env-md", "git"] {
+            assert!(find_in(&shared, Scope::Shared, name).is_none(), "{name}");
+            // The same in a vault that is part of the project.
+            assert!(!is_within(&shared.join(format!("{name}.md")), &resolved(&project)), "{name}");
+        }
+        assert!(is_within(&shared.join("docs.md"), &resolved(&project)));
+        assert_eq!(load_dir(&shared, Scope::Global).len(), 4, "the user's own folders are theirs to arrange");
     }
 
     #[test]

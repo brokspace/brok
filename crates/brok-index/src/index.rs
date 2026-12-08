@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{File, OpenOptions, TryLockError};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -178,7 +179,7 @@ impl VectorJob {
                 .into_iter()
                 .map(|(rel, expected)| {
                     let outcome = FileMeta::stat(&root, &rel)
-                        .map(|file| read_and_chunk(file, &HashMap::new(), max_bytes, options));
+                        .map(|file| read_and_chunk(&root, file, &HashMap::new(), max_bytes, options));
                     let content = match outcome {
                         Some(Outcome::Chunked { record, chunks, .. }) => Some((record, chunks)),
                         _ => None,
@@ -622,10 +623,11 @@ impl Index {
                 .iter()
                 .filter_map(|f| self.parts[i].files().get(&f.rel).map(|r| (f.rel.clone(), r.clone())))
                 .collect();
+            let root = self.root.clone();
             let outcomes = crate::priority::background(self.config.index.low_priority, move || {
                 batch
                     .into_par_iter()
-                    .map(|file| read_and_chunk(file, &previous, max_bytes, options))
+                    .map(|file| read_and_chunk(&root, file, &previous, max_bytes, options))
                     .collect::<Vec<_>>()
             })
             .await?;
@@ -780,9 +782,16 @@ impl FileMeta {
         Self { rel, abs, size: metadata.len(), modified }
     }
 
+    /// A file named by a change event or an earlier run. Only what the walk
+    /// would reach: a link is not followed, in the file or a folder on the way,
+    /// and nothing outside `root` is looked at.
     fn stat(root: &Path, rel: &str) -> Option<Self> {
+        // Stored paths are workspace relative: an absolute one would replace `root`.
+        if Path::new(rel).has_root() {
+            return None;
+        }
         let abs = root.join(rel);
-        let metadata = std::fs::metadata(&abs).ok().filter(std::fs::Metadata::is_file)?;
+        let metadata = brok_core::fsutil::metadata_without_links(root, &abs).ok().filter(std::fs::Metadata::is_file)?;
         Some(Self::from_metadata(rel.to_owned(), abs, &metadata))
     }
 }
@@ -843,6 +852,7 @@ enum Outcome {
 }
 
 fn read_and_chunk(
+    root: &Path,
     file: FileMeta,
     previous: &HashMap<String, FileRecord>,
     max_bytes: u64,
@@ -851,7 +861,12 @@ fn read_and_chunk(
     if file.size > max_bytes {
         return Outcome::Skipped { rel: file.rel };
     }
-    let Ok(bytes) = std::fs::read(&file.abs) else { return Outcome::Skipped { rel: file.rel } };
+    // The file may have been replaced by a link since it was listed.
+    let mut bytes = Vec::new();
+    let read = brok_core::fsutil::open_without_links(root, &file.abs).and_then(|mut open| open.read_to_end(&mut bytes));
+    if read.is_err() {
+        return Outcome::Skipped { rel: file.rel };
+    }
     if bytes[..bytes.len().min(8192)].contains(&0) {
         return Outcome::Skipped { rel: file.rel }; // binary
     }

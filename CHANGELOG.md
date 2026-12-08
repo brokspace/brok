@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- Indexing a changed file followed symbolic links, which indexing the whole workspace does not. With `brok run` active, a pull or checkout that brought a link, or turned a folder into one, put the file it points to in the index, from anywhere on your machine, and search, models and agents got its text. The check for credential files saw only the name of the link, so a link inside the project also exposed files such as an untracked `.env`. Links are now followed by neither, and a path outside the workspace is not read (GHSA-5hxf-mhjh-p73p).
+- A shared memory (`.brokspace-memory/`), or a note of an Obsidian vault inside the project, that is a link could name any file of the project, such as an untracked `.env` or `.git/config`, which memory search then returned. A linked memory is now read only when it names another Markdown file that is not a credential file (GHSA-5hxf-mhjh-p73p).
+
+**After upgrading:** if you ran brok in a repository you did not write, look for links in it (`git ls-files -s | grep '^120000'`) and run `brok index --rebuild`, also in linked workspaces and members. If you mirror the index to object storage or Git LFS, check what was copied there. Replace any key or token that a link named. Update brok-agent too, whose pre-indexation review followed the same links (GHSA-35jm-f3vx-v38w).
+
 ### Added
 
 - `brok pack <task>` builds a Context Pack: the code and documents, decisions with their evidence, conventions, risks, items that need review and recent commits that bear on one task, with `--path`, `--symbol`, `--max-tokens` (6000 by default) and `--max-bytes`. It reads the index, memories, ADR files and git, with no model or network, says what it left out and when the index is missing or out of date, and gives the same pack for the same input. Each item names its source, standing and status. `--json` is the contract for editors and agents. See [memory.md](docs/memory.md#context-packs) ([#372](https://github.com/brokspace/brok/issues/372)).

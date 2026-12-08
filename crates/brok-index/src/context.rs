@@ -164,12 +164,14 @@ impl View<'_> {
 }
 
 /// Size and modification time (ns since the epoch, as the indexer records
-/// it) of a regular file inside `root`; never follows a symbolic link.
+/// it) of a regular file inside `root`; never follows a symbolic link, in the
+/// file or a folder on the way to it.
 fn on_disk(root: &Path, rel: &str) -> Option<(u64, u64)> {
     if !is_inside(rel) {
         return None;
     }
-    let meta = std::fs::symlink_metadata(root.join(rel)).ok().filter(std::fs::Metadata::is_file)?;
+    let meta =
+        brok_core::fsutil::metadata_without_links(root, &root.join(rel)).ok().filter(std::fs::Metadata::is_file)?;
     let modified = meta
         .modified()
         .ok()
