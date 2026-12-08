@@ -349,3 +349,139 @@ fn arrow_store_is_searched_while_written() {
 fn lancedb_store_is_searched_while_written() {
     searched_while_written(StoreBackend::Lancedb);
 }
+
+/// A symbolic link is never followed, whether the whole workspace is walked or
+/// one path is named by a change (GHSA-5hxf-mhjh-p73p).
+#[cfg(unix)]
+mod links {
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+
+    use super::*;
+
+    const MARKERS: [&str; 3] = ["zebrakey", "okapiconfig", "numbatsecret"];
+
+    async fn leaked(index: &Index) -> Vec<String> {
+        let mut found = Vec::new();
+        for marker in MARKERS {
+            let results = index.search(&SearchQuery { text: marker.into(), limit: 20, focus: None }).await.unwrap();
+            found.extend(results.hits.into_iter().filter(|h| h.content.contains(marker)).map(|h| h.path));
+        }
+        found
+    }
+
+    /// Files outside the workspace, and one git leaves out of it.
+    fn private_files(outside: &Path, root: &Path) {
+        std::fs::create_dir_all(outside.join("cloud")).unwrap();
+        std::fs::write(outside.join("id"), "zebrakey private material").unwrap();
+        std::fs::write(outside.join("cloud/config"), "okapiconfig private settings").unwrap();
+        std::fs::write(root.join(".env"), "TOKEN=numbatsecret").unwrap();
+    }
+
+    const LINKED: [&str; 5] = ["docs/notes.txt", "docs/setup.txt", "cfg/config", "twice.txt", "docs/chain.txt"];
+
+    fn add_links(outside: &Path, root: &Path) {
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        symlink(outside.join("id"), root.join("docs/notes.txt")).unwrap();
+        symlink("../.env", root.join("docs/setup.txt")).unwrap();
+        // A folder that is a link, in the middle of a path.
+        symlink(outside.join("cloud"), root.join("cfg")).unwrap();
+        symlink("docs/notes.txt", root.join("twice.txt")).unwrap();
+        symlink("notes.txt", root.join("docs/chain.txt")).unwrap();
+    }
+
+    async fn indexed(semantic: bool) -> (tempfile::TempDir, tempfile::TempDir, Workspace, Index) {
+        let (dir, ws) = workspace(StoreBackend::Arrow, semantic);
+        let outside = tempfile::tempdir().unwrap();
+        private_files(outside.path(), ws.root());
+        let mut index = Index::open(&ws, embedder(semantic), Access::ReadWrite).await.unwrap();
+        index.index_all(false, &|_| {}).await.unwrap();
+        (dir, outside, ws, index)
+    }
+
+    #[tokio::test]
+    async fn a_change_does_not_follow_a_link() {
+        for semantic in [false, true] {
+            let (_dir, outside, ws, mut index) = indexed(semantic).await;
+            add_links(outside.path(), ws.root());
+            let mut changed: Vec<String> = LINKED.map(String::from).to_vec();
+            // Paths that name something outside without any link.
+            changed.push(outside.path().join("id").to_string_lossy().into_owned());
+            changed.push(format!("../{}/id", outside.path().file_name().unwrap().to_string_lossy()));
+            changed.push(ws.root().join("src/config.rs").to_string_lossy().into_owned());
+            let report = index.apply_changes(&changed, &[]).await.unwrap();
+            assert_eq!((report.files_indexed, report.chunks), (0, 0), "{report:?}");
+            let report = index.apply_changes(&[], &changed).await.unwrap();
+            assert_eq!(report.files_indexed, 0, "a path named as deleted is looked at too: {report:?}");
+            assert_eq!(leaked(&index).await, Vec::<String>::new());
+            index.index_all(false, &|_| {}).await.unwrap();
+            assert_eq!(leaked(&index).await, Vec::<String>::new());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_that_becomes_a_link_leaves_the_index() {
+        let (_dir, outside, ws, mut index) = indexed(false).await;
+        let root = ws.root();
+        std::fs::create_dir_all(root.join("cfg")).unwrap();
+        std::fs::write(root.join("cfg/config"), "inside settings").unwrap();
+        index.apply_changes(&["cfg/config".into()], &[]).await.unwrap();
+
+        std::fs::remove_dir_all(root.join("cfg")).unwrap();
+        std::fs::remove_file(root.join("src/render.py")).unwrap();
+        symlink(outside.path().join("cloud"), root.join("cfg")).unwrap();
+        symlink(outside.path().join("id"), root.join("src/render.py")).unwrap();
+        let report = index.apply_changes(&["cfg/config".into(), "src/render.py".into()], &[]).await.unwrap();
+        assert_eq!((report.files_indexed, report.files_removed), (0, 2), "{report:?}");
+        assert_eq!(leaked(&index).await, Vec::<String>::new());
+    }
+
+    /// Vectors are computed later, from the file as it is then.
+    #[tokio::test]
+    async fn a_file_replaced_by_a_link_before_its_vectors_is_not_read() {
+        let (_dir, outside, ws, mut index) = indexed(true).await;
+        let root = ws.root();
+        std::fs::write(root.join("src/later.rs"), "fn later() {}").unwrap();
+        index.apply_changes_text(&["src/later.rs".into()], &[]).await.unwrap();
+        std::fs::remove_file(root.join("src/later.rs")).unwrap();
+        symlink(outside.path().join("id"), root.join("src/later.rs")).unwrap();
+        index.fill_vectors(&|_| {}).await.unwrap();
+        assert_eq!(leaked(&index).await, Vec::<String>::new());
+    }
+
+    /// What an earlier version stored is removed by the next run.
+    #[tokio::test]
+    async fn a_full_run_removes_what_was_indexed_through_a_link() {
+        let (_dir, outside, ws, mut index) = indexed(false).await;
+        let root = ws.root();
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::create_dir_all(root.join("cfg")).unwrap();
+        std::fs::write(root.join("docs/notes.txt"), "zebrakey").unwrap();
+        std::fs::write(root.join("cfg/config"), "okapiconfig").unwrap();
+        index.index_all(false, &|_| {}).await.unwrap();
+        assert_eq!(leaked(&index).await.len(), 2);
+
+        std::fs::remove_file(root.join("docs/notes.txt")).unwrap();
+        std::fs::remove_dir_all(root.join("cfg")).unwrap();
+        symlink(outside.path().join("id"), root.join("docs/notes.txt")).unwrap();
+        symlink(outside.path().join("cloud"), root.join("cfg")).unwrap();
+        index.index_all(false, &|_| {}).await.unwrap();
+        assert_eq!(leaked(&index).await, Vec::<String>::new());
+    }
+
+    /// A workspace reached through a link, as under `/var` on macOS, works.
+    #[tokio::test]
+    async fn a_workspace_behind_a_link_is_indexed() {
+        let (dir, ws) = workspace(StoreBackend::Arrow, false);
+        let elsewhere = tempfile::tempdir().unwrap();
+        let alias = elsewhere.path().join("alias");
+        symlink(dir.path(), &alias).unwrap();
+        drop(ws);
+        let ws = Workspace::open(&alias).unwrap();
+        let mut index = Index::open(&ws, None, Access::ReadWrite).await.unwrap();
+        assert_eq!(index.index_all(false, &|_| {}).await.unwrap().files_indexed, 4);
+        std::fs::write(alias.join("src/new.rs"), "fn through_the_alias() {}").unwrap();
+        let report = index.apply_changes(&["src/new.rs".into()], &[]).await.unwrap();
+        assert_eq!(report.files_indexed, 1, "{report:?}");
+    }
+}
