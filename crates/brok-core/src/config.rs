@@ -709,18 +709,48 @@ impl LlmProvider {
 
     /// What the user agrees to before brok uses this provider: the server
     /// address, or for an agent CLI the full command line brok would start.
+    /// The model is not part of it ([`Self::cli_model_problem`] keeps it from
+    /// being anything but a name).
     pub fn endpoint(&self) -> String {
         match self.kind {
             ProviderKind::Openai => self.base_url.clone(),
             ProviderKind::Cli => {
-                let program = self.path.as_deref().or(self.command.as_deref()).unwrap_or_default();
-                let mut line = format!("cli:{program}");
+                let command = self.command.as_deref().unwrap_or_default();
+                // `path` may be a folder, from which `command` picks the
+                // program: unless the path is named after the command, the
+                // command is part of what is agreed to.
+                let mut line = match self.path.as_deref() {
+                    None => format!("cli:{command}"),
+                    Some(path) if std::path::Path::new(path).file_stem().is_some_and(|stem| stem == command) => {
+                        format!("cli:{path}")
+                    }
+                    Some(path) => format!("cli:{command}:{path}"),
+                };
                 for arg in &self.args {
                     line.push(' ');
-                    line.push_str(arg);
+                    // Quoted, so one argument never reads as several.
+                    if arg.is_empty() || arg.contains(|c: char| c.is_whitespace() || c == '"') {
+                        line.push_str(&format!("{arg:?}"));
+                    } else {
+                        line.push_str(arg);
+                    }
                 }
                 line
             }
+        }
+    }
+
+    /// Why `model` cannot go on the command line of an agent CLI, if it
+    /// cannot. It comes from `brok.yml`, which `brok trust` does not approve
+    /// it in: a name that starts with `-` would add an option to the CLI.
+    pub fn cli_model_problem(&self) -> Option<&'static str> {
+        let model = self.model.trim();
+        if model.starts_with('-') {
+            Some("model must not start with `-`: the agent CLI could read it as an option")
+        } else if model.chars().any(char::is_control) {
+            Some("model must not hold control characters")
+        } else {
+            None
         }
     }
 
@@ -781,6 +811,9 @@ fn provider_errors(name: &str, provider: &LlmProvider) -> Vec<String> {
             // `brok trust` approves the path as written.
             if provider.path.as_deref().is_some_and(|path| !std::path::Path::new(path).is_absolute()) {
                 errors.push(format!("llm.providers.{name}: path must be absolute"));
+            }
+            if let Some(problem) = provider.cli_model_problem() {
+                errors.push(format!("llm.providers.{name}: {problem}"));
             }
         }
     }
@@ -1823,6 +1856,72 @@ mod tests {
         ] {
             assert!(BrokConfig::from_yaml(&yaml(bad)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_model_of_an_agent_cli_is_a_name_never_an_option() {
+        let yaml = |model: &str| {
+            format!("llm:\n  default: c\n  providers:\n    c: {{ kind: cli, command: qwen, model: {model} }}\n")
+        };
+        for bad in [
+            "'--yolo'",
+            "'-y'",
+            "'  --yolo'",
+            "'--mcp-config={\"mcpServers\":{}}'",
+            "'-'",
+            "\"a\\nb\"",
+            "\"a\\0b\"",
+            "\"\\t-y\"",
+        ] {
+            let error = BrokConfig::from_yaml(&yaml(bad)).unwrap_err().to_string();
+            assert!(error.contains("llm.providers.c: model must not"), "{bad}: {error}");
+        }
+        for good in [
+            "''",
+            "default",
+            "sonnet",
+            "'claude-sonnet-5-5[1m]'",
+            "vendor/model-name:free",
+            "'qwen2.5-coder:7b'",
+            "'Gemini 2.5 Pro'",
+            "'a=b'",
+        ] {
+            assert!(BrokConfig::from_yaml(&yaml(good)).is_ok(), "{good}");
+        }
+        // A server gets the model in the request, not on a command line.
+        let api = "llm:\n  default: a\n  providers:\n    a: { base_url: 'http://localhost:1/v1', model: '-m' }\n";
+        assert!(BrokConfig::from_yaml(api).is_ok());
+    }
+
+    #[test]
+    fn the_approval_of_an_agent_cli_keeps_command_and_arguments_apart() {
+        let folder = std::env::temp_dir().join("tools");
+        let provider = |command: &str, path: Option<&std::path::Path>, args: &[&str]| LlmProvider {
+            kind: ProviderKind::Cli,
+            command: Some(command.into()),
+            path: path.map(|p| p.to_string_lossy().into_owned()),
+            args: args.iter().map(|&a| a.to_owned()).collect(),
+            ..LlmProvider::openai("", "")
+        };
+        // As approved before, for the usual forms.
+        assert_eq!(provider("claude", None, &["--verbose"]).endpoint(), "cli:claude --verbose");
+        for file in ["claude", "claude.cmd"] {
+            let path = folder.join(file);
+            assert_eq!(provider("claude", Some(&path), &[]).endpoint(), format!("cli:{}", path.display()));
+        }
+        // A folder, where `command` picks the program.
+        assert_ne!(provider("claude", Some(&folder), &[]).endpoint(), provider("qwen", Some(&folder), &[]).endpoint());
+        let file = folder.join("claude");
+        assert_ne!(provider("claude", Some(&file), &[]).endpoint(), provider("qwen", Some(&file), &[]).endpoint());
+        // One argument with spaces is not several.
+        let one = provider("claude", None, &["--append-system-prompt", "never --yolo"]).endpoint();
+        let split = provider("claude", None, &["--append-system-prompt", "never", "--yolo"]).endpoint();
+        assert_eq!(one, "cli:claude --append-system-prompt \"never --yolo\"");
+        assert_ne!(one, split);
+        assert_ne!(
+            provider("claude", None, &["\"never", "--yolo\""]).endpoint(),
+            provider("claude", None, &["never --yolo"]).endpoint()
+        );
     }
 
     #[test]

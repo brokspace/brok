@@ -229,8 +229,8 @@ pub fn arguments(id: &str, model: &str) -> Vec<String> {
         _ => Vec::new(),
     };
     if let Some(model) = model {
-        args.push(if id == "codex" { "-m" } else { "--model" }.into());
-        args.push(model.to_owned());
+        // One argument, so the CLI never reads the name as an option of its own.
+        args.push(format!("--model={model}"));
     }
     if id == "codex" {
         // `-` reads the prompt from stdin.
@@ -290,6 +290,9 @@ pub async fn run(
 ) -> Result<String> {
     let id = provider.command.as_deref().unwrap_or_default();
     let spec = spec(id).with_context(|| format!("`{id}` is not a known agent CLI"))?;
+    if let Some(problem) = provider.cli_model_problem() {
+        bail!("{} is not started: {problem} (fix `model` in brok.yml)", spec.name);
+    }
     let program = executable(provider)?;
     outside_workspace(&program, cwd)?;
     let mut command = Command::new(&program);
@@ -458,10 +461,28 @@ mod tests {
 
     #[test]
     fn each_cli_reads_the_prompt_from_stdin() {
-        assert_eq!(arguments("claude", "opus"), ["-p", "--output-format", "text", "--model", "opus"]);
+        assert_eq!(arguments("claude", "opus"), ["-p", "--output-format", "text", "--model=opus"]);
         assert_eq!(arguments("codex", ""), ["exec", "--skip-git-repo-check", "-"]);
-        assert_eq!(arguments("codex", "o3"), ["exec", "--skip-git-repo-check", "-m", "o3", "-"]);
+        assert_eq!(arguments("codex", "o3"), ["exec", "--skip-git-repo-check", "--model=o3", "-"]);
+        assert_eq!(arguments("qwen", "Vendor/Model 2:free"), ["--model=Vendor/Model 2:free"]);
         assert_eq!(arguments("gemini", "default"), Vec::<String>::new());
+    }
+
+    /// The check at spawn time, for a provider that did not come through the
+    /// validation of `brok.yml`.
+    #[tokio::test]
+    async fn a_model_that_reads_as_an_option_starts_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("started");
+        let cli = script(dir.path(), "qwen", &format!("touch {}", marker.display()));
+        for model in ["--yolo", " -y", "a\nb"] {
+            let mut provider = provider("qwen", &cli);
+            provider.model = model.into();
+            let work = tempfile::tempdir().unwrap();
+            let error = run(&provider, work.path(), "q", LIMITS, |_| Ok(())).await.unwrap_err();
+            assert!(format!("{error:#}").contains("is not started"), "{error:#}");
+        }
+        assert!(!marker.exists());
     }
 
     #[tokio::test]

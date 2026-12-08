@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- The `model` of a `kind: cli` provider was given to the agent CLI as a separate argument, and `brok trust` does not approve it, so a repository's `brok.yml` could set it to an option of the CLI (one that turns its permission prompts off or starts a program, for example) and run commands as you. Such a name (it starts with `-`) and one with control characters are now refused, and the model is passed as `--model=<name>` (GHSA-gqqh-63f2-9pmf).
+- The approval of an agent CLI now names its `command` when `path` is a folder or a program named otherwise, and keeps each of the `args` apart, so neither can change into something you did not approve (GHSA-gqqh-63f2-9pmf).
+
+**After upgrading:** run `brok trust` once if a `kind: cli` provider has a `path` that is a folder or a renamed executable, or `args` that hold spaces or quotes. If you asked a model in a repository you did not write, check the `model` of its `kind: cli` providers, in its history too, and treat a value that starts with `-` as a command that may have run.
+
 ### Added
 
 - Engineering knowledge on top of memories ([ADR 0027](docs/adr/0027-engineering-knowledge-model.md)). Every memory now has a `standing` that brok works out, `confirmed` (yours), `repository` (it came with a repository) or `suggestion` (an agent wrote it), and a `status` (`active`, `needs-review`, `stale`, `superseded`). A file can state `brok_status`, `brok_supersedes`, `brok_relates_to` and `brok_evidence`; nothing it says raises its standing, and a memory of standing `repository` never retires one of your own. `brok memory list`, `show`, `add` and `search` carry these in `--json`, and MCP answers, search hits and `brok ask` mark what asks for caution. See [memory.md](docs/memory.md#engineering-knowledge) ([#369](https://github.com/brokspace/brok/issues/369)).

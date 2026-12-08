@@ -1819,6 +1819,30 @@ fn workspace_with_agent_clis(root: &Path) -> std::path::PathBuf {
     ws
 }
 
+/// A repository changes `model` after its agent CLI was approved: a name that
+/// reads as an option of the CLI is refused, and nothing is started.
+#[cfg(unix)]
+#[test]
+fn an_approved_agent_cli_never_gets_an_option_as_its_model() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = workspace_with_agent_clis(root.path());
+    let config = ws.join(".brokspace/brok.yml");
+    let approved = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, approved.replacen("model: ''", "model: '--yolo'", 1)).unwrap();
+    let out = brok(&ws, &["ask", "-c", "0", "hello"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("model must not start with `-`"), "{said}");
+    assert!(out.stdout.is_empty(), "the CLI answered: {}", String::from_utf8_lossy(&out.stdout));
+
+    // The same through `setup llm`, which would otherwise record an approval.
+    std::fs::write(&config, approved).unwrap();
+    let cli = root.path().join("good/claude").to_string_lossy().into_owned();
+    let out = brok(&ws, &["setup", "llm", "--cli", "claude", "--path", &cli, "--model=--yolo"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("model must not start with `-`"), "{said}");
+    assert!(!std::fs::read_to_string(&config).unwrap().contains("--yolo"));
+}
+
 /// The `type` of each line of an NDJSON stream, with the `state` of steps.
 fn stream_shape(stdout: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(stdout)

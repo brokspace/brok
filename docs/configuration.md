@@ -448,7 +448,7 @@ llm:
 |---|---|
 | `default` | Provider used unless `brok ask --provider` says otherwise. Must exist in `providers`. |
 | `providers.<name>.base_url` | URL up to and including `/v1`. |
-| `providers.<name>.model` | Model name as the provider expects it. |
+| `providers.<name>.model` | Model name as the provider expects it. For `kind: cli` it may not start with `-` or hold control characters. |
 | `providers.<name>.api_key_env` | **Name** of the environment variable holding the key. Keys never go in this file. |
 | `providers.<name>.api_key_secret` | **Name** of a secret stored with `brok secret set <name>`, used when `api_key_env` is unset or empty. The workspace's own secret wins over a global one. See [Secrets](#secrets). |
 | `providers.<name>.temperature` / `max_tokens` | Optional sampling settings. |
