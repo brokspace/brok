@@ -275,4 +275,7 @@ fn print_memory(memory: &Memory) {
         println!("\n{}", memory.body);
     }
     println!("\n{}", style(memory.path.display()).dim());
+    for warning in &memory.warnings {
+        ui::warn(&format!("{warning}. brok does not rewrite this file until it is fixed."));
+    }
 }

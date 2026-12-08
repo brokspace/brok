@@ -135,6 +135,7 @@ impl Sources {
                         link.name
                     ),
                     path: workspace.paths().config_file.clone(),
+                    warnings: Vec::new(),
                 };
                 let path = brok_core::fsutil::to_workspace_relative(root, &workspace.paths().config_file)
                     .unwrap_or_else(|| ".brokspace/brok.yml".into());

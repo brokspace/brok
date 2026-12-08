@@ -5,6 +5,8 @@
 //! note. The files are the source of truth; search indexes them on the fly.
 //! Replacing a memory changes the keys brok owns and carries every other one
 //! over (ADR 0027), so a newer brok, Obsidian or a person can add their own.
+//! A file brok does not fully understand (invalid front matter, or a newer
+//! `brok_schema`) is read but never replaced.
 //!
 //! ```text
 //! <state>/memory/<id>.md            private: this workspace, never committed
@@ -127,6 +129,9 @@ impl std::str::FromStr for Kind {
     }
 }
 
+/// The version of the front matter this brok knows (`brok_schema`, ADR 0027).
+/// brok does not write the key yet, and never replaces a file with a higher one.
+const SCHEMA: u32 = 1;
 /// Longest file name (without `.md`) made from a title.
 const MAX_NAME_CHARS: usize = 80;
 /// Titles shorter than this are too common to count as a mention.
@@ -169,6 +174,9 @@ pub struct Memory {
     pub body: String,
     /// The file.
     pub path: PathBuf,
+    /// What is wrong with the file. brok does not rewrite a file with a warning.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// What to remember.
@@ -344,7 +352,9 @@ impl MemoryDirs {
 
     /// Saves a memory in `scope`: a new one, or a replacement when `new.id`
     /// names an existing one. A replacement keeps the front matter keys brok
-    /// does not own (not their comments or order).
+    /// does not own (not their comments or order). It fails, and changes
+    /// nothing, when the file to replace cannot be read, has invalid front
+    /// matter or comes from a newer `brok_schema` ([`CoreError::ProtectedMemory`]).
     pub fn save(&self, scope: Scope, new: NewMemory) -> Result<Memory> {
         self.write(scope, new, None)
     }
@@ -402,7 +412,10 @@ impl MemoryDirs {
         let mut tags: Vec<String> = new.tags.iter().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).collect();
         tags.sort();
         tags.dedup();
-        let mut extra = existing.as_ref().map(|m| read_front(&m.path)).unwrap_or_default();
+        // Whatever is at the path is replaced only if brok understands it. A
+        // link out of the project is not read: writing replaces the link.
+        let old = if leaves_project(dir, &path, scope) { BTreeMap::new() } else { front_to_replace(&path)? };
+        let mut extra = if existing.is_some() { old } else { BTreeMap::new() };
         // The keys brok owns are written anew; every other one is carried over.
         let old_kind = extra.remove("kind");
         for key in ["title", "tags", "created", "updated", "source"] {
@@ -448,9 +461,12 @@ impl MemoryDirs {
     /// Copies the private and shared memories into the Obsidian folder, keeping
     /// their ids and dates. A note already there and not older is left alone,
     /// so running it again changes nothing. Session records are not copied.
+    /// A note that must not be replaced (see [`Self::save`]) is left as it is:
+    /// the others are copied, then it fails naming each such note.
     pub fn export_to_obsidian(&self) -> Result<Export> {
         let target = self.dir(Scope::Obsidian)?;
         let mut export = Export::default();
+        let mut refused = Vec::new();
         let mut sources: Vec<Memory> = [(Scope::Private, &self.private), (Scope::Shared, &self.shared)]
             .into_iter()
             .flat_map(|(scope, dir)| load_dir(dir, scope))
@@ -459,7 +475,9 @@ impl MemoryDirs {
         // Oldest first, so later notes can link to earlier ones.
         sources.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.id.cmp(&b.id)));
         for memory in sources {
-            if find_in(target, Scope::Obsidian, &memory.id).is_some_and(|there| there.updated >= memory.updated) {
+            // A broken note has no date to trust, so it is never counted as up to date.
+            let there = find_in(target, Scope::Obsidian, &memory.id);
+            if there.is_some_and(|there| there.warnings.is_empty() && there.updated >= memory.updated) {
                 export.unchanged += 1;
                 continue;
             }
@@ -471,10 +489,21 @@ impl MemoryDirs {
                 tags: memory.tags,
                 source: memory.source,
             };
-            self.write(Scope::Obsidian, new, Some((memory.created, memory.updated)))?;
-            export.written += 1;
+            match self.write(Scope::Obsidian, new, Some((memory.created, memory.updated))) {
+                Ok(_) => export.written += 1,
+                Err(CoreError::ProtectedMemory(why)) => refused.push(why),
+                Err(error) => return Err(error),
+            }
         }
-        Ok(export)
+        if refused.is_empty() {
+            return Ok(export);
+        }
+        Err(CoreError::ProtectedMemory(format!(
+            "exported {} memories ({} already up to date), but not these:\n{}",
+            export.written,
+            export.unchanged,
+            refused.join("\n")
+        )))
     }
 
     /// Forgets a memory: private and global ones move to `.forgotten/`,
@@ -490,6 +519,12 @@ impl MemoryDirs {
             let mut target = dir.join(format!("{name}.md"));
             if target.exists() {
                 target = dir.join(format!("{name} {}.md", memory.id));
+            }
+            // Never over a memory forgotten earlier.
+            let mut n = 2;
+            while target.exists() {
+                target = dir.join(format!("{name} {} {n}.md", memory.id));
+                n += 1;
             }
             std::fs::rename(&memory.path, &target).map_err(|e| CoreError::io(&target, e))?;
         }
@@ -565,6 +600,8 @@ pub fn read_vault_note(path: &Path, relative: &str) -> Option<Memory> {
         source: None,
         body: mask_secrets(body.trim()),
         path: path.to_path_buf(),
+        // Read only: nothing here is ever rewritten.
+        warnings: Vec::new(),
     })
 }
 
@@ -610,8 +647,11 @@ pub fn read(path: &Path, scope: Scope) -> Option<Memory> {
         None => (Known::default(), text.as_str()),
     };
     let body = body.trim().to_owned();
+    let problem = front_matter_problem(&text);
     // An Obsidian note keeps its id when the user (or `names: title`) names the file otherwise.
-    let id = match front.id.filter(|id| scope == Scope::Obsidian && is_id(id)) {
+    // Also when its front matter is broken, so that replacing it fails instead of making a second note.
+    let property = front.id.or_else(|| problem.as_ref().and_then(|_| id_line(&text)));
+    let id = match property.filter(|id| scope == Scope::Obsidian && is_id(id)) {
         Some(id) => id,
         None => stem,
     };
@@ -637,6 +677,7 @@ pub fn read(path: &Path, scope: Scope) -> Option<Memory> {
         source: front.source,
         body,
         path: path.to_path_buf(),
+        warnings: problem.into_iter().collect(),
     })
 }
 
@@ -661,12 +702,91 @@ fn find_in(dir: &Path, scope: Scope, id: &str) -> Option<Memory> {
         .or_else(|| (scope == Scope::Obsidian).then(|| load_dir(dir, scope).into_iter().find(|m| m.id == id)).flatten())
 }
 
-/// Every front matter key of the file, whatever the types of the ones brok
-/// owns. Empty when there is no front matter or it is not a YAML mapping.
-fn read_front(path: &Path) -> BTreeMap<String, serde_yaml_ng::Value> {
-    let Ok(text) = std::fs::read_to_string(path) else { return BTreeMap::new() };
+/// Every front matter key of the file at `path`, whatever the types of the
+/// ones brok owns, to carry into its replacement. Empty when there is no file,
+/// no front matter or no YAML mapping in it. Fails when brok must not replace
+/// the file (ADR 0027, decisions 1 and 10).
+fn front_to_replace(path: &Path) -> Result<BTreeMap<String, serde_yaml_ng::Value>> {
+    let refused = |why: String| CoreError::ProtectedMemory(format!("{} was not replaced: {why}", path.display()));
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(refused(format!("it cannot be read ({e}). Fix the file, then try again"))),
+    };
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text).replace("\r\n", "\n");
-    split_front_matter(&text).and_then(|(yaml, _)| serde_yaml_ng::from_str(yaml).ok()).unwrap_or_default()
+    if let Some(problem) = front_matter_problem(&text) {
+        return Err(refused(format!("{problem}. Fix the file in an editor, then try again")));
+    }
+    let Some((yaml, _)) = split_front_matter(&text) else { return Ok(BTreeMap::new()) };
+    if let Some(version) = newer_schema(yaml) {
+        return Err(refused(format!(
+            "it has brok_schema {version} and this brok knows {SCHEMA}. Update brok (`brok upgrade`)"
+        )));
+    }
+    Ok(serde_yaml_ng::from_str(yaml).unwrap_or_default())
+}
+
+/// What is invalid in the front matter of `text` (without BOM, with `\n` line
+/// ends), `None` when it is valid or there is none.
+fn front_matter_problem(text: &str) -> Option<String> {
+    let Some((yaml, _)) = split_front_matter(text) else {
+        let mut lines = text.lines();
+        let first = lines.next()?;
+        if first.starts_with("<<<<<<< ") && lines.next() == Some("---") {
+            return Some("the front matter has merge conflict markers".into());
+        }
+        // A `---` alone is also a Markdown rule: only one followed by a key opens a front matter.
+        let opened = first == "---" && lines.next().is_some_and(|l| l.starts_with("<<<<<<< ") || is_key_line(l));
+        return opened.then(|| "the front matter has no closing line that is exactly `---`".into());
+    };
+    let marked = |marker: &str| yaml.lines().any(|line| line.starts_with(marker));
+    // The empty line stands for the opening `---`, so line numbers are those of the file.
+    let padded = format!("\n{yaml}");
+    let error = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&padded)
+        .err()
+        .map(|e| e.to_string())
+        // Valid YAML can hold what `Value` cannot (a number past 64 bits).
+        .filter(|e| {
+            e.contains("duplicate entry") || serde_yaml_ng::from_str::<serde::de::IgnoredAny>(&padded).is_err()
+        });
+    // Inside a list in brackets, the markers still parse.
+    if marked("<<<<<<< ") && (error.is_some() || marked(">>>>>>> ")) {
+        return Some("the front matter has merge conflict markers".into());
+    }
+    error.map(|e| mask_secrets(&format!("the front matter is not valid YAML: {e}")))
+}
+
+/// Whether `line` starts like a property: `name:` or `name: value`.
+fn is_key_line(line: &str) -> bool {
+    line.split_once(':').is_some_and(|(key, value)| {
+        !key.is_empty()
+            && key.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            && (value.is_empty() || value.starts_with([' ', '\t']))
+    })
+}
+
+/// The `id` property of a front matter that does not parse, read as a line.
+fn id_line(text: &str) -> Option<String> {
+    let lines = match split_front_matter(text) {
+        Some((yaml, _)) => yaml,
+        // Not closed: up to the first empty line.
+        None => text.split("\n\n").next().unwrap_or_default(),
+    };
+    let value = lines.lines().find_map(|line| line.strip_prefix("id:"))?;
+    Some(value.trim().trim_matches(['"', '\'']).to_owned())
+}
+
+/// The `brok_schema` of a front matter, when it is a number higher than the
+/// one this brok knows. Any other value is not a version.
+fn newer_schema(yaml: &str) -> Option<serde_yaml_ng::Number> {
+    #[derive(Deserialize)]
+    struct Versioned {
+        brok_schema: Option<serde_yaml_ng::Value>,
+    }
+    match serde_yaml_ng::from_str::<Versioned>(yaml).ok()?.brok_schema? {
+        serde_yaml_ng::Value::Number(n) if n.as_f64().is_some_and(|v| v > f64::from(SCHEMA)) => Some(n),
+        _ => None,
+    }
 }
 
 /// A file name for `title` that every system and Obsidian accept, numbered
@@ -1155,7 +1275,7 @@ mod tests {
 status: accepted # trailing
 rating: 3
 empty:
-brok_schema: 2
+brok_schema: 1
 brok_origin: inferred
 brok_evidence:
 - file:src/orders.rs#L10-40
@@ -1269,7 +1389,7 @@ tagged: !custom value
                 };
                 let path = dirs.dir(scope).unwrap().join(name);
                 let front =
-                    format!("{id}title: Old\nkind: constraint\ncreated: 2026-01-02T03:04:05Z\nbrok_schema: 2\n");
+                    format!("{id}title: Old\nkind: constraint\ncreated: 2026-01-02T03:04:05Z\nbrok_schema: 1\n");
                 write_file(&path, &front, crlf);
                 let read = dirs.find("item", Some(scope)).expect("found");
                 assert_eq!((read.kind, read.title.as_str()), (Kind::Note, "Old"), "{case}");
@@ -1277,7 +1397,7 @@ tagged: !custom value
                 let saved = replace(&dirs, scope, "item", None);
                 assert_eq!((&saved.path, saved.created.as_str()), (&path, "2026-01-02T03:04:05Z"), "{case}");
                 assert_eq!(front_of(&path)["kind"], serde_yaml_ng::Value::from("constraint"), "{case}");
-                assert_eq!(front_of(&path)["brok_schema"], serde_yaml_ng::Value::from(2), "{case}");
+                assert_eq!(front_of(&path)["brok_schema"], serde_yaml_ng::Value::from(1), "{case}");
 
                 replace(&dirs, scope, "item", Some(Kind::Fact));
                 assert_eq!(front_of(&path)["kind"], serde_yaml_ng::Value::from("fact"), "{case}");
@@ -1310,5 +1430,210 @@ tagged: !custom value
         assert_eq!(front_of(&saved.path).keys().collect::<Vec<_>>(), ["created", "kind", "title", "updated"]);
         let text = std::fs::read_to_string(saved.path).unwrap();
         assert!(text.starts_with("---\ntitle: Plain\nkind: note\ncreated: "), "{text}");
+    }
+
+    /// Files brok must not replace, with what it says about each.
+    const BROKEN: [(&str, &str); 8] = [
+        ("---\ntitle: Fix: the bug\n---\n\nneedle\n", "not valid YAML: mapping values are not allowed"),
+        ("---\ntitle: a\ntitle: b\n---\n\nneedle\n", "duplicate entry with key \"title\""),
+        ("---\ntitle: a\nmine: 1\nmine: 2\n---\n\nneedle\n", "duplicate entry with key \"mine\""),
+        ("---\ntitle: a\n<<<<<<< HEAD\nkind: fact\n=======\nkind: note\n>>>>>>> x\n---\n\nneedle\n", "merge conflict"),
+        ("---\ntags: [a,\n<<<<<<< HEAD\nb,\n=======\nc\n>>>>>>> x\n]\n---\n\nneedle\n", "merge conflict"),
+        ("<<<<<<< HEAD\n---\ntitle: a\n---\nneedle\n=======\n---\ntitle: b\n---\n>>>>>>> x\n", "merge conflict"),
+        ("---\ntitle: a\nkind: fact\n\nneedle\n", "no closing line that is exactly"),
+        ("---\ntitle: a\n--- \nneedle\n", "no closing line that is exactly"),
+    ];
+
+    /// What a replacement of `item` says when it must fail, leaving the file as it was.
+    fn refusal(dirs: &MemoryDirs, scope: Scope, path: &Path) -> String {
+        let before = std::fs::read(path).unwrap();
+        let files = std::fs::read_dir(path.parent().unwrap()).unwrap().count();
+        let new = NewMemory { id: Some("item".into()), ..note("New title", "new body") };
+        let error = dirs.save(scope, new).unwrap_err().to_string();
+        assert_eq!(std::fs::read(path).unwrap(), before, "{error}");
+        assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), files, "{error}");
+        assert!(error.starts_with(&format!("{} was not replaced: ", path.display())), "{error}");
+        error
+    }
+
+    #[test]
+    fn a_file_with_invalid_front_matter_is_read_and_never_replaced() {
+        for scope in SCOPES {
+            for (text, problem) in BROKEN {
+                for crlf in [false, true] {
+                    let case = format!("{} crlf={crlf} {text:?}", scope.as_str());
+                    let tmp = tempfile::tempdir().unwrap();
+                    let dirs = vault_dirs(tmp.path(), ObsidianNames::Id);
+                    let path = dirs.dir(scope).unwrap().join("item.md");
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    let text = if crlf { format!("\u{feff}{}", text.replace('\n', "\r\n")) } else { text.to_owned() };
+                    std::fs::write(&path, text).unwrap();
+
+                    let read = dirs.find("item", Some(scope)).expect("found");
+                    assert!(read.body.contains("needle"), "{case}");
+                    assert_eq!(read.warnings.len(), 1, "{case}");
+                    assert!(read.warnings[0].contains(problem), "{case}: {:?}", read.warnings);
+                    assert_eq!(dirs.list().len(), 1, "{case}");
+                    assert!(refusal(&dirs, scope, &path).contains(problem), "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_yaml_error_names_the_line_of_the_file() {
+        let problem = front_matter_problem("---\ntitle: a\nb: @x\n---\n").unwrap();
+        assert!(problem.contains("line 3 "), "{problem}");
+    }
+
+    #[test]
+    fn a_file_that_is_not_text_is_never_replaced() {
+        for scope in SCOPES {
+            let tmp = tempfile::tempdir().unwrap();
+            let dirs = vault_dirs(tmp.path(), ObsidianNames::Id);
+            let path = dirs.dir(scope).unwrap().join("item.md");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"caf\xe9\n").unwrap();
+            assert!(refusal(&dirs, scope, &path).contains("cannot be read"), "{}", scope.as_str());
+        }
+    }
+
+    #[test]
+    fn a_newer_brok_schema_is_read_and_never_replaced() {
+        for scope in SCOPES {
+            for version in ["2", "17", "1.5"] {
+                let tmp = tempfile::tempdir().unwrap();
+                let dirs = vault_dirs(tmp.path(), ObsidianNames::Id);
+                let path = dirs.dir(scope).unwrap().join("item.md");
+                let front = format!("title: Newer\nkind: constraint\ntags: [a]\nbrok_schema: {version}\n");
+                write_file(&path, &front, true);
+                let read = dirs.find("item", Some(scope)).expect("found");
+                assert_eq!((read.title.as_str(), read.body.as_str()), ("Newer", "old body"));
+                assert_eq!((read.tags, read.warnings), (vec!["a".to_owned()], Vec::new()));
+                let error = refusal(&dirs, scope, &path);
+                assert!(error.contains(&format!("brok_schema {version}")) && error.contains("Update brok"), "{error}");
+            }
+        }
+    }
+
+    #[test]
+    fn files_that_are_valid_stay_replaceable_and_have_no_warning() {
+        let valid = [
+            "",
+            "---",
+            "---\n",
+            "just a line\n",
+            "# Title\n\ntext\n\n---\n\nmore\n",
+            "---\n\ntext after a rule\n",
+            "---\n# Heading\n\ntext\n",
+            "---\nSee also: the docs\n",
+            "---\nhttps://example.com\n",
+            "---\n---\nbody\n",
+            "---\n# only a comment\n---\nbody\n",
+            "---\n- a list\n- of two\n---\nbody\n",
+            "---\ntitle: a\n---",
+            "---\ntitle: a\n---\n\n<<<<<<< HEAD\nbody\n=======\nother\n>>>>>>> x\n",
+            "---\ntags: a, b\naliases:\n- \"[[Other]]\"\nlink: [[Note]]\n---\nbody\n",
+            "---\nbase: &base {a: 1}\ncopy: *base\nmerged:\n  <<: *base\n---\nbody\n",
+            "---\ntext: |\n  title: a\n  title: b\n  <<<<<<< HEAD\n  ---\nquoted: \"<<<<<<< x\"\n---\nbody\n",
+            "---\n~: x\ntrue: y\n1: a\n\"1\": b\n? [a, b]\n: c\ntagged: !t [1]\nkey:\tvalue\n---\nbody\n",
+            "---\nbig: 99999999999999999999\nsmall: -99999999999999999999\n---\nbody\n",
+            "---\nbrok_schema: 1\n---\nbody\n",
+            "---\nbrok_schema: 0\n---\nbody\n",
+            "---\nbrok_schema: \"2\"\n---\nbody\n",
+            "---\nschema: 9\n---\nbody\n",
+        ];
+        for scope in SCOPES {
+            for text in valid {
+                for (bom, crlf) in [(false, false), (true, false), (false, true), (true, true)] {
+                    let case = format!("{} bom={bom} crlf={crlf} {text:?}", scope.as_str());
+                    let tmp = tempfile::tempdir().unwrap();
+                    let dirs = vault_dirs(tmp.path(), ObsidianNames::Id);
+                    let path = dirs.dir(scope).unwrap().join("item.md");
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    let mut text = if crlf { text.replace('\n', "\r\n") } else { text.to_owned() };
+                    if bom {
+                        text.insert(0, '\u{feff}');
+                    }
+                    std::fs::write(&path, text).unwrap();
+                    assert_eq!(dirs.find("item", Some(scope)).expect("found").warnings, Vec::<String>::new(), "{case}");
+                    assert_eq!(replace(&dirs, scope, "item", None).title, "New title", "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_broken_note_named_after_its_title_keeps_its_id() {
+        for text in ["---\nid: \"item\"\ntitle: a: b\n---\nbody\n", "---\ntitle: a\nid: item\n\nbody\n"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dirs = vault_dirs(tmp.path(), ObsidianNames::Title);
+            let path = dirs.dir(Scope::Obsidian).unwrap().join("Use Redis.md");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(dirs.find("item", None).expect("found").path, path);
+            refusal(&dirs, Scope::Obsidian, &path);
+
+            // Forgetting moves the file as it is.
+            dirs.forget("item", None).unwrap();
+            let moved = path.parent().unwrap().join(FORGOTTEN_DIR).join("Use Redis.md");
+            assert_eq!(std::fs::read_to_string(moved).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn export_leaves_protected_notes_and_copies_the_others() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = vault_dirs(tmp.path(), ObsidianNames::Id);
+        let source = |id: &str| {
+            let path = dirs.private.join(format!("{id}.md"));
+            write_file(
+                &path,
+                &format!("title: {id}\ncreated: 2026-01-01T00:00:00Z\nupdated: 2099-01-01T00:00:00Z\n"),
+                false,
+            );
+        };
+        let target = |id: &str, front: &str| {
+            let path = dirs.dir(Scope::Obsidian).unwrap().join(format!("{id}.md"));
+            write_file(&path, front, false);
+            (path.clone(), std::fs::read_to_string(path).unwrap())
+        };
+        for id in ["broken", "newer", "plain"] {
+            source(id);
+        }
+        // The broken note looks newer than its source: it still is not up to date.
+        let broken = target("broken", "updated: 2199-01-01T00:00:00Z\ntitle: a: b\n");
+        let newer = target("newer", "title: Newer\nupdated: 2026-01-01T00:00:00Z\nbrok_schema: 2\n");
+
+        let error = dirs.export_to_obsidian().unwrap_err().to_string();
+        assert!(error.starts_with("exported 1 memories (0 already up to date), but not these:\n"), "{error}");
+        for (path, text) in [&broken, &newer] {
+            assert!(error.contains(&format!("{} was not replaced: ", path.display())), "{error}");
+            assert_eq!(&std::fs::read_to_string(path).unwrap(), text);
+        }
+        assert!(dirs.find("plain", Some(Scope::Obsidian)).is_some());
+
+        // A newer note that is not older than its source needs no replacement.
+        std::fs::remove_file(dirs.private.join("broken.md")).unwrap();
+        target("newer", "title: Newer\nupdated: 2199-01-01T00:00:00Z\nbrok_schema: 2\n");
+        assert_eq!(dirs.export_to_obsidian().unwrap(), Export { written: 0, unchanged: 2 });
+    }
+
+    #[test]
+    fn forgetting_never_replaces_a_forgotten_memory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = dirs(tmp.path());
+        let path = dirs.private.join("item.md");
+        for text in ["one", "two", "three", "four"] {
+            std::fs::create_dir_all(&dirs.private).unwrap();
+            std::fs::write(&path, text).unwrap();
+            dirs.forget("item", Some(Scope::Private)).unwrap();
+        }
+        let mut kept: Vec<String> = std::fs::read_dir(dirs.private.join(FORGOTTEN_DIR))
+            .unwrap()
+            .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect();
+        kept.sort();
+        assert_eq!(kept, ["four", "one", "three", "two"]);
     }
 }

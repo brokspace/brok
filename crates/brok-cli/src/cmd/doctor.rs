@@ -386,6 +386,19 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
         }
     }
 
+    if config.memory.enabled {
+        for memory in brok_core::MemoryDirs::of(workspace.paths(), config).list() {
+            for warning in &memory.warnings {
+                report.line(
+                    Status::Warn,
+                    "memory",
+                    &format!("{}: {warning}", memory.path.display()),
+                    Some("fix the file in an editor (brok does not rewrite it until then)"),
+                );
+            }
+        }
+    }
+
     if let Some((detail, fix)) = tracked_private_files(workspace.root()) {
         report.line(Status::Fail, "private files", &detail, Some(&fix));
     }

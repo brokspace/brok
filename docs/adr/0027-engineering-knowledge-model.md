@@ -6,9 +6,10 @@
   brokspace/vscode#142)
 
 **Accepted.** The maintainer approved this record as proposed on 2026-12-07. It is built in steps: first only the
-rewrite rule of decision 9 (every scope keeps unknown keys, and an unknown `kind` when the write sets none), which
-ships in a release of its own. Nothing writes a key of this record before that release is out. The context below
-describes the code before that first step.
+rewrite rules, which ship in a release of their own: decision 9 (every scope keeps unknown keys, and an unknown `kind`
+when the write sets none), and the two refusals to rewrite of decisions 1 and 10 (a newer `brok_schema`; invalid front
+matter, with its warning but not yet a standing or status). Nothing writes a key of this record before that release is
+out. The context below describes the code before that first step.
 
 ## Context
 
