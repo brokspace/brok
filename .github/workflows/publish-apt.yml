@@ -99,7 +99,7 @@ jobs:
           gpg "${gpg_args[@]}" --output "$public/dists/stable/InRelease" --clearsign "$public/dists/stable/Release"
           gpg "${gpg_args[@]}" --output "$public/dists/stable/Release.gpg" --detach-sign "$public/dists/stable/Release"
           gpg --batch --list-secret-keys "$APT_GPG_KEY_ID" >/dev/null
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: public
 
