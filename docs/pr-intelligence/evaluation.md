@@ -221,3 +221,5 @@ would: `BROK_REVIEW_EVAL_CONFIG="llm.providers.ollama.model=qwen2.5-coder:14b;re
 brok-agent versions, the provider and model (also in each finding's `provenance`), its quantization and server,
 the sampling settings, the corpus version, and the machine. Run it twice: a model that does not repeat its
 findings is measured by the worse run.
+
+<!-- Fork pull request check for brokspace/brok#178. Not to be merged. -->
