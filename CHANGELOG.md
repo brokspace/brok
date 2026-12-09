@@ -19,6 +19,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The README shows release, license and compatibility badges under the tagline, and ends with a short note inviting a star on GitHub.
 - Release binaries are built from pinned inputs: `Cargo.lock` as committed, with `brok-sdk` as published on crates.io instead of its development branch, and a fixed Rust version. See [publishing.md](docs/publishing.md#what-a-brok-release-is-built-from) ([#178](https://github.com/brokspace/brok/issues/178)).
 
 ### Fixed
