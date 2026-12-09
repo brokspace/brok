@@ -292,7 +292,7 @@ index:
 shards:
   brok-agent:
     settings:
-      review:                     # optional AI review of matching files on change
+      review:                     # optional AI review of matching files on change (needs `brok trust`)
         enabled: false
         include: ["src/api/**"]
 ```
