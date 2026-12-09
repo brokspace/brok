@@ -266,7 +266,7 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
     for shard in &pending.shards {
         println!("\n  run the shard {} {}", style(&shard.manifest.name).cyan().bold(), shard.manifest.version);
         println!("  from {}", ui::printable(&shard.dir.display().to_string()));
-        for line in shard.manifest.capability_report() {
+        for line in shard.capability_report() {
             println!("    {}", ui::printable(&line));
         }
         if !shard.secrets.is_empty() {
@@ -409,6 +409,7 @@ mod cli_tests {
             dir: std::path::PathBuf::new(),
             lock: None,
             secrets: Vec::new(),
+            runtime: Vec::new(),
         }
     }
 

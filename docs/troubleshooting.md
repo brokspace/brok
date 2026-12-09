@@ -25,6 +25,7 @@ same characters are `\uXXXX` escapes inside the JSON strings: a program reads th
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | Windows: `brok` or `brok-agent` ends at once with no output (exit code `-1073741515`) | The Microsoft Visual C++ Redistributable (x64) is missing | `winget install --id Microsoft.VCRedist.2015+.x64`, then open a new terminal |
+| A shard with a `runtime` does not start: the log says the runtime "is not on PATH" (or, on Windows, `python` opens the Microsoft Store) | `brok` reads the `PATH` it was started with, and looks for a program: on Windows `python3` is `python`, and the `.cmd` shims of npm are not found | Install the runtime (Python 3, Node, a JDK), turn off the Store aliases for `python` on Windows, open a new terminal and run `brok restart`. See [Scripts and runtimes](shards.md#on-windows) |
 | `brok ask` says "no answer from the agent" | The LLM is not running or not reachable | Start Ollama or LM Studio; `brok doctor` shows the URL brok tries |
 | Answers are slow to start | A large local model on the CPU | `brok stats` shows the time to the first words; pick a smaller model with `brok setup llm` |
 | Search misses recent edits | The background brok is stopped | `brok start` (it follows your edits); or `brok index` |

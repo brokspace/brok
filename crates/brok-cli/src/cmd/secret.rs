@@ -354,6 +354,7 @@ mod tests {
             dir: std::path::PathBuf::from("/nowhere"),
             lock: None,
             secrets: secrets.iter().map(|s| (*s).to_owned()).collect(),
+            runtime: Vec::new(),
         }
     }
 

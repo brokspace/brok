@@ -41,5 +41,11 @@ semver.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 
+# A shard that a runtime runs is tested with a real process: this test program
+# is the runtime (`--as-runtime`), so no Python or Node is needed on any system.
+[[test]]
+name = "runtime"
+harness = false
+
 [lints]
 workspace = true

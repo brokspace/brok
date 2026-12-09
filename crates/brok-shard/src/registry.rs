@@ -18,6 +18,8 @@ use brok_core::WorkspacePaths;
 use brok_sdk::ShardManifest;
 use serde::{Deserialize, Serialize};
 
+use crate::manifest::Declared;
+
 /// Lock file name inside `.brokspace/shards/`.
 pub const LOCK_FILE: &str = "shards.lock";
 const LOCK_VERSION: u32 = 1;
@@ -100,12 +102,22 @@ pub struct InstalledShard {
     /// Secrets of the local store it asks for (`permissions.secrets`). It
     /// receives only those the user granted.
     pub secrets: Vec<String>,
+    /// The command that runs the entrypoint (`runtime` in `shard.json` as a
+    /// list), or empty when the entrypoint is a program itself.
+    pub runtime: Vec<String>,
 }
 
 impl InstalledShard {
-    /// Absolute path of the executable (`None` for skill-only shards).
+    /// Absolute path of the executable, or of the file a runtime runs (`None`
+    /// for skill-only shards).
     pub fn executable(&self) -> Option<PathBuf> {
-        self.manifest.entrypoint_path(&self.dir)
+        crate::launch::entrypoint_path(&self.manifest, &self.runtime, &self.dir)
+    }
+
+    /// What the user reads when approving the shard: its capabilities and what
+    /// runs it.
+    pub fn capability_report(&self) -> Vec<String> {
+        crate::launch::capability_report(&self.manifest, &self.runtime)
     }
 
     /// Whether the shard has a process to run and its executable exists.
@@ -155,9 +167,9 @@ impl Registry {
                 continue;
             }
             match crate::manifest::load(&dir) {
-                Ok((manifest, secrets)) => {
+                Ok(Declared { manifest, secrets, runtime }) => {
                     let lock = lock.shards.get(&manifest.name).cloned();
-                    shards.push(InstalledShard { manifest, dir, lock, secrets });
+                    shards.push(InstalledShard { manifest, dir, lock, secrets, runtime });
                 }
                 Err(e) => tracing::warn!(shard = %name, error = format!("{e:#}"), "ignoring broken shard"),
             }
@@ -194,6 +206,7 @@ impl Registry {
         prepared: &Path,
         manifest: ShardManifest,
         secrets: Vec<String>,
+        runtime: Vec<String>,
         entry: LockEntry,
     ) -> Result<InstalledShard> {
         // Read the lock first: a lock that cannot be read or written back
@@ -208,7 +221,7 @@ impl Registry {
             .with_context(|| format!("installing into {}", target.display()))?;
         lock.shards.insert(manifest.name.clone(), entry.clone());
         self.write_lock(&lock)?;
-        Ok(InstalledShard { manifest, dir: target, lock: Some(entry), secrets })
+        Ok(InstalledShard { manifest, dir: target, lock: Some(entry), secrets, runtime })
     }
 
     pub(crate) fn staging_dir(&self) -> PathBuf {

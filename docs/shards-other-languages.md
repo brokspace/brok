@@ -16,8 +16,13 @@ Three complete shards, with no third party dependencies, are in
 Each one reports the `TODO` and `FIXME` lines of changed files and answers a question by searching the
 index.
 
-> Tested on Linux and macOS. **Windows is not supported by these examples**: they rely on a script
-> entrypoint and a Unix socket, and a Windows shard needs a `.exe` entrypoint and a named pipe.
+> Tested on Linux and macOS. **These examples do not run on Windows**: they start through a `#!` line, which
+> Windows does not read, and speak over a Unix socket, where Windows has a named pipe. A shard of your own in Python,
+> JavaScript, TypeScript or Java does run there, without a native `.exe`, if `shard.json` names the command that runs
+> it in `runtime` (brok newer than 0.25) and its client uses the named pipe, as the SDKs of
+> [`brok-sdk`](https://github.com/brokspace/brok-sdk/blob/main/sdks/README.md) do. See
+> [Scripts and runtimes](shards.md#scripts-and-runtimes), which also says what to know about `python3`, npm shims and
+> `build.command` on Windows.
 
 ## Try one
 
@@ -104,11 +109,13 @@ The payloads of the well-known topics are listed in
 Besides `shard.json` and skills, an installed shard is the **single file** named by `entrypoint`.
 Other files of your project are not copied, so put everything in it:
 
-| Language | How the examples do it | With dependencies |
-|---|---|---|
-| Python | The script itself, starting with `#!/usr/bin/env python3` | Build a [`zipapp`](https://docs.python.org/3/library/zipapp.html) with a shebang |
-| TypeScript | `build.mjs` removes the types and adds a shebang | Bundle with a tool such as esbuild into one file |
-| Java | A shell line followed by the jar | Build a "fat" jar with Maven or Gradle first |
+| Language | How the examples do it | With dependencies | With `runtime`, on every system |
+|---|---|---|---|
+| Python | The script itself, starting with `#!/usr/bin/env python3` | Build a [`zipapp`](https://docs.python.org/3/library/zipapp.html) with a shebang | `"runtime": ["python3"]`, the script or a `.pyz` |
+| TypeScript | `build.mjs` removes the types and adds a shebang | Bundle with a tool such as esbuild into one file | `"runtime": ["node"]`, one `.mjs` or `.cjs` file |
+| Java | A shell line followed by the jar | Build a "fat" jar with Maven or Gradle first | `"runtime": ["java", "-jar"]`, the jar |
+
+With a `runtime` the file needs no shebang and no shell line, and brok adds no `.exe` to it.
 
 `build.command` and `build.artifact` in `shard.json` tell `brok shard install` how to produce that
 file. The command runs on the user's machine and is shown before consent, so keep it short and without
@@ -118,8 +125,8 @@ Two details worth copying from the examples:
 
 - **Paths come from events.** Resolve them and refuse anything outside the workspace.
 - **Node module type.** The installed file lives inside the user's workspace, whose `package.json`
-  decides whether Node reads it as CommonJS or as a module. Use `process.getBuiltinModule` (as the
-  example does) or bundle to a form that works in both.
+  decides whether Node reads it as CommonJS or as a module when it ends in `.js`. Name it `.mjs` or `.cjs`, use
+  `process.getBuiltinModule` (as the example does) or bundle to a form that works in both.
 
 The environment is scrubbed: besides the basics such as `PATH` and `HOME`, a shard sees only the
 variables it lists in `permissions.env` (the Java example asks for `JAVA_HOME`).

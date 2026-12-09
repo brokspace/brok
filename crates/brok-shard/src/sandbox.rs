@@ -149,10 +149,20 @@ impl SandboxEnv {
         command.env_clear().envs(self.vars.iter().map(|(k, v)| (k, v)));
     }
 
+    /// The `PATH` the shard starts with, where its runtime is looked up.
+    pub fn path(&self) -> Option<&std::ffi::OsStr> {
+        self.vars.iter().find(|(name, _)| path_variable(name)).map(|(_, value)| value.as_os_str())
+    }
+
     /// Names of the variables passed through.
     pub fn names(&self) -> impl Iterator<Item = String> + '_ {
         self.vars.iter().map(|(k, _)| k.to_string_lossy().into_owned())
     }
+}
+
+/// Whether `name` is `PATH`: on Windows in any case, as the system reads it.
+fn path_variable(name: &std::ffi::OsStr) -> bool {
+    if cfg!(windows) { name.to_string_lossy().eq_ignore_ascii_case("PATH") } else { name == "PATH" }
 }
 
 /// `*_API_KEY` (suffix), `OPENAI_*` (prefix) or an exact name.
@@ -240,6 +250,20 @@ mod tests {
         let value = env.vars.iter().find(|(k, _)| k == "BROK_SECRET_OPENAI").unwrap();
         assert_eq!(value.1, "value-1234");
         assert!(!format!("{env:?}").contains("value-1234"));
+    }
+
+    #[test]
+    fn the_path_of_the_shard_is_the_one_of_its_environment() {
+        let manifest = manifest(&[]);
+        let endpoint = Endpoint::new("/ws/brok.sock");
+        let with = |path: &[(&str, &str)]| {
+            let source = path.iter().map(|(k, v)| ((*k).into(), (*v).into()));
+            SandboxEnv::from_vars(&manifest, Path::new("/ws"), &endpoint, "t", source)
+        };
+        assert_eq!(with(&[("PATH", "/runtimes")]).path(), Some(std::ffi::OsStr::new("/runtimes")));
+        assert_eq!(with(&[]).path(), None);
+        // `Path` is `PATH` to Windows, and a different variable elsewhere.
+        assert_eq!(with(&[("Path", "C:\\runtimes")]).path().is_some(), cfg!(windows));
     }
 
     #[test]
