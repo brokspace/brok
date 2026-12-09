@@ -87,7 +87,7 @@ enum Command {
     /// Level (guided, copilot, autonomous): how much agents explain, ask and do on their own.
     #[command(subcommand)]
     Level(cmd::level::Command),
-    /// Deprecated alias of `brok level` (brok 0.21.0); removed in 0.23.0.
+    /// Deprecated alias of `brok level` (brok 0.21.0); to be removed.
     #[command(subcommand, hide = true)]
     Mode(cmd::level::Command),
     /// Secrets such as API keys, kept in the OS keyring for this workspace or all of them.

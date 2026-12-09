@@ -63,7 +63,7 @@ A provider declares a contract version and its capabilities (`status`, `history`
 
 These call Git directly and are Git-specific on purpose:
 
-- clones of Git links and members (`brok link`, `brok workspace add <url>`), and `brok setup lfs`;
+- clones of Git links and members (`brok link`, `brok workspace add <url>`), and the Git LFS choice of `brok setup sync`;
 - `brok review` and `brok commit`, which need diffs and make commits: the contract has no `diff` operation, and changing a repository is not part of it;
 - installing shards and importing skills from a Git URL;
 - change tracking in `brok-agent`, which would need the contract in `brok-sdk` ([ADR 0015](adr/0015-provider-registry-and-source-control-contract.md)).
