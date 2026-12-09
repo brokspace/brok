@@ -14,6 +14,12 @@ fifth reports it with everything a maintainer needs.
 Add `-v` (or `-vv`) to any command for more detail on stderr, and `--json` to
 `doctor`, `status` and `stats` for scripts and editors.
 
+The text of a model's answer, of `brok.yml`, of the logs and of a commit message that `brok commit` proposes
+is shown with control, bidi and invisible characters written as `\u{..}` (for example `\u{1b}` for the escape
+character), so it cannot move the cursor, retitle the window or write to the clipboard. If you see such a
+sequence in `brok logs` or in an answer, a file, a shard or a model put the character there. With `--json` the
+same characters are `\uXXXX` escapes inside the JSON strings: a program reads the same values.
+
 ## Common problems
 
 | Symptom | Likely cause | Fix |

@@ -40,7 +40,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let running = daemon::is_running(&workspace).await;
 
     ui::header("Workspace");
-    println!("  root:        {}", workspace.root().display());
+    println!("  root:        {}", ui::printable(&workspace.root().display().to_string()));
     println!(
         "  daemon:      {}",
         if running { style("running").green().to_string() } else { style("stopped").dim().to_string() }
@@ -52,16 +52,22 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         if config.embeddings.enabled {
             format!(
                 "{} ({} dims, {:?})",
-                config.embeddings.model, config.embeddings.dimensions, config.embeddings.variant
+                ui::printable(&config.embeddings.model),
+                config.embeddings.dimensions,
+                config.embeddings.variant
             )
         } else {
             "disabled (BM25 only)".into()
         }
     );
     if config.llm.fallback.is_empty() {
-        println!("  llm:         {}", config.llm.default);
+        println!("  llm:         {}", ui::printable(&config.llm.default));
     } else {
-        println!("  llm:         {} (falls back to {})", config.llm.default, config.llm.fallback.join(", then "));
+        println!(
+            "  llm:         {} (falls back to {})",
+            ui::printable(&config.llm.default),
+            ui::printable(&config.llm.fallback.join(", then "))
+        );
     }
     println!("  sync:        {:?}", config.sync.backend);
 
@@ -83,7 +89,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         println!(
             "  {:<5} {:<28} {:>6} files {:>7} chunks  {} {}",
             tier(&p),
-            display_path(&p),
+            ui::printable(display_path(&p)),
             p.files,
             p.chunks,
             p.backend,
@@ -97,10 +103,14 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         ui::header("Linked workspaces");
         for link in &links {
             let state = match &link.error {
-                Some(error) => style(error.clone()).yellow().to_string(),
+                Some(error) => style(ui::printable(error)).yellow().to_string(),
                 None => format!("{} files, {} chunks", link.files, link.chunks),
             };
-            println!("  {:<16} {:<28} {state}", link.name, link.git.as_deref().unwrap_or(&link.root));
+            println!(
+                "  {:<16} {:<28} {state}",
+                ui::printable(&link.name),
+                ui::printable(link.git.as_deref().unwrap_or(&link.root))
+            );
         }
     }
 
@@ -126,7 +136,11 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
                 }
                 _ => style("part of this workspace").dim().to_string(),
             };
-            println!("  {:<16} {:<28} {state}", member.id, member.root.display());
+            println!(
+                "  {:<16} {:<28} {state}",
+                ui::printable(&member.id),
+                ui::printable(&member.root.display().to_string())
+            );
         }
     }
 
@@ -137,7 +151,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         println!("  isolated ({}): global memories and the Obsidian vault are off", isolation.reason());
         let outside = brought_in(config);
         if !outside.is_empty() {
-            println!("  still searched from other folders: {}", outside.join(", "));
+            println!("  still searched from other folders: {}", ui::printable(&outside.join(", ")));
         }
     }
     if config.memory.enabled {
@@ -158,7 +172,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     if config.debug.shard_log {
         println!(
             "  activity log on: {}",
-            brok_core::activity::log_dir(workspace.paths()).join("shards.jsonl").display()
+            ui::printable(&brok_core::activity::log_dir(workspace.paths()).join("shards.jsonl").display().to_string())
         );
     }
     let shards = Registry::new(workspace.paths()).list()?;
@@ -174,7 +188,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         };
         let source = shard.lock.as_ref().map(|l| l.source.to_string()).unwrap_or_default();
         let source = style(ui::printable(&source)).dim();
-        println!("  {:<24} {:<10} {:<16} {source}", shard.manifest.name, shard.manifest.version, state);
+        println!("  {:<24} {:<10} {:<16} {source}", ui::printable(&shard.manifest.name), shard.manifest.version, state);
     }
     Ok(())
 }

@@ -109,12 +109,15 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             }
             for c in &catalogs {
                 let marker = if c.default { " (default)" } else { "" };
-                ui::step(&format!("{}{marker}: {}", c.id, c.model));
+                ui::step(&format!("{}{marker}: {}", ui::printable(&c.id), ui::printable(&c.model)));
                 if let Some(error) = &c.error {
                     ui::warn(error);
                 }
                 let note = if c.source == Source::Suggested { "suggested" } else { "available" };
-                println!("  {note}: {}", if c.models.is_empty() { "-".to_owned() } else { c.models.join(", ") });
+                println!(
+                    "  {note}: {}",
+                    if c.models.is_empty() { "-".to_owned() } else { ui::printable(&c.models.join(", ")) }
+                );
             }
             Ok(())
         }

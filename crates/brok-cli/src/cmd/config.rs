@@ -90,11 +90,12 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 None => value,
             };
             if args.json {
-                println!("{}", serde_json::to_string_pretty(&value)?);
+                println!("{}", ui::printable_json(&serde_json::to_string_pretty(&value)?));
             } else {
+                // What the repository's brok.yml says reaches the terminal as written otherwise.
                 match &value {
-                    Value::String(text) => println!("{text}"),
-                    other => print!("{}", serde_yaml_ng::to_string(other)?),
+                    Value::String(text) => println!("{}", ui::printable_block(text)),
+                    other => print!("{}", ui::printable_block(&serde_yaml_ng::to_string(other)?)),
                 }
             }
             Ok(())

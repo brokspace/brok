@@ -27,7 +27,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         Command::Status => {
             let files = ModelFiles::locate(&workspace.paths().models, &workspace.config().embeddings)?;
             let state = if files.is_present() { "present" } else { "missing (run `brok model download`)" };
-            println!("model:     {}", workspace.config().embeddings.model);
+            println!("model:     {}", crate::ui::printable(&workspace.config().embeddings.model));
             println!("directory: {}", files.dir.display());
             println!("status:    {state}");
             println!("backends:  {}", brok_index::compiled_features().join(", "));

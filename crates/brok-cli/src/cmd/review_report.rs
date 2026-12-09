@@ -131,7 +131,11 @@ pub async fn run(cwd: &Path, args: ReviewArgs) -> Result<ExitCode> {
     let destination = args.report.clone().flatten();
     match &destination {
         Some(path) => std::fs::write(path, body).with_context(|| format!("cannot write {}", path.display()))?,
-        // A closed pipe is not an error.
+        // A closed pipe is not an error. The report quotes the diff and the files, so on
+        // a terminal what it would act on is written as escapes; a file or a pipe gets it as it is.
+        None if std::io::IsTerminal::is_terminal(&std::io::stdout()) => {
+            drop(std::io::stdout().write_all(crate::ui::printable_block(&body).as_bytes()));
+        }
         None => drop(std::io::stdout().write_all(body.as_bytes())),
     }
     summarize(&report, destination.as_deref());

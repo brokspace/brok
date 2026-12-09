@@ -120,7 +120,7 @@ async fn ask_model(cwd: &Path, args: ReviewArgs) -> Result<()> {
             format!("Nothing to review: {what} are only in files that hold credentials, which are not sent.")
         };
         if args.json {
-            println!("{}", serde_json::json!({ "type": "chunk", "text": message }));
+            println!("{}", ui::printable_json(&serde_json::json!({ "type": "chunk", "text": message }).to_string()));
             println!("{}", serde_json::json!({ "type": "done", "sources": [] }));
         } else {
             ui::step(&message);
@@ -312,8 +312,13 @@ fn truncate(diff: &str, max: usize) -> (&str, bool) {
     (&diff[..cut], true)
 }
 
-/// Strips what small models like to add around the message.
+/// Strips what small models like to add around the message, and writes what a
+/// terminal would act on as escapes: it is shown, and then committed, as it is.
 fn clean_message(answer: &str) -> String {
+    ui::printable_block(&strip_wrapping(answer))
+}
+
+fn strip_wrapping(answer: &str) -> String {
     let mut text = answer.trim();
     if let Some(inner) = text.strip_prefix("```") {
         let inner = inner.split_once('\n').map_or(inner, |(_, rest)| rest);

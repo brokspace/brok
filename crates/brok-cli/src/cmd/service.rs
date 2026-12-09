@@ -61,8 +61,9 @@ pub async fn logs(cwd: &Path, args: LogsArgs) -> Result<()> {
     let mut text = String::new();
     file.read_to_string(&mut text)?;
     let lines: Vec<&str> = text.lines().collect();
+    // What a shard or a repository wrote reaches the log as it is.
     for line in &lines[lines.len().saturating_sub(args.lines)..] {
-        println!("{line}");
+        println!("{}", ui::printable_block(line));
     }
     if !args.follow {
         return Ok(());
@@ -81,7 +82,7 @@ pub async fn logs(cwd: &Path, args: LogsArgs) -> Result<()> {
             file.seek(SeekFrom::Start(position))?;
             let mut chunk = String::new();
             file.read_to_string(&mut chunk)?;
-            print!("{chunk}");
+            print!("{}", ui::printable_block(&chunk));
             position = len;
         }
     }
