@@ -66,7 +66,9 @@ The bootstrap script clones the missing siblings and writes
 `brokspace/.cargo/config.toml`, which patches the crates.io `brok-sdk`
 dependency of every repository with your local checkout. Change the SDK and
 the CLI, agent and template pick it up immediately. Remove that file to build
-against the published SDK.
+against the published SDK. Releases of `brok` do the latter, with the
+committed `Cargo.lock`: a change here that needs a new SDK can merge only once
+that version is on crates.io and `Cargo.lock` names it.
 
 ## Toolchain
 
