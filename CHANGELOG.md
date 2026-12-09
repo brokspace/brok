@@ -32,6 +32,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 - A repository can no longer make brok keep its session token, process id, logs, audit log or bug reports in the working tree (a `.gitignore` that opts `run/`, `logs/`, `audit/` or `reports/` in needs `brok trust`, as `memory/` does), and a committed link at `.brokspace/<folder>` that leads out of the project is no longer followed (GHSA-6897-7q94-2m35). `brok bug` writes to your Brokspace home unless `reports/` is approved.
 - The text of a model's answer, of `brok.yml`, of logs and of the commit message `brok commit` proposes is shown with control, bidi and invisible characters as `\u{..}` escapes, so it cannot move the cursor, retitle the window or write to the clipboard (GHSA-5cxf-h76m-94wx).
 - `brok trust` now records what the Obsidian vault approval covers (folder, `read_only`, `search: vault` and its excludes) and what the review of changed files by a model sends; a change in `brok.yml` asks again, and the review stays off until you approve it (GHSA-56vv-h8jg-jw3m). If you approved a vault with `search: vault`, a folder other than `Brokspace` or `read_only`, run `brok trust` once more.
+- Indexing a changed path no longer indexes files that `.gitignore` excludes, and a damaged or hand made `bm25.bin` is discarded and rebuilt instead of making search panic (GHSA-33pm-w9mc-hg4h).
 
 ## [0.24.0] - 2026-12-08
 
