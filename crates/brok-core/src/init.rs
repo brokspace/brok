@@ -138,6 +138,7 @@ pub fn init_workspace(root: &Path, options: InitOptions) -> Result<InitReport> {
     } else {
         paths
     };
+    paths.state_links_stay()?;
     for dir in paths.scaffold_dirs() {
         if !dir.exists() {
             std::fs::create_dir_all(dir).map_err(|e| CoreError::io(dir, e))?;

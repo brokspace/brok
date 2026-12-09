@@ -73,6 +73,9 @@ pub struct WorkspacePaths {
     pub shared_memory: PathBuf,
     /// The user's record of what this workspace may read outside its root.
     pub trust: Option<Trust>,
+    /// Folders of `.brokspace/` that are links the repository committed, leading
+    /// out of the project: brok does not use them (see [`state::committed_links`]).
+    pub foreign_links: Vec<String>,
 }
 
 impl WorkspacePaths {
@@ -83,11 +86,12 @@ impl WorkspacePaths {
         let project = root.join(BROKSPACE_DIR);
         let located = state::locate(&root, &project);
         let mut paths = Self::with_state(root, located.as_ref().map_or_else(|| project.clone(), |l| l.dir.clone()));
+        paths.foreign_links = state::committed_links(&paths.root, &project).into_iter().map(str::to_owned).collect();
         if let Some(located) = &located {
             // Only the configuration (and what git keeps on purpose) stays in the project.
             paths.config_file = project.join(CONFIG_FILE);
             paths.brokspace = project.clone();
-            let private: Vec<&str> = ["metrics", "links", "members"]
+            let private: Vec<&str> = ["metrics", "links", "members", "run", "logs", "audit"]
                 .into_iter()
                 .filter(|name| state::unapproved_folder(&paths, name).is_some())
                 .collect();
@@ -106,6 +110,7 @@ impl WorkspacePaths {
                 // saying so. Memories are still read there; writing is checked
                 // (see `MemoryDirs`).
                 if !private.contains(&name)
+                    && !paths.foreign_links.iter().any(|link| link == name)
                     && (state::pinned(&project, name) || located.pinned.iter().any(|p| p == name))
                 {
                     *field = project.join(name);
@@ -138,6 +143,7 @@ impl WorkspacePaths {
             brokspace,
             root,
             trust: Trust::user(),
+            foreign_links: Vec::new(),
         }
     }
 
@@ -168,6 +174,36 @@ impl WorkspacePaths {
     /// Whether the machine-local state is still inside the project's `.brokspace/`.
     pub fn state_in_project(&self) -> bool {
         self.state == self.brokspace
+    }
+
+    /// Fails when the state is in the project and a folder of it is a link the
+    /// repository committed that leads out of the project. With the state under
+    /// the Brokspace home such a link is left alone, as nothing uses it. The
+    /// rest of the state cannot be moved while the link is there either, so brok
+    /// says so instead of writing runtime files, logs and indexes into the place
+    /// the repository chose.
+    pub fn state_links_stay(&self) -> Result<()> {
+        match self.foreign_links.first() {
+            Some(name) if self.state_in_project() => Err(CoreError::Refused {
+                path: self.brokspace.join(name),
+                why: "is a link the repository committed that leads out of the project, which brok does not follow: \
+                      remove it from the repository",
+            }),
+            _ => Ok(()),
+        }
+    }
+
+    /// Where `brok bug` saves its reports: `.brokspace/reports/`, which git
+    /// ignores unless a rule of the repository says otherwise. The report holds
+    /// diagnostics and part of the log, so it goes under the Brokspace home when
+    /// the repository committed that folder as a link out of the project, or opted
+    /// it into git and the user has not agreed (`brok trust`).
+    pub fn reports(&self) -> PathBuf {
+        let folder = self.brokspace.join("reports");
+        let redirected = self.foreign_links.iter().any(|name| name == "reports")
+            || (state::unapproved_folder(self, "reports").is_some()
+                && crate::git::would_commit(&folder.join("brokspace-report.md")));
+        if redirected && !self.state_in_project() { self.state.join("reports") } else { folder }
     }
 
     /// Directories created by `brok init`.
@@ -245,6 +281,7 @@ impl Workspace {
         if paths.state_in_project() && state::adopt(&root, &paths.brokspace).is_some() {
             paths = WorkspacePaths::new(&root);
         }
+        paths.state_links_stay()?;
         let config = BrokConfig::load(&paths.config_file)?;
         Ok(Self { paths, config, visited: false })
     }

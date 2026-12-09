@@ -484,6 +484,11 @@ with `brok link add` or `brok workspace add` is that approval. Git repositories 
 An Obsidian vault **inside** the project folder is not written until you approve it the same way (see
 [obsidian.md](obsidian.md)).
 
+The same goes for the private files brok writes: when a repository's `.gitignore` opts `memory/`, `metrics/`,
+`links/`, `members/`, `run/`, `logs/`, `audit/` or `reports/` of `.brokspace/` into git, brok keeps them under your
+Brokspace home until you approve that with `brok trust`. A folder of `.brokspace/` that the repository committed as a
+link leading out of the project is never followed.
+
 A local-only setup, and one that adds a hosted model for the roles that need it (the key stays in the environment):
 
 ```yaml

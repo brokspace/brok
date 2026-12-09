@@ -84,7 +84,8 @@ brok bug --title "review hangs on large diffs" --repo brok-agent
 - the last 60 lines of the log and your `brok.yml`.
 
 Secrets are masked and your home directory shows as `~`. The report is
-printed and saved to `.brokspace/reports/`; read it before you share it.
+printed and saved to `.brokspace/reports/` (to your Brokspace home when the repository opted that folder into git
+and you have not approved it with `brok trust`); read it before you share it.
 brok then opens the repository's bug form with the summary and diagnostics
 filled in. Nothing is sent until you submit the issue on GitHub; attach the
 report file for the log and the configuration.
@@ -121,6 +122,10 @@ running in it. If one is, the command says so and the workspace keeps working wh
   `brok_origin: repository` to each. Read them and run `brok memory confirm <id>` for those that are yours.
 - **`.brokspace` linking out of the project** is refused by every command: replace the link with a real folder
   (`BROKSPACE_HOME` puts the state on another disk).
+- **A folder of `.brokspace/` that is a link leading out of the project and that the repository committed** (for
+  example `run`, `logs` or `memory`) is not followed: brok does not use it, move it or write through it. While the
+  state is in the project, commands stop and name the link; remove it from the repository. With the state under the
+  Brokspace home the link is left alone. A link you made yourself (the folder is ignored by git) stays as it is.
 - **Git keeps its folders**: a folder git tracks (a team that commits `shards/`), one your `.gitignore` opts in with
   `!/memory/`, and the index when you chose Git LFS (`brok setup sync`) stay in `.brokspace/`.
 - **Mixed versions**: a brok older than 0.19 on a migrated project starts an empty state in `.brokspace/`. Update
@@ -208,10 +213,14 @@ already tracks:
 To share one of these folders on purpose, add a rule such as `!/memory/` to `.brokspace/.gitignore`.
 Shared memories belong in `.brokspace-memory/`.
 
-The rule is not enough for private memories, usage metrics and the clones and indexes of linked workspaces
-and members: a repository you cloned can carry it too. Each person agrees once with `brok trust`. Until then
+The rule is not enough for private memories, usage metrics, the clones and indexes of linked workspaces
+and members, and the runtime files (`run/`, which holds the session token and process id), `logs/`, `audit/` and
+`reports/`: a repository you cloned can carry it too. Each person agrees once with `brok trust`. Until then
 brok reads the memories already there, refuses to save one that git would commit, and keeps the rest under
-the Brokspace home.
+the Brokspace home. `brok bug` then saves its report in your Brokspace home instead of `.brokspace/reports/`.
+
+If you shared one of `run/`, `logs/`, `audit/` or `reports/` on purpose, run `brok trust` once more to approve it.
+Stop brok first (`brok stop`) and start it again afterwards: a running brok keeps its runtime files where it started.
 
 ## Search finds words but not meaning
 

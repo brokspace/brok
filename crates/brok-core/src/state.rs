@@ -189,13 +189,90 @@ pub fn pinned(project: &Path, name: &str) -> bool {
 }
 
 /// The folders of the project's `.brokspace/` that hold private data, with
-/// what they hold.
-const PRIVATE_STATE: [(&str, &str); 4] = [
+/// what they hold. The runtime ones hold the token of the running brok and what
+/// it logged, which no one wants in a commit either.
+pub(crate) const PRIVATE_STATE: [(&str, &str); 8] = [
     ("memory", "private memories"),
     ("metrics", "usage metrics"),
     ("links", "clones and indexes of linked workspaces"),
     ("members", "clones and indexes of members"),
+    ("run", "runtime files (the session token and process id)"),
+    ("logs", "logs"),
+    ("audit", "audit log"),
+    ("reports", "bug reports"),
 ];
+
+/// The folders of `.brokspace/` that brok uses where the project is, and that a
+/// repository can therefore commit as a link.
+const IN_PROJECT: [&str; 12] = [
+    "cache",
+    "databases",
+    "logs",
+    "memory",
+    "metrics",
+    "run",
+    "shards",
+    "links",
+    "members",
+    "audit",
+    "shards-data",
+    "reports",
+];
+
+/// Whether the link at `path` leads out of the project at `root`: where it
+/// goes, or, when nothing is there yet, where its text says.
+fn link_leaves(root: &Path, path: &Path) -> bool {
+    let Ok(root) = std::fs::canonicalize(root) else { return true };
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return !real.starts_with(root);
+    }
+    // Dangling: brok would create what it points to.
+    let (Ok(target), Some(parent)) = (std::fs::read_link(path), path.parent()) else { return true };
+    let mut at = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+    for component in target.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => at.push(part),
+            Component::ParentDir => {
+                at.pop();
+            }
+            Component::RootDir | Component::Prefix(_) => at = PathBuf::from(component.as_os_str()),
+        }
+    }
+    !at.starts_with(root)
+}
+
+/// The folders of the project's `.brokspace/` that are links leading out of the
+/// project and that git tracks: the repository put them there, and what brok
+/// writes in them (its runtime files, logs, reports, indexes) would land
+/// wherever the repository chose, and what it removes from them would go too.
+/// brok does not use such a folder. A link the user made themselves is not
+/// tracked (the folder is ignored), so it stays as it is. Nothing is reported
+/// when there is no repository or git does not answer, since nothing can then
+/// tell the two apart.
+pub fn committed_links(root: &Path, project: &Path) -> Vec<&'static str> {
+    let leaving: Vec<&'static str> = IN_PROJECT
+        .into_iter()
+        .filter(|name| {
+            let path = project.join(name);
+            std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) && link_leaves(root, &path)
+        })
+        .collect();
+    if leaving.is_empty() || crate::git::work_tree(root).is_none() {
+        return Vec::new();
+    }
+    let specs: Vec<String> = leaving.iter().map(|name| format!("{}/{name}", crate::workspace::BROKSPACE_DIR)).collect();
+    let mut args = vec!["ls-files", "-s", "-z", "--"];
+    args.extend(specs.iter().map(String::as_str));
+    let Ok(listed) = crate::git::query(root, &args) else { return Vec::new() };
+    leaving
+        .into_iter()
+        .filter(|name| {
+            let tail = format!("\t{}/{name}", crate::workspace::BROKSPACE_DIR);
+            listed.split('\0').any(|entry| entry.starts_with("120000 ") && entry.ends_with(&tail))
+        })
+        .collect()
+}
 
 /// The project's own `.brokspace/<name>/`, when the user has not agreed
 /// (`brok trust`) to private files being kept there for git to commit. What a
@@ -214,7 +291,8 @@ pub fn unapproved_private(paths: &WorkspacePaths) -> Vec<(&'static str, String)>
     PRIVATE_STATE
         .into_iter()
         .filter_map(|(name, what)| {
-            let folder = unapproved_folder(paths, name)?;
+            let folder =
+                unapproved_folder(paths, name).filter(|_| !paths.foreign_links.iter().any(|link| link == name))?;
             let asked = if name == "memory" {
                 paths.memory == folder
                     && (crate::git::would_commit(&folder.join("new-memory.md")) || tracks_any(&paths.root, &folder))
@@ -235,8 +313,15 @@ fn tracks_any(root: &Path, path: &Path) -> bool {
 }
 
 /// The folders of `project` that still hold state to move, in [`MOVED`] order.
+///
+/// A link the repository committed is no state: brok does not use it, move it
+/// or keep it (see [`committed_links`]).
 pub fn legacy_entries(project: &Path) -> Vec<&'static str> {
-    MOVED.into_iter().filter(|name| project.join(name).exists() && !pinned(project, name)).collect()
+    let committed = project.parent().map(|root| committed_links(root, project)).unwrap_or_default();
+    MOVED
+        .into_iter()
+        .filter(|name| project.join(name).exists() && !pinned(project, name) && !committed.contains(name))
+        .collect()
 }
 
 /// The state directory of the workspace at `root`, when its state has been
