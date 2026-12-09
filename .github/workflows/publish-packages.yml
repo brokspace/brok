@@ -21,7 +21,11 @@ concurrency:
 
 jobs:
   plan:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    # Only a Release run of a pushed tag released something: it also runs on
+    # pull requests and by hand, to build without publishing.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     outputs:
       brok_tag: ${{ steps.due.outputs.brok_tag }}
