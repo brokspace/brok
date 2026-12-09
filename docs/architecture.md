@@ -120,6 +120,9 @@ Changing `CONTRACT_VERSION` needs a new ADR.
 
 1. **Walk** with the `ignore` crate (nested `.gitignore`s, global excludes),
    then apply `index.include` / `index.exclude`.
+   A change event for one path (from the watcher or a shard) goes through the
+   same rules: a path that `.gitignore` excludes, or that lies under an ignored
+   folder, is not indexed because an event names it.
 2. **Route** each file to the deepest partition containing it
    (`PartitionMap::resolve`).
 3. **Skip unchanged files** cheaply: same size and mtime as in `files.json` →
@@ -135,7 +138,10 @@ Changing `CONTRACT_VERSION` needs a new ADR.
    `search_document:` as nomic models expect; mean pooling → layer norm →
    Matryoshka truncation → L2 normalization.
 6. **Write**: delete the file's previous chunks, append the new ones, update
-   BM25 and the manifest, then commit atomically. Files are processed in
+   BM25 and the manifest, then commit atomically. `bm25.bin` is checked when it
+   is loaded: a file that is damaged, from another format version or whose parts
+   do not agree with each other is discarded with a warning in the log, instead
+   of failing a search; `brok index --rebuild` makes the keyword index again. Files are processed in
    batches of 512 so memory stays bounded on large repositories.
 
 `brok index` and `brok run` take an exclusive OS file lock on

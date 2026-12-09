@@ -59,16 +59,34 @@ impl Default for Bm25Index {
 
 impl Bm25Index {
     /// Loads an index file, or returns an empty index when it is missing,
-    /// unreadable or from another format version.
+    /// unreadable, from another format version or not what [`Self::save`]
+    /// writes (the file may have come with a repository: a search must not
+    /// panic on it).
     pub fn load(path: &Path) -> Self {
         let Ok(bytes) = std::fs::read(path) else { return Self::default() };
         match postcard::from_bytes::<Self>(&bytes) {
-            Ok(index) if index.version == FORMAT_VERSION => index,
+            Ok(index) if index.version == FORMAT_VERSION && index.is_sound() => index,
             _ => {
                 tracing::warn!(path = %path.display(), "BM25 index is unreadable; it will be rebuilt");
                 Self::default()
             }
         }
+    }
+
+    /// Whether the parts agree with each other: every slot names a document,
+    /// and the counts are those of the documents. What this index writes always
+    /// is; a file made by hand may not be, and searching it would index out of
+    /// bounds.
+    fn is_sound(&self) -> bool {
+        let docs = self.docs.len();
+        let inside = |slot: &u32| (*slot as usize) < docs;
+        let live = self.docs.iter().filter(|doc| doc.live).count();
+        let total_len: u64 = self.docs.iter().filter(|doc| doc.live).map(|doc| u64::from(doc.len)).sum();
+        u32::try_from(docs).is_ok()
+            && self.live as usize == live
+            && self.total_len == total_len
+            && self.postings.values().all(|postings| postings.iter().all(|(slot, _)| inside(slot)))
+            && self.by_path.values().all(|slots| slots.iter().all(inside))
     }
 
     /// Persists the index atomically.
@@ -389,6 +407,40 @@ mod tests {
         assert_eq!(Bm25Index::term_of("the"), None);
         let (some, total) = index.with_term(&Bm25Index::term_of("fn").unwrap(), 1);
         assert_eq!((some.len(), total), (1, 2));
+    }
+
+    #[test]
+    fn an_index_that_was_written_by_hand_is_not_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bm25.bin");
+        let mut index = Bm25Index::default();
+        for i in 0..40 {
+            index.add(&i.to_string(), &format!("f{}.rs", i % 7), "fn load_config() {}");
+        }
+        for path in ["f1.rs", "f2.rs"] {
+            index.remove_path(path);
+        }
+        index.save(&path).unwrap();
+        assert_eq!(Bm25Index::load(&path).len(), index.len(), "an index it wrote is kept, tombstones included");
+        assert!(!Bm25Index::load(&path).search("load config", 5).is_empty());
+
+        type Damage = (&'static str, fn(&mut Bm25Index));
+        let damaged: [Damage; 5] = [
+            ("a posting past the documents", |i| i.postings.values_mut().next().unwrap().push((9_999, 1))),
+            ("a path past the documents", |i| i.by_path.values_mut().next().unwrap().push(u32::MAX)),
+            ("more live documents than there are", |i| i.live += 1),
+            ("fewer live documents than there are", |i| i.live -= 1),
+            ("a length that is not the documents'", |i| i.total_len += 1),
+        ];
+        for (what, damage) in damaged {
+            let mut crafted = index.clone();
+            damage(&mut crafted);
+            crafted.save(&path).unwrap();
+            let loaded = Bm25Index::load(&path);
+            assert!(loaded.is_empty(), "{what}: loaded");
+            // Searching what was loaded cannot index out of bounds.
+            assert!(loaded.search("load config", 5).is_empty(), "{what}");
+        }
     }
 
     #[test]
