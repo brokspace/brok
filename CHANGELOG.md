@@ -27,6 +27,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 - The docs no longer name commands that do not exist (`brok remember`, `brok setup lfs`, `brok shard check`), and the
   deprecation note for `brok mode` no longer promises its removal in 0.23.0.
 
+### Security
+
+- A repository can no longer make brok keep its session token, process id, logs, audit log or bug reports in the working tree (a `.gitignore` that opts `run/`, `logs/`, `audit/` or `reports/` in needs `brok trust`, as `memory/` does), and a committed link at `.brokspace/<folder>` that leads out of the project is no longer followed (GHSA-6897-7q94-2m35). `brok bug` writes to your Brokspace home unless `reports/` is approved.
+
 ## [0.24.0] - 2026-12-08
 
 ### Security

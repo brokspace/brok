@@ -29,7 +29,8 @@ backends are cargo features, so the pure-Rust build always works.
 ├── .gitignore                      keeps this machine's files out of git
 ├── local.yml                       this machine's settings (isolation), ignored by git
 ├── id                              workspace id (a cuid), ignored by git
-├── shards-data/  reports/          files shards and `brok bug` write for you
+├── shards-data/  reports/          files shards and `brok bug` write for you (reports/ moves to the home
+│                                   if the .gitignore opts it into git and you have not run `brok trust`)
 
 ~/.brokspace/workspaces/<id>/       what brok generates on this machine
 ├── workspace.json                  which project this is; written last by a migration
