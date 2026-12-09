@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -ne 5 ]]; then
-  echo "Usage: $0 <package> <version> <architecture> <binary-path> <depends>" >&2
+if [[ $# -lt 5 || $# -gt 6 ]]; then
+  echo "Usage: $0 <package> <version> <architecture> <binary-path> <depends> [third-party-notices]" >&2
   exit 2
 fi
 
@@ -11,6 +11,7 @@ version="$2"
 architecture="$3"
 binary="$4"
 depends="$5"
+notices="${6:-}"
 
 case "$package" in
   brok|brok-agent) ;;
@@ -29,6 +30,7 @@ esac
   echo "Run this script from the repository root containing LICENSE-MIT and LICENSE-APACHE" >&2
   exit 1
 }
+[[ -z "$notices" || -s "$notices" ]] || { echo "Third-party notices not found: $notices" >&2; exit 1; }
 command -v dpkg-deb >/dev/null || { echo "dpkg-deb is required" >&2; exit 1; }
 
 root="$(mktemp -d)"
@@ -37,13 +39,20 @@ mkdir -p "$root/DEBIAN" "$root/usr/share/doc/$package"
 install -Dm0755 "$binary" "$root/usr/bin/$package"
 install -Dm0644 LICENSE-MIT "$root/usr/share/doc/$package/LICENSE-MIT"
 install -Dm0644 LICENSE-APACHE "$root/usr/share/doc/$package/LICENSE-APACHE"
+if [[ -n "$notices" ]]; then
+  install -Dm0644 "$notices" "$root/usr/share/doc/$package/THIRD-PARTY-NOTICES"
+fi
 
 {
   printf '%s\n' 'Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/'
   printf '%s\n' 'Upstream-Name: Brokspace' 'Source: https://github.com/brokspace/brok' ''
   printf '%s\n' 'Files: *' 'Copyright: Brokspace contributors' 'License: MIT OR Apache-2.0'
   printf '%s\n' ' This package is dual-licensed. The complete license texts are included'
-  printf '%s\n' ' in LICENSE-MIT and LICENSE-APACHE in this documentation directory.' ''
+  printf '%s\n' ' in LICENSE-MIT and LICENSE-APACHE in this documentation directory.'
+  if [[ -n "$notices" ]]; then
+    printf '%s\n' ' The licenses of the third-party software in the binary are in' ' THIRD-PARTY-NOTICES, also in this directory.'
+  fi
+  printf '\n'
   printf '%s\n' 'License: MIT'
   sed 's/^/ /' LICENSE-MIT
   printf '\n%s\n' 'License: Apache-2.0'

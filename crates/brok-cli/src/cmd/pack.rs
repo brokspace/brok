@@ -41,6 +41,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         max_bytes: args.max_bytes,
     };
     let pack = brok_index::context_pack(&workspace, &request).await.map_err(anyhow::Error::msg)?;
+    count_items(&workspace, &pack);
     if args.json {
         return super::memory::print_json(&pack);
     }
@@ -55,4 +56,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         ui::note(&format!("some items did not fit: raise {limit}, or see what they are with --json"));
     }
     Ok(())
+}
+
+/// Counts the knowledge of this workspace in `pack` as returned.
+pub(super) fn count_items(workspace: &brok_core::Workspace, pack: &brok_index::ContextPack) {
+    let own = pack.items.iter().filter(|item| item.link.is_none() && item.scope.is_some());
+    brok_core::insights::record_retrieved(workspace, own.map(|item| item.reference.clone()));
 }

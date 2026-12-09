@@ -350,6 +350,64 @@ fn lancedb_store_is_searched_while_written() {
     searched_while_written(StoreBackend::Lancedb);
 }
 
+/// What the walk of the whole workspace leaves out because git ignores it is not
+/// indexed either when a change event names it (whoever published the event).
+#[tokio::test]
+async fn a_change_does_not_index_what_git_ignores() {
+    let (_dir, ws) = workspace(StoreBackend::Arrow, false);
+    let root = ws.root().to_path_buf();
+    let mut index = Index::open(&ws, None, Access::ReadWrite).await.unwrap();
+    index.index_all(false, &|_| {}).await.unwrap();
+
+    // A folder, a nested `.gitignore`, `.git/info/exclude` and a file inside an ignored folder.
+    std::fs::create_dir_all(root.join(".git/info")).unwrap();
+    std::fs::write(root.join(".git/info/exclude"), "mine.local\n").unwrap();
+    std::fs::create_dir_all(root.join("sub/deep")).unwrap();
+    std::fs::write(root.join("sub/.gitignore"), "*.draft\n!keep.draft\n").unwrap();
+    for (path, word) in [
+        ("ignored/new.rs", "aardvarkone"),
+        ("ignored/secret.rs", "aardvarktwo"),
+        ("mine.local", "aardvarkthree"),
+        ("sub/a.draft", "aardvarkfour"),
+        ("sub/deep/b.draft", "aardvarkfive"),
+        ("sub/keep.draft", "kept"),
+        ("sub/plain.txt", "plain"),
+    ] {
+        std::fs::write(root.join(path), format!("{word} text\n")).unwrap();
+    }
+    let all: Vec<String> = [
+        "ignored/new.rs",
+        "ignored/secret.rs",
+        "mine.local",
+        "sub/a.draft",
+        "sub/deep/b.draft",
+        "sub/keep.draft",
+        "sub/plain.txt",
+    ]
+    .map(String::from)
+    .to_vec();
+    let report = index.apply_changes(&all, &[]).await.unwrap();
+    assert_eq!(report.files_indexed, 2, "only keep.draft and plain.txt: {report:?}");
+    for word in ["aardvarkone", "aardvarktwo", "aardvarkthree", "aardvarkfour", "aardvarkfive"] {
+        assert_eq!(found(&index, word).await, Vec::<String>::new(), "{word} was indexed");
+    }
+    assert_eq!(found(&index, "kept").await, ["sub/keep.draft"]);
+    assert_eq!(found(&index, "plain").await, ["sub/plain.txt"]);
+
+    // The full walk agrees, and a file that becomes ignored leaves the index.
+    std::fs::write(root.join(".gitignore"), "ignored/\nsub/plain.txt\n").unwrap();
+    let report = index.apply_changes(&["sub/plain.txt".into()], &[]).await.unwrap();
+    assert_eq!((report.files_indexed, report.files_removed), (0, 1), "{report:?}");
+    assert_eq!(found(&index, "plain").await, Vec::<String>::new());
+}
+
+/// The paths whose text holds `word`.
+async fn found(index: &Index, word: &str) -> Vec<String> {
+    let query = SearchQuery { text: word.into(), limit: 20, focus: None };
+    let results = index.search(&query).await.unwrap();
+    results.hits.into_iter().filter(|hit| hit.content.contains(word)).map(|hit| hit.path).collect()
+}
+
 /// A symbolic link is never followed, whether the whole workspace is walked or
 /// one path is named by a change (GHSA-5hxf-mhjh-p73p).
 #[cfg(unix)]

@@ -241,7 +241,7 @@ fn save(cwd: &Path, target: Option<&Path>, report: &str) -> Result<PathBuf> {
                 .trim_end_matches('Z')
                 .to_owned();
             let dir = match Workspace::discover(cwd) {
-                Ok(workspace) => workspace.paths().brokspace.join("reports"),
+                Ok(workspace) => workspace.paths().reports(),
                 Err(_) => std::env::temp_dir(),
             };
             dir.join(format!("brokspace-report-{stamp}.md"))

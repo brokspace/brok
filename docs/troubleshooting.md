@@ -14,6 +14,12 @@ fifth reports it with everything a maintainer needs.
 Add `-v` (or `-vv`) to any command for more detail on stderr, and `--json` to
 `doctor`, `status` and `stats` for scripts and editors.
 
+The text of a model's answer, of `brok.yml`, of the logs and of a commit message that `brok commit` proposes
+is shown with control, bidi and invisible characters written as `\u{..}` (for example `\u{1b}` for the escape
+character), so it cannot move the cursor, retitle the window or write to the clipboard. If you see such a
+sequence in `brok logs` or in an answer, a file, a shard or a model put the character there. With `--json` the
+same characters are `\uXXXX` escapes inside the JSON strings: a program reads the same values.
+
 ## Common problems
 
 | Symptom | Likely cause | Fix |
@@ -31,7 +37,7 @@ Add `-v` (or `-vv`) to any command for more detail on stderr, and `--json` to
 | A workspace search skips a member | It is not cloned or indexed yet, its directory is missing, or its index is unreadable | `brok workspace status`, then `brok workspace sync <id>` (for a member with a Brokspace of its own, `brok index` in it); see [Concepts](concepts.md#when-a-provider-or-member-is-unavailable) |
 | "index made with LanceDB, which this brok cannot read" | Made by brok 0.17 or earlier | `brok index --rebuild`; for what brok indexes itself, `brok workspace sync --rebuild` (members) or `brok link sync --rebuild` (links) |
 | `... is not started`, `not used`, `withheld` or `not read: you have not approved` | The workspace asks for something you have not agreed to on this machine. Since brok 0.20.1 and 0.20.2 this includes setups you made yourself | [`brok trust`](configuration.md#where-your-keys-questions-and-files-may-go) lists it and asks; then `brok restart` |
-| `brok chat` seems to forget the start of a long conversation | Only the latest 12 turns are sent; the agent is told how many earlier turns were left out | `/clear` and restate what matters, or save it with `brok remember` |
+| `brok chat` seems to forget the start of a long conversation | Only the latest 12 turns are sent; the agent is told how many earlier turns were left out | `/clear` and restate what matters, or save it with `brok memory add` |
 | "another brok process is writing the index" | `brok run` is indexing | Wait, or `brok stop` before `brok index --rebuild` |
 
 ## Metrics
@@ -84,7 +90,8 @@ brok bug --title "review hangs on large diffs" --repo brok-agent
 - the last 60 lines of the log and your `brok.yml`.
 
 Secrets are masked and your home directory shows as `~`. The report is
-printed and saved to `.brokspace/reports/`; read it before you share it.
+printed and saved to `.brokspace/reports/` (to your Brokspace home when the repository opted that folder into git
+and you have not approved it with `brok trust`); read it before you share it.
 brok then opens the repository's bug form with the summary and diagnostics
 filled in. Nothing is sent until you submit the issue on GitHub; attach the
 report file for the log and the configuration.
@@ -121,6 +128,10 @@ running in it. If one is, the command says so and the workspace keeps working wh
   `brok_origin: repository` to each. Read them and run `brok memory confirm <id>` for those that are yours.
 - **`.brokspace` linking out of the project** is refused by every command: replace the link with a real folder
   (`BROKSPACE_HOME` puts the state on another disk).
+- **A folder of `.brokspace/` that is a link leading out of the project and that the repository committed** (for
+  example `run`, `logs` or `memory`) is not followed: brok does not use it, move it or write through it. While the
+  state is in the project, commands stop and name the link; remove it from the repository. With the state under the
+  Brokspace home the link is left alone. A link you made yourself (the folder is ignored by git) stays as it is.
 - **Git keeps its folders**: a folder git tracks (a team that commits `shards/`), one your `.gitignore` opts in with
   `!/memory/`, and the index when you chose Git LFS (`brok setup sync`) stay in `.brokspace/`.
 - **Mixed versions**: a brok older than 0.19 on a migrated project starts an empty state in `.brokspace/`. Update
@@ -208,10 +219,14 @@ already tracks:
 To share one of these folders on purpose, add a rule such as `!/memory/` to `.brokspace/.gitignore`.
 Shared memories belong in `.brokspace-memory/`.
 
-The rule is not enough for private memories, usage metrics and the clones and indexes of linked workspaces
-and members: a repository you cloned can carry it too. Each person agrees once with `brok trust`. Until then
+The rule is not enough for private memories, usage metrics, the clones and indexes of linked workspaces
+and members, and the runtime files (`run/`, which holds the session token and process id), `logs/`, `audit/` and
+`reports/`: a repository you cloned can carry it too. Each person agrees once with `brok trust`. Until then
 brok reads the memories already there, refuses to save one that git would commit, and keeps the rest under
-the Brokspace home.
+the Brokspace home. `brok bug` then saves its report in your Brokspace home instead of `.brokspace/reports/`.
+
+If you shared one of `run/`, `logs/`, `audit/` or `reports/` on purpose, run `brok trust` once more to approve it.
+Stop brok first (`brok stop`) and start it again afterwards: a running brok keeps its runtime files where it started.
 
 ## Search finds words but not meaning
 

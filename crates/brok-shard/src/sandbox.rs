@@ -116,6 +116,14 @@ impl SandboxEnv {
         }
     }
 
+    /// Tells the shard which optional bus requests this runtime answers
+    /// ([`brok_sdk::env::REQUESTS`]). It is not a permission: publishing them
+    /// still needs `publishes_to`.
+    pub fn offer(&mut self, requests: &[&str]) {
+        self.vars.retain(|(name, _)| name != env::REQUESTS);
+        self.vars.push((OsString::from(env::REQUESTS), OsString::from(requests.join(";"))));
+    }
+
     /// Replaces the bus token, for a token issued after the environment
     /// was built.
     pub fn set_token(&mut self, token: &str) {

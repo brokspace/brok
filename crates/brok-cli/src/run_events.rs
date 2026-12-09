@@ -26,6 +26,8 @@ use crate::cmd::ask::Output;
 pub const RUN_EVENT_TOPIC: &str = "brok:run.event";
 /// The step that searches the index.
 pub const SEARCH_STEP: &str = "search";
+/// The step that says what became of the Context Pack of an answer.
+pub const PACK_STEP: &str = "pack";
 /// The step that calls the model (through the agent or an agent CLI).
 pub const MODEL_STEP: &str = "model";
 /// Longest error text in an event, in characters.

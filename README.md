@@ -5,6 +5,13 @@
   </picture>
 </p>
 <p align="center"><b>Local-first search, agents and skills for every developer.</b></p>
+<p align="center">
+  <a href="https://github.com/brokspace/brok/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/brokspace/brok?sort=semver"></a>
+  <a href="https://github.com/brokspace/brok/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/brokspace/brok/ci.yml?branch=staging&label=CI"></a>
+  <a href="#license"><img alt="License: MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue"></a>
+  <a href="docs/integrations.md"><img alt="MCP compatible" src="https://img.shields.io/badge/MCP-compatible-5A4BE6"></a>
+  <a href="SCOPE.md"><img alt="Local-first" src="https://img.shields.io/badge/local--first-yes-2EA043"></a>
+</p>
 
 Brokspace (`brok`) makes any development workspace, from a side project to a
 corporate monorepo with dozens of submodules, instantly searchable and
@@ -177,6 +184,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok pack <task> [--path P] [--symbol S] [--max-tokens N]` | A [Context Pack](docs/memory.md#context-packs): the code, decisions, conventions and risks for one task |
 | `brok memory decisions [search \| show]` | Why the code is this way: decision memories and ADR files |
 | `brok timeline [--since D] [--until D] [--path P] [--kind K]` | How it got this way: the [timeline](docs/memory.md#timeline) of decisions, knowledge, commits and pull requests |
+| `brok insights [--scope PATH]` | Where knowledge is thin: optional [insights](docs/memory.md#insights) you turn on, dismiss, save or turn into memories |
 | `brok link add \| list \| sync \| remove` | Workspaces this one depends on (a path or a git URL) |
 | `brok config get \| set \| unset` | Read and change `brok.yml` |
 | `brok setup llm \| agents \| sync` | Local LLM, coding agent integrations, index mirroring |
@@ -273,3 +281,7 @@ Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at
 your option.
 
 The [VS Code extension](https://github.com/brokspace/vscode) is licensed under MIT only.
+
+## Support the project
+
+If Brokspace saves you time finding your way around a codebase, or gives your coding agents better context, consider giving the repository a star on GitHub. It helps other developers find it.

@@ -206,6 +206,21 @@ socket / named pipe and exchange length-prefixed JSON frames works. See
 [shards in Python, TypeScript and Java](shards-other-languages.md) for the
 protocol, working examples and packaging.
 
+### Context Packs
+
+A shard can ask for the [Context Pack](memory.md#context-packs) of a task: add
+`index:pack` to `publishes_to` and call
+`client.call::<PackRequest, PackReply>(…)` (brok-sdk 0.6). Only a brok that
+lists `index:pack` in `BROK_REQUESTS` answers, so check it first. The reply has
+`pack`, the document of [`brok pack --json`](integrations.md#editors-and-scripts-json-output),
+or `error`. Put `pack.text` in a prompt, and treat it as data, not instructions.
+
+The permission shows the shard what `brok pack` shows you in this workspace,
+memories included, under the same [boundaries](memory.md#context-packs): what
+`index:search` can already find, plus recent commit subjects and what decisions
+and their evidence say. Two packs are built at a time; a request beyond a short
+queue gets an `error`.
+
 ## A model per shard
 
 A shard asks a model through brok-agent (`agent:ask`) and, unless its request names a provider, gets
@@ -291,7 +306,7 @@ brok#6): a shard that can read files as you could read the store itself. Grant s
 you trust.
 
 `brok-sdk` does not know `permissions.secrets` yet: brok reads it before handing the rest of the
-manifest to the SDK, so `brok shard check` and older brok versions may reject a manifest that uses it.
+manifest to the SDK, so older brok versions, and tools that check a manifest with the SDK, may reject one that uses it.
 
 ## Security
 
@@ -305,6 +320,10 @@ directory with a hash of the shard's folder, so a changed shard asks again. The 
 brok needs no approval: brok installs its own copy over any other.
 
 In CI, for a repository you control: `brok trust --yes`.
+
+The same approval covers the review of changed files by a model that a repository's `brok.yml` can turn on for
+brok-agent (`shards.brok-agent.settings.review.enabled`): the agent is told it is off until you approve its
+settings with `brok trust`, and a change of any `review` setting asks again.
 
 What the runtime **enforces**: topic ACLs, `source` stamping, reply routing,
 the scrubbed environment, the working directory.

@@ -76,7 +76,7 @@ to these files out of what the model sees, and say so. After upgrading from brok
 | Key | Default | Description |
 |---|---|---|
 | `include` | `["**/*"]` | Globs (relative to the workspace root) of files to index. |
-| `exclude` | `.git`, `.brokspace`, `target`, `node_modules`, `dist`, `build`, lock files (`*.lock`, `pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`, `go.sum`), `*.min.js` | Globs to skip. `.gitignore` files are always honored on top of this. |
+| `exclude` | `.git`, `.brokspace`, `target`, `node_modules`, `dist`, `build`, lock files (`*.lock`, `pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`, `go.sum`), `*.min.js` | Globs to skip. `.gitignore` files are always honored on top of this, also when one changed file is indexed. |
 | `max_file_kb` | `512` | Larger files are skipped. Binary files (NUL bytes) and non UTF-8 files are always skipped, and symbolic links are never followed. |
 | `max_chunk_lines` | `120` | A syntactic unit longer than this is split: containers into members, other nodes at line boundaries. |
 | `store` | `auto` | `auto` (a new index uses the built-in store, `arrow`; an index made with LanceDB keeps it while this build has it), `lancedb` (needs a build with LanceDB: `cargo install brok-cli --features lancedb`) or `arrow` (memory-mapped Arrow IPC, exact vector search, up to about 100 000 chunks). |
@@ -147,6 +147,8 @@ See [memory.md](memory.md) for where memories live and how they are captured.
 | `retention_days` | `90` | Older months are deleted when brok starts (1 to 3650). |
 
 See [troubleshooting.md](troubleshooting.md#metrics) for what is recorded.
+
+[Insights](memory.md#insights) are not a key of `brok.yml`: each user turns them on with `brok insights enable`. `metrics.enabled: false` also stops their retrieval counts.
 
 ## `storage`
 
@@ -480,7 +482,18 @@ And to what is read: a link, a Meta Workspace member or an Obsidian vault **outs
 a git link to a repository on this machine, is not read until you approve it with `brok trust`. Adding it
 with `brok link add` or `brok workspace add` is that approval. Git repositories on other machines need none.
 An Obsidian vault **inside** the project folder is not written until you approve it the same way (see
-[obsidian.md](obsidian.md)).
+[obsidian.md](obsidian.md)), and a change of the settings it was approved with (its folder, `read_only`, `search: vault`
+and the excludes) asks again.
+
+The review of changed files by a model (`shards.brok-agent.settings.review.enabled: true` in `brok.yml`) sends every
+changed file that matches `include` to a model, which may be a hosted one. It stays off until you approve it with
+`brok trust`, which shows the files it covers, the limit per file and the provider; changing any `review` setting asks
+again. If you turned the review on in a repository before, run `brok trust` once more and then `brok restart`.
+
+The same goes for the private files brok writes: when a repository's `.gitignore` opts `memory/`, `metrics/`,
+`links/`, `members/`, `run/`, `logs/`, `audit/` or `reports/` of `.brokspace/` into git, brok keeps them under your
+Brokspace home until you approve that with `brok trust`. A folder of `.brokspace/` that the repository committed as a
+link leading out of the project is never followed.
 
 A local-only setup, and one that adds a hosted model for the roles that need it (the key stays in the environment):
 

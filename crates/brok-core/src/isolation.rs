@@ -266,6 +266,11 @@ mod tests {
         let vault = crate::links::absolute(ws.root(), "../vault");
         trust.allow_folder(ws.root(), &vault.to_string_lossy()).unwrap();
         assert!(obsidian_dir(ws.paths(), ws.config()).is_some());
+        assert_eq!(obsidian_vault(ws.paths(), ws.config()), None, "the whole vault is not what was approved");
+        for scope in crate::memory::vault_scopes(&vault, ws.config()) {
+            trust.allow_folder(ws.root(), &scope).unwrap();
+        }
+        assert!(obsidian_dir(ws.paths(), ws.config()).is_some());
         assert!(obsidian_vault(ws.paths(), ws.config()).is_some());
 
         set_local(ws.paths(), true).unwrap();

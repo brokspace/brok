@@ -62,7 +62,11 @@ What brok does and does not do with the vault:
 `Work/Brokspace`): no `..`, no absolute path, no hidden folder.
 
 A vault outside the project folder is read and written only after you approve it once with `brok trust`
-in that workspace.
+in that workspace. The approval covers the settings that decide what is read and written: the `folder`, `read_only`,
+`names` and, with `search: vault`, the whole vault and its `exclude` list (`brok trust` prints them). When `brok.yml`
+changes one of them, brok asks again and reads or writes nothing in the vault until you approve. If you approved a
+vault with `search: vault`, a `folder` other than `Brokspace` or `read_only: true` before this check existed, run
+`brok trust` once more. An approval of the default setup (the `Brokspace` folder, writable) stays valid.
 
 A vault **inside** the project folder is read as it is, and written only after the same `brok trust`:
 `brok.yml` and the folder both belong to the repository, so your private memories would land in its

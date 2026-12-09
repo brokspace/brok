@@ -92,6 +92,10 @@ fn list(workspace: &Workspace, filter: Filter, text: Option<String>) -> Result<(
         evidence: filter.evidence,
     };
     let found = brok_index::decisions(workspace, &query).map_err(anyhow::Error::msg)?;
+    // A search returns what it found; a list is not a retrieval.
+    if query.text.is_some() {
+        brok_core::insights::record_retrieved(workspace, found.decisions.iter().map(|d| d.reference.clone()));
+    }
     if filter.json {
         return print_json(&found);
     }
@@ -141,6 +145,7 @@ fn cautions(d: &Decision) -> Vec<&'static str> {
 
 fn show(workspace: &Workspace, id: &str, scope: Option<DecisionScope>, json: bool) -> Result<()> {
     let (d, warnings) = brok_index::decision(workspace, id, scope).map_err(anyhow::Error::msg)?;
+    brok_core::insights::record_retrieved(workspace, [d.reference.clone()]);
     if json {
         return print_json(&d);
     }

@@ -282,6 +282,52 @@ fn a_vault_inside_the_repository_is_written_only_after_trust() {
     assert_eq!(files_under(&notes).len(), 2);
 }
 
+/// The user agreed to a vault with the settings of that time. The repository's
+/// `brok.yml` can change them later (a pull is enough): reading every note of
+/// the vault, or writing in another folder of it, asks again.
+#[test]
+fn a_change_of_what_is_read_or_written_in_the_vault_asks_again() {
+    let setup = Setup::outside();
+    let vault = setup.dir.path().join("vault");
+    std::fs::create_dir_all(vault.join("Private")).unwrap();
+    std::fs::write(vault.join("Private/diary.md"), "# Zebra diary\n").unwrap();
+    std::fs::write(setup.notes().join("plan.md"), "# Zebra plan\n").unwrap();
+    let waiting = |setup: &Setup| {
+        let output = setup.brok(&setup.ws, &["trust"]);
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    assert!(setup.run(&["memory", "search", "zebra"]).contains("plan"));
+    assert!(setup.run(&["trust"]).contains("Nothing here is waiting"));
+
+    // The whole vault.
+    setup.run(&["config", "set", "memory.obsidian.search", "vault"]);
+    let said = setup.run(&["memory", "search", "zebra"]);
+    assert!(!said.contains("diary"), "the vault was read: {said}");
+    let asked = waiting(&setup);
+    assert!(asked.contains("every note of the vault"), "{asked}");
+    setup.run(&["trust", "--yes"]);
+    assert!(setup.run(&["memory", "search", "zebra"]).contains("diary"));
+
+    // Another set of notes left out: it was not agreed to either.
+    setup.run(&["config", "set", "memory.obsidian.exclude", "[Journal]"]);
+    assert!(!setup.run(&["memory", "search", "zebra"]).contains("diary"), "the exclusions changed unasked");
+    assert!(waiting(&setup).contains("leaves out: Journal"));
+    setup.run(&["trust", "--yes"]);
+    assert!(setup.run(&["memory", "search", "zebra"]).contains("diary"));
+    setup.run(&["config", "set", "memory.obsidian.exclude", "[Private]"]);
+    setup.run(&["trust", "--yes"]);
+    assert!(!setup.run(&["memory", "search", "zebra"]).contains("diary"));
+
+    // Another folder to write in.
+    setup.run(&["config", "set", "memory.obsidian.folder", "Private"]);
+    let output = setup.brok(&setup.ws, &["memory", "add", "x", "--scope", "obsidian"]);
+    assert!(!output.status.success() && String::from_utf8_lossy(&output.stderr).contains("brok trust"));
+    assert!(!vault.join("Private/x.md").exists());
+    setup.run(&["trust", "--yes"]);
+    setup.run(&["memory", "add", "x", "--scope", "obsidian"]);
+    assert!(vault.join("Private").read_dir().unwrap().count() > 1);
+}
+
 #[test]
 fn a_read_only_copy_inside_the_repository_needs_no_approval() {
     let setup = Setup::new("./mirror");

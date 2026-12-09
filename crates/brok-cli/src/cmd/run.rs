@@ -120,12 +120,16 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             // agent's `llm` names the variables they arrive in.
             let mut env = SandboxEnv::new(&shard.manifest, workspace.root(), &endpoint, "");
             env.withhold(pending.keys.iter().map(|used| used.variable.as_str()));
+            // So a shard does not wait for a request nobody here answers.
+            if !index_unavailable.load(Ordering::Relaxed) {
+                env.offer(&[brok_sdk::payload::topics::INDEX_PACK]);
+            }
             let activity = brok_core::activity::ActivityLog::new(&paths, workspace.config());
             let audit = brok_core::activity::ActivityLog::always(&paths);
             let given = super::trust::llm_for(&shard, &approved_llm);
             let llm = super::secret::hand_over(&workspace, &shard, &given, &pending.keys, &mut env, &audit);
             let context = ShardContext {
-                settings: workspace.config().shard_settings(&name),
+                settings: super::trust::shard_settings(&workspace, &name),
                 llm: super::trust::shard_llm_value(llm.as_ref().unwrap_or(&given))?,
                 ..base_context.clone()
             };
@@ -338,6 +342,7 @@ async fn start_index_service(
     match BrokClient::connect(bus.endpoint(), options).await {
         Ok((client, inbox)) => {
             tasks.spawn(brok_index::service::serve(
+                workspace.clone(),
                 index,
                 writable,
                 Some(takeover),

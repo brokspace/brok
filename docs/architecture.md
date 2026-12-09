@@ -29,7 +29,8 @@ backends are cargo features, so the pure-Rust build always works.
 ├── .gitignore                      keeps this machine's files out of git
 ├── local.yml                       this machine's settings (isolation), ignored by git
 ├── id                              workspace id (a cuid), ignored by git
-├── shards-data/  reports/          files shards and `brok bug` write for you
+├── shards-data/  reports/          files shards and `brok bug` write for you (reports/ moves to the home
+│                                   if the .gitignore opts it into git and you have not run `brok trust`)
 
 ~/.brokspace/workspaces/<id>/       what brok generates on this machine
 ├── workspace.json                  which project this is; written last by a migration
@@ -63,7 +64,7 @@ A provider declares a contract version and its capabilities (`status`, `history`
 
 These call Git directly and are Git-specific on purpose:
 
-- clones of Git links and members (`brok link`, `brok workspace add <url>`), and `brok setup lfs`;
+- clones of Git links and members (`brok link`, `brok workspace add <url>`), and the Git LFS choice of `brok setup sync`;
 - `brok review` and `brok commit`, which need diffs and make commits: the contract has no `diff` operation, and changing a repository is not part of it;
 - installing shards and importing skills from a Git URL;
 - change tracking in `brok-agent`, which would need the contract in `brok-sdk` ([ADR 0015](adr/0015-provider-registry-and-source-control-contract.md)).
@@ -119,6 +120,9 @@ Changing `CONTRACT_VERSION` needs a new ADR.
 
 1. **Walk** with the `ignore` crate (nested `.gitignore`s, global excludes),
    then apply `index.include` / `index.exclude`.
+   A change event for one path (from the watcher or a shard) goes through the
+   same rules: a path that `.gitignore` excludes, or that lies under an ignored
+   folder, is not indexed because an event names it.
 2. **Route** each file to the deepest partition containing it
    (`PartitionMap::resolve`).
 3. **Skip unchanged files** cheaply: same size and mtime as in `files.json` →
@@ -134,7 +138,10 @@ Changing `CONTRACT_VERSION` needs a new ADR.
    `search_document:` as nomic models expect; mean pooling → layer norm →
    Matryoshka truncation → L2 normalization.
 6. **Write**: delete the file's previous chunks, append the new ones, update
-   BM25 and the manifest, then commit atomically. Files are processed in
+   BM25 and the manifest, then commit atomically. `bm25.bin` is checked when it
+   is loaded: a file that is damaged, from another format version or whose parts
+   do not agree with each other is discarded with a warning in the log, instead
+   of failing a search; `brok index --rebuild` makes the keyword index again. Files are processed in
    batches of 512 so memory stays bounded on large repositories.
 
 `brok index` and `brok run` take an exclusive OS file lock on
@@ -195,7 +202,7 @@ The final top-k chunk ids are materialized from their stores.
 | Participant | Identity | Publishes | Subscribes |
 |---|---|---|---|
 | CLI (`brok ask`, `brok bus`, `brok search`) | `operator` | any non-system topic | `*` |
-| Index service | `brok-index` | `index:*` | `file:changed`, `index:search` |
+| Index service | `brok-index` | `index:*` | `file:changed`, `index:search`, `index:pack` |
 | Shards | their manifest name | `publishes_to` | `subscribes_to` |
 
 ### Well-known topics
@@ -204,6 +211,7 @@ The final top-k chunk ids are materialized from their stores.
 |---|---|---|
 | `file:changed` | `{changed: [path], deleted: [path]}` | agent → index (and anyone) |
 | `index:search` / `index:search.result` | `SearchRequest` / `SearchResults` | request/reply |
+| `index:pack` / `index:pack.result` | `PackRequest` / `PackReply` ([Context Pack](memory.md#context-packs)) | request/reply |
 | `index:updated` | counts and duration | index → anyone |
 | `agent:ask` | `{prompt, provider?, context_chunks?}` | CLI → agent |
 | `agent:ask.chunk` / `.done` / `.error` | streamed reply | agent → requester |
