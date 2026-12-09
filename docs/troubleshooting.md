@@ -220,6 +220,7 @@ brok reads the memories already there, refuses to save one that git would commit
 the Brokspace home. `brok bug` then saves its report in your Brokspace home instead of `.brokspace/reports/`.
 
 If you shared one of `run/`, `logs/`, `audit/` or `reports/` on purpose, run `brok trust` once more to approve it.
+Stop brok first (`brok stop`) and start it again afterwards: a running brok keeps its runtime files where it started.
 
 ## Search finds words but not meaning
 

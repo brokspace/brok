@@ -207,12 +207,14 @@ fn opted_in_runtime_files_stay_out_of_the_repository() {
     for folder in ["run", "logs", "audit", "reports"] {
         assert_eq!(repo.would_commit(folder), "", "{folder} would be committed");
     }
+    // A running brok keeps its runtime files where it started, so it is stopped before they move.
+    repo.run(&["stop"]);
     let asked = repo.run(&["trust", "--yes"]);
     for what in ["runtime files", "logs", "bug reports"] {
         assert!(asked.contains(what), "{asked}");
     }
     // Agreeing keeps them in the project, as the rule says.
-    repo.run(&["restart"]);
+    repo.run(&["start"]);
     repo.run(&["bug", "--yes", "--no-open", "-t", "x", "--what-happened", "y"]);
     assert!(repo.would_commit("run").contains("operator.token"));
     assert!(repo.would_commit("logs").contains("brok.log"));
