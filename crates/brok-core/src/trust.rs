@@ -66,6 +66,10 @@ struct Granted {
     /// Folders outside the project, and local git repositories, brok may read.
     #[serde(default)]
     folders: BTreeSet<String>,
+    /// What the pre-indexation review may do (see [`Trust::review`]): the
+    /// settings the user agreed to.
+    #[serde(default)]
+    reviews: BTreeSet<String>,
     /// Program (a shard name, `brok-agent` among them) → names of the
     /// secrets of the local store it may receive.
     #[serde(default)]
@@ -178,9 +182,32 @@ impl Trust {
         })
     }
 
+    /// Whether the user agreed that the workspace at `root` has its changed
+    /// files reviewed by a model (`shards.brok-agent.settings.review`) with
+    /// these settings, written as [`review_scope`] writes them.
+    pub fn review(&self, root: &Path, scope: &str) -> bool {
+        self.read().workspaces.get(&key(root)).is_some_and(|granted| granted.reviews.contains(scope))
+    }
+
+    /// Records the review settings `scope` as agreed to.
+    pub fn allow_review(&self, root: &Path, scope: &str) -> Result<()> {
+        self.update(root, |granted| {
+            granted.reviews.insert(scope.to_owned());
+        })
+    }
+
     /// Whether the user agreed that the workspace at `root` reads `source`.
     pub fn folder(&self, root: &Path, source: &str) -> bool {
         self.read().workspaces.get(&key(root)).is_some_and(|granted| granted.folders.contains(source))
+    }
+
+    /// Whether the user agreed to anything for the workspace at `root` whose
+    /// name starts with `prefix`.
+    pub fn folder_starting(&self, root: &Path, prefix: &str) -> bool {
+        self.read()
+            .workspaces
+            .get(&key(root))
+            .is_some_and(|granted| granted.folders.iter().any(|f| f.starts_with(prefix)))
     }
 
     /// Records `source` as agreed to be read.
@@ -366,6 +393,15 @@ fn collect(dir: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The pre-indexation review that `settings` (those of brok-agent in `brok.yml`)
+/// turn on, as the text the user's approval is recorded under: every setting of
+/// it, since each decides what leaves the machine (the files that match, how
+/// much of each, and which model gets them). `None` when it is off.
+pub fn review_scope(settings: &serde_json::Value) -> Option<String> {
+    let review = settings.get("review")?;
+    (review.get("enabled")?.as_bool()? && review.is_object()).then(|| review.to_string())
 }
 
 /// The workspace as one directory, however it was reached.

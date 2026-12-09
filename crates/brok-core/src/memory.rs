@@ -1272,7 +1272,7 @@ pub fn obsidian_dir(paths: &WorkspacePaths, config: &BrokConfig) -> Option<PathB
     if obsidian.read_only || !obsidian.folder_is_valid() || Isolation::read(paths, config).on() {
         return None;
     }
-    let vault = approved_vault(paths, vault)?;
+    let vault = approved_vault(paths, config, vault, false)?;
     let folder = vault.join(memory_folder(config));
     // A link in a vault of the project may lead anywhere.
     let real = resolved(&folder);
@@ -1297,7 +1297,8 @@ pub fn unapproved_vault(paths: &WorkspacePaths, config: &BrokConfig) -> Option<S
     let vault = obsidian.vault.as_deref().map(str::trim).filter(|v| !v.is_empty())?;
     let vault = crate::links::absolute(&paths.root, vault);
     let source = vault.to_string_lossy().into_owned();
-    if !paths.may_read(&source) {
+    let whole = obsidian.search == crate::config::ObsidianSearch::Vault;
+    if !paths.may_read(&source) || !vault_in_scope(paths, config, &vault, whole) {
         return Some(source);
     }
     // Approved and outside the project, or nothing is written.
@@ -1361,14 +1362,64 @@ pub fn obsidian_vault(paths: &WorkspacePaths, config: &BrokConfig) -> Option<Pat
         return None;
     }
     let vault = obsidian.vault.as_deref().map(str::trim).filter(|v| !v.is_empty())?;
-    let vault = approved_vault(paths, vault)?;
+    let vault = approved_vault(paths, config, vault, true)?;
     vault.is_dir().then_some(vault)
 }
 
-/// The vault folder, when brok may read it.
-fn approved_vault(paths: &WorkspacePaths, vault: &str) -> Option<PathBuf> {
+/// The vault folder, when brok may read it: the user agreed to the folder, and,
+/// for a vault outside the project, to the settings that decide what is read and
+/// written there (see [`vault_scopes`]). `whole` asks for reading every note.
+fn approved_vault(paths: &WorkspacePaths, config: &BrokConfig, vault: &str, whole: bool) -> Option<PathBuf> {
     let vault = crate::links::absolute(&paths.root, vault);
-    paths.may_read(&vault.to_string_lossy()).then_some(vault)
+    (paths.may_read(&vault.to_string_lossy()) && vault_in_scope(paths, config, &vault, whole)).then_some(vault)
+}
+
+/// What the user agrees to by approving a vault outside the project, besides the
+/// folder itself. The repository's `brok.yml` can change these settings later,
+/// and reading the whole vault is not what the user agreed to when brok asked
+/// about one folder of it:
+///
+/// - the folder brok reads and writes memories in, whether it writes at all, and
+///   how it names notes;
+/// - when it searches the whole vault: that, and what it leaves out.
+pub fn vault_scopes(vault: &Path, config: &BrokConfig) -> Vec<String> {
+    let obsidian = &config.memory.obsidian;
+    let at = vault.to_string_lossy();
+    let mut scopes = vec![format!(
+        "{at}\u{1f}notes folder={}; read_only={}; names={:?}",
+        obsidian.folder.trim(),
+        obsidian.read_only,
+        obsidian.names
+    )];
+    if obsidian.search == crate::config::ObsidianSearch::Vault {
+        let mut exclude = obsidian.exclude.clone();
+        exclude.sort();
+        scopes.push(format!("{at}\u{1f}whole vault; exclude={}", exclude.join("|")));
+    }
+    scopes
+}
+
+/// The folder the default settings keep memories in.
+const DEFAULT_VAULT_FOLDER: &str = "Brokspace";
+
+/// Whether the settings for `vault` are those the user agreed to (the notes
+/// folder, and with `whole` the rest of the vault too). A vault in the project is
+/// the repository's own, and needs no such agreement. An approval made before the
+/// settings were recorded covers what brok then asked by default: its own folder,
+/// writable, and nothing else of the vault.
+fn vault_in_scope(paths: &WorkspacePaths, config: &BrokConfig, vault: &Path, whole: bool) -> bool {
+    if paths.contains(vault) {
+        return true;
+    }
+    let obsidian = &config.memory.obsidian;
+    let scopes = vault_scopes(vault, config);
+    let recorded = paths
+        .trust
+        .as_ref()
+        .is_some_and(|trust| trust.folder_starting(&paths.root, &format!("{}\u{1f}", vault.to_string_lossy())));
+    let notes = paths.approved(&scopes[0])
+        || (!recorded && !obsidian.read_only && obsidian.folder.trim() == DEFAULT_VAULT_FOLDER);
+    notes && (!whole || scopes.iter().skip(1).all(|scope| paths.approved(scope)))
 }
 
 /// A note anywhere in a vault, read only. Its id is its path in the vault

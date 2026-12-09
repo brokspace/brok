@@ -482,7 +482,13 @@ And to what is read: a link, a Meta Workspace member or an Obsidian vault **outs
 a git link to a repository on this machine, is not read until you approve it with `brok trust`. Adding it
 with `brok link add` or `brok workspace add` is that approval. Git repositories on other machines need none.
 An Obsidian vault **inside** the project folder is not written until you approve it the same way (see
-[obsidian.md](obsidian.md)).
+[obsidian.md](obsidian.md)), and a change of the settings it was approved with (its folder, `read_only`, `search: vault`
+and the excludes) asks again.
+
+The review of changed files by a model (`shards.brok-agent.settings.review.enabled: true` in `brok.yml`) sends every
+changed file that matches `include` to a model, which may be a hosted one. It stays off until you approve it with
+`brok trust`, which shows the files it covers, the limit per file and the provider; changing any `review` setting asks
+again. If you turned the review on in a repository before, run `brok trust` once more and then `brok restart`.
 
 The same goes for the private files brok writes: when a repository's `.gitignore` opts `memory/`, `metrics/`,
 `links/`, `members/`, `run/`, `logs/`, `audit/` or `reports/` of `.brokspace/` into git, brok keeps them under your

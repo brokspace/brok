@@ -321,6 +321,10 @@ brok needs no approval: brok installs its own copy over any other.
 
 In CI, for a repository you control: `brok trust --yes`.
 
+The same approval covers the review of changed files by a model that a repository's `brok.yml` can turn on for
+brok-agent (`shards.brok-agent.settings.review.enabled`): the agent is told it is off until you approve its
+settings with `brok trust`, and a change of any `review` setting asks again.
+
 What the runtime **enforces**: topic ACLs, `source` stamping, reply routing,
 the scrubbed environment, the working directory.
 
