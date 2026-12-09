@@ -1,6 +1,6 @@
 //! The workspace index: every partition, plus the indexing pipeline.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -513,13 +513,28 @@ impl Index {
         let mut work: HashMap<usize, (Vec<FileMeta>, Vec<String>)> = HashMap::new();
 
         let paths: BTreeSet<String> = changed.iter().chain(deleted).map(|p| normalize(p)).collect();
+        // What the walk of the whole workspace would not reach (ignored by git) is
+        // not indexed because an event names it either.
+        let present: Vec<String> = paths
+            .iter()
+            .filter(|rel| {
+                self.filter.allows(rel)
+                    && !brok_core::fsutil::in_managed_dir(&self.root, rel)
+                    && !is_shared_memory(rel)
+                    && FileMeta::stat(&self.root, rel).is_some()
+            })
+            .cloned()
+            .collect();
+        let root = self.root.clone();
+        let reached = tokio::task::spawn_blocking(move || {
+            reachable(&root, &present.iter().map(String::as_str).collect::<Vec<_>>())
+        })
+        .await
+        .context("looking for what git ignores")?;
         for rel in paths {
             let Some(i) = self.part_index_for(&rel) else { continue };
             let entry = work.entry(i).or_default();
-            let allowed = self.filter.allows(&rel)
-                && !brok_core::fsutil::in_managed_dir(&self.root, &rel)
-                && !is_shared_memory(&rel);
-            match FileMeta::stat(&self.root, &rel).filter(|_| allowed) {
+            match FileMeta::stat(&self.root, &rel).filter(|_| reached.contains(&rel)) {
                 Some(meta) => entry.0.push(meta),
                 None if self.parts[i].files().contains_key(&rel) => entry.1.push(rel),
                 None => {}
@@ -796,17 +811,18 @@ impl FileMeta {
     }
 }
 
-/// Sends the indexable files to `batches`, honoring `.gitignore` (including
-/// nested ones). Stops early if the receiver is gone.
-fn walk(root: &Path, batches: &tokio::sync::mpsc::Sender<Vec<FileMeta>>) -> Result<()> {
-    let walker = ignore::WalkBuilder::new(root)
+/// The walker over the whole workspace: it honors `.gitignore` (including nested
+/// ones), follows no link and leaves out `.git`, `.brokspace`, shared memories
+/// and folders brok generated. `only` narrows it further.
+fn workspace_walker(root: &Path, only: impl Fn(&ignore::DirEntry) -> bool + Send + Sync + 'static) -> ignore::Walk {
+    ignore::WalkBuilder::new(root)
         .hidden(false)
         .git_ignore(true)
         .git_exclude(true)
         .git_global(true)
         .require_git(false)
         .follow_links(false)
-        .filter_entry(|entry| {
+        .filter_entry(move |entry| {
             // Shared memories are searched as memories, not as code.
             let skip_name = matches!(
                 entry.file_name().to_str(),
@@ -815,9 +831,39 @@ fn walk(root: &Path, batches: &tokio::sync::mpsc::Sender<Vec<FileMeta>>) -> Resu
             // Folders brok generated for other tools (exported skills) are not workspace knowledge.
             let generated = entry.file_type().is_some_and(|t| t.is_dir())
                 && entry.path().join(brok_core::fsutil::MANAGED_MARKER).is_file();
-            !skip_name && !generated
+            !skip_name && !generated && only(entry)
         })
-        .build();
+        .build()
+}
+
+/// Which of the workspace relative `paths` the walk of the whole workspace would
+/// reach: not ignored by a `.gitignore` (or `.git/info/exclude`, or the user's
+/// global rules), not under an ignored folder. A change event names a path, and
+/// whoever published it may name one that `brok index` would never read. Only the
+/// folders on the way to the paths are listed.
+fn reachable(root: &Path, paths: &[&str]) -> HashSet<String> {
+    let wanted: HashSet<String> = paths.iter().map(|path| (*path).to_owned()).collect();
+    // Every folder on the way, so the walk goes only where a path is.
+    let folders: HashSet<String> =
+        paths.iter().flat_map(|path| path.match_indices('/').map(|(at, _)| path[..at].to_owned())).collect();
+    let base = root.to_path_buf();
+    let (on_the_way, wanted_here) = (wanted.clone(), wanted.clone());
+    let walker = workspace_walker(root, move |entry| {
+        let Some(rel) = brok_core::fsutil::to_workspace_relative(&base, entry.path()) else { return false };
+        rel.is_empty() || on_the_way.contains(&rel) || folders.contains(&rel)
+    });
+    walker
+        .flatten()
+        .filter(|entry| entry.file_type().is_some_and(|t| t.is_file()))
+        .filter_map(|entry| brok_core::fsutil::to_workspace_relative(root, entry.path()))
+        .filter(|rel| wanted_here.contains(rel))
+        .collect()
+}
+
+/// Sends the indexable files to `batches`, honoring `.gitignore` (including
+/// nested ones). Stops early if the receiver is gone.
+fn walk(root: &Path, batches: &tokio::sync::mpsc::Sender<Vec<FileMeta>>) -> Result<()> {
+    let walker = workspace_walker(root, |_| true);
     let mut files = Vec::with_capacity(SCAN_BATCH);
     for entry in walker {
         let entry = match entry {
