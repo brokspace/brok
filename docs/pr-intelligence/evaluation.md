@@ -222,4 +222,4 @@ brok-agent versions, the provider and model (also in each finding's `provenance`
 the sampling settings, the corpus version, and the machine. Run it twice: a model that does not repeat its
 findings is measured by the worse run.
 
-<!-- Fork pull request check for brokspace/brok#178. Not to be merged. -->
+<!-- Fork pull request check for brokspace/brok#178. Second push. Not to be merged. -->
