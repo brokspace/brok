@@ -18,6 +18,8 @@ use futures::StreamExt;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
+use crate::launch::{capability_report, entrypoint_path, with_exe_suffix};
+use crate::manifest::Declared;
 use crate::registry::{InstalledShard, LockEntry, Registry, ShardSource};
 
 /// Version of `brok` checked against manifests' `brok` requirement.
@@ -139,7 +141,7 @@ pub async fn install(
     // hold whatever it points to on this machine. Checked before the user is
     // asked, so a refused shard runs and downloads nothing.
     refuse_link(&src.join(MANIFEST_FILE))?;
-    let (manifest, secrets) = crate::manifest::load(&src)?;
+    let Declared { manifest, secrets, runtime } = crate::manifest::load(&src)?;
     check_compatible(&manifest)?;
 
     let existing = registry.get(&manifest.name)?;
@@ -158,18 +160,18 @@ pub async fn install(
     for dir in &manifest.skills {
         refuse_links_under(&skills_folder(&src, dir)?)?;
     }
-    let plan = plan(&manifest, &src);
+    let plan = plan(&manifest, &runtime, &src);
     match &plan {
         Plan::Prebuilt(path) => {
             path_without_links(&src, path.strip_prefix(&src).unwrap_or(path))?;
         }
         Plan::Build(_) => {
             let artifact = &manifest.build.as_ref().expect("build plan").artifact;
-            refuse_shipped_link(&src, artifact, matches!(source, InstallSource::Git { .. }))?;
+            refuse_shipped_link(&src, artifact, &runtime, matches!(source, InstallSource::Git { .. }))?;
         }
         _ => {}
     }
-    let mut report = manifest.capability_report();
+    let mut report = capability_report(&manifest, &runtime);
     if !secrets.is_empty() {
         report.push(format!(
             "secrets:         {} (approving grants them; consent, not protection: see `brok secret grants`)",
@@ -195,7 +197,7 @@ pub async fn install(
         brok_core::fsutil::copy_dir(&skills_folder(&src, dir)?, &prepared.join(dir))?;
     }
 
-    let executable = manifest.entrypoint_path(&prepared);
+    let executable = entrypoint_path(&manifest, &runtime, &prepared);
     if let Some(executable) = &executable {
         std::fs::create_dir_all(executable.parent().unwrap_or(&prepared))?;
     }
@@ -208,7 +210,7 @@ pub async fn install(
         (Plan::Build(command), Some(executable)) => {
             log(&format!("building with `{}`", command.join(" ")));
             run_build(&command, &src).await?;
-            let artifact = with_exe_suffix(src.join(&manifest.build.as_ref().expect("build plan").artifact));
+            let artifact = with_exe_suffix(src.join(&manifest.build.as_ref().expect("build plan").artifact), &runtime);
             std::fs::copy(&artifact, executable)
                 .with_context(|| format!("build did not produce {}", artifact.display()))?;
             InstallMethod::Build
@@ -234,7 +236,7 @@ pub async fn install(
         None => content_hash(&prepared)?,
     };
     let entry = LockEntry::new(manifest.version.clone(), provenance, sha256);
-    let shard = registry.commit(&prepared, manifest, secrets, entry)?;
+    let shard = registry.commit(&prepared, manifest, secrets, runtime, entry)?;
     Ok(InstallOutcome { shard, replaced: existing.map(|e| e.manifest.version), method })
 }
 
@@ -251,8 +253,8 @@ fn skills_folder(src: &Path, dir: &str) -> Result<PathBuf> {
 /// that writes nothing would turn into a copy of its target. In a clone every
 /// link is the shard's, so none may be on the way; in a local folder the
 /// developer may keep `target/` elsewhere, so only the artifact is checked.
-fn refuse_shipped_link(src: &Path, artifact: &str, cloned: bool) -> Result<()> {
-    let artifact = with_exe_suffix(PathBuf::from(artifact));
+fn refuse_shipped_link(src: &Path, artifact: &str, runtime: &[String], cloned: bool) -> Result<()> {
+    let artifact = with_exe_suffix(PathBuf::from(artifact), runtime);
     if cloned {
         let mut path = src.to_path_buf();
         for component in artifact.components() {
@@ -312,7 +314,7 @@ pub fn install_builtin(registry: &Registry, manifest: ShardManifest, binary: &Pa
     make_executable(&executable)?;
     let sha256 = hex::encode(Sha256::digest(std::fs::read(&executable)?));
     let entry = LockEntry::new(manifest.version.clone(), ShardSource::Builtin, sha256);
-    registry.commit(&prepared, manifest, Vec::new(), entry)
+    registry.commit(&prepared, manifest, Vec::new(), Vec::new(), entry)
 }
 
 enum Plan<'m> {
@@ -323,8 +325,8 @@ enum Plan<'m> {
     Missing,
 }
 
-fn plan<'m>(manifest: &'m ShardManifest, src: &Path) -> Plan<'m> {
-    let Some(prebuilt) = manifest.entrypoint_path(src) else { return Plan::SkillsOnly };
+fn plan<'m>(manifest: &'m ShardManifest, runtime: &[String], src: &Path) -> Plan<'m> {
+    let Some(prebuilt) = entrypoint_path(manifest, runtime, src) else { return Plan::SkillsOnly };
     if let Some(asset) = manifest.releases.get(&current_platform()) {
         return Plan::Release(asset);
     }
@@ -398,10 +400,6 @@ pub async fn download_verified(url: &str, expected_sha256: &str, target: &Path) 
     }
     tokio::fs::rename(&partial, target).await?;
     Ok(())
-}
-
-fn with_exe_suffix(path: PathBuf) -> PathBuf {
-    if cfg!(windows) && path.extension().is_none() { path.with_extension("exe") } else { path }
 }
 
 fn make_executable(path: &Path) -> Result<()> {

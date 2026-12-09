@@ -127,6 +127,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                     "source": outcome.shard.lock.as_ref().map(|l| l.source.to_string()),
                     "approval": approval,
                     "permissions": manifest.capability_report(),
+                    "runtime": outcome.shard.runtime,
                     "secrets": outcome.shard.secrets,
                 }),
             );
@@ -180,7 +181,13 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 println!("sha256:  {}", ui::printable(&lock.binary_sha256));
             }
             match shard.executable() {
-                Some(path) => println!("binary:  {}", ui::printable(&path.display().to_string())),
+                Some(path) if shard.runtime.is_empty() => {
+                    println!("binary:  {}", ui::printable(&path.display().to_string()))
+                }
+                Some(path) => {
+                    println!("file:    {}", ui::printable(&path.display().to_string()));
+                    println!("runtime: {}", ui::printable(&shard.runtime.join(" ")));
+                }
                 None => println!("binary:  none (skill-only shard)"),
             }
             if shard.executable().is_some() {
@@ -397,7 +404,7 @@ Offline? `brok shard new {name} --skills-only` needs no network.",
     let _ = std::fs::remove_file(target.join(".github").join("CODEOWNERS"));
     strip_variants(target)?;
     rename_in_tree(target, name)?;
-    let template = brok_shard::manifest::load(target).ok().map(|(manifest, _)| manifest.description);
+    let template = brok_shard::manifest::load(target).ok().map(|declared| declared.manifest.description);
     if let (Some(new), Some(old)) = (description, template.as_deref()) {
         set_description(target, old, new)?;
     }

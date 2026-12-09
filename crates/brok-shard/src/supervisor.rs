@@ -46,6 +46,7 @@ fn started(spec: &LaunchSpec, pid: Option<u32>) -> Value {
     json!({
         "pid": pid,
         "version": manifest.version.to_string(),
+        "runtime": spec.shard.runtime,
         "env": spec.env.names().collect::<Vec<_>>(),
         "subscribes_to": manifest.subscribes_to.iter().map(|t| t.as_str()).collect::<Vec<_>>(),
         "publishes_to": manifest.publishes_to.iter().map(|t| t.as_str()).collect::<Vec<_>>(),
@@ -56,16 +57,25 @@ fn started(spec: &LaunchSpec, pid: Option<u32>) -> Value {
 /// Supervises one shard until `shutdown` is cancelled.
 pub async fn supervise(spec: LaunchSpec, shutdown: CancellationToken) {
     let name = spec.shard.manifest.name.clone();
-    let Some(executable) = spec.shard.executable() else {
-        tracing::debug!(shard = %name, "skill-only shard: nothing to run");
-        return;
+    let shard = &spec.shard;
+    let launch = match crate::launch::launch(&shard.manifest, &shard.runtime, &shard.dir, spec.env.path()) {
+        Ok(Some(launch)) => launch,
+        Ok(None) => {
+            tracing::debug!(shard = %name, "skill-only shard: nothing to run");
+            return;
+        }
+        Err(e) => {
+            tracing::error!(shard = %name, error = format!("{e:#}"), "cannot start shard");
+            spec.activity.record("start_failed", &name, json!({ "error": format!("{e:#}") }));
+            return;
+        }
     };
     let mut crashes: VecDeque<Instant> = VecDeque::new();
 
     loop {
-        let mut command = Command::new(&executable);
+        let mut command = Command::new(&launch.program);
         command
-            .args(&spec.shard.manifest.args)
+            .args(&launch.args)
             .current_dir(&spec.cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -76,7 +86,7 @@ pub async fn supervise(spec: LaunchSpec, shutdown: CancellationToken) {
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(e) => {
-                tracing::error!(shard = %name, error = %e, path = %executable.display(), "cannot start shard");
+                tracing::error!(shard = %name, error = %e, path = %launch.program.display(), "cannot start shard");
                 spec.activity.record("start_failed", &name, json!({ "error": e.to_string() }));
                 return;
             }

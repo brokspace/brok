@@ -208,7 +208,13 @@ fn collect(workspace: &Workspace, args: &Args) -> Result<Document> {
         .map(|s| ShardEntry {
             version: s.manifest.version.to_string(),
             description: text(&s.manifest.description),
-            permissions: s.manifest.capability_report().iter().map(|line| text(line)).collect(),
+            permissions: s
+                .manifest
+                .capability_report()
+                .iter()
+                .chain(&brok_shard::launch::runs_with(&s.runtime))
+                .map(|line| text(line))
+                .collect(),
             name: s.manifest.name,
         })
         .collect();
