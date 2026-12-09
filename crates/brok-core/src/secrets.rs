@@ -24,7 +24,7 @@ use std::sync::{LazyLock, RwLock};
 use std::time::Duration;
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
@@ -329,7 +329,7 @@ impl SecretStore {
         let mut nonce = [0u8; NONCE_LEN];
         getrandom::fill(&mut nonce).map_err(|e| CoreError::Secret(format!("no random numbers: {e}")))?;
         let sealed = cipher
-            .encrypt(Nonce::from_slice(&nonce), Payload { msg: value.as_bytes(), aad: account.as_bytes() })
+            .encrypt(&Nonce::from(nonce), Payload { msg: value.as_bytes(), aad: account.as_bytes() })
             .map_err(|_| CoreError::Secret("cannot encrypt the value".into()))?;
         let mut vault = self.read_vault();
         vault.version = VERSION;
@@ -351,9 +351,9 @@ impl SecretStore {
             return Err(unreadable());
         }
         let (nonce, sealed) = bytes.split_at(NONCE_LEN);
-        let plain = cipher
-            .decrypt(Nonce::from_slice(nonce), Payload { msg: sealed, aad: account.as_bytes() })
-            .map_err(|_| unreadable())?;
+        let nonce = Nonce::try_from(nonce).map_err(|_| unreadable())?;
+        let plain =
+            cipher.decrypt(&nonce, Payload { msg: sealed, aad: account.as_bytes() }).map_err(|_| unreadable())?;
         String::from_utf8(plain).map(Some).map_err(|_| unreadable())
     }
 
@@ -370,7 +370,7 @@ impl SecretStore {
     fn cipher(&self, create: bool) -> Result<Option<ChaCha20Poly1305>> {
         let path = self.dir.join(VAULT_KEY);
         match std::fs::read(&path) {
-            Ok(bytes) if bytes.len() == 32 => return Ok(Some(ChaCha20Poly1305::new(Key::from_slice(&bytes)))),
+            Ok(bytes) if bytes.len() == 32 => return Ok(Some(new_cipher(&bytes))),
             Ok(_) => {
                 return Err(CoreError::Secret(format!(
                     "{} is damaged; delete it and store your secrets again",
@@ -385,7 +385,7 @@ impl SecretStore {
         let mut key = [0u8; 32];
         getrandom::fill(&mut key).map_err(|e| CoreError::Secret(format!("no random numbers: {e}")))?;
         write_private(&path, &key)?;
-        Ok(Some(ChaCha20Poly1305::new(Key::from_slice(&key))))
+        Ok(Some(new_cipher(&key)))
     }
 
     fn create_dir(&self) -> Result<()> {
@@ -410,6 +410,11 @@ impl SecretStore {
         let json = serde_json::to_vec_pretty(value).map_err(|e| CoreError::Secret(e.to_string()))?;
         write_private(&self.dir.join(file), &json)
     }
+}
+
+/// The cipher of a 32 byte key.
+fn new_cipher(key: &[u8]) -> ChaCha20Poly1305 {
+    ChaCha20Poly1305::new_from_slice(key).expect("the key is 32 bytes")
 }
 
 fn check_name(name: &str) -> Result<()> {
@@ -512,6 +517,42 @@ mod tests {
         assert!(!store.remove(&SecretScope::Global, "OPENAI").unwrap());
         assert_eq!(store.get(&SecretScope::Global, "OPENAI").unwrap(), None);
         assert!(store.list().is_empty());
+    }
+
+    /// A store written by brok with `chacha20poly1305` 0.10 (the files of
+    /// `brok secret set` with `BROK_SECRET_STORE=file`). Upgrading the cipher
+    /// crate must never make a stored secret unreadable.
+    #[test]
+    fn a_store_written_with_chacha20poly1305_0_10_still_decrypts() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/secrets/chacha20poly1305-0.10");
+        let dir = tempfile::tempdir().unwrap();
+        for file in [INDEX, VAULT, VAULT_KEY] {
+            std::fs::copy(fixture.join(file), dir.path().join(file)).unwrap();
+        }
+        let store = SecretStore::at(dir.path(), false);
+        assert_eq!(
+            store.get(&SecretScope::Global, "OPENAI_API_KEY").unwrap().as_deref(),
+            Some("fixture-value-one-0123456789")
+        );
+        assert_eq!(
+            store.get(&SecretScope::Global, "CAFE_TOKEN").unwrap().as_deref(),
+            Some("fixture-value-two-café-ünï-✓")
+        );
+        // New values join the old ones in the same file, and all of them read back.
+        store.set(&SecretScope::Global, "NEW", VALUE).unwrap();
+        assert_eq!(store.get(&SecretScope::Global, "NEW").unwrap().as_deref(), Some(VALUE));
+        assert_eq!(
+            store.get(&SecretScope::Global, "OPENAI_API_KEY").unwrap().as_deref(),
+            Some("fixture-value-one-0123456789")
+        );
+        // The value is bound to its account: moved to another name it does not decrypt.
+        let vault: Vault = read_json(&dir.path().join(VAULT)).unwrap();
+        let mut moved = vault.values.clone();
+        let sealed = moved.remove("global/OPENAI_API_KEY").unwrap();
+        moved.insert("global/NEW".into(), sealed);
+        std::fs::write(dir.path().join(VAULT), serde_json::to_vec(&Vault { version: VERSION, values: moved }).unwrap())
+            .unwrap();
+        assert!(store.get(&SecretScope::Global, "NEW").is_err());
     }
 
     #[test]
