@@ -28,9 +28,10 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "--list") {
         return ExitCode::SUCCESS;
     }
-    let tests: [(&str, fn()); 2] = [
+    let tests: [(&str, fn()); 3] = [
         ("a_shard_gets_the_pack_of_the_workspace_rules", a_shard_gets_the_pack_of_the_workspace_rules),
         ("a_shard_that_did_not_declare_the_topic_is_refused", a_shard_that_did_not_declare_the_topic_is_refused),
+        ("the_review_of_changed_files_waits_for_approval", the_review_of_changed_files_waits_for_approval),
     ];
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
     let mut failed = 0;
@@ -79,6 +80,9 @@ fn stub_agent() -> ExitCode {
             return ExitCode::FAILURE;
         }
         let root = std::env::var_os(brok_sdk::env::WORKSPACE).map_or_else(|| PathBuf::from("."), PathBuf::from);
+        // What brok handed over as the settings of this shard.
+        let _ = std::fs::create_dir_all(root.join(".stub"));
+        let _ = std::fs::write(root.join(".stub/settings.json"), client.context().settings.to_string());
         let offered = std::env::var(brok_sdk::env::REQUESTS).unwrap_or_default();
         while let Some(event) = inbox.recv().await {
             let Ok(ask) = event.decode::<AskRequest>() else { continue };
@@ -235,4 +239,31 @@ fn a_shard_that_did_not_declare_the_topic_is_refused() {
     let (_, got) = setup.ask("refreshSession lifetime");
     let failed = got["reply"]["failed"].as_str().unwrap_or_default();
     assert!(failed.contains("may not publish to `index:pack`"), "{got}");
+}
+
+/// The review sends every changed file that matches to a model. `brok.yml` can turn
+/// it on, so the agent is told to keep it off until the user agrees.
+fn the_review_of_changed_files_waits_for_approval() {
+    let setup = Setup::new(true);
+    setup.run(&["config", "set", "shards.brok-agent.settings", "{review: {enabled: true, include: ['**']}}"]);
+    let settings = |setup: &Setup| -> Value {
+        let _ = std::fs::remove_file(setup.ws.join(".stub/settings.json"));
+        setup.run(&["start"]);
+        let written = std::fs::read_to_string(setup.ws.join(".stub/settings.json")).expect("the shard connected");
+        setup.run(&["stop"]);
+        serde_json::from_str(&written).unwrap()
+    };
+
+    assert_eq!(settings(&setup)["review"]["enabled"], false, "the review started without asking");
+    let said = setup.brok(&["start"]);
+    let said = String::from_utf8_lossy(&said.stderr).into_owned() + &String::from_utf8_lossy(&said.stdout);
+    assert!(said.contains("review of your changed files"), "{said}");
+    setup.run(&["stop"]);
+    let asked = setup.run(&["trust", "--yes"]);
+    assert!(asked.contains("send your changed files that match **"), "{asked}");
+    assert_eq!(settings(&setup)["review"]["enabled"], true);
+
+    // Another set of files is another request.
+    setup.run(&["config", "set", "shards.brok-agent.settings.review.include", "['**', '.env']"]);
+    assert_eq!(settings(&setup)["review"]["enabled"], false, "a change of what is sent was not asked about");
 }

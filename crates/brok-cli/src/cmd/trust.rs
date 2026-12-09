@@ -35,6 +35,9 @@ pub struct Pending {
     /// The Obsidian vault brok does not write to, or read when it is outside
     /// the project.
     pub vault: Option<String>,
+    /// The review of changed files by a model that `brok.yml` turns on for
+    /// brok-agent (its settings as JSON), which is not started.
+    pub review: Option<String>,
 }
 
 impl Pending {
@@ -55,7 +58,15 @@ impl Pending {
             None => Trust::at(Path::new("")).pending_keys(workspace.root(), llm, None),
         };
         let vault = brok_core::memory::unapproved_vault(workspace.paths(), workspace.config());
-        Ok(Self { shards, keys, servers: pending_servers(workspace), folders: pending_folders(workspace), vault })
+        let review = pending_review(workspace);
+        Ok(Self {
+            shards,
+            keys,
+            servers: pending_servers(workspace),
+            folders: pending_folders(workspace),
+            vault,
+            review,
+        })
     }
 
     /// Whether there is nothing to agree to.
@@ -65,6 +76,7 @@ impl Pending {
             && self.servers.is_empty()
             && self.folders.is_empty()
             && self.vault.is_none()
+            && self.review.is_none()
     }
 
     /// One line per thing waiting.
@@ -96,13 +108,38 @@ impl Pending {
         let vault = self.vault.iter().map(|source| {
             format!("the Obsidian vault waits for your approval: {source} is not approved on this machine")
         });
-        shards.chain(keys).chain(servers).chain(folders).chain(vault).collect()
+        let review = self.review.iter().map(|_| {
+            "the review of your changed files by a model is off: brok.yml turns it on, which sends them to the model, \
+             and you have not approved it on this machine"
+                .to_owned()
+        });
+        shards.chain(keys).chain(servers).chain(folders).chain(vault).chain(review).collect()
     }
 }
 
 fn pending_servers(workspace: &Workspace) -> Vec<String> {
     let trust = Trust::user().unwrap_or_else(|| Trust::at(Path::new("")));
     trust.pending_servers(workspace.root(), &workspace.config().llm, UserConfig::load().llm.as_ref())
+}
+
+/// The pre-indexation review that `brok.yml` turns on for brok-agent, when the
+/// user has not agreed to it: it sends every changed file that matches to a
+/// model, the one `provider` names or the default, which may be a hosted one or an
+/// agent CLI that runs with the user's login.
+fn pending_review(workspace: &Workspace) -> Option<String> {
+    let scope = brok_core::trust::review_scope(&workspace.config().shard_settings(SYSTEM_AGENT))?;
+    let agreed = Trust::user().is_some_and(|trust| trust.review(workspace.root(), &scope));
+    (!agreed).then_some(scope)
+}
+
+/// The settings `name` receives: those of `brok.yml`, except that brok-agent's
+/// review of changed files stays off until the user agrees to it.
+pub fn shard_settings(workspace: &Workspace, name: &str) -> serde_json::Value {
+    let mut settings = workspace.config().shard_settings(name);
+    if name == SYSTEM_AGENT && pending_review(workspace).is_some() {
+        settings["review"]["enabled"] = serde_json::Value::Bool(false);
+    }
+    settings
 }
 
 /// Starts the name of an entry of [`Pending::folders`] that is about writing
@@ -254,11 +291,47 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
         println!("\n  read {} ({})", style(ui::printable(source)).bold(), ui::printable(asked));
     }
     if let Some(source) = &pending.vault {
-        let can = if workspace.config().memory.obsidian.read_only { "read" } else { "read and write notes in" };
+        let obsidian = &workspace.config().memory.obsidian;
+        let can = if obsidian.read_only { "read" } else { "read and write notes in" };
         println!("\n  {can} {} (the Obsidian vault)", style(ui::printable(source)).bold());
+        if !workspace.paths().contains(Path::new(source)) {
+            // What brok.yml asks for now: a change of these asks again.
+            let reads = match obsidian.search {
+                brok_core::config::ObsidianSearch::Vault => "every note of the vault".to_owned(),
+                brok_core::config::ObsidianSearch::Folder => {
+                    format!("the folder `{}`", ui::printable(&obsidian.folder))
+                }
+            };
+            if obsidian.read_only {
+                println!("    reads {reads}; writes nothing");
+            } else {
+                println!("    reads {reads}; writes notes in the folder `{}`", ui::printable(&obsidian.folder));
+            }
+            if !obsidian.exclude.is_empty() {
+                println!("    leaves out: {}", ui::printable(&obsidian.exclude.join(", ")));
+            }
+        }
         if workspace.paths().contains(Path::new(source)) {
             println!("    it is inside this repository: memories saved or exported there can be committed with it");
         }
+    }
+    if let Some(scope) = &pending.review {
+        let review = serde_json::from_str::<serde_json::Value>(scope).unwrap_or_default();
+        let list = |key: &str| {
+            let items: Vec<&str> = review[key].as_array().into_iter().flatten().filter_map(|v| v.as_str()).collect();
+            ui::printable(&items.join(", "))
+        };
+        let provider = review["provider"].as_str().unwrap_or("your default model");
+        println!(
+            "\n  send your changed files that match {} (not {}) to {} before they are indexed",
+            style(list("include")).bold(),
+            list("exclude"),
+            style(ui::printable(provider)).cyan().bold()
+        );
+        println!(
+            "    up to {} KiB of each; known token formats are masked, which is no guarantee",
+            review["max_file_kb"]
+        );
     }
     println!("\nA shard or an agent CLI is a program that runs as you. Approve only what you trust.");
     if !args.yes {
@@ -284,6 +357,15 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
     }
     for source in pending.folders.iter().map(|(_, source)| source).chain(&pending.vault) {
         trust.allow_folder(workspace.root(), source)?;
+    }
+    if let Some(scope) = &pending.review {
+        trust.allow_review(workspace.root(), scope)?;
+    }
+    if let Some(source) = &pending.vault {
+        // With the settings it asks for, so a later change of them asks again.
+        for scope in brok_core::memory::vault_scopes(Path::new(source), workspace.config()) {
+            trust.allow_folder(workspace.root(), &scope)?;
+        }
     }
     ui::success("Approved. Run `brok restart` to apply it.");
     Ok(())

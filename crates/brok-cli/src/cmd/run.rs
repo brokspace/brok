@@ -129,7 +129,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             let given = super::trust::llm_for(&shard, &approved_llm);
             let llm = super::secret::hand_over(&workspace, &shard, &given, &pending.keys, &mut env, &audit);
             let context = ShardContext {
-                settings: workspace.config().shard_settings(&name),
+                settings: super::trust::shard_settings(&workspace, &name),
                 llm: super::trust::shard_llm_value(llm.as_ref().unwrap_or(&given))?,
                 ..base_context.clone()
             };
