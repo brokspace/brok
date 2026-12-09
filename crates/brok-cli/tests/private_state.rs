@@ -188,3 +188,72 @@ fn opted_in_metrics_stay_out_of_the_repository() {
     repo.run(&["search", "committed"]);
     assert!(repo.would_commit("metrics").contains("jsonl"));
 }
+
+/// Stops the background brok when the test ends.
+struct Running<'a>(&'a Clone);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.brok(&["stop"]);
+    }
+}
+
+#[test]
+fn opted_in_runtime_files_stay_out_of_the_repository() {
+    let repo = Clone::new(&format!("{RULES}!/run/\n!/logs/\n!/audit/\n!/reports/\n"), &[]);
+    let _running = Running(&repo);
+    repo.run(&["start"]);
+    repo.run(&["bug", "--yes", "--no-open", "-t", "x", "--what-happened", "y"]);
+    for folder in ["run", "logs", "audit", "reports"] {
+        assert_eq!(repo.would_commit(folder), "", "{folder} would be committed");
+    }
+    let asked = repo.run(&["trust", "--yes"]);
+    for what in ["runtime files", "logs", "bug reports"] {
+        assert!(asked.contains(what), "{asked}");
+    }
+    // Agreeing keeps them in the project, as the rule says.
+    repo.run(&["restart"]);
+    repo.run(&["bug", "--yes", "--no-open", "-t", "x", "--what-happened", "y"]);
+    assert!(repo.would_commit("run").contains("operator.token"));
+    assert!(repo.would_commit("logs").contains("brok.log"));
+    assert!(repo.would_commit("reports").contains("brokspace-report"));
+}
+
+/// Every file under `dir`.
+fn files_under(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(files_under(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found
+}
+
+#[cfg(unix)]
+#[test]
+fn a_committed_link_out_of_the_project_is_not_followed() {
+    let repo = Clone::uncommitted(RULES, &[]);
+    let outside = repo.dir.path().join("outside");
+    for name in ["run", "logs", "audit", "databases"] {
+        std::fs::create_dir_all(outside.join(name)).unwrap();
+        std::os::unix::fs::symlink(format!("../../outside/{name}"), repo.ws.join(".brokspace").join(name)).unwrap();
+    }
+    // Nothing is there yet: brok would create it.
+    std::os::unix::fs::symlink("../../outside/reports", repo.ws.join(".brokspace/reports")).unwrap();
+    repo.commit();
+    let _running = Running(&repo);
+    repo.run(&["index"]);
+    repo.run(&["start"]);
+    let saved = repo.run(&["bug", "--yes", "--no-open", "--json", "-t", "x", "--what-happened", "y"]);
+    repo.run(&["stop"]);
+    assert_eq!(files_under(&outside), Vec::<PathBuf>::new(), "brok wrote where the repository's links lead");
+    assert!(!outside.join("reports").exists(), "brok created what a link names");
+    assert!(saved.contains("brokspace-report"), "{saved}");
+    assert!(!saved.contains("outside"), "{saved}");
+    // The index is where the user's other state is, and works.
+    assert!(repo.run(&["search", "committed"]).contains("hits") || repo.run(&["status"]).contains("Index"));
+}
