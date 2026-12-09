@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-09
+
 ### Added
 
 - Context Packs over the bus (`index:pack`), so that `brok ask` can start from one: a shard that lists the topic in `publishes_to` gets the pack `brok pack` would show here, under the same boundaries, and `BROK_REQUESTS` tells it that this brok answers. With a brok-agent that uses it (0.12), `brok ask` says whether a pack was used and how much it left out, in a `Context Pack:` line, in `pack` of the `done` event and in a `pack` step of `--events v1`. See [shards.md](docs/shards.md#context-packs) ([brok-agent#115](https://github.com/brokspace/brok-agent/issues/115)).
