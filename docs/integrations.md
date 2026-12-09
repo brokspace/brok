@@ -120,7 +120,9 @@ llm:
 ## Editors and scripts: JSON output
 
 Editor extensions, scripts and CI read brok through
-`--json`. Shapes are stable within a minor version.
+`--json`. Shapes are stable within a minor version. Text that a model, a repository or a shard wrote can hold
+control, bidi and invisible characters: in JSON output they are `\uXXXX` escapes (the decoded values are the same), and
+a terminal gets them as `\u{..}`. Escape such text again before you put it in a page, a log or another terminal.
 
 | Command | Output |
 |---|---|

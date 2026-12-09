@@ -137,7 +137,9 @@ decision 3).
 ### Markdown and SARIF
 
 Markdown lists the findings most severe first with their evidence, the checks, the analyzers and the files.
-Every string of the report is escaped, since file names and evidence come from the change.
+Every string of the report is escaped, since file names and evidence come from the change. When `brok review
+--report` writes to a terminal, control, bidi and invisible characters in it are shown as `\u{..}`; a file or a
+pipe gets the report as it is.
 
 SARIF is one run: a rule per `rule_id`, a result per finding (`level` is the severity, the location with
 `uriBaseId` `SRCROOT`, `partialFingerprints["brokFingerprint/v1"]` is the fingerprint, and confidence, kind
