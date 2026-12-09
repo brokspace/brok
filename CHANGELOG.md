@@ -15,6 +15,11 @@ adheres to [Semantic Versioning](https://semver.org/).
 - `brok timeline` shows how a project evolved, newest first: when decisions and other knowledge were written, confirmed or replaced, status changes of ADR files and shared memories, and the commits and pull requests behind them, filtered with `--since`, `--until`, `--path` and `--kind`. A decision and the commits that carry it are one entry, and every entry names its sources. It reads memories, ADR files and local git only (the newest 2,000 commits of each repository, `--max-commits`), names no author and never reads session records. `--json` is the contract for editors and agents. See [memory.md](docs/memory.md#timeline) ([#374](https://github.com/brokspace/brok/issues/374)).
 - MCP tool `brok_timeline`, which returns the JSON of `brok timeline` ([#374](https://github.com/brokspace/brok/issues/374)).
 - The source-control contract lists history (`history` and `contents_at`, [ADR 0015](docs/adr/0015-provider-registry-and-source-control-contract.md)); a provider without it answers `Unsupported` ([#374](https://github.com/brokspace/brok/issues/374)).
+- Releases ship `THIRD-PARTY-NOTICES.txt`, the licenses of the third-party software in the binaries, as a release file and in the `.deb` ([#178](https://github.com/brokspace/brok/issues/178)).
+
+### Changed
+
+- Release binaries are built from pinned inputs: `Cargo.lock` as committed, with `brok-sdk` as published on crates.io instead of its development branch, and a fixed Rust version. See [publishing.md](docs/publishing.md#what-a-brok-release-is-built-from) ([#178](https://github.com/brokspace/brok/issues/178)).
 
 ## [0.24.0] - 2026-12-08
 
