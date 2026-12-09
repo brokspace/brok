@@ -6,6 +6,26 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Context Packs over the bus (`index:pack`), so that `brok ask` can start from one: a shard that lists the topic in `publishes_to` gets the pack `brok pack` would show here, under the same boundaries, and `BROK_REQUESTS` tells it that this brok answers. With a brok-agent that uses it (0.12), `brok ask` says whether a pack was used and how much it left out, in a `Context Pack:` line, in `pack` of the `done` event and in a `pack` step of `--events v1`. See [shards.md](docs/shards.md#context-packs) ([brok-agent#115](https://github.com/brokspace/brok-agent/issues/115)).
+- `brok insights` says where a project's recorded knowledge is thin: important modules (by definitions, size or commits) with no decision or constraint, decisions with no evidence that resolves, decisions about the same symbol, and items returned so often that they could be a guide, each with what it rests on. It is off until you run `brok insights enable`. You can dismiss or save an insight, or turn it into a memory in your own words after confirming it. Thresholds, `--scope` and excluded paths control it. See [memory.md](docs/memory.md#insights) ([#375](https://github.com/brokspace/brok/issues/375)).
+- While insights are on, brok counts which memories and ADRs its searches and packs return, as a day and a hash, never a query or text. The setting, the counts and your dismissals are in your configuration directory, not in `brok.yml`, and `brok insights disable` deletes the counts ([#375](https://github.com/brokspace/brok/issues/375)).
+- MCP tool `brok_insights`, read only, which returns the JSON of `brok insights` ([#375](https://github.com/brokspace/brok/issues/375)).
+- `brok timeline` shows how a project evolved, newest first: when decisions and other knowledge were written, confirmed or replaced, status changes of ADR files and shared memories, and the commits and pull requests behind them, filtered with `--since`, `--until`, `--path` and `--kind`. A decision and the commits that carry it are one entry, and every entry names its sources. It reads memories, ADR files and local git only (the newest 2,000 commits of each repository, `--max-commits`), names no author and never reads session records. `--json` is the contract for editors and agents. See [memory.md](docs/memory.md#timeline) ([#374](https://github.com/brokspace/brok/issues/374)).
+- MCP tool `brok_timeline`, which returns the JSON of `brok timeline` ([#374](https://github.com/brokspace/brok/issues/374)).
+- The source-control contract lists history (`history` and `contents_at`, [ADR 0015](docs/adr/0015-provider-registry-and-source-control-contract.md)); a provider without it answers `Unsupported` ([#374](https://github.com/brokspace/brok/issues/374)).
+- Releases ship `THIRD-PARTY-NOTICES.txt`, the licenses of the third-party software in the binaries, as a release file and in the `.deb` ([#178](https://github.com/brokspace/brok/issues/178)).
+
+### Changed
+
+- Release binaries are built from pinned inputs: `Cargo.lock` as committed, with `brok-sdk` as published on crates.io instead of its development branch, and a fixed Rust version. See [publishing.md](docs/publishing.md#what-a-brok-release-is-built-from) ([#178](https://github.com/brokspace/brok/issues/178)).
+
+### Fixed
+
+- The docs no longer name commands that do not exist (`brok remember`, `brok setup lfs`, `brok shard check`), and the
+  deprecation note for `brok mode` no longer promises its removal in 0.23.0.
+
 ## [0.24.0] - 2026-12-08
 
 ### Security

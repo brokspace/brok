@@ -30,6 +30,8 @@ workspace** in a temporary directory, with its own user configuration (your
 | `search` | 20 `brok search` runs; `p50_ms` and `p95_ms` include process startup |
 | `idle-daemon` | `brok run` left alone for `--idle-secs` after a 3 s warm-up |
 | `review` | 10 `brok review --report` runs on a change to one function, with a current index (the analyzers and the review context); `p50_ms` and `p95_ms` include process startup |
+| `timeline` | 10 `brok timeline --json` runs on a history of 500, 5,000 or 25,000 commits (`small`, `medium`, `large`; the larger two are past the 2,000 it looks at) with 10 decisions whose evidence names changed files; `p50_ms` and `p95_ms` include process startup |
+| `insights` | 10 `brok insights --json` runs over the indexed workspace, with 10 decisions each linked to one of its modules; `p50_ms` and `p95_ms` include process startup |
 | `multi-repo` | the first index of a workspace with 3 nested repositories and 1 submodule |
 | `multi-workspace-idle` | 3 workspaces running their daemons at once |
 | `model-cache` | size of the embedding model cache shared by all workspaces, as `brok storage` reports it |

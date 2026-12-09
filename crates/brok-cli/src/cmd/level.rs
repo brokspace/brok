@@ -64,7 +64,7 @@ pub struct Override {
     /// Level for this request only: guided, copilot or autonomous (or 1, 2, 3).
     #[arg(long, value_name = "LEVEL", value_parser = parse_level_or_mode)]
     pub level: Option<Level>,
-    /// Deprecated alias of `--level` (brok 0.21.0); removed in 0.23.0.
+    /// Deprecated alias of `--level` (brok 0.21.0); to be removed.
     #[arg(long, value_name = "LEVEL", hide = true, conflicts_with = "level", value_parser = parse_level_or_mode)]
     pub mode: Option<Level>,
     /// A domain to look at more closely in this request (with `--level`).
@@ -88,7 +88,7 @@ impl Override {
 
 /// The one-line note the deprecated `mode` spellings print on stderr.
 pub fn deprecation(old: &str, new: &str) -> String {
-    format!("warning: `{old}` is deprecated and will be removed in brok 0.23.0; use `{new}` (modes became levels)")
+    format!("warning: `{old}` is deprecated and will be removed in a later release; use `{new}` (modes became levels)")
 }
 
 /// Adds the policy of the level in effect to a request's skill: appended to

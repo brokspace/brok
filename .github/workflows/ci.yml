@@ -82,6 +82,17 @@ jobs:
         run: |
           if [ "${{ matrix.features }}" = "lean" ]; then echo "FEATURES=--no-default-features" >> "$GITHUB_ENV"; fi
           if [ "${{ matrix.features }}" = "lancedb" ]; then echo "FEATURES=--features lancedb" >> "$GITHUB_ENV"; fi
+      # A release builds with --locked against the brok-sdk on crates.io, not
+      # the checkout the other steps use, and ships third-party notices: fail
+      # here, not on the release tag. It runs outside the workspace, where the
+      # patch above does not apply, and before it rewrites Cargo.lock.
+      - name: Release inputs and third-party notices
+        if: matrix.os == 'ubuntu-latest' && matrix.features == 'default'
+        working-directory: ${{ runner.temp }}
+        run: |
+          git -C "$GITHUB_WORKSPACE/brok" diff --exit-code Cargo.lock
+          cargo check --locked -p brok-cli --manifest-path "$GITHUB_WORKSPACE/brok/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/brok/target"
+          python3 -I "$GITHUB_WORKSPACE/brok/scripts/third-party-notices.py" --out THIRD-PARTY-NOTICES.txt
       # Lints do not depend on the OS: Ubuntu covers them, the other systems
       # only build and run the tests (clippy would compile everything twice).
       - name: Clippy

@@ -1,6 +1,9 @@
 //! The index as a bus participant, run inside `brok run`.
 //!
 //! - `index:search` requests are answered with `index:search.result`.
+//! - `index:pack` requests are answered with `index:pack.result`: the
+//!   Context Pack of [`crate::context_pack`], under the same rules for what a
+//!   workspace may read (memory scopes, links, isolation) as search.
 //! - `file:changed` events are debounced and applied incrementally; each
 //!   update is announced with `index:updated`.
 //! - Changes are searchable by keywords first. Vectors are computed in the
@@ -15,9 +18,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use brok_sdk::payload::{FileChanged, IndexUpdated, SearchRequest, SearchResults, SearchScope, topics};
-use brok_sdk::{BrokClient, Inbox, TopicPattern};
-use tokio::sync::{Notify, RwLock};
+use brok_core::Workspace;
+use brok_sdk::payload::{FileChanged, IndexUpdated, PackRequest, SearchRequest, SearchResults, SearchScope, topics};
+use brok_sdk::{BrokClient, Event, Inbox, Topic, TopicPattern};
+use serde_json::json;
+use tokio::sync::{Notify, RwLock, Semaphore};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -33,6 +38,11 @@ const DEBOUNCE: Duration = Duration::from_millis(400);
 /// index itself knows only its own workspace.
 pub type Widen =
     Arc<dyn Fn(String, usize, SearchResults) -> Pin<Box<dyn Future<Output = SearchResults> + Send>> + Send + Sync>;
+
+/// Context Packs built at the same time, and how many more may wait: a pack
+/// reads memories, the index and git history, so shards cannot pile them up.
+const PACKS_AT_ONCE: usize = 2;
+const PACKS_WAITING: usize = 16;
 
 /// How often a read-only service looks whether it can write again.
 const RETRY: Duration = Duration::from_secs(3);
@@ -55,7 +65,9 @@ pub fn publishes() -> Vec<TopicPattern> {
 
 /// Topics the index service subscribes to.
 pub fn subscribes() -> Vec<TopicPattern> {
-    [topics::FILE_CHANGED, topics::INDEX_SEARCH].map(|t| TopicPattern::new(t).expect("valid pattern")).to_vec()
+    [topics::FILE_CHANGED, topics::INDEX_SEARCH, topics::INDEX_PACK]
+        .map(|t| TopicPattern::new(t).expect("valid pattern"))
+        .to_vec()
 }
 
 /// Serves the index on the bus until `shutdown` fires or the connection
@@ -63,8 +75,10 @@ pub fn subscribes() -> Vec<TopicPattern> {
 /// read-only (changes are then ignored with a warning, until `takeover`
 /// manages to open it for writing). `widen` answers
 /// requests whose scope is the whole Meta Workspace; without it they get this
-/// workspace's results.
+/// workspace's results. `workspace` is the one served, for Context Packs.
+#[allow(clippy::too_many_arguments)]
 pub async fn serve(
+    workspace: Workspace,
     index: Index,
     writable: bool,
     takeover: Option<Takeover>,
@@ -101,6 +115,11 @@ pub async fn serve(
     let mut changed = BTreeSet::new();
     let mut deleted = BTreeSet::new();
     let mut deadline: Option<Instant> = None;
+    let packs = Packs {
+        workspace,
+        admitted: Arc::new(Semaphore::new(PACKS_AT_ONCE + PACKS_WAITING)),
+        building: Arc::new(Semaphore::new(PACKS_AT_ONCE)),
+    };
 
     loop {
         tokio::select! {
@@ -136,6 +155,8 @@ pub async fn serve(
                             tracing::debug!(error = %e, "cannot deliver search results");
                         }
                     });
+                } else if event.is::<PackRequest>() {
+                    packs.answer(&client, event);
                 } else if let Ok(change) = event.decode::<FileChanged>() {
                     if !writable.load(Ordering::SeqCst) {
                         tracing::warn!("index is read-only in this session; ignoring file changes");
@@ -153,6 +174,67 @@ pub async fn serve(
                 }
             }
         }
+    }
+}
+
+/// What answering `index:pack` needs.
+struct Packs {
+    workspace: Workspace,
+    admitted: Arc<Semaphore>,
+    building: Arc<Semaphore>,
+}
+
+impl Packs {
+    /// Answers `request` in the background, or says that too many wait.
+    fn answer(&self, client: &BrokClient, request: Event) {
+        let client = client.clone();
+        let Ok(place) = Arc::clone(&self.admitted).try_acquire_owned() else {
+            tokio::spawn(async move {
+                let busy = json!({ "error": "brok is busy building other Context Packs" });
+                send_pack(&client, &request, busy).await;
+            });
+            return;
+        };
+        let (workspace, building) = (self.workspace.clone(), Arc::clone(&self.building));
+        tokio::spawn(async move {
+            let _place = place;
+            let Ok(_turn) = building.acquire_owned().await else { return };
+            let reply = match request.decode::<PackRequest>() {
+                Ok(asked) => build_pack(workspace, asked).await,
+                Err(e) => json!({ "error": format!("malformed index:pack request: {e}") }),
+            };
+            send_pack(&client, &request, reply).await;
+        });
+    }
+}
+
+/// The reply to a pack request: `pack`, the document of `brok pack --json`, or
+/// `error`.
+async fn build_pack(workspace: Workspace, asked: PackRequest) -> serde_json::Value {
+    let request = crate::PackRequest {
+        task: asked.task,
+        paths: asked.paths,
+        symbols: asked.symbols,
+        max_tokens: asked.max_tokens,
+        max_bytes: asked.max_bytes,
+    };
+    // A pack reads files and runs git: kept off the threads that route events.
+    let runtime = tokio::runtime::Handle::current();
+    let built = tokio::task::spawn_blocking(move || runtime.block_on(crate::context_pack(&workspace, &request))).await;
+    match built {
+        Ok(Ok(pack)) => json!({ "pack": pack }),
+        Ok(Err(error)) => json!({ "error": error }),
+        Err(e) => {
+            tracing::warn!(error = %e, "building a Context Pack failed");
+            json!({ "error": "brok could not build the Context Pack: see `brok logs`" })
+        }
+    }
+}
+
+async fn send_pack(client: &BrokClient, request: &Event, reply: serde_json::Value) {
+    let topic = Topic::new(topics::INDEX_PACK_RESULT).expect("a valid topic");
+    if let Err(e) = client.publish(Event::new(topic, reply).in_reply_to(request)).await {
+        tracing::debug!(error = %e, "cannot deliver a Context Pack");
     }
 }
 

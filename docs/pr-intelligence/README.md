@@ -120,7 +120,7 @@ on each pull request, from forks too, without running the pull request's code an
 ### Adopt it in another repository
 
 1. Copy both workflow files to `.github/workflows/`, and `.github/scripts/pr_review_publish.py` to the same
-   path. Keep the workflow name `PR review`: the publisher listens for it.
+   path. Keep the workflow name `PR review` and the file name `pr-review.yml`: the publisher listens for both.
 2. Merge them into the **default branch**. GitHub runs a `workflow_run` workflow only from there, so the
    publisher does nothing on the pull request that adds it; the next pull request shows it working.
 3. Optional: a `brok.yml` with `review` settings on the default branch (the base's copy is used, never the
@@ -202,9 +202,10 @@ Rules today: `secrets/credential-file`, `secrets/secret-value`, `secrets/private
   A change that breaks them is listed in the [changelog](../../CHANGELOG.md) as breaking. Rule ids keep their
   meaning; new rules may appear in any release, so a gate can start failing after an upgrade.
 - **GitHub workflows**: there is no packaged Action. You copy the files, so nothing changes until you copy them
-  again. What you set is `BROK_VERSION`, `BROK_SHA256` and `BROK_REVIEW_GATE`. The artifact `brok-review`,
-  `metadata_version` 1, the check name `brok review` and the workflow name `PR review` tie the two workflows
-  together: when you update, copy both and the script from the same commit.
+  again. What you set is `BROK_VERSION`, `BROK_SHA256` and `BROK_REVIEW_GATE`. The workflow name `PR review`,
+  the file path `.github/workflows/pr-review.yml`, the artifact `brok-review` and `metadata_version` 1 tie the
+  two workflows together: when you update, copy both and the script from the same commit. The Check Run is
+  named `brok review`, which is what a branch rule refers to.
 
 ## Supported languages
 
@@ -234,6 +235,10 @@ From [evaluation.md](evaluation.md#what-the-misses-are), each kept as a case in 
 - No call graph, no language server, no data-flow analysis. A clean report is not a proof of safety.
 - With `--head`, the context comes from the index of the working tree (the base in CI), not the head.
 - Model findings vary by model and run; measure one on the corpus before gating on it.
+- No model has been measured on the corpus, local or hosted: `--with-model` ships without quality numbers.
+- A finding cannot be accepted: there is no allow list and no inline comment that suppresses one. A gate
+  therefore fails on made-up values in tests, and brok's own repository leaves `BROK_REVIEW_GATE` off
+  ([#497](https://github.com/brokspace/brok/issues/497)).
 
 ## Troubleshooting
 

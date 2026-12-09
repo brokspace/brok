@@ -48,6 +48,8 @@ Each step is optional; enter wherever the work already is.
 | "Write the PR description" | the `pr` skill |
 | "Where is X handled in this codebase?" | the `brok-context` skill, or `brok search "X"` |
 | "What should I know before changing this?" | `brok pack "<the task>"` |
+| "How did this get this way?" | `brok timeline`, with `--path` or `--since` |
+| "What have we not written down?" | `brok insights` (off until the user runs `brok insights enable`; they dismiss or convert, not you) |
 | "I need to stop and continue later" | `/handoff` |
 | "I want to automate something on file changes" | the `write-shard` skill, then `brok shard new <name>` |
 | "Explain more as you go" / "Check with me at each step" / "Just get on with it" | `brok level set guided\|copilot\|autonomous` (add `--focus security` to go deep on a domain; the `level` skill follows it) |

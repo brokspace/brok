@@ -419,6 +419,7 @@ fn list(dirs: &MemoryDirs, args: &ListArgs) -> Result<()> {
 
 fn search(workspace: &Workspace, args: &SearchArgs) -> Result<()> {
     let found = brok_index::search_memories_detailed(workspace, &args.query.join(" "), args.limit.max(1));
+    super::scope::count_hits(workspace, found.iter().map(|(hit, _)| (hit, None)));
     if args.json {
         // A hit of the SDK has no standing or status: added here.
         let mut hits = Vec::new();

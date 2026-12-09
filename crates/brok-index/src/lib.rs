@@ -18,6 +18,7 @@ mod decisions;
 pub mod embed;
 mod evidence;
 mod index;
+mod insights;
 pub mod language;
 mod links;
 mod memory;
@@ -31,6 +32,7 @@ pub mod service;
 mod signals;
 pub mod storage;
 pub mod store;
+mod timeline;
 mod vault;
 
 pub use context::{ChangedFile, ContextRequest, review_context, unavailable as unavailable_context};
@@ -38,6 +40,10 @@ pub use decisions::{Decision, DecisionQuery, DecisionScope, Decisions, Sharing, 
 pub use embed::{EmbedKind, Embedder, ModelFiles, load_embedder};
 pub use evidence::prepare_evidence;
 pub use index::{Access, EXACT_SEARCH_CHUNKS, Index, IndexReport, PartitionStatus, Progress, VectorBatch, VectorJob};
+pub use insights::{
+    Conversion, DEFAULT_INSIGHTS_PER_KIND, INSIGHT_KINDS, INSIGHTS_SCHEMA, Insight, InsightRequest, Insights,
+    insight_draft, insights,
+};
 pub use links::LinkStatus;
 pub use memory::{check_memory_hits, search_memories, search_memories_detailed};
 pub use pack::{
@@ -49,6 +55,12 @@ pub use search::SearchQuery;
 pub use signals::{
     Findings, ReviewItem, ReviewList, after_confirm, before_confirm, check_memories, dismiss_signals, needing_review,
     restore_dismissed,
+};
+
+pub use timeline::{
+    DEFAULT_TIMELINE_COMMITS, DEFAULT_TIMELINE_ENTRIES, HistoryState, StatusChange, TIMELINE_COMMITS, TIMELINE_ENTRIES,
+    TIMELINE_KINDS, TIMELINE_SCHEMA, Timeline, TimelineEntry, TimelineHistory, TimelineRequest, TimelineSource,
+    timeline, timeline_with,
 };
 
 /// Names of the optional backends compiled into this build.

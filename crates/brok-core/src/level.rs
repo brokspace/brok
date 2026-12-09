@@ -268,7 +268,7 @@ pub fn set_workspace(paths: &WorkspacePaths, choice: Option<Choice>) -> Result<(
 /// stored mode keeps working for one release (brokspace/brok#428). brok 0.21.0
 /// wrote `collaboration: {mode: senior, focus: security}` to `local.yml` and the
 /// user `config.yml`; it is read as the matching level and replaced by the
-/// `level` key on the next write. Remove in 0.23.0.
+/// `level` key on the next write. Still to be removed.
 pub mod deprecated {
     use serde::Deserialize;
 

@@ -21,6 +21,8 @@ brok memory review                  # what may be out of date, and why (see Revi
 brok memory link <id> src/auth.rs:10-40   # what it is about (see Evidence)
 brok memory forget <id>
 brok memory decisions               # why the code is this way (see Decisions)
+brok timeline                       # how it got this way (see Timeline)
+brok insights                       # where knowledge is thin (optional, see Insights)
 brok memory export --obsidian       # copy memories into your vault (see obsidian.md)
 ```
 
@@ -486,7 +488,9 @@ brok pack "rotate the signing keys" --max-tokens 2000 --json
 ```
 
 Coding agents get the same text from the MCP tool `brok_pack`
-([JSON](integrations.md#editors-and-scripts-json-output) from `--json`).
+([JSON](integrations.md#editors-and-scripts-json-output) from `--json`), and
+[shards](shards.md#context-packs) over the bus, which is how `brok ask` can
+start from one.
 
 | Section | What is in it |
 |---|---|
@@ -538,6 +542,173 @@ A link you have not agreed to is not read. Session records, vault notes that are
 not knowledge items, members of a meta workspace and the ADR files of linked
 workspaces are not part of a pack (the files of linked records can match as
 documents).
+
+**In `brok ask`.** brok-agent 0.12 and newer puts the pack of your question in
+the prompt, within its context budget, next to the search results
+([how](https://github.com/brokspace/brok-agent#context-packs)); the answer's
+sources list its files, and a line says whether a pack was used. A question
+brok answers itself with an [agent CLI](local-llm.md#agent-clis-as-models) does
+not use packs yet.
+
+## Timeline
+
+`brok timeline` shows how the project evolved, newest first: when decisions and
+other knowledge were written, confirmed or replaced, and the commits and pull
+requests behind them. It is a view over your memories, the [ADR
+files](#adr-files) and the local git history: nothing is stored, and it needs no
+index, model, daemon or network.
+
+```sh
+brok timeline                                       # the last 50 entries
+brok timeline --since 2026-01-01 --until 2026-03-31
+brok timeline --path src/auth                       # a file or folder (repeatable)
+brok timeline --kind decision,pr                    # also -n, --max-commits, --json
+```
+
+Coding agents get the same from the MCP tool `brok_timeline`
+([JSON](integrations.md#editors-and-scripts-json-output)).
+
+**What is in it:**
+
+| Entry | When |
+|---|---|
+| A decision, fact, note or handoff | The day it was written (`created`; the `Date:` of an ADR, else the commit that added the file), and the day it was last [confirmed](#confirming) (`brok_verified`) |
+| A replacement | With the item that replaced another: it names what it replaced |
+| A status change | A commit changed the status an ADR file or a shared memory states. Private memories keep no earlier versions |
+| A commit | Knowledge names it as [evidence](#evidence), it changes a file that evidence names or that knowledge is in, or it names a pull request |
+
+Other commits are not listed: that is `git log`. A pull request is read from the
+subject alone (`Merge pull request #12`, `... (#12)` of a squash merge, or
+`Merged PR 12:`), and nothing is asked of GitHub or any other server. `pr:`
+evidence is not matched to commits.
+
+**One entry for one thing.** A decision, the commit that added its file and the
+commits its evidence names are one entry with all of them as `sources`. So are
+the same text written twice on one day (a copy), a decision memory with the ADR
+file it names, written the same day, and a replacement with the commit of that
+day that marks the old one. An entry is dated by the earliest of what it records
+and its commits in the range asked. Every entry names its sources: a commit, a
+memory id or an ADR path.
+
+**Filters.** `--since` and `--until` take `YYYY-MM-DD` in UTC, both included.
+`--path` keeps entries whose commits change the file or something under the
+folder, or whose knowledge is there or names it. `--kind` keeps entries of any
+of: `recorded`, `status`, `verified`, `superseded`, `commit`, `pr` (what
+happened), `decision`, `fact`, `note`, `handoff` (what it is about; a commit that
+is only *about* a decision is not one).
+
+**Bounds.** The newest 2,000 commits of each repository in the range are looked
+at (`--max-commits`, up to 20,000), and the timeline says when there were more.
+With `--path`, the newest 2,000 that changed the path are looked at too, so an
+old change of a quiet file is still found.
+Commits that knowledge names are found however old (the first 500), and marked
+when they are not on the current branch. The repository of the workspace is
+read (only its folder, when the workspace is a folder of a larger one) and up to
+7 nested in it, none through a link. Status changes are read for the newest 200
+changes of knowledge files. Renames are not followed. A shallow clone has only
+the history it has. Git 2.31 or newer lists the files a merge changed.
+
+**What stays out.** `session` records are never read into it, and nobody is
+named: no author or committer, no fork owner of a merged branch, and e-mail
+addresses in subjects are masked, as secrets are. A subject or a title can still
+say a name. Your global and vault memories appear only when their evidence names
+a commit or a file that is here. Only this workspace is read, not its [linked
+workspaces](#linked-workspaces) or members; an [isolated
+workspace](#isolated-workspaces) leaves out global and vault memories, and with
+`memory.enabled: false` only ADR files and commits are used. The marks are those
+of `brok memory list`: what the files state and what was replaced, without
+checking the evidence ([review](#review) does that).
+
+A source-control provider without history reports it
+(`source control provider ... does not support history`), and the timeline then
+has the knowledge only.
+
+## Insights
+
+`brok insights` says where the recorded knowledge of a project is thin. It is
+off until you turn it on, it only reads, and it uses no model or network. Every
+insight lists what it rests on, and all of them are hints.
+
+```sh
+brok insights enable                 # this workspace (--user: all of yours)
+brok insights                        # --scope src/auth, --kind, -n, --dismissed, --json
+brok insights dismiss <id>           # stop listing it (--undo)
+brok insights save <id>              # keep it at the top (--undo)
+brok insights convert <id> --title "Refunds are idempotent per order"
+brok insights status                 # on or off, and the thresholds
+brok insights set min-changes 25     # per workspace; no value puts the default back
+brok insights set exclude vendor,tools
+brok insights disable                # off, and the counts are deleted (--user: everywhere)
+```
+
+| Kind | What it says |
+|---|---|
+| `uncovered-module` | An important module has no decision, constraint (a memory tagged `constraint`) or ADR linked to a file in it |
+| `decision-without-evidence` | A decision links nothing, or nothing that is still there. A pull request link is never checked, so it does not count |
+| `shared-symbol` | Decisions with different texts are linked to the same symbol and do not name each other: they may disagree |
+| `frequently-retrieved` | An item is returned so often that it could be a project guide |
+
+**Modules.** A module is a folder with source files of its own (not the folders
+under it), or a source file at the root. Documents, data, tests and `vendor/`,
+`third_party/` and `fixtures/` folders are left out. Files come from the
+[index](configuration.md#index), so run `brok index` first. A module is
+important when it reaches one of these, and a threshold of 0 is not used:
+
+| Setting | Default | |
+|---|---|---|
+| `min-symbols` | 30 | Definitions in the module (counted by builds with syntax-aware chunking only) |
+| `min-kib` | 48 | KiB of source |
+| `min-changes` | 10 | Commits of the last `days` days that changed one of its source files |
+| `min-retrievals` | 10 | Times an item was returned in the last `days` days |
+| `days` | 90 | The window of the two above (at most 365) |
+| `exclude` | none | Files and folders nothing is said about |
+
+A module counts as covered through a link that leads to a file in it. A
+suggestion, a stale or a superseded item does not cover, and the insight names
+it. `decision-without-evidence` and `shared-symbol` leave out suggestions and
+items that are stale or superseded. A decision that names the others
+(`brok_supersedes`, `brok_relates_to`, or a `memory:` or ADR link as evidence,
+for example `brok memory link <id> memory:private:<other>`) settles a
+`shared-symbol` hint. Stale and superseded here means what a file states or
+what replaced it; [`brok memory review`](#review) checks changed evidence.
+
+**Dismiss, save, convert.** A dismissed insight stays dismissed, also when the
+module grows; a `shared-symbol` one comes back when one of its decisions changes.
+A saved one is listed first, and stays listed when it is no longer found.
+`convert` writes a memory in your words: it shows what it would save and asks
+(`--yes` without a terminal), and takes `--title` (required), `--body`, `--kind`,
+`--tag` and `--shared`. The memory is linked to what the insight is about, and
+nothing is copied into its text. It is a `decision` unless you say otherwise, a
+`fact` tagged `guide` for a frequently retrieved item, and a `note` about a
+decision without evidence (to fix that one, use `brok memory link` instead).
+A private one is `confirmed`; with `--shared`
+it is a file of the repository for your team to review. There is no MCP tool for
+any of this.
+
+**Retrieval counts.** While insights are on in a workspace, brok counts the
+memories and ADRs of that workspace that `brok search`, `memory search`,
+`memory decisions search` and `show`, `pack`, `ask` answered by an agent CLI,
+and the matching MCP tools return, so agents count too. Searches and packs that
+other programs ask for through `brok run` (such as `brok-agent`) are not
+counted. Each count is the day and a SHA-256 of `<scope>:<id>`: no query, prompt, title or
+text. `metrics.enabled: false` in `brok.yml` stops the counting too.
+
+**Your settings, not the project's.** Whether insights are on, the thresholds,
+dismissals, saved insights and counts are in `insights/` of your [user
+configuration directory](#where-memories-live), per project folder. None of it
+is a key of `brok.yml`, so nothing in a repository can turn the counting on,
+dismiss an insight or change a threshold. A repository does decide what there is
+to look at: its shared memories and ADRs cover modules like any knowledge, and
+`index.exclude` and `memory.enabled` apply. They never settle or hide what is
+about your own items. This is not protection from a program that runs as you:
+it can run `brok insights enable` or `dismiss --yes`. A moved project folder
+starts again.
+
+Only this workspace is read, not its [linked workspaces](#linked-workspaces) or
+members. Global and vault memories may be about another project, so they cover
+no module and are not reported as lacking evidence. Coding agents read the
+insights with the MCP tool `brok_insights`
+([JSON](integrations.md#editors-and-scripts-json-output)).
 
 ## Isolated workspaces
 
