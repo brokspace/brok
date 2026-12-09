@@ -98,8 +98,8 @@ rewrite one level and keep the others.
 ## Migrating from collaboration modes (brok 0.21.0)
 
 brok 0.21.0 shipped collaboration modes (`junior`, `pleno`, `senior`,
-`specialist`). Levels replace them in 0.22.0. For one release, until brok
-0.23.0, the old spellings keep working and map to levels:
+`specialist`). Levels replace them in 0.22.0. The old spellings are deprecated:
+for now they keep working and map to levels, and a later release removes them.
 
 | 0.21.0 mode | Level |
 | --- | --- |

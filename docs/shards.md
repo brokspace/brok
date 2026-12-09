@@ -306,7 +306,7 @@ brok#6): a shard that can read files as you could read the store itself. Grant s
 you trust.
 
 `brok-sdk` does not know `permissions.secrets` yet: brok reads it before handing the rest of the
-manifest to the SDK, so `brok shard check` and older brok versions may reject a manifest that uses it.
+manifest to the SDK, so older brok versions, and tools that check a manifest with the SDK, may reject one that uses it.
 
 ## Security
 

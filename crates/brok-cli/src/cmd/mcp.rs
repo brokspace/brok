@@ -57,8 +57,7 @@ freshness and links. Call brok_level at the start of a task to learn how much au
 (guided, copilot or autonomous) and follow its policy.";
 
 /// Note carried by the deprecated `brok_mode` tool.
-const BROK_MODE_DEPRECATION: &str =
-    "brok_mode is deprecated and will be removed in brok 0.23.0: call brok_level (collaboration modes became levels).";
+const BROK_MODE_DEPRECATION: &str = "brok_mode is deprecated and will be removed in a later release: call brok_level (collaboration modes became levels).";
 
 /// Arguments of `brok mcp`. Without a subcommand it serves MCP on stdio.
 #[derive(Debug, clap::Args)]
@@ -189,7 +188,7 @@ impl Server {
             "brok_level" => {
                 super::level::describe_for_agent(self.workspace.as_ref().ok()).map_err(|e| format!("{e:#}"))
             }
-            // Deprecated alias of brok_level kept for one release (0.21.0 shipped it). Remove in 0.23.0.
+            // Deprecated alias of brok_level (0.21.0 shipped it). Still to be removed.
             "brok_mode" => {
                 return match super::level::describe_for_agent(self.workspace.as_ref().ok()) {
                     Ok(text) => json!({

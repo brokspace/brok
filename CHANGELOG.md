@@ -21,6 +21,11 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 - Release binaries are built from pinned inputs: `Cargo.lock` as committed, with `brok-sdk` as published on crates.io instead of its development branch, and a fixed Rust version. See [publishing.md](docs/publishing.md#what-a-brok-release-is-built-from) ([#178](https://github.com/brokspace/brok/issues/178)).
 
+### Fixed
+
+- The docs no longer name commands that do not exist (`brok remember`, `brok setup lfs`, `brok shard check`), and the
+  deprecation note for `brok mode` no longer promises its removal in 0.23.0.
+
 ## [0.24.0] - 2026-12-08
 
 ### Security
