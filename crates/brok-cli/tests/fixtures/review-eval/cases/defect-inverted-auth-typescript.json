@@ -1,0 +1,57 @@
+{
+ "id": "defect-inverted-auth-typescript",
+ "description": "An admin check that lets everyone but admins through.",
+ "languages": [
+  "typescript"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "api/src/admin.ts": [
+   "export function requireAdmin(user: { isAdmin: boolean }, next: () => void): void {",
+   "  if (user.isAdmin) return next();",
+   "  throw new Error('forbidden');",
+   "}"
+  ],
+  "api/src/admin.test.ts": [
+   "test('admin', () => {});"
+  ]
+ },
+ "head": {
+  "api/src/admin.ts": [
+   "export function requireAdmin(user: { isAdmin: boolean }, next: () => void): void {",
+   "  if (!user.isAdmin) return next();",
+   "  throw new Error('forbidden');",
+   "}"
+  ],
+  "api/src/admin.test.ts": [
+   "test('admin', () => {});",
+   "test('guest', () => {});"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "symbols": {
+   "api/src/admin.ts": [
+    "requireAdmin"
+   ]
+  },
+  "hypotheses": [
+   {
+    "id": "inverted-check",
+    "path": "api/src/admin.ts",
+    "lines": [
+     2,
+     2
+    ],
+    "category": "security",
+    "description": "The condition is inverted: non-admins pass, admins are refused."
+   }
+  ]
+ }
+}

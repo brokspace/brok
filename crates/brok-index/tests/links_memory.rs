@@ -30,7 +30,13 @@ fn user_workspace(dir: &std::path::Path) -> Workspace {
         "export function createUser(name: string) { return db.users.insert({ name }); }\n",
     )
     .unwrap();
-    Workspace::open(ws.root()).unwrap()
+    // As the user would with `brok trust`: the link is outside the project.
+    let trust = brok_core::trust::Trust::at(ws.root().join("trust.json"));
+    let checkout = ws.root().join("../checkout");
+    std::fs::create_dir_all(&checkout).unwrap();
+    let checkout = brok_core::links::absolute(ws.root(), "../checkout");
+    trust.allow_folder(ws.root(), &checkout.to_string_lossy()).unwrap();
+    Workspace::open(ws.root()).unwrap().trusting(trust)
 }
 
 fn query(text: &str) -> SearchQuery {
@@ -83,7 +89,7 @@ async fn searches_linked_workspaces_and_memories() {
         NewMemory {
             title: "Profiles are cached for 5 minutes".into(),
             body: "loadProfile goes through the Redis cache.".into(),
-            kind: Kind::Decision,
+            kind: Some(Kind::Decision),
             ..NewMemory::default()
         },
     )
@@ -102,7 +108,7 @@ async fn searches_linked_workspaces_and_memories() {
     let results = index.search(&query("profile cache")).await.unwrap();
     let memory = results.hits.iter().find(|h| h.kind == "memory").expect("the decision");
     assert_eq!(memory.partition, "memory");
-    assert!(memory.path.starts_with(".brokspace/memory/"), "{}", memory.path);
+    assert!(memory.path.contains("memory/"), "{}", memory.path);
     assert!(memory.content.contains("Redis"));
 
     // A new memory shows up without reopening anything.
@@ -144,6 +150,8 @@ async fn isolation_reaches_an_index_that_is_already_open() {
     config.workspace.links.clear();
     config.memory.obsidian.vault = Some("../vault".into());
     user.save_config(config).unwrap();
+    let vault = brok_core::links::absolute(user.root(), "../vault");
+    user.paths().trust.as_ref().unwrap().allow_folder(user.root(), &vault.to_string_lossy()).unwrap();
 
     let index = Index::open(&user, None, Access::ReadOnly).await.unwrap();
     let found = || async {
@@ -164,9 +172,11 @@ async fn a_linked_workspace_that_isolates_stops_giving_private_memories() {
     let checkout = tmp.path().join("checkout");
     std::fs::create_dir_all(&checkout).unwrap();
     let checkout = init_workspace(&checkout, InitOptions::default()).unwrap().workspace;
-    for (dir, title) in [(".brokspace/memory", "zebra private"), (".brokspace-memory", "zebra shared")] {
-        std::fs::create_dir_all(checkout.root().join(dir)).unwrap();
-        std::fs::write(checkout.root().join(dir).join("note.md"), format!("# {title}\n\nzebra note\n")).unwrap();
+    for (dir, title) in
+        [(checkout.paths().memory.clone(), "zebra private"), (checkout.paths().shared_memory.clone(), "zebra shared")]
+    {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("note.md"), format!("# {title}\n\nzebra note\n")).unwrap();
     }
     let index = Index::open(&user, None, Access::ReadOnly).await.unwrap();
     let titles = || async {

@@ -27,6 +27,8 @@ Each step is optional; enter wherever the work already is.
 2. `/to-spec`: turn the conversation into a spec on the issue tracker.
 3. `/to-tickets`: split the spec into tracer-bullet tickets with blocking edges.
 4. `/implement`: build a ticket or spec test-first and close with a review.
+   For one task that has no spec yet, `/work` runs steps 1 to 4 in one flow
+   and closes with `brok verify` and a review.
 5. `/retro`: after a session, improve the agent's environment.
 
 ## Situations
@@ -38,13 +40,19 @@ Each step is optional; enter wherever the work already is.
 | "Write this up as an issue" | `/to-spec` |
 | "This is too big for one PR" | `/to-tickets` |
 | "Build issue #42" | `/implement` |
+| "Do this task with me, start to finish" / "Add retry support to the client" | `/work` |
 | "What needs my attention on the tracker?" | `/triage` |
 | "This bug makes no sense" | the `diagnosing-bugs` skill |
 | "Review my changes" | the `code-review` skill |
+| "Does this spec still match the code?" / "Would a newcomer follow this design?" | `/goldfish-review` |
 | "Write the PR description" | the `pr` skill |
 | "Where is X handled in this codebase?" | the `brok-context` skill, or `brok search "X"` |
+| "What should I know before changing this?" | `brok pack "<the task>"` |
+| "How did this get this way?" | `brok timeline`, with `--path` or `--since` |
+| "What have we not written down?" | `brok insights` (off until the user runs `brok insights enable`; they dismiss or convert, not you) |
 | "I need to stop and continue later" | `/handoff` |
 | "I want to automate something on file changes" | the `write-shard` skill, then `brok shard new <name>` |
+| "Explain more as you go" / "Check with me at each step" / "Just get on with it" | `brok level set guided\|copilot\|autonomous` (add `--focus security` to go deep on a domain; the `level` skill follows it) |
 | "Our team does this the same way every time" | the `write-skill` skill, then `brok skill new <name>` |
 
 ## Brokspace commands worth knowing
@@ -52,8 +60,10 @@ Each step is optional; enter wherever the work already is.
 - `brok search "<query>"`: hybrid search over the local index.
 - `brok ask "<question>"`: answer from the local agent, with sources (needs `brok run`).
 - `brok skill list`: every skill available here, including shard and workspace skills.
+- `brok recommend`: the skills and shards that fit this workspace, each with its reason. It installs nothing.
 - `brok skill run <name> "<input>"`: run a skill on the local model.
 - `brok status`, `brok doctor`: what is indexed, what is misconfigured.
+- `brok level current`: the level agents follow here.
 
 ## Answer format
 

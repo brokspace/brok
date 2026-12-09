@@ -1,14 +1,18 @@
 //! Shards: standalone mini-agents that join the Brokspace event bus.
 //!
+//! - [`confine`]: what confines the steps of `brok verify`;
 //! - [`registry`]: what is installed in `.brokspace/shards/`, and from where;
 //! - [`install`]: git/local installation with capability consent and
 //!   checksum-verified releases;
+//! - [`manifest`]: `shard.json` with the secrets a shard asks for;
 //! - [`sandbox`]: the scrubbed environment shards run in;
 //! - [`supervisor`]: process lifecycle for `brok run`.
 
 #![warn(missing_docs)]
 
+pub mod confine;
 pub mod install;
+pub mod manifest;
 pub mod registry;
 pub mod sandbox;
 pub mod supervisor;

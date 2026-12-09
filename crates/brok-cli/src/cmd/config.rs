@@ -24,6 +24,8 @@ pub enum Command {
     Unset(UnsetArgs),
     /// Print the path of brok.yml.
     Path,
+    /// Print the JSON Schema of brok.yml, for editors and CI.
+    Schema,
 }
 
 /// Arguments of `brok config get`.
@@ -52,9 +54,31 @@ pub struct UnsetArgs {
     key: String,
 }
 
+fn print_schema() -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(&brok_core::config::json_schema())?);
+    Ok(())
+}
+
 pub async fn run(cwd: &Path, command: Command) -> Result<()> {
-    let mut workspace = super::workspace(cwd)?;
+    let mut workspace = match command {
+        // Needs no workspace: the schema comes from this brok's config types.
+        Command::Schema => return print_schema(),
+        _ => super::workspace(cwd)?,
+    };
+    let key = match &command {
+        Command::Get(args) => args.key.as_deref(),
+        Command::Set(args) => Some(args.key.as_str()),
+        Command::Unset(args) => Some(args.key.as_str()),
+        Command::Path | Command::Schema => None,
+    };
+    if key.is_some_and(|key| key == "insights" || key.starts_with("insights.")) {
+        bail!(
+            "insights are your own setting, not part of brok.yml, so that no repository can turn them on: use \
+             `brok insights enable`, `disable`, `status` or `set`"
+        );
+    }
     match command {
+        Command::Schema => unreachable!("handled before opening the workspace"),
         Command::Path => {
             println!("{}", workspace.paths().config_file.display());
             Ok(())
@@ -161,6 +185,11 @@ mod tests {
         assert!(edit(&config, "search.nope", Some(Value::from(1))).unwrap_err().to_string().contains("nope"));
         assert!(edit(&config, "search.cold_weight", Some(Value::from(3))).is_err());
         assert!(edit(&config, "llm.default", Some(Value::from("missing"))).is_err());
+        // What the editor runs for a shard's model.
+        let changed = edit(&config, "llm.roles.shard:acme-triage", Some(Value::from("ollama"))).unwrap();
+        assert_eq!(changed.llm.roles["shard:acme-triage"], "ollama");
+        assert!(edit(&changed, "llm.roles.shard:acme-triage", None).unwrap().llm.roles.is_empty());
+
         let value = tidy(serde_json::to_value(&config).unwrap());
         assert_eq!(lookup(&value, "memory.enabled").unwrap(), &Value::Bool(true));
         assert_eq!(lookup(&value, "search.cold_weight").unwrap().to_string(), "0.85");

@@ -158,6 +158,8 @@ fn metrics(base: &Scenario, cur: &Scenario, limits: Limits, out: &mut Outcome) {
         None => (Kind::Info, 0.25),
     };
     add("peak_rss_bytes", n(base.peak_rss_bytes), n(cur.peak_rss_bytes), kind, tolerance, 8.0 * 1024.0 * 1024.0);
+    // Shown, not gated: the size of the downloaded model is not brok's code.
+    add("model_cache_bytes", n(base.model_cache_bytes), n(cur.model_cache_bytes), Kind::Info, 0.10, 1024.0 * 1024.0);
     add("cpu_ms", n(base.cpu_ms), n(cur.cpu_ms), Kind::Info, 0.5, 200.0);
     // The wall time of a daemon measured over a fixed window is that window.
     if !base.extra.contains_key("window_secs") {

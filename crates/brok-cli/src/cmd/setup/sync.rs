@@ -84,7 +84,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
 
     match backend {
         Backend::None => {}
-        Backend::GitLfs => setup_lfs(workspace.root(), &workspace.paths().brokspace)?,
+        Backend::GitLfs => setup_lfs(workspace.root(), workspace.paths())?,
         Backend::S3 | Backend::R2 | Backend::Minio => {
             let ask = |prompt: &str, given: Option<String>, default: Option<&str>| -> Result<String> {
                 if let Some(value) = given {
@@ -132,16 +132,30 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
 }
 
 /// Tracks the index with Git LFS and stops ignoring it.
-fn setup_lfs(root: &Path, brokspace: &Path) -> Result<()> {
+///
+/// An index kept in git has to be in the project, so a workspace whose state is
+/// under `~/.brokspace` brings its index back into `.brokspace/databases/`.
+fn setup_lfs(root: &Path, paths: &brok_core::WorkspacePaths) -> Result<()> {
+    let brokspace = &paths.brokspace;
     if !brok_core::provider::default_source_control().is_repository(root) {
         bail!("{} is not a git repository", root.display());
     }
     git::lfs_track(root, ".brokspace/databases/**").context("is git-lfs installed? (https://git-lfs.com)")?;
+    let databases = brokspace.join("databases");
+    if !paths.state_in_project() && !paths.databases.starts_with(brokspace) {
+        if paths.databases.is_dir() && !databases.exists() {
+            brok_core::state::move_dir(&paths.databases, &databases)?;
+        } else {
+            std::fs::create_dir_all(&databases)?;
+        }
+    }
     let gitignore = brokspace.join(".gitignore");
     if let Ok(content) = std::fs::read_to_string(&gitignore) {
         let kept: Vec<&str> = content.lines().filter(|line| line.trim() != "databases/").collect();
         brok_core::fsutil::write_atomic(&gitignore, format!("{}\n", kept.join("\n")).as_bytes())?;
     }
-    ui::success("Tracking .brokspace/databases/** with Git LFS (commit .gitattributes)");
+    ui::success(
+        "Tracking .brokspace/databases/** with Git LFS (commit .gitattributes); the index now lives in the project",
+    );
     Ok(())
 }

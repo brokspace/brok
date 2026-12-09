@@ -1,0 +1,46 @@
+{
+ "id": "known-fn-basic-auth-header",
+ "description": "Credentials encoded in a Basic authorization header.",
+ "languages": [
+  "python"
+ ],
+ "tags": [
+  "secrets",
+  "known-limit"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "scripts/sync.py": [
+   "import requests"
+  ]
+ },
+ "head": {
+  "scripts/sync.py": [
+   "import requests",
+   "",
+   "HEADERS = {\"Authorization\": \"Basic YWRtaW46aHVudGVyMjAyNg==\"}"
+  ]
+ },
+ "expect": {
+  "findings": [
+   {
+    "rule_id": "secrets/secret-value",
+    "path": "scripts/sync.py",
+    "line": 3,
+    "severity": "error",
+    "confidence": "low"
+   },
+   {
+    "rule_id": "tests/source-without-test",
+    "path": "scripts/sync.py",
+    "line": null,
+    "severity": "note",
+    "confidence": "low"
+   }
+  ],
+  "symbols": {
+   "scripts/sync.py": []
+  },
+  "known": "false negative: encoded credentials have no pattern"
+ }
+}

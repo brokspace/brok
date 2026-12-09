@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use brok_core::knowledge::{Standing, Status};
 use brok_core::links::Link;
 use brok_core::members::Member;
 use brok_core::memory::{Kind, Scope, mask_secrets, now_rfc3339};
@@ -80,6 +81,13 @@ struct Note {
     title: String,
     kind: &'static str,
     scope: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    standing: Option<Standing>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<Status>,
+    /// What asks for caution, as the Markdown shows it.
+    #[serde(skip)]
+    cautions: Vec<&'static str>,
     updated: String,
     tags: Vec<String>,
     body: String,
@@ -103,9 +111,10 @@ struct ShardEntry {
 
 pub fn run(workspace: &Workspace, args: &Args) -> Result<()> {
     let document = collect(workspace, args)?;
+    // Descriptions of shards and skills are in it, and it goes to a terminal.
     let text = match args.format {
-        Format::Md => markdown(&document),
-        Format::Json => serde_json::to_string_pretty(&document)? + "\n",
+        Format::Md => ui::printable_block(&markdown(&document)),
+        Format::Json => ui::printable_json(&serde_json::to_string_pretty(&document)?) + "\n",
     };
     let Some(path) = &args.output else {
         // A closed pipe is not an error.
@@ -174,6 +183,9 @@ fn collect(workspace: &Workspace, args: &Args) -> Result<Document> {
                 title: text(&m.title),
                 kind: m.kind.as_str(),
                 scope: m.scope.as_str(),
+                standing: m.knowledge.standing,
+                status: m.knowledge.status,
+                cautions: m.knowledge.cautions(),
                 updated: m.updated,
                 tags: m.tags.iter().map(|t| text(t)).collect(),
                 body: text(&m.body),
@@ -325,7 +337,14 @@ fn markdown(d: &Document) -> String {
         out.push_str("\nNo memories in the included scopes.\n");
     }
     for m in &d.memories {
-        out.push_str(&format!("\n### {}\n\n{}, {}, updated {}", line(&m.title), m.kind, m.scope, m.updated));
+        let cautions: String = m.cautions.iter().map(|c| format!(", {c}")).collect();
+        out.push_str(&format!(
+            "\n### {}\n\n{}, {}, updated {}{cautions}",
+            line(&m.title),
+            m.kind,
+            m.scope,
+            line(&m.updated)
+        ));
         if !m.tags.is_empty() {
             out.push_str(&format!(", tags: {}", line(&m.tags.join(", "))));
         }

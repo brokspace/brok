@@ -11,11 +11,14 @@ include = ["src/**", "skills/**", "build.rs", "Cargo.toml"]
 
 [dependencies]
 brok-core.workspace = true
+brok-sdk.workspace = true
 brok-shard.workspace = true
 
 anyhow.workspace = true
+ignore.workspace = true
 include_dir = "0.7"
 serde.workspace = true
+serde_json.workspace = true
 serde_yaml_ng.workspace = true
 tracing.workspace = true
 

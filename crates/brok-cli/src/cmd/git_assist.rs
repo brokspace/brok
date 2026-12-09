@@ -1,7 +1,9 @@
 //! `brok review` and `brok commit`: the built-in skills applied to your git
-//! changes, on your own LLM.
+//! changes, on your own LLM. `brok review --report` instead writes a
+//! deterministic review report ([`super::review_report`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use brok_core::Workspace;
@@ -20,19 +22,67 @@ const MAX_STAT_CHARS: usize = 2_000;
 
 /// Arguments of `brok review`.
 #[derive(Debug, clap::Args)]
+#[command(after_help = "\
+With --report alone, brok reviews deterministically: no model, no network, no credentials, nothing leaves the machine. \
+Exit codes: 0 nothing reaches --fail-on, 1 a finding does (or a required check failed, or an error), 2 usage \
+error, 3 a required analyzer could not run. In a brok workspace with an index, the report also has the code \
+around the change (`context`, from the index of the working tree). It never writes files other than the report, \
+commits or pushes.
+
+What is sent where:
+  brok review                       the diff (up to 14,000 characters, without files that hold credentials) and \
+four matching excerpts of the index to the LLM provider of brok.yml, through brok-agent.
+  brok review --report              nothing: no model, no network.
+  brok review --report --with-model the diff of the files the review read (no files that hold credentials, no \
+binary, generated or large files), numbered, with secret-looking values masked, plus excerpts of the review \
+context, at most 14,000 characters in all, to one provider through brok-agent: --provider, else \
+llm.roles.reviewer, else llm.default. A provider on this machine (localhost) keeps it on the machine; any other \
+receives it, and must be named with --provider or llm.roles.reviewer. Model findings are hypotheses: they never \
+fail the run unless --fail-on-hypotheses.")]
 pub struct ReviewArgs {
     /// Review only staged changes.
     #[arg(long)]
-    staged: bool,
+    pub(crate) staged: bool,
     /// Review the branch against this ref (e.g. `main`) instead of local changes.
     #[arg(long, conflicts_with = "staged")]
-    base: Option<String>,
-    /// LLM provider from `llm.providers` in brok.yml.
+    pub(crate) base: Option<String>,
+    /// LLM provider from `llm.providers` in brok.yml (with --report, only with --with-model).
     #[arg(short, long)]
-    provider: Option<String>,
+    pub(crate) provider: Option<String>,
     /// Stream JSON events, one per line (see `brok ask --json`).
     #[arg(long)]
     json: bool,
+    /// Write a deterministic review report to FILE, or to stdout without one. No model is used.
+    #[arg(long, value_name = "FILE", num_args = 0..=1, conflicts_with = "json")]
+    pub(crate) report: Option<Option<PathBuf>>,
+    /// Format of the report [default: json].
+    #[arg(long, value_enum, value_name = "FORMAT", requires = "report")]
+    pub(crate) format: Option<super::review_report::Format>,
+    /// Review `<base>...<rev>` from git objects, without checking it out (the base defaults to HEAD).
+    #[arg(long, value_name = "REV", requires = "report", conflicts_with = "staged")]
+    pub(crate) head: Option<String>,
+    /// Exit with 1 when a finding has this severity or a higher one [default: error].
+    #[arg(long, value_enum, value_name = "SEVERITY", requires = "report")]
+    pub(crate) fail_on: Option<super::review_report::FailOn>,
+    /// Also run this profile of `validation.profiles` (as `brok verify` does, after approval).
+    #[arg(long, value_name = "PROFILE", requires = "report")]
+    pub(crate) verify: Option<String>,
+    /// Approve the --verify commands for this run only (for CI).
+    #[arg(short, long, requires = "verify")]
+    pub(crate) yes: bool,
+    /// Also ask a model for findings, through brok-agent. Sends the masked diff and context (see below).
+    #[arg(long, requires = "report")]
+    pub(crate) with_model: bool,
+    /// Let model findings (hypotheses) that reach --fail-on fail the run too.
+    #[arg(long, requires = "with_model")]
+    pub(crate) fail_on_hypotheses: bool,
+}
+
+impl ReviewArgs {
+    /// Whether this run writes a report: then nothing but the report is written.
+    pub fn writes_report(&self) -> bool {
+        self.report.is_some()
+    }
 }
 
 /// Arguments of `brok commit`.
@@ -49,7 +99,15 @@ pub struct CommitArgs {
     provider: Option<String>,
 }
 
-pub async fn review(cwd: &Path, args: ReviewArgs) -> Result<()> {
+pub async fn review(cwd: &Path, args: ReviewArgs) -> Result<ExitCode> {
+    if args.writes_report() {
+        return super::review_report::run(cwd, args).await;
+    }
+    ask_model(cwd, args).await.map(|()| ExitCode::SUCCESS)
+}
+
+/// `brok review` without `--report`: the diff to the `code-review` skill.
+async fn ask_model(cwd: &Path, args: ReviewArgs) -> Result<()> {
     let workspace = super::workspace(cwd)?;
     let (diff_args, what) = review_target(cwd, args.base.as_deref(), args.staged)?;
     let (diff_args, left_out) = without_credentials(cwd, diff_args)?;
@@ -80,8 +138,9 @@ pub async fn review(cwd: &Path, args: ReviewArgs) -> Result<()> {
         context_chunks: Some(4),
         skill: Some(skill),
         history: Vec::new(),
+        workflow: None,
     };
-    ask::answer(&client, &request, Output::text_or_json(args.json), &workspace.config().llm).await.map(drop)
+    ask::answer(&client, &request, Output::text_or_json(args.json), &workspace).await.map(drop)
 }
 
 /// The `git diff` to review and how to call it, or what to do first when
@@ -138,9 +197,10 @@ pub async fn commit(cwd: &Path, args: CommitArgs) -> Result<()> {
         context_chunks: Some(0),
         skill: Some(skill),
         history: Vec::new(),
+        workflow: None,
     };
     let spinner = ui::spinner("Writing the commit message");
-    let answer = ask::answer(&client, &request, Output::Silent, &workspace.config().llm).await;
+    let answer = ask::answer(&client, &request, Output::Silent, &workspace).await;
     spinner.finish_and_clear();
     let message = clean_message(&answer?);
     if message.is_empty() {
@@ -168,7 +228,9 @@ pub async fn commit(cwd: &Path, args: CommitArgs) -> Result<()> {
     }
 
     let file = tempfile_path(&workspace);
-    std::fs::write(&file, format!("{message}\n"))?;
+    brok_core::fsutil::create_replacing(&file)
+        .and_then(|mut created| std::io::Write::write_all(&mut created, format!("{message}\n").as_bytes()))
+        .with_context(|| format!("writing {}", file.display()))?;
     let mut command = std::process::Command::new("git");
     command.arg("-C").arg(cwd).arg("commit").arg("-F").arg(&file);
     if action == 1 {

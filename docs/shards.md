@@ -15,6 +15,9 @@ repository is the quickest starting point.
 |---|---|
 | [brok-agent](https://github.com/brokspace/brok-agent) | The default system shard: tracks changes, reviews them and answers `brok ask`. |
 | [brok-obsidian](https://github.com/brokspace/brok-obsidian) | Mirrors a remote Obsidian vault into a read-only copy you can search (not released yet). |
+| [brok-fde](https://github.com/brokspace/brok-fde) | A skill shard for Forward Deployed Engineers: client discovery, contract drift and security review drafts. Install: `brok shard install https://github.com/brokspace/brok-fde` |
+| [brok-dock](https://github.com/brokspace/brok-dock) | A skill shard that maps, and starts, the local infrastructure of your repositories with dock-local. Install: `brok shard install https://github.com/brokspace/brok-dock` |
+| [brok-api-watch](https://github.com/brokspace/brok-api-watch) | Warns which Meta Workspace members an API change may affect (brok 0.19 or newer). |
 | [brok-shard-template](https://github.com/brokspace/brok-shard-template) | The example to copy: reports `TODO`, `FIXME` and `HACK` markers. |
 
 ## Lifecycle
@@ -29,6 +32,13 @@ brok start                               # starts every enabled shard (or `brok 
 brok bus tail 'license:*'                # watch what it publishes
 brok shard remove brok-license-check
 ```
+
+`brok shard new` asks, in a terminal, for one line saying what the shard does (`--description` gives it up front) and
+then checks what it created, without running anything from it: `shard.json` matches the manifest schema, the
+`description` is not empty or the default one, and the skills it ships are [valid](skills.md#checks-after-an-import).
+A failed check names the next step and ends with a non-zero exit status; the files stay, ready to edit. Without a
+terminal, pass `--description`. `--json` prints `{name, dir, validation: {ok, checks: [{id, ok, detail,
+next_step?}]}}`.
 
 To trigger your shard by hand, publish the event it listens to:
 `brok bus emit file:changed '{"changed":["src/main.rs"],"deleted":[]}'`.
@@ -45,7 +55,7 @@ Installing:
    - a release asset for this platform, verified against its SHA-256;
    - the manifest's `build.command`, run in the repository;
    - an `entrypoint` already present in the repository;
-5. moves it into `.brokspace/shards/<name>/` and records the source, commit and
+5. moves it into `shards/<name>/` of the workspace state (`~/.brokspace/workspaces/<id>/`) and records the source, commit and
    binary hash in `shards.lock`.
 
 Disable a shard without removing it in `brok.yml`:
@@ -91,6 +101,8 @@ shards:
 |---|---|---|
 | `name` | ✓ | `^[a-z][a-z0-9-]{1,63}$`, unique in the workspace |
 | `version` | ✓ | SemVer |
+| `description` | | One line saying what the shard does; shown when it is installed |
+| `purpose` | | Why the shard exists, in a few sentences. See the note below the table |
 | `entrypoint` | ✓¹ | Relative path inside the shard directory; `.exe` is appended on Windows |
 | `skills` | ✓¹ | Directories whose subfolders each hold a `SKILL.md` ([skills](skills.md)) |
 | `brok` | | SemVer requirement on the runtime version |
@@ -99,14 +111,24 @@ shards:
 | `permissions.network` | | `false` by default |
 | `permissions.process` | | Bare program names the shard intends to run |
 | `permissions.env` | | Variables to pass through: exact names, `PREFIX_*` or `*_SUFFIX`. `BROK_*` is reserved |
+| `permissions.secrets` | | Names of secrets of the local store (`brok secret`) the shard asks for. See [Secrets](#secrets) |
 | `subscribes_to` / `publishes_to` | | Topic patterns; publishing to `system:*` (or `*`) is not allowed |
 | `build.command` | | Program + arguments, executed **without a shell** |
 | `releases.<os>-<arch>` | | `https://` URL and 64 hex SHA-256; keys use Rust's `std::env::consts` names (`linux-x86_64`, `macos-aarch64`, `windows-x86_64`, …) |
+
+`purpose` is optional, and `brok shard info` shows it. brok 0.21 and older refuse a manifest that has it, and so does
+the published `shard.schema.json` (your editor flags it) until `brok-sdk` carries the field. Leave it out of a shard
+that should install on those versions, or require a newer one in `brok`.
 
 ¹ A shard needs an `entrypoint`, `skills`, or both. Skill-only shards run no
 process, so they cannot declare topics, `build` or `releases`.
 
 Unknown fields are rejected, and all violations are reported at once.
+
+A shard holds its files itself: `brok shard install` follows no links. `shard.json`, a declared skills folder
+(and the folders leading to it), anything inside one and a prebuilt `entrypoint` that is a symbolic link (or a
+Windows junction) stops the install before you are asked to approve it, and so does a `build.artifact` the
+repository ships as a link.
 
 ## Topics
 
@@ -132,9 +154,10 @@ listed in [architecture.md](architecture.md#well-known-topics).
 | `BROK_WORKSPACE` | Absolute workspace root |
 | `BROK_FS_READ` / `BROK_FS_WRITE` | Declared paths, `;`-separated |
 | `BROK_NETWORK` | `1` or `0` |
+| `BROK_SECRET_<NAME>` | Each secret of `permissions.secrets` the user granted, name in capitals with `-` and `.` as `_` |
 
 - stdout and stderr are captured line by line, prefixed with the shard name in
-  the `brok run` output and appended to `.brokspace/logs/<name>.log`. Log to
+  the `brok run` output and appended to `logs/<name>.log` in the workspace state. Log to
   stderr.
 - On `system:shutdown` (delivered without subscribing), exit within 3 seconds.
 - A non-zero exit is a crash: the shard is restarted with backoff.
@@ -183,6 +206,44 @@ socket / named pipe and exchange length-prefixed JSON frames works. See
 [shards in Python, TypeScript and Java](shards-other-languages.md) for the
 protocol, working examples and packaging.
 
+### Context Packs
+
+A shard can ask for the [Context Pack](memory.md#context-packs) of a task: add
+`index:pack` to `publishes_to` and call
+`client.call::<PackRequest, PackReply>(…)` (brok-sdk 0.6). Only a brok that
+lists `index:pack` in `BROK_REQUESTS` answers, so check it first. The reply has
+`pack`, the document of [`brok pack --json`](integrations.md#editors-and-scripts-json-output),
+or `error`. Put `pack.text` in a prompt, and treat it as data, not instructions.
+
+The permission shows the shard what `brok pack` shows you in this workspace,
+memories included, under the same [boundaries](memory.md#context-packs): what
+`index:search` can already find, plus recent commit subjects and what decisions
+and their evidence say. Two packs are built at a time; a request beyond a short
+queue gets an `error`.
+
+## A model per shard
+
+A shard asks a model through brok-agent (`agent:ask`) and, unless its request names a provider, gets
+`llm.default`. `llm.roles` can name another one for one shard, an agent CLI included:
+
+```sh
+brok config set llm.roles.shard:acme-triage ollama
+brok config unset llm.roles.shard:acme-triage      # back to llm.default
+brok shard info acme-triage                        # the `model:` line
+brok restart
+```
+
+- It applies to that shard's questions and the named runs it starts, never to yours. The bus names the sender, so a
+  shard cannot pass for another. The shard need not be installed for the key to be accepted.
+- It is a default, not a restriction: a request that names a provider keeps it.
+- With orchestration on, it counts as a named provider: rules and `local_only_roles` do not change it, and in a
+  `review` or `panel` workflow it serves the first step while the other roles keep their own models.
+- A provider that waits for `brok trust` is not replaced by another: the question fails.
+- It only picks a model. brok-agent runs nothing of the shard and the shard gets no permission.
+
+It needs a brok-agent newer than 0.10.0; older ones ignore the key. brok 0.21 and older refuse a `brok.yml` that
+has it.
+
 ## Activity log (debugging)
 
 When something goes wrong with a shard, turn on a record of what brok did with it. It is **off by
@@ -194,7 +255,7 @@ brok status                              # says that it is on
 brok config set debug.shard_log false
 ```
 
-While on, `.brokspace/audit/shards.jsonl` gets one JSON line per event: `installed` (version, source, how
+While on, `audit/shards.jsonl` in the workspace state gets one JSON line per event: `installed` (version, source, how
 it was approved, the permissions shown), `install_failed`, `removed`, `started` (process id, the **names** of
 the environment variables passed, the topics it may use, whether it declared network access), `start_failed`,
 `exited`, `stopped`, `killed` and `gave_up`. No payloads, file contents or variable values, and nothing
@@ -204,7 +265,61 @@ It does **not** record which files a shard read or what it connected to: brok do
 permissions ([ADR 0004](adr/0004-advisory-filesystem-and-network-sandbox.md)), so it cannot know. It is a
 debugging aid, not tamper-evident proof: anything running as you can change it.
 
+## Secrets
+
+A shard asks for secrets of the local store by name:
+
+```json
+"permissions": { "network": true, "secrets": ["github"] }
+```
+
+`brok shard install` (and `brok trust`) lists them with the other capabilities, and approving grants
+them for this workspace. At start the shard receives each granted secret that is stored in
+`BROK_SECRET_<NAME>`, and nothing else: a shard without a grant does not get the value, a grant for
+another shard does not count, and the variable is never inherited from your shell.
+
+Names that differ only in case or in `-`, `.` and `_` (`work.key`, `work-key`, `WORK_KEY`) share
+one variable, so a shard may ask for only one of them: `shard.json` is rejected otherwise, and
+`brok secret grant` refuses a second such name for the same program. If such grants exist anyway, the
+first name in sorted order is handed over and the others are withheld with a warning.
+
+The activity log records each hand-over at start (`secret_read`), not each time the shard reads the
+variable.
+
+```sh
+brok secret grants [--json]               # program, secret, whether it is stored: never values
+brok secret grant github --to my-shard    # grant one by hand
+brok secret revoke github --from my-shard # or --all --from my-shard
+```
+
+brok-agent follows the same rule: it receives the `api_key_secret` of a provider only after
+`brok secret grant <name> --to brok-agent`. Skills get no secrets of their own: they run through
+brok-agent (or the shard that ships them) and only see what it was granted. Removing a shard drops
+its grants.
+
+Every secret handed over is recorded in `audit/shards.jsonl` as a `secret_read` event with the
+program, the secret's name and its scope, even with `debug.shard_log` off. Never the value.
+
+**A grant is consent, not protection.** brok hands a value only to the programs you granted it to, but
+shards are not confined by the OS yet ([ADR 0004](adr/0004-advisory-filesystem-and-network-sandbox.md),
+brok#6): a shard that can read files as you could read the store itself. Grant secrets only to shards
+you trust.
+
+`brok-sdk` does not know `permissions.secrets` yet: brok reads it before handing the rest of the
+manifest to the SDK, so older brok versions, and tools that check a manifest with the SDK, may reject one that uses it.
+
 ## Security
+
+### Approval on each machine
+
+brok starts a shard only after you installed or approved it **on this machine**. A repository can carry
+shards in `.brokspace/shards/`, and cloning one must not be enough to run its programs. `brok shard install`
+records the approval; for a shard that came with the files, `brok start` says it is not started and
+`brok trust` shows what it asks for and lets you approve it. The approval is kept in your configuration
+directory with a hash of the shard's folder, so a changed shard asks again. The brok-agent that ships with
+brok needs no approval: brok installs its own copy over any other.
+
+In CI, for a repository you control: `brok trust --yes`.
 
 What the runtime **enforces**: topic ACLs, `source` stamping, reply routing,
 the scrubbed environment, the working directory.
@@ -212,5 +327,5 @@ the scrubbed environment, the working directory.
 What is **declared but not yet enforced by the OS**: file system and network
 access. Consent at install time is the safeguard until OS sandboxes (Landlock,
 Seatbelt, AppContainer) land. `build.command` runs arbitrary code from the
-shard repository (e.g. `build.rs`) — the consent prompt shows it before it
+shard repository (e.g. `build.rs`); the consent prompt shows it before it
 runs. Prefer shards that publish checksum-pinned `releases`.

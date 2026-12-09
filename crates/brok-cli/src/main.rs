@@ -1,11 +1,14 @@
 //! `brok`: the Brokspace command line.
 
+mod agent_cli;
 mod cmd;
 mod daemon;
 mod integrations;
 mod local_llm;
 mod metrics;
 mod readiness;
+mod run_events;
+mod skill_export;
 mod ui;
 
 use std::path::PathBuf;
@@ -42,12 +45,20 @@ enum Command {
     Index(cmd::index::Args),
     /// Hybrid (BM25 + semantic) search over the index.
     Search(cmd::search::Args),
+    /// A Context Pack for a task: code, decisions, conventions, risks and recent changes, within a size limit.
+    Pack(cmd::pack::Args),
+    /// How the project evolved: decisions, knowledge and the commits and pull requests behind them, newest first.
+    Timeline(cmd::timeline::Args),
+    /// What has no recorded knowledge: hints you turn on, dismiss, save or turn into memories.
+    Insights(cmd::insights::Args),
     /// Ask a question about the workspace (starts brok in the background if needed).
     Ask(cmd::ask::Args),
     /// Chat about the workspace, with follow-up questions.
     Chat(cmd::chat::Args),
-    /// AI code review of your changes (uncommitted, staged or a branch).
+    /// Code review of your changes (uncommitted, staged or a branch): by your LLM, or a deterministic report with --report.
     Review(cmd::git_assist::ReviewArgs),
+    /// Approve what this repository's files ask of your machine: shards to run, keys to send.
+    Trust(cmd::trust::Args),
     /// Run the project's checks from brok.yml, after you approve them.
     Verify(cmd::verify::Args),
     /// Write a commit message for the staged changes, then commit.
@@ -62,6 +73,8 @@ enum Command {
     Logs(cmd::service::LogsArgs),
     /// Run brok in the foreground (bus, index service, shards); `brok start` runs it in the background.
     Run(cmd::run::Args),
+    /// Suggest Quick Skills and shards for this workspace, from local files only (installs nothing).
+    Recommend(cmd::recommend::Args),
     /// Show workspace, index, daemon and shard status.
     Status(cmd::status::Args),
     /// Configure the local LLM, coding agent integrations or index mirroring.
@@ -71,6 +84,15 @@ enum Command {
     Config(cmd::config::Command),
     /// Keep this workspace apart: no global memories or Obsidian vault here.
     Isolate(cmd::isolate::Args),
+    /// Level (guided, copilot, autonomous): how much agents explain, ask and do on their own.
+    #[command(subcommand)]
+    Level(cmd::level::Command),
+    /// Deprecated alias of `brok level` (brok 0.21.0); to be removed.
+    #[command(subcommand, hide = true)]
+    Mode(cmd::level::Command),
+    /// Secrets such as API keys, kept in the OS keyring for this workspace or all of them.
+    #[command(subcommand)]
+    Secret(cmd::secret::Command),
     /// What Brokspace remembers between sessions: decisions, facts, notes, chat sessions.
     #[command(subcommand)]
     Memory(cmd::memory::Command),
@@ -82,8 +104,13 @@ enum Command {
     Workspace(cmd::workspace::Command),
     /// Local metrics: how searches, answers and indexing perform, and what failed.
     Stats(cmd::stats::Args),
+    /// Move this workspace's machine-local state (index, memory, logs, ...) out of the project into ~/.brokspace.
+    Migrate(cmd::migrate::Args),
     /// Disk used by this workspace, per kind of data, and what is left over (read only).
     Storage(cmd::storage::Args),
+    /// Remove what brok can make again and nothing uses: old index files, temporary files, unfinished downloads,
+    /// state of deleted projects (shows the plan; --apply removes).
+    Gc(cmd::storage::GcArgs),
     /// Report a bug: gathers diagnostics (secrets masked), lets you review them, opens a prefilled issue.
     Bug(cmd::bug::Args),
     /// Check the installation and explain how to fix what is missing.
@@ -106,6 +133,9 @@ enum Command {
     /// Manage the local embedding model.
     #[command(subcommand)]
     Model(cmd::model::Command),
+    /// List the models of the configured LLM providers and check that they answer.
+    #[command(subcommand)]
+    Llm(cmd::llm::Command),
     /// Inspect and drive the event bus (debugging and shard development).
     #[command(subcommand)]
     Bus(cmd::bus::Command),
@@ -135,6 +165,12 @@ fn quiet_on_closed_pipe() {
 }
 
 fn main() -> ExitCode {
+    // A confined step of `brok verify` is brok started again. Before anything
+    // else: it must not touch the workspace, and it limits this thread.
+    let mut raw = std::env::args_os().skip(1);
+    if raw.next().is_some_and(|arg| arg == brok_shard::confine::STEP_COMMAND) {
+        return brok_shard::confine::step_main(raw.collect());
+    }
     quiet_on_closed_pipe();
     // Before parsing: `brok --version` exits inside `parse`.
     cmd::upgrade::remove_leftovers();
@@ -165,31 +201,54 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(dir) => dir,
         None => std::env::current_dir()?,
     };
-    metrics::init(&cwd);
+    // A review report writes nothing but the report: no state moved, no
+    // .gitignore repaired, no metrics.
+    let read_only = matches!(&cli.command, Command::Review(args) if args.writes_report());
+    // A workspace of an older brok moves its state out of the project before anything uses it.
+    if !read_only && !matches!(cli.command, Command::Migrate(_) | Command::Completions { .. }) {
+        cmd::migrate::auto(&cwd);
+    }
+    if !read_only {
+        metrics::init(&cwd);
+    }
     let done = match cli.command {
         // Its exit code says how the checks went.
         Command::Verify(args) => return cmd::verify::run(&cwd, args).await,
         Command::Init(args) => cmd::init::run(&cwd, args).await,
         Command::Index(args) => cmd::index::run(&cwd, args).await,
         Command::Search(args) => cmd::search::run(&cwd, args).await,
+        Command::Pack(args) => cmd::pack::run(&cwd, args).await,
+        Command::Timeline(args) => cmd::timeline::run(&cwd, args),
+        Command::Insights(args) => cmd::insights::run(&cwd, args).await,
         Command::Ask(args) => cmd::ask::run(&cwd, args).await,
         Command::Chat(args) => cmd::chat::run(&cwd, args).await,
-        Command::Review(args) => cmd::git_assist::review(&cwd, args).await,
+        // Its exit code says what the review found.
+        Command::Review(args) => return cmd::git_assist::review(&cwd, args).await,
         Command::Commit(args) => cmd::git_assist::commit(&cwd, args).await,
         Command::Start => cmd::service::start(&cwd).await,
         Command::Stop => cmd::service::stop(&cwd).await,
         Command::Restart => cmd::service::restart(&cwd).await,
         Command::Logs(args) => cmd::service::logs(&cwd, args).await,
         Command::Run(args) => cmd::run::run(&cwd, args).await,
+        Command::Recommend(args) => cmd::recommend::run(&cwd, &args),
         Command::Status(args) => cmd::status::run(&cwd, args).await,
         Command::Setup(args) => cmd::setup::run(&cwd, args).await,
         Command::Config(command) => cmd::config::run(&cwd, command).await,
         Command::Isolate(args) => cmd::isolate::run(&cwd, &args),
+        Command::Level(command) => cmd::level::run(&cwd, command),
+        Command::Mode(command) => {
+            eprintln!("{}", cmd::level::deprecation("brok mode", "brok level"));
+            cmd::level::run(&cwd, command)
+        }
+        Command::Trust(args) => cmd::trust::run(&cwd, &args),
+        Command::Secret(command) => cmd::secret::run(&cwd, command),
         Command::Memory(command) => cmd::memory::run(&cwd, command).await,
         Command::Link(command) => cmd::link::run(&cwd, command).await,
         Command::Workspace(command) => cmd::workspace::run(&cwd, command).await,
         Command::Stats(args) => cmd::stats::run(&cwd, args).await,
+        Command::Migrate(args) => cmd::migrate::run(&cwd, args).await,
         Command::Storage(args) => cmd::storage::run(&cwd, args).await,
+        Command::Gc(args) => cmd::storage::gc(&cwd, args).await,
         Command::Bug(args) => cmd::bug::run(&cwd, args).await,
         Command::Doctor(args) => cmd::doctor::run(&cwd, args).await,
         Command::Upgrade(args) => cmd::upgrade::run(&cwd, args).await,
@@ -205,6 +264,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Command::Shard(command) => cmd::shard::run(&cwd, command).await,
         Command::Model(command) => cmd::model::run(&cwd, command).await,
+        Command::Llm(command) => cmd::llm::run(&cwd, command).await,
         Command::Bus(command) => cmd::bus::run(&cwd, command).await,
     };
     done.map(|()| ExitCode::SUCCESS)
@@ -216,25 +276,35 @@ fn command_name(command: &Command) -> &'static str {
         Command::Init(_) => "init",
         Command::Index(_) => "index",
         Command::Search(_) => "search",
+        Command::Pack(_) => "pack",
+        Command::Timeline(_) => "timeline",
+        Command::Insights(_) => "insights",
         Command::Ask(_) => "ask",
         Command::Chat(_) => "chat",
         Command::Review(_) => "review",
         Command::Commit(_) => "commit",
         Command::Verify(_) => "verify",
+        Command::Trust(_) => "trust",
         Command::Start => "start",
         Command::Stop => "stop",
         Command::Restart => "restart",
         Command::Logs(_) => "logs",
         Command::Run(_) => "run",
+        Command::Recommend(_) => "recommend",
         Command::Status(_) => "status",
         Command::Setup(_) => "setup",
         Command::Config(_) => "config",
         Command::Isolate(_) => "isolate",
+        Command::Level(_) => "level",
+        Command::Mode(_) => "mode",
+        Command::Secret(_) => "secret",
         Command::Memory(_) => "memory",
         Command::Link(_) => "link",
         Command::Workspace(_) => "workspace",
         Command::Stats(_) => "stats",
+        Command::Migrate(_) => "migrate",
         Command::Storage(_) => "storage",
+        Command::Gc(_) => "gc",
         Command::Bug(_) => "bug",
         Command::Doctor(_) => "doctor",
         Command::Upgrade(_) => "upgrade",
@@ -243,6 +313,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Completions { .. } => "completions",
         Command::Shard(_) => "shard",
         Command::Model(_) => "model",
+        Command::Llm(_) => "llm",
         Command::Bus(_) => "bus",
     }
 }

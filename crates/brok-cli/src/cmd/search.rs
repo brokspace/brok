@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::Result;
 use brok_index::{Access, Index, SearchQuery};
 
-use super::scope::{Scope, merge, rank, search_members};
+use super::scope::{Scope, count_hits, hit_evidence, merge, rank, search_members};
 use brok_sdk::payload::{SearchRequest, SearchResults};
 use console::style;
 use serde_json::{Value, json};
@@ -64,8 +64,15 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         results.hits = merged.into_iter().map(|f| f.hit).collect();
     }
 
+    let evidence = hit_evidence(&workspace, &mut results.hits, &owners);
+    count_hits(&workspace, results.hits.iter().zip(owners.iter().map(Option::as_deref)));
     if args.json {
         let mut value = serde_json::to_value(&results)?;
+        if let Some(hits) = value.get_mut("hits").and_then(Value::as_array_mut) {
+            for (hit, evidence) in hits.iter_mut().zip(&evidence).filter(|(_, evidence)| !evidence.is_empty()) {
+                hit["evidence"] = json!(evidence);
+            }
+        }
         if args.scope == Scope::Workspace {
             if let Some(hits) = value.get_mut("hits").and_then(Value::as_array_mut) {
                 for (hit, owner) in hits.iter_mut().zip(&owners) {
@@ -74,36 +81,45 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             }
             value["skipped_members"] = json!(notes);
         }
-        println!("{}", serde_json::to_string_pretty(&value)?);
+        println!("{}", ui::printable_json(&serde_json::to_string_pretty(&value)?));
         return Ok(());
     }
     for note in &notes {
-        ui::warn(&format!("member skipped, {note}"));
+        ui::warn(&format!("member skipped, {}", ui::printable(note)));
     }
-    if results.hits.is_empty() {
+    let unreadable = brok_index::needs_conversion(&workspace.paths().databases);
+    if unreadable {
+        ui::warn(&format!("{} (run `brok index --rebuild`)", super::scope::UNREADABLE));
+    }
+    if results.hits.is_empty() && !unreadable {
         ui::warn("no results (did you run `brok index`?)");
         return Ok(());
     }
-    for (hit, owner) in results.hits.iter().zip(&owners) {
-        let symbol = hit.symbol.as_deref().map(|s| format!(" {s}")).unwrap_or_default();
+    for ((hit, owner), evidence) in results.hits.iter().zip(&owners).zip(&evidence) {
+        // Hits are the repository's files and memories: shown, never obeyed.
+        let symbol = hit.symbol.as_deref().map(|s| format!(" {}", ui::printable(s))).unwrap_or_default();
         println!(
             "{} {}:{}-{} {}{}",
             style(format!("{:.2}", hit.score)).dim(),
-            style(match owner {
+            style(ui::printable(&match owner {
                 Some(id) => format!("{id}:{}", hit.path),
                 None => hit.path.clone(),
-            })
+            }))
             .cyan()
             .bold(),
             hit.start_line,
             hit.end_line,
-            style(&hit.kind).magenta(),
+            style(ui::printable(&hit.kind)).magenta(),
             style(symbol).bold()
         );
+        // Indented less than the content, which could imitate these lines.
+        for line in super::memory::evidence_lines(evidence) {
+            println!("  {}", style(line).dim());
+        }
         let lines: Vec<&str> = hit.content.lines().collect();
         let shown = if args.full { lines.len() } else { lines.len().min(PREVIEW_LINES) };
         for line in &lines[..shown] {
-            println!("    {line}");
+            println!("    {}", ui::printable_block(line));
         }
         if shown < lines.len() {
             println!("    {}", style(format!("… {} more lines", lines.len() - shown)).dim());

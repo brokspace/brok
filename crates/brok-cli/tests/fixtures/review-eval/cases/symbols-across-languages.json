@@ -1,0 +1,137 @@
+{
+ "id": "symbols-across-languages",
+ "description": "New definitions in Rust, Python, TypeScript, Go and Kotlin.",
+ "languages": [
+  "rust",
+  "python",
+  "typescript",
+  "go",
+  "kotlin"
+ ],
+ "tags": [
+  "symbols",
+  "languages"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "README.md": [
+   "# Polyglot"
+  ]
+ },
+ "head": {
+  "core/src/model.rs": [
+   "pub(crate) struct Order {",
+   "    id: u64,",
+   "}",
+   "",
+   "pub enum State { Open, Closed }",
+   "",
+   "pub trait Store {}",
+   "",
+   "pub async fn load_order(id: u64) -> Order {",
+   "    Order { id }",
+   "}"
+  ],
+  "py/report.py": [
+   "class Report:",
+   "    def render(self):",
+   "        return ''",
+   "",
+   "async def build_report():",
+   "    return Report()"
+  ],
+  "web/src/cart.ts": [
+   "export interface Item { id: string }",
+   "",
+   "export default class Cart {}",
+   "",
+   "export async function addItem(item: Item): Promise<void> {}",
+   "",
+   "type Total = number;"
+  ],
+  "go/pay/pay.go": [
+   "package pay",
+   "",
+   "type Payment struct{}",
+   "",
+   "func (p *Payment) Capture() error { return nil }",
+   "",
+   "func New() *Payment { return &Payment{} }"
+  ],
+  "kt/src/Repo.kt": [
+   "data class User(val id: Long)",
+   "",
+   "object Registry",
+   "",
+   "fun findUser(id: Long): User? = null"
+  ]
+ },
+ "expect": {
+  "findings": [
+   {
+    "rule_id": "tests/source-without-test",
+    "path": "core/src/model.rs",
+    "line": null,
+    "severity": "note",
+    "confidence": "low"
+   },
+   {
+    "rule_id": "tests/source-without-test",
+    "path": "py/report.py",
+    "line": null,
+    "severity": "note",
+    "confidence": "low"
+   },
+   {
+    "rule_id": "tests/source-without-test",
+    "path": "web/src/cart.ts",
+    "line": null,
+    "severity": "note",
+    "confidence": "low"
+   },
+   {
+    "rule_id": "tests/source-without-test",
+    "path": "go/pay/pay.go",
+    "line": null,
+    "severity": "note",
+    "confidence": "low"
+   },
+   {
+    "rule_id": "tests/source-without-test",
+    "path": "kt/src/Repo.kt",
+    "line": null,
+    "severity": "note",
+    "confidence": "low"
+   }
+  ],
+  "symbols": {
+   "core/src/model.rs": [
+    "Order",
+    "State",
+    "Store",
+    "load_order"
+   ],
+   "py/report.py": [
+    "Report",
+    "render",
+    "build_report"
+   ],
+   "web/src/cart.ts": [
+    "Item",
+    "Cart",
+    "addItem",
+    "Total"
+   ],
+   "go/pay/pay.go": [
+    "Payment",
+    "Capture",
+    "New"
+   ],
+   "kt/src/Repo.kt": [
+    "User",
+    "Registry",
+    "findUser"
+   ]
+  }
+ }
+}

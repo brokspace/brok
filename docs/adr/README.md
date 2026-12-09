@@ -25,3 +25,10 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0018](0018-text-first-indexing.md) | Index text first, then add vectors in saved batches | Accepted |
 | [0019](0019-validation-profiles-and-approval.md) | `brok verify`: validation profiles run only after approval | Accepted |
 | [0020](0020-isolated-workspaces.md) | Isolated workspaces keep one client's data in that client's workspace | Accepted |
+| [0021](0021-default-chunk-store.md) | The built-in store becomes the default, once writes and search are fixed | Accepted |
+| [0022](0022-orchestration-boundary.md) | Model orchestration lives in brok-agent, bounded and off by default | Accepted |
+| [0023](0023-workspace-state-in-the-user-home.md) | Machine-local workspace state lives in the user home, not in the project | Accepted |
+| [0024](0024-pr-intelligence-boundaries.md) | PR Intelligence: a deterministic review in `brok review`, published by a separate trusted job | Accepted |
+| [0025](0025-optional-confinement-for-verify.md) | Confining `brok verify`: a WebAssembly sandbox everywhere, a Landlock write limit on Linux | Accepted |
+| [0026](0026-optional-qdrant-backend.md) | Optional Qdrant backend: a search replica of the local index, connected per machine | Accepted (not built) |
+| [0027](0027-engineering-knowledge-model.md) | Engineering knowledge: prefixed front matter on memory files, and a file can only lower its own standing | Accepted |

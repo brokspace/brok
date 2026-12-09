@@ -2,6 +2,8 @@
 //! commands. This module only describes and validates them. Running them
 //! needs the user's approval, because the file comes with the repository
 //! ([ADR 0019](https://github.com/brokspace/brok/blob/staging/docs/adr/0019-validation-profiles-and-approval.md)).
+//! What a profile may ask to confine is in
+//! [ADR 0025](https://github.com/brokspace/brok/blob/staging/docs/adr/0025-optional-confinement-for-verify.md).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +15,7 @@ use crate::config::is_link_name;
 const MAX_TIMEOUT_SECS: u64 = 86_400;
 
 /// `validation:` section. Absent in a workspace without checks.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ValidationConfig {
     /// Named sets of steps. `default` is the one used when none is named.
@@ -28,20 +30,41 @@ impl ValidationConfig {
 }
 
 /// `validation.profiles.<name>`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ValidationProfile {
     /// Steps, run in this order.
     pub steps: Vec<ValidationStep>,
+    /// Asks to limit what the steps may write, as `brok verify --confine`
+    /// does. `confine: {}` asks without adding folders.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub confine: Option<ConfineConfig>,
+}
+
+/// `validation.profiles.<name>.confine`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConfineConfig {
+    /// Folders the steps may write to besides the workspace, a temporary
+    /// folder and the cache folder: absolute, or starting with `~/`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub write: Vec<String>,
+}
+
+/// A `confine:` key with nothing after it still asks for confinement: reading
+/// it as absent would run unconfined what the author meant to confine.
+fn present<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<ConfineConfig>, D::Error> {
+    Ok(Some(Option::<ConfineConfig>::deserialize(value)?.unwrap_or_default()))
 }
 
 /// One check: a program and its arguments, never a shell command line.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ValidationStep {
     /// Name shown in results, unique in its profile.
     pub name: String,
-    /// Program to run: a name found on `PATH`, or a path.
+    /// Program to run: a name found on `PATH`, or a path. A file ending in
+    /// `.wasm` is a WebAssembly (WASI) module, relative to the workspace.
     pub command: String,
     /// Arguments, passed as they are.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -56,6 +79,14 @@ pub struct ValidationStep {
     /// Whether the overall result depends on it.
     #[serde(default = "default_required")]
     pub required: bool,
+}
+
+impl ValidationStep {
+    /// Whether the program is a WebAssembly module, which brok runs in its
+    /// own sandbox and never starts as a native program.
+    pub fn is_wasm(&self) -> bool {
+        std::path::Path::new(&self.command).extension().is_some_and(|e| e.eq_ignore_ascii_case("wasm"))
+    }
 }
 
 fn default_timeout_secs() -> u64 {
@@ -78,6 +109,14 @@ pub(crate) fn validate(config: &ValidationConfig) -> Vec<String> {
         }
         if definition.steps.is_empty() {
             errors.push(format!("{at}.steps must list at least one step"));
+        }
+        for folder in definition.confine.iter().flat_map(|confine| &confine.write) {
+            if !is_writable_folder(folder) {
+                errors.push(format!(
+                    "{at}.confine.write: `{folder}` must be a folder given as an absolute path or starting with `~/` \
+                     (no `..`, and not the whole disk or home folder)"
+                ));
+            }
         }
         let mut names = BTreeSet::new();
         for (index, step) in definition.steps.iter().enumerate() {
@@ -112,6 +151,27 @@ pub(crate) fn validate(config: &ValidationConfig) -> Vec<String> {
         }
     }
     errors
+}
+
+/// A folder `confine.write` may add. The workspace is writable already, so
+/// only paths outside it make sense, and a path relative to it could be a
+/// link in the repository that leads anywhere.
+fn is_writable_folder(folder: &str) -> bool {
+    let bytes = folder.as_bytes();
+    let drive = bytes.first().is_some_and(u8::is_ascii_alphabetic)
+        && bytes.get(1) == Some(&b':')
+        && matches!(bytes.get(2), Some(b'/' | b'\\'));
+    let rest = if drive {
+        &folder[3..]
+    } else if let Some(rest) = folder.strip_prefix("~/").or_else(|| folder.strip_prefix('/')) {
+        rest
+    } else if let Some(rest) = folder.strip_prefix("\\\\") {
+        rest
+    } else {
+        return false;
+    };
+    let mut parts = rest.split(['/', '\\']).filter(|part| !part.is_empty() && *part != ".").peekable();
+    !folder.contains('\0') && parts.peek().is_some() && parts.all(|part| part != "..")
 }
 
 /// A glob that stays inside the workspace, written the same on every platform.
@@ -176,6 +236,39 @@ mod tests {
             let found = problem(steps);
             assert!(found.contains(expected), "{steps:?} gave {found}");
         }
+    }
+
+    #[test]
+    fn a_profile_may_ask_for_confinement() {
+        let steps = "        - name: a\n          command: x\n";
+        let confine =
+            |extra: &str| parse(&format!("{steps}{extra}")).unwrap().validation.profiles["default"].confine.clone();
+        assert_eq!(confine(""), None);
+        // A key with nothing after it must not mean "unconfined".
+        for text in ["      confine: {}\n", "      confine:\n", "      confine: ~\n"] {
+            assert_eq!(confine(text), Some(super::ConfineConfig::default()), "{text:?}");
+        }
+        let write = confine("      confine:\n        write: ['~/.cargo', /var/cache/x, 'C:/tools']\n").unwrap().write;
+        assert_eq!(write.len(), 3);
+        for folder in ["target", "./x", "../x", "~", "~/", "/", "C:\\", "/a/../b", "~root/x", "$HOME/x", ""] {
+            let found = problem(&format!("{steps}      confine:\n        write: ['{folder}']\n"));
+            assert!(found.contains("confine.write"), "{folder:?} gave {found}");
+        }
+        assert!(problem(&format!("{steps}      confine:\n        read: [/x]\n")).contains("read"));
+    }
+
+    #[test]
+    fn a_wasm_module_is_told_by_its_extension() {
+        let step = |command: &str| {
+            parse(&format!("        - name: a\n          command: '{command}'\n"))
+                .unwrap()
+                .validation
+                .profiles["default"]
+                .steps[0]
+                .is_wasm()
+        };
+        assert!(step("tools/check.wasm") && step("check.WASM") && step("/opt/check.wasm"));
+        assert!(!step("cargo") && !step("tools/check.wasm.sh") && !step("wasm") && !step(".wasm"));
     }
 
     #[test]

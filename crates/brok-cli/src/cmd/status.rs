@@ -25,9 +25,13 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     if args.json {
         let status = match Workspace::discover(cwd) {
             Ok(workspace) => json_status(&workspace).await?,
-            Err(_) => json!({ "version": env!("CARGO_PKG_VERSION"), "initialized": false }),
+            Err(_) => json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "initialized": false,
+                "ask_events": [super::ask::EVENTS_V1],
+            }),
         };
-        println!("{status}");
+        println!("{}", ui::printable_json(&status.to_string()));
         return Ok(());
     }
 
@@ -54,9 +58,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             "disabled (BM25 only)".into()
         }
     );
-    match &config.llm.fallback {
-        Some(fallback) => println!("  llm:         {} (falls back to {fallback})", config.llm.default),
-        None => println!("  llm:         {}", config.llm.default),
+    if config.llm.fallback.is_empty() {
+        println!("  llm:         {}", config.llm.default);
+    } else {
+        println!("  llm:         {} (falls back to {})", config.llm.default, config.llm.fallback.join(", then "));
     }
     println!("  sync:        {:?}", config.sync.backend);
 
@@ -65,6 +70,14 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let partitions = partitions(&workspace).await?;
     if partitions.is_empty() {
         println!("  not indexed yet (run `brok index`)");
+    }
+    if partitions.iter().any(|p| p.backend == "arrow" && p.chunks > brok_index::EXACT_SEARCH_CHUNKS) {
+        println!("  {}", LARGE_HINT);
+    }
+    if brok_index::needs_conversion(&workspace.paths().databases) {
+        println!("  {} (run `brok index --rebuild`)", style(super::scope::UNREADABLE).yellow());
+    } else if partitions.iter().any(|p| p.backend == "lancedb") {
+        println!("  {}", CONVERT_HINT);
     }
     for p in partitions {
         println!(
@@ -97,9 +110,13 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         ui::header("Meta Workspace members");
         for member in &members {
             let state = match member.state() {
+                brok_core::members::MemberState::NotApproved => style("not approved (brok trust)").yellow().to_string(),
                 brok_core::members::MemberState::Missing => style("missing").red().to_string(),
                 brok_core::members::MemberState::NotCloned => {
                     style("not cloned (brok workspace sync)").yellow().to_string()
+                }
+                _ if super::scope::member_needs_conversion(&workspace, member) => {
+                    style(super::scope::conversion_hint(&workspace, member)).yellow().to_string()
                 }
                 _ if member.is_git() => "searchable (cloned by brok)".to_owned(),
                 _ if member.is_workspace() => "searchable (own brokspace)".to_owned(),
@@ -139,7 +156,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     println!();
     ui::header("Shards");
     if config.debug.shard_log {
-        println!("  activity log on: .brokspace/audit/shards.jsonl");
+        println!(
+            "  activity log on: {}",
+            brok_core::activity::log_dir(workspace.paths()).join("shards.jsonl").display()
+        );
     }
     let shards = Registry::new(workspace.paths()).list()?;
     if shards.is_empty() {
@@ -153,7 +173,8 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             other => style(other).green().to_string(),
         };
         let source = shard.lock.as_ref().map(|l| l.source.to_string()).unwrap_or_default();
-        println!("  {:<24} {:<10} {:<16} {}", shard.manifest.name, shard.manifest.version, state, style(source).dim());
+        let source = style(ui::printable(&source)).dim();
+        println!("  {:<24} {:<10} {:<16} {source}", shard.manifest.name, shard.manifest.version, state);
     }
     Ok(())
 }
@@ -207,6 +228,8 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
     let mut status = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "initialized": true,
+        // Versions of the `--events` schema of `brok ask --json` (brok#152).
+        "ask_events": [super::ask::EVENTS_V1],
         "root": workspace.root(),
         "daemon": { "running": daemon::is_running(workspace).await },
         "backends": brok_index::compiled_features(),
@@ -238,8 +261,11 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
     if config.debug.shard_log {
         status["shard_log"] = json!(true);
     }
-    if let Some(fallback) = &config.llm.fallback {
-        status["llm"]["fallback"] = json!(fallback);
+    if let Some(first) = config.llm.fallback.first() {
+        status["llm"]["fallback"] = json!(first);
+        if config.llm.fallback.len() > 1 {
+            status["llm"]["fallback_chain"] = json!(config.llm.fallback);
+        }
     }
     // Likewise: present only when it applies.
     if isolated {
@@ -260,6 +286,13 @@ async fn partitions(workspace: &Workspace) -> Result<Vec<PartitionStatus>> {
     let index = Index::open(workspace, None, Access::ReadOnly).await?;
     index.status().await
 }
+
+/// Said where an index made with LanceDB is shown (ADR 0021).
+pub(crate) const CONVERT_HINT: &str =
+    "made with LanceDB, still read as it is; `brok index --rebuild` converts it to the built-in store (embeds again)";
+
+/// Said when the built-in store holds more than its exact search is meant for (ADR 0021).
+pub(crate) const LARGE_HINT: &str = "over 100 000 chunks in the built-in store: search compares every vector, so it slows down and uses more memory as it grows; a build with LanceDB (`cargo install brok-cli --features lancedb`, `index.store: lancedb`) searches large indexes faster";
 
 /// How the partition is searched, and how far its embedding has got.
 fn search_mode(p: &PartitionStatus) -> String {

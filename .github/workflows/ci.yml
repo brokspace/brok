@@ -28,12 +28,15 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        features: [default, lean]
+        features: [default, lean, lancedb]
         exclude:
           # The lean (text search only) build has no platform-specific code:
           # Linux covers it. macOS and Windows test the default build only.
           - { os: macos-latest, features: lean }
           - { os: windows-latest, features: lean }
+          # LanceDB is optional (ADR 0021): one platform tests it.
+          - { os: macos-latest, features: lancedb }
+          - { os: windows-latest, features: lancedb }
     runs-on: ${{ matrix.os }}
     steps:
       # Same layout as local polyrepo development (see scripts/bootstrap.sh):
@@ -55,7 +58,7 @@ jobs:
         with:
           components: clippy, rustfmt
       - name: Install protoc
-        if: matrix.features == 'default'
+        if: matrix.features == 'lancedb'
         uses: arduino/setup-protoc@v3
         with:
           repo-token: ${{ github.token }}
@@ -70,10 +73,26 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.features == 'default'
         working-directory: brok
         run: cargo fmt --all --check
+      - name: PR review publisher tests
+        if: matrix.os == 'ubuntu-latest' && matrix.features == 'default'
+        working-directory: brok
+        run: python3 -I .github/scripts/test_pr_review_publish.py
       - name: Select features
         shell: bash
         run: |
           if [ "${{ matrix.features }}" = "lean" ]; then echo "FEATURES=--no-default-features" >> "$GITHUB_ENV"; fi
+          if [ "${{ matrix.features }}" = "lancedb" ]; then echo "FEATURES=--features lancedb" >> "$GITHUB_ENV"; fi
+      # A release builds with --locked against the brok-sdk on crates.io, not
+      # the checkout the other steps use, and ships third-party notices: fail
+      # here, not on the release tag. It runs outside the workspace, where the
+      # patch above does not apply, and before it rewrites Cargo.lock.
+      - name: Release inputs and third-party notices
+        if: matrix.os == 'ubuntu-latest' && matrix.features == 'default'
+        working-directory: ${{ runner.temp }}
+        run: |
+          git -C "$GITHUB_WORKSPACE/brok" diff --exit-code Cargo.lock
+          cargo check --locked -p brok-cli --manifest-path "$GITHUB_WORKSPACE/brok/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/brok/target"
+          python3 -I "$GITHUB_WORKSPACE/brok/scripts/third-party-notices.py" --out THIRD-PARTY-NOTICES.txt
       # Lints do not depend on the OS: Ubuntu covers them, the other systems
       # only build and run the tests (clippy would compile everything twice).
       - name: Clippy
@@ -150,3 +169,6 @@ jobs:
           workspaces: brok
       - working-directory: brok
         run: cargo check --workspace --no-default-features
+      # Wasmtime is a default feature, and its newer lines need a newer Rust.
+      - working-directory: brok
+        run: cargo check -p brok-shard --features wasm

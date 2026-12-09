@@ -45,10 +45,11 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let bus_shutdown = CancellationToken::new();
     let bus = Bus::start(endpoint.clone(), bus_shutdown.clone()).context("starting the event bus")?;
     let paths = workspace.paths().clone();
+    let approved_llm = super::trust::approved_llm(&workspace);
     let base_context = ShardContext {
         workspace_root: workspace.root().to_path_buf(),
         settings: serde_json::Value::Null,
-        llm: serde_json::to_value(&workspace.config().llm)?,
+        llm: super::trust::shard_llm_value(&super::trust::without_cli(approved_llm.clone()))?,
         members: brok_core::members::Member::all(&workspace).iter().filter_map(|m| m.info(&workspace)).collect(),
     };
 
@@ -59,7 +60,11 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
 
     // Control: `brok stop` and `brok start` readiness checks.
     let stop_requested = CancellationToken::new();
+    // An agent waiting for approval is not started, so nothing waits for it.
+    super::init::restore_agent(&workspace).await;
+    let agent_waits = super::trust::Pending::of(&workspace)?.shards.iter().any(|s| s.manifest.name == SYSTEM_AGENT);
     let expect_agent = !args.no_shards
+        && !agent_waits
         && workspace.config().shard_enabled(SYSTEM_AGENT)
         && Registry::new(&paths).get(SYSTEM_AGENT).ok().flatten().is_some_and(|s| s.is_runnable());
     let index_unavailable = Arc::new(AtomicBool::new(false));
@@ -81,7 +86,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let mut shards = JoinSet::new();
     let mut started = Vec::new();
     if !args.no_shards {
-        match super::init::refresh_agent(&Registry::new(&paths)).await {
+        match super::init::refresh_agent(&workspace).await {
             Ok(Some(version)) => {
                 tracing::info!(%version, "updated brok-agent from the one next to brok");
                 brok_core::activity::ActivityLog::new(&paths, workspace.config()).record(
@@ -92,6 +97,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             }
             Ok(None) => {}
             Err(e) => tracing::warn!(error = %format!("{e:#}"), "cannot update brok-agent"),
+        }
+        let pending = super::trust::Pending::of(&workspace)?;
+        for line in pending.lines() {
+            ui::warn(&ui::printable(&line));
         }
         for shard in Registry::new(&paths).list()? {
             let name = shard.manifest.name.clone();
@@ -104,10 +113,28 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
                 ui::warn(&format!("{name}: executable missing at {}", executable.display()));
                 continue;
             }
-            let context = ShardContext { settings: workspace.config().shard_settings(&name), ..base_context.clone() };
-            let token = bus.authenticator().issue(Grant::for_shard(&shard.manifest, context));
-            let env = SandboxEnv::new(&shard.manifest, workspace.root(), &endpoint, token.expose());
+            if pending.shards.iter().any(|waiting| waiting.dir == shard.dir) {
+                continue;
+            }
+            // The token is issued after the secrets are handed over: the
+            // agent's `llm` names the variables they arrive in.
+            let mut env = SandboxEnv::new(&shard.manifest, workspace.root(), &endpoint, "");
+            env.withhold(pending.keys.iter().map(|used| used.variable.as_str()));
+            // So a shard does not wait for a request nobody here answers.
+            if !index_unavailable.load(Ordering::Relaxed) {
+                env.offer(&[brok_sdk::payload::topics::INDEX_PACK]);
+            }
             let activity = brok_core::activity::ActivityLog::new(&paths, workspace.config());
+            let audit = brok_core::activity::ActivityLog::always(&paths);
+            let given = super::trust::llm_for(&shard, &approved_llm);
+            let llm = super::secret::hand_over(&workspace, &shard, &given, &pending.keys, &mut env, &audit);
+            let context = ShardContext {
+                settings: workspace.config().shard_settings(&name),
+                llm: super::trust::shard_llm_value(llm.as_ref().unwrap_or(&given))?,
+                ..base_context.clone()
+            };
+            let token = bus.authenticator().issue(Grant::for_shard(&shard.manifest, context));
+            env.set_token(token.expose());
             let cwd = workspace.root().to_path_buf();
             let spec = LaunchSpec { shard, env, cwd, log_dir: paths.logs.clone(), activity };
             shards.spawn(supervise(spec, shard_shutdown.clone()));
@@ -215,7 +242,11 @@ async fn start_control_service(bus: &Bus, stop: CancellationToken, startup: Star
 fn catch_up_links(workspace: &Workspace) {
     let managed: Vec<String> = brok_core::Link::all(workspace)
         .into_iter()
-        .filter(|l| l.kind == brok_core::links::LinkKind::Local && l.index() == brok_core::links::LinkIndex::Managed)
+        .filter(|l| {
+            l.blocked.is_none()
+                && l.kind == brok_core::links::LinkKind::Local
+                && l.index() == brok_core::links::LinkIndex::Managed
+        })
         .map(|l| l.name)
         .collect();
     if managed.is_empty() {
@@ -223,7 +254,7 @@ fn catch_up_links(workspace: &Workspace) {
     }
     let workspace = workspace.clone();
     tokio::spawn(async move {
-        match super::link::sync(&workspace, &managed, false).await {
+        match super::link::sync(&workspace, &managed, false, false).await {
             Ok(results) => {
                 for result in results {
                     match result["error"].as_str() {
@@ -244,7 +275,7 @@ fn catch_up_links(workspace: &Workspace) {
 fn catch_up_members(workspace: &Workspace) {
     let managed: Vec<String> = brok_core::members::Member::all(workspace)
         .into_iter()
-        .filter(|m| !m.is_git() && m.root.is_dir() && m.as_link(workspace.root()).is_some())
+        .filter(|m| m.blocked.is_none() && !m.is_git() && m.root.is_dir() && m.as_link(workspace.root()).is_some())
         .map(|m| m.id)
         .collect();
     if managed.is_empty() {
@@ -252,7 +283,7 @@ fn catch_up_members(workspace: &Workspace) {
     }
     let workspace = workspace.clone();
     tokio::spawn(async move {
-        match super::workspace::sync_members(&workspace, &managed, false).await {
+        match super::workspace::sync_members(&workspace, &managed, false, false).await {
             Ok(results) => {
                 for result in results {
                     if let Some(error) = result["error"].as_str() {
@@ -311,6 +342,7 @@ async fn start_index_service(
     match BrokClient::connect(bus.endpoint(), options).await {
         Ok((client, inbox)) => {
             tasks.spawn(brok_index::service::serve(
+                workspace.clone(),
                 index,
                 writable,
                 Some(takeover),

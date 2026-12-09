@@ -12,6 +12,7 @@ question fails quickly with a reason.
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -61,6 +62,12 @@ try:
     check(run("init")[0].returncode == 0, "setup finishes without a terminal")
     outside = sorted(p.name for p in project.iterdir() if p.name not in (".git", ".brokspace", "src"))
     check(not outside, f"nothing written into the project outside .brokspace/ (found: {outside})")
+    # From brok 0.19 the project keeps only its configuration; an older release (the installer check
+    # installs the latest published one) still keeps its state there.
+    version = tuple(int(n) for n in re.search(r"(\d+)\.(\d+)\.(\d+)", run("--version")[0].stdout).groups())
+    if version >= (0, 19, 0):
+        kept = sorted(p.name for p in (project / ".brokspace").iterdir())
+        check(not {"databases", "memory", "logs", "run"} & set(kept), f".brokspace/ holds only configuration (found: {kept})")
 
     found, _ = run("search", "--json", "compute invoice total")
     hits = json.loads(found.stdout)["hits"] if found.returncode == 0 else []

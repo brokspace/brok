@@ -5,7 +5,7 @@
 use serde::Serialize;
 
 use crate::validation::ValidationProfile;
-use crate::verify::{Outcome, Scope, StepResult, StepStatus};
+use crate::verify::{Confinement, Outcome, Scope, StepResult, StepStatus};
 
 /// Version of the document's shape.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -48,6 +48,10 @@ pub struct ReportStep {
     pub duration_ms: u64,
     /// The end of what it printed, secrets masked; or why it could not start.
     pub output: String,
+    /// What was limited. Only for a WebAssembly module, or when confinement
+    /// was asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confinement: Option<Confinement>,
 }
 
 impl Report {
@@ -74,6 +78,7 @@ impl Report {
                 timed_out: done.timed_out,
                 duration_ms: u64::try_from(done.duration.as_millis()).unwrap_or(u64::MAX),
                 output: done.output,
+                confinement: done.confinement,
             })
             .collect();
         Self {
@@ -109,7 +114,7 @@ mod tests {
             timeout_secs: 60,
             required: true,
         };
-        let profile = ValidationProfile { steps: vec![step("tests"), step("docs")] };
+        let profile = ValidationProfile { steps: vec![step("tests"), step("docs")], confine: None };
         let failed = StepResult {
             status: StepStatus::Failed,
             exit_code: Some(101),

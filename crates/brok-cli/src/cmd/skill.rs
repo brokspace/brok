@@ -7,7 +7,8 @@ use brok_sdk::payload::{AskRequest, SkillInvocation};
 use brok_skills::{Catalog, Skill};
 use console::style;
 
-use crate::integrations::{self, Agent};
+use crate::integrations;
+use crate::skill_export::{self, Destination};
 use crate::{daemon, ui};
 
 /// `brok skill` subcommands.
@@ -33,9 +34,14 @@ pub enum Command {
         /// LLM provider from `llm.providers` in brok.yml.
         #[arg(short, long)]
         provider: Option<String>,
+        #[command(flatten)]
+        level: super::level::Override,
         /// Stream JSON events, one per line (see `brok ask --json`).
         #[arg(long)]
         json: bool,
+        /// With `--json`, also stream `step` events (see `brok ask --events`).
+        #[arg(long, value_name = "VERSION", value_parser = [super::ask::EVENTS_V1], requires = "json")]
+        events: Option<String>,
     },
     /// Create a new skill in `.brokspace/skills/` (or `--dir`).
     New {
@@ -48,17 +54,54 @@ pub enum Command {
         #[arg(long)]
         dir: Option<PathBuf>,
     },
-    /// Install the skills into coding agents' skill folders.
+    /// Copy skills from a repository or folder into `.brokspace/skills/`.
+    ///
+    /// Lists the valid skills it finds (a `SKILL.md` whose name matches its folder) and imports the ones you
+    /// choose. Nothing in them is run, links are never followed and an existing skill is never replaced
+    /// unless `--force`. A repository that is a skill shard is better installed with `brok shard install`.
+    Import {
+        /// A folder, or a repository URL (https://, ssh://, git@host:path).
+        source: String,
+        /// Import this skill (repeatable).
+        #[arg(short, long = "skill", value_name = "NAME")]
+        skills: Vec<String>,
+        /// Import every skill found.
+        #[arg(long, conflicts_with = "skills")]
+        all: bool,
+        /// Replace a skill that already exists.
+        #[arg(long)]
+        force: bool,
+        /// Do not ask for confirmation.
+        #[arg(short, long)]
+        yes: bool,
+        /// List what was found as JSON and import nothing; with `--skill` or `--all`, import and print the
+        /// result with the checks of each skill as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install the Quick Skills into coding agents' skill folders.
+    ///
+    /// Each agent gets its known skills folder, or the one `skills.export.<agent>` in brok.yml names (custom
+    /// agents included). Nothing is written outside the chosen folders, and a folder brok did not create is
+    /// never replaced.
     Export {
-        /// Target agents (default: detected agents plus `.agents/skills`).
-        #[arg(short, long, value_enum)]
-        agent: Vec<Agent>,
-        /// Install into your home directory instead of this workspace.
+        /// Target agents: claude, agents, cursor, vscode, codex or a custom agent from `skills.export`
+        /// (default: detected agents, `.agents/skills` and every agent in `skills.export`).
+        #[arg(short, long, value_name = "ID")]
+        agent: Vec<String>,
+        /// Install into your home directory instead of this workspace (ignores `skills.export`).
         #[arg(long)]
         global: bool,
         /// Export into this directory instead.
         #[arg(long, conflicts_with_all = ["agent", "global"])]
         dir: Option<PathBuf>,
+        /// Agree to write into every configured folder outside the workspace for this run (remembered on this machine for each of them).
+        #[arg(long)]
+        allow_outside: bool,
+        /// Stream JSON events, one per line: `progress` {agent, skill, index, total}, then one `summary`
+        /// {agent, dir, exported, skipped, errors} per agent.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -70,19 +113,23 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
     let workspace = super::workspace(cwd)?;
     let catalog = Catalog::load(&workspace);
     for error in catalog.errors() {
-        ui::warn(&format!("skipped skill: {error}"));
+        ui::warn(&format!("skipped skill: {}", ui::printable(error)));
     }
     match command {
         Command::List { json } => list(&catalog, json),
         Command::Show { name } => {
             let skill = catalog.require(&name)?;
-            println!("{}", style(format!("{} ({}, {})", skill.name, invocation(skill), skill.source)).dim());
-            println!("{}", skill.body);
+            let title = format!("{} ({}, {})", skill.name, invocation(skill), skill.source);
+            println!("{}", style(ui::printable(&title)).dim());
+            println!("{}", ui::printable_block(&skill.body));
             Ok(())
         }
-        Command::Run { name, input, provider, json } => {
+        Command::Run { name, input, provider, level, json, events } => {
             let skill = catalog.require(&name)?;
-            let (client, _inbox) = daemon::connect_or_start(&workspace).await?;
+            let invocation =
+                SkillInvocation { name: skill.name.clone(), instructions: skill.instructions_with_references()? };
+            let invocation = super::level::attach(&workspace, &catalog, level.choice()?, Some(invocation))?;
+            let (client, _inbox) = daemon::connect_to_ask(&workspace, provider.as_deref()).await?;
             let prompt = if input.is_empty() {
                 "Apply this skill to the current workspace. Start with the first step.".to_owned()
             } else {
@@ -92,37 +139,127 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 prompt,
                 provider,
                 context_chunks: None,
-                skill: Some(SkillInvocation {
-                    name: skill.name.clone(),
-                    instructions: skill.instructions_with_references()?,
-                }),
+                skill: invocation,
                 history: Vec::new(),
+                workflow: None,
             };
-            let output = super::ask::Output::text_or_json(json);
-            super::ask::answer(&client, &request, output, &workspace.config().llm).await.map(drop)
+            let output = super::ask::Output::for_args(json, events.as_deref());
+            super::ask::answer(&client, &request, output, &workspace).await.map(drop)
         }
         Command::New { name, user_invoked, dir } => {
             let parent = dir.unwrap_or_else(|| brok_skills::workspace_skills_dir(&workspace));
             new_skill(&parent, &name, user_invoked)
         }
-        Command::Export { agent, global, dir } => {
-            let dirs = match dir {
-                Some(dir) => vec![dir],
-                None => {
-                    let agents = if agent.is_empty() { integrations::detect(workspace.root()) } else { agent };
-                    agents.iter().map(|a| a.skills_dir(workspace.root(), global)).collect()
-                }
-            };
-            if catalog.is_empty() {
-                bail!("no skills to export");
-            }
-            for (dir, count) in integrations::export_skills(&catalog, &dirs)? {
-                ui::success(&format!("Exported {count} skills to {}", dir.display()));
-            }
-            ui::hint("Re-run after `brok` upgrades or skill changes; folders brok did not create are never touched.");
-            Ok(())
+        Command::Import { source, skills, all, force, yes, json } => {
+            import(&workspace, &source, &skills, all, force, yes, json)
+        }
+        Command::Export { agent, global, dir, allow_outside, json } => {
+            export(&workspace, &catalog, &agent, global, dir, allow_outside, json)
         }
     }
+}
+
+fn export(
+    workspace: &brok_core::Workspace,
+    catalog: &Catalog,
+    agents: &[String],
+    global: bool,
+    dir: Option<PathBuf>,
+    allow_outside: bool,
+    json: bool,
+) -> Result<()> {
+    let root = workspace.root();
+    if catalog.is_empty() {
+        bail!("no Quick Skills to export");
+    }
+    let mut destinations = match dir {
+        Some(dir) => {
+            let dir = if dir.is_absolute() { dir } else { std::env::current_dir()?.join(dir) };
+            // Named on the command line: the user chose it.
+            vec![Destination {
+                agent: "dir".into(),
+                outside: !dir.starts_with(root),
+                dir,
+                blocked: None,
+                user_chosen: true,
+            }]
+        }
+        None => {
+            let detected = if agents.is_empty() { integrations::detect(root) } else { Vec::new() };
+            let home = integrations::home();
+            skill_export::destinations(root, &workspace.config().skills, agents, &detected, global, home.as_deref())?
+        }
+    };
+    if !global {
+        // Folders from brok.yml outside the workspace: the repository chose them, the user has to agree.
+        let trust = brok_core::trust::Trust::user();
+        for destination in destinations.iter_mut().filter(|d| d.needs_consent()) {
+            let shown = destination.dir.display().to_string();
+            // `brok.yml` chose the folder: the question must say it as it is.
+            let asked = ui::printable(&shown);
+            let granted = trust.as_ref().is_some_and(|t| t.folder(root, &shown));
+            let agreed = granted
+                || allow_outside
+                || (!json
+                    && ui::interactive()
+                    && dialoguer::Confirm::new()
+                        .with_prompt(format!(
+                            "brok.yml sends {}'s Quick Skills to {asked}, outside this workspace. Write there?",
+                            ui::printable(&destination.agent)
+                        ))
+                        .default(false)
+                        .interact()?);
+            if agreed {
+                if !granted && let Some(trust) = &trust {
+                    trust.allow_folder(root, &shown)?;
+                }
+            } else {
+                destination.blocked = Some(format!(
+                    "{shown} is outside the workspace; agree with `brok skill export --allow-outside` or in a terminal"
+                ));
+            }
+        }
+    }
+    let summaries = skill_export::export(root, catalog, &destinations, |event| {
+        if json && let Ok(line) = serde_json::to_string(event) {
+            println!("{}", ui::printable_json(&line));
+        }
+    });
+    let failed = summaries.iter().any(|s| !s.errors.is_empty());
+    if !json {
+        let mut reported = std::collections::BTreeSet::new();
+        for summary in &summaries {
+            if !reported.insert(summary.dir.as_str()) {
+                continue; // reported with the first agent of the folder
+            }
+            let mut agents = vec![summary.agent.clone()];
+            agents.extend(summary.shared_with.iter().cloned());
+            if !summary.exported.is_empty() {
+                ui::success(&format!(
+                    "Exported {} Quick Skills to {} ({})",
+                    summary.exported.len(),
+                    ui::printable(&summary.dir),
+                    agents.join(", ")
+                ));
+            }
+            for skipped in &summary.skipped {
+                let line = format!("{}: skipped {}: {}", summary.dir, skipped.skill, skipped.reason);
+                ui::warn(&ui::printable(&line));
+            }
+            for error in &summary.errors {
+                let line = match &error.skill {
+                    Some(skill) => format!("{}: {skill}: {}", summary.dir, error.error),
+                    None => format!("{}: {}", summary.dir, error.error),
+                };
+                ui::warn(&ui::printable(&line));
+            }
+        }
+        ui::hint("Re-run after `brok` upgrades or Quick Skill changes; folders brok did not create are never touched.");
+    }
+    if failed {
+        bail!("some Quick Skills were not exported");
+    }
+    Ok(())
 }
 
 fn new_skill(parent: &Path, name: &str, user_invoked: bool) -> Result<()> {
@@ -151,20 +288,20 @@ fn list(catalog: &Catalog, json: bool) -> Result<()> {
                 })
             })
             .collect();
-        println!("{}", serde_json::to_string_pretty(&rows)?);
+        println!("{}", ui::printable_json(&serde_json::to_string_pretty(&rows)?));
         return Ok(());
     }
     for (title, user_invoked) in [("User-invoked (type /name in your agent)", true), ("Model-invoked", false)] {
         ui::header(title);
         for skill in catalog.iter().filter(|s| s.user_invoked == user_invoked) {
-            let mut description = skill.description.clone();
+            let mut description = ui::printable(&skill.description);
             if description.chars().count() > 90 {
                 description = description.chars().take(87).collect::<String>() + "...";
             }
             println!(
                 "  {:<22} {:<12} {}",
                 style(&skill.name).cyan(),
-                style(skill.source.to_string()).dim(),
+                style(ui::printable(&skill.source.to_string())).dim(),
                 description
             );
         }
@@ -174,4 +311,174 @@ fn list(catalog: &Catalog, json: bool) -> Result<()> {
         ui::hint(&format!("{name} from {source} is overridden by a higher-priority skill"));
     }
     Ok(())
+}
+
+/// Where the skills to import are: a folder of this machine, or a clone made for the occasion.
+struct Source {
+    root: PathBuf,
+    /// Keeps a clone alive until the import is done.
+    _clone: Option<tempfile::TempDir>,
+}
+
+fn resolve_source(source: &str) -> Result<Source> {
+    let local = Path::new(source);
+    if local.is_dir() {
+        return Ok(Source { root: local.canonicalize()?, _clone: None });
+    }
+    brok_shard::install::validate_git_url(source)?;
+    let dir = tempfile::tempdir()?;
+    let spinner = ui::spinner(format!("Cloning {source}"));
+    let output = std::process::Command::new("git")
+        .args(["-c", "core.longpaths=true", "clone", "--depth", "1", "--quiet", "--"])
+        .arg(source)
+        .arg(dir.path())
+        .output()
+        .map_err(|e| anyhow::anyhow!("cannot run git: {e}"))?;
+    spinner.finish_and_clear();
+    if !output.status.success() {
+        bail!("git clone failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    Ok(Source { root: dir.path().to_path_buf(), _clone: Some(dir) })
+}
+
+fn human(bytes: u64) -> String {
+    if bytes < 1024 { format!("{bytes} B") } else { format!("{:.1} KB", bytes as f64 / 1024.0) }
+}
+
+fn import(
+    workspace: &brok_core::Workspace,
+    source: &str,
+    chosen: &[String],
+    all: bool,
+    force: bool,
+    yes: bool,
+    json: bool,
+) -> Result<()> {
+    let found = resolve_source(source)?;
+    let scan = brok_skills::import::scan(&found.root)?;
+    let skills_dir = brok_skills::workspace_skills_dir(workspace);
+    let exists = |name: &str| skills_dir.join(name).exists();
+    let selecting = all || !chosen.is_empty();
+
+    if json && !selecting {
+        let rows: Vec<serde_json::Value> = scan
+            .candidates
+            .iter()
+            .map(|c| {
+                serde_json::json!({
+                    "name": c.name, "description": c.description, "user_invoked": c.user_invoked,
+                    "location": c.location, "files": c.files, "bytes": c.bytes, "exists": exists(&c.name),
+                })
+            })
+            .collect();
+        let result = serde_json::json!({
+            "skills": rows, "rejected": rejected(&scan), "skill_shard": scan.is_shard,
+        });
+        println!("{}", ui::printable_json(&serde_json::to_string_pretty(&result)?));
+        return Ok(());
+    }
+
+    if scan.candidates.is_empty() {
+        for (location, why) in &scan.rejected {
+            ui::warn(&ui::printable(&format!("{location}: {why}")));
+        }
+        bail!("no skills found in {source}");
+    }
+    if !json {
+        ui::header(&format!("Skills in {source}"));
+        for c in &scan.candidates {
+            let note = if exists(&c.name) { style(" (exists)").yellow().to_string() } else { String::new() };
+            println!(
+                "  {:<24} {:>3} files {:>9}  {}{note}",
+                style(&c.name).cyan(),
+                c.files,
+                human(c.bytes),
+                ui::printable(&c.description)
+            );
+        }
+        for (location, why) in &scan.rejected {
+            ui::warn(&ui::printable(&format!("not importable, {location}: {why}")));
+        }
+        for name in &scan.duplicates {
+            ui::hint(&format!("{name} appears more than once; the first one is used"));
+        }
+        if scan.is_shard {
+            ui::hint("This repository is a skill shard: `brok shard install` installs it and keeps it up to date.");
+        }
+    }
+
+    let names: Vec<&str> = if all {
+        scan.candidates.iter().map(|c| c.name.as_str()).collect()
+    } else if !chosen.is_empty() {
+        for name in chosen {
+            if !scan.candidates.iter().any(|c| &c.name == name) {
+                bail!("`{name}` is not among the skills found");
+            }
+        }
+        chosen.iter().map(String::as_str).collect()
+    } else if ui::interactive() {
+        let labels: Vec<&str> = scan.candidates.iter().map(|c| c.name.as_str()).collect();
+        let picked = dialoguer::MultiSelect::new()
+            .with_prompt("Import which skills? (space selects, enter confirms)")
+            .items(&labels)
+            .interact()?;
+        picked.into_iter().map(|i| labels[i]).collect()
+    } else {
+        bail!("choose what to import with --skill <name> or --all");
+    };
+    if names.is_empty() {
+        ui::hint("Nothing selected.");
+        return Ok(());
+    }
+    ui::note(
+        "Imported skills are instructions for your coding agent. Read them before you rely on them: brok runs nothing from them.",
+    );
+    if !yes && !(json) {
+        if !ui::interactive() {
+            bail!("confirm with --yes");
+        }
+        if !dialoguer::Confirm::new()
+            .with_prompt(ui::printable(&format!("Import {} into {}?", names.join(", "), skills_dir.display())))
+            .default(false)
+            .interact()?
+        {
+            return Ok(());
+        }
+    }
+    std::fs::create_dir_all(&skills_dir)?;
+    let (mut imported, mut failed) = (Vec::new(), Vec::new());
+    for name in names {
+        let Some(candidate) = scan.candidates.iter().find(|c| c.name == name) else { continue };
+        let result = brok_core::fsutil::not_out_of_project(workspace.root(), &skills_dir.join(name))
+            .map_err(anyhow::Error::from)
+            .and_then(|()| brok_skills::import::import(candidate, &skills_dir, source, force));
+        match result {
+            Ok(target) => {
+                // What is checked is the copy the agent will read.
+                let report = brok_skills::check::skill(&target);
+                if !json {
+                    ui::success(&format!("Imported {name} to {}", target.display()));
+                    ui::validation(name, &report);
+                }
+                imported.push(serde_json::json!({ "name": name, "dir": target, "validation": report }));
+            }
+            Err(e) => {
+                ui::warn(&ui::printable(&format!("{name}: {e}")));
+                failed.push(serde_json::json!({ "name": name, "error": format!("{e:#}") }));
+            }
+        }
+    }
+    if json {
+        let result = serde_json::json!({
+            "imported": imported, "failed": failed, "rejected": rejected(&scan), "skill_shard": scan.is_shard,
+        });
+        println!("{}", ui::printable_json(&serde_json::to_string_pretty(&result)?));
+    } else if !imported.is_empty() {
+        ui::hint("Try `brok skill list`; `brok skill export` makes them available to your coding agent.");
+    }
+    Ok(())
+}
+
+fn rejected(scan: &brok_skills::import::Scan) -> Vec<serde_json::Value> {
+    scan.rejected.iter().map(|(l, why)| serde_json::json!({"location": l, "reason": why})).collect()
 }

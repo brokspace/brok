@@ -2,7 +2,7 @@
 
 A Meta Workspace coordinates several **independent repositories** as one engineering environment: a frontend, the APIs it calls, the shared library. It is not a monorepo and not a Git superproject. Each repository keeps its own history, configuration and index; Brokspace never writes inside one.
 
-It is **opt-in**. A workspace with no members works exactly as before, and `brok.yml` gains nothing until you add one. Design: [ADR 0014](adr/0014-meta-workspace-extends-linked-workspaces.md). This page describes what exists today; workspace-wide workflows beyond search are planned (brokspace/brok#108).
+It is **opt-in**. A workspace with no members works exactly as before, and `brok.yml` gains nothing until you add one. Design: [ADR 0014](adr/0014-meta-workspace-extends-linked-workspaces.md). This page describes what exists today; beyond search, `brok workspace export` writes a handover and shards can ask for the members. Other workspace-wide workflows, such as review across repositories, do not exist yet.
 
 ```sh
 brok init                                  # in the directory that coordinates the repositories
@@ -68,7 +68,7 @@ workspace:
 brok workspace add https://github.com/acme/payment-api.git            # clone, index, register
 brok workspace add git@github.com:acme/payment-api.git --branch main --id payments
 brok workspace add <url> --no-fetch                                    # register now, clone later
-brok workspace sync [id...]                                            # pull and re-index
+brok workspace sync [id...] [--rebuild]                                # pull and re-index
 ```
 
 ```yaml
@@ -79,7 +79,7 @@ workspace:
       branch: main
 ```
 
-brok clones the repository shallow and read only into `.brokspace/members/<id>/src/` and keeps its index in `.brokspace/members/<id>/state/`, so `--scope workspace` searches it like any member. Your own repositories are never touched. What brok clones follows your Git configuration: use SSH keys or a credential helper for private repositories.
+brok clones the repository shallow and read only into `members/<id>/src/` of this workspace's state (`~/.brokspace/workspaces/<id>/`) and keeps its index in `members/<id>/state/`, so `--scope workspace` searches it like any member. Your own repositories are never touched. What brok clones follows your Git configuration: use SSH keys or a credential helper for private repositories.
 
 - **No credentials in `brok.yml`.** It is committed, so a URL with a password or token (`https://user:token@host/...`) is refused, and the error never repeats it. `git@host:org/repo` and `ssh://git@host/...` are fine: `git` there is a username.
 - Registering the same URL again (however it is spelled: trailing `/`, `.git`, case) is a no-op. A different branch of the same repository needs its own id.
@@ -115,7 +115,7 @@ starts a member. Results name the member (`api:src/billing.rs`, and a `member` f
 - A member with its own Brokspace (its own `.brokspace`, created with `brok init` there) is searched through
   that index, which its own brok keeps up to date.
 - A directory without one, such as a folder of specifications or runbooks you must not write to, is indexed
-  by this workspace into `.brokspace/members/<id>/state/`. `brok workspace add` indexes it, and
+  by this workspace into `members/<id>/state/` of its state. `brok workspace add` indexes it, and
   `brok workspace sync` and `brok run` refresh it (changes are not watched). Nothing is written in the
   directory; ignore rules apply. It uses this workspace's `index` and `embeddings` settings.
 - A directory inside the workspace is already part of its own index.

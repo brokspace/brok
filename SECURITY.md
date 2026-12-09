@@ -28,5 +28,8 @@ Particularly interesting:
 - path traversal or code execution through `shard.json`, `brok.yml` or
   `brok shard install` beyond what the user approved.
 
-Known, documented limitation: shard file system and network permissions are
-not yet enforced by the operating system (see `docs/shards.md#security`).
+Known, documented limitations: shard file system and network permissions are
+not yet enforced by the operating system (see `docs/shards.md#security`), and
+`brok verify --confine` limits only what native commands write, only on Linux
+(see `docs/configuration.md#confinement`). A `.wasm` verify step that reaches
+beyond the folders listed there is a vulnerability.

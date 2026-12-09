@@ -35,7 +35,7 @@ Sidebar widths about 300 px. `[ ]` button, `( )` choice.
 |     stay private) and indexes.           |
 |     Also write agent files?              |
 |     [x] .vscode/mcp.json                 |
-|     [x] .agents/skills (20)              |
+|     [x] .agents/skills (21)              |
 |     [ Set up ]                           |
 | [ ] Search or ask                        |
 | ( ) Connect a model        Optional      |

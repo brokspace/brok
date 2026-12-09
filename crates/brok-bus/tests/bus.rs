@@ -68,7 +68,7 @@ async fn routes_by_subscription_and_stamps_source() {
     watcher.subscribe([p("file:*")]).await.unwrap();
     barrier(&h).await;
 
-    let mut event = Event::from_payload(&FileChanged { changed: vec!["a.rs".into()], deleted: vec![] }).unwrap();
+    let mut event = Event::from_payload(&FileChanged { changed: vec!["a.rs".into()], ..Default::default() }).unwrap();
     event.source = "spoofed".into();
     tracker.publish(event).await.unwrap();
 
@@ -106,7 +106,14 @@ async fn replies_only_reach_the_requester() {
     snoop.subscribe([p("agent:*")]).await.unwrap();
     barrier(&h).await;
 
-    let ask = AskRequest { prompt: "why?".into(), provider: None, context_chunks: None, skill: None, history: vec![] };
+    let ask = AskRequest {
+        prompt: "why?".into(),
+        provider: None,
+        context_chunks: None,
+        skill: None,
+        history: vec![],
+        workflow: None,
+    };
     let mut replies = cli.request(Event::from_payload(&ask).unwrap()).await.unwrap();
 
     let request = recv(&mut agent_inbox).await;
@@ -120,7 +127,14 @@ async fn replies_only_reach_the_requester() {
 }
 
 fn ask() -> Event {
-    let ask = AskRequest { prompt: "why?".into(), provider: None, context_chunks: None, skill: None, history: vec![] };
+    let ask = AskRequest {
+        prompt: "why?".into(),
+        provider: None,
+        context_chunks: None,
+        skill: None,
+        history: vec![],
+        workflow: None,
+    };
     Event::from_payload(&ask).unwrap()
 }
 
@@ -137,7 +151,8 @@ async fn the_agent_is_told_when_the_one_asking_leaves() {
     let (answered, answered_inbox) = h.connect(Grant::operator(ShardContext::default())).await;
     let mut replies = answered.request(ask()).await.unwrap();
     let request = recv(&mut agent_inbox).await;
-    let done = AskDone { provider: "p".into(), model: "m".into(), sources: vec![] };
+    // Parsed rather than a struct literal, so new optional brok-sdk fields do not break it.
+    let done: AskDone = serde_json::from_value(serde_json::json!({ "provider": "p", "model": "m" })).unwrap();
     agent.reply(&request, &done).await.unwrap();
     replies.next_timeout(WAIT).await.unwrap();
     drop((replies, answered, answered_inbox));

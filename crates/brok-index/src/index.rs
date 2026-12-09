@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{File, OpenOptions, TryLockError};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -111,6 +112,10 @@ impl From<&IndexReport> for IndexUpdated {
     }
 }
 
+/// Chunks up to which the built-in store's exact search is the design
+/// (ADR 0021): about 15 000 source files.
+pub const EXACT_SEARCH_CHUNKS: usize = 100_000;
+
 /// Per-partition summary for `brok status`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PartitionStatus {
@@ -144,6 +149,8 @@ pub struct VectorJob {
     embedder: Arc<dyn Embedder>,
     options: ChunkOptions,
     max_bytes: u64,
+    /// Runs at low OS priority (`index.low_priority`).
+    low_priority: bool,
 }
 
 /// What a [`VectorJob`] computed.
@@ -166,13 +173,13 @@ struct EmbeddedFile {
 impl VectorJob {
     /// Reads, chunks and embeds the files.
     pub async fn run(self) -> Result<VectorBatch> {
-        let VectorJob { partition, files, root, embedder, options, max_bytes } = self;
-        tokio::task::spawn_blocking(move || {
+        let VectorJob { partition, files, root, embedder, options, max_bytes, low_priority } = self;
+        crate::priority::background(low_priority, move || {
             let read: Vec<ReadFile> = files
                 .into_iter()
                 .map(|(rel, expected)| {
                     let outcome = FileMeta::stat(&root, &rel)
-                        .map(|file| read_and_chunk(file, &HashMap::new(), max_bytes, options));
+                        .map(|file| read_and_chunk(&root, file, &HashMap::new(), max_bytes, options));
                     let content = match outcome {
                         Some(Outcome::Chunked { record, chunks, .. }) => Some((record, chunks)),
                         _ => None,
@@ -390,6 +397,7 @@ impl Index {
                     embedder,
                     options: ChunkOptions { max_lines: self.config.index.max_chunk_lines },
                     max_bytes: self.config.index.max_file_kb * 1024,
+                    low_priority: self.config.index.low_priority,
                 });
             }
         }
@@ -615,10 +623,11 @@ impl Index {
                 .iter()
                 .filter_map(|f| self.parts[i].files().get(&f.rel).map(|r| (f.rel.clone(), r.clone())))
                 .collect();
-            let outcomes = tokio::task::spawn_blocking(move || {
+            let root = self.root.clone();
+            let outcomes = crate::priority::background(self.config.index.low_priority, move || {
                 batch
                     .into_par_iter()
-                    .map(|file| read_and_chunk(file, &previous, max_bytes, options))
+                    .map(|file| read_and_chunk(&root, file, &previous, max_bytes, options))
                     .collect::<Vec<_>>()
             })
             .await?;
@@ -678,7 +687,8 @@ impl Index {
     async fn embed_documents(&self, chunks: &[Chunk]) -> Result<Option<Vec<Vec<f32>>>> {
         let Some(embedder) = self.embedder.clone() else { return Ok(None) };
         let texts: Vec<String> = chunks.iter().map(Chunk::embedding_text).collect();
-        let vectors = tokio::task::spawn_blocking(move || embedder.embed(&texts, EmbedKind::Document)).await??;
+        let low = self.config.index.low_priority;
+        let vectors = crate::priority::background(low, move || embedder.embed(&texts, EmbedKind::Document)).await??;
         Ok(Some(vectors))
     }
 }
@@ -706,9 +716,13 @@ impl Pace {
     }
 }
 
+/// File in `databases/` an index writer holds locked.
+pub(crate) const LOCK_FILE: &str = ".lock";
+
 fn acquire_write_lock(paths: &WorkspacePaths) -> Result<File> {
     std::fs::create_dir_all(&paths.databases)?;
-    let path = paths.databases.join(".lock");
+    let path = paths.databases.join(LOCK_FILE);
+    brok_core::fsutil::not_a_link(&path).with_context(|| format!("locking {}", path.display()))?;
     let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
     match file.try_lock() {
         Ok(()) => Ok(file),
@@ -720,13 +734,13 @@ fn acquire_write_lock(paths: &WorkspacePaths) -> Result<File> {
 }
 
 /// Include/exclude rules from `brok.yml`.
-struct FileFilter {
+pub(crate) struct FileFilter {
     include: GlobSet,
     exclude: GlobSet,
 }
 
 impl FileFilter {
-    fn new(config: &IndexConfig) -> Result<Self> {
+    pub(crate) fn new(config: &IndexConfig) -> Result<Self> {
         let build = |patterns: &[String]| -> Result<GlobSet> {
             let mut builder = GlobSetBuilder::new();
             for pattern in patterns {
@@ -737,7 +751,7 @@ impl FileFilter {
         Ok(Self { include: build(&config.include)?, exclude: build(&config.exclude)? })
     }
 
-    fn allows(&self, rel: &str) -> bool {
+    pub(crate) fn allows(&self, rel: &str) -> bool {
         // Not configurable: a pattern must not be able to put a key in a prompt.
         !brok_core::fsutil::is_credential_file(rel) && self.include.is_match(rel) && !self.exclude.is_match(rel)
     }
@@ -768,9 +782,16 @@ impl FileMeta {
         Self { rel, abs, size: metadata.len(), modified }
     }
 
+    /// A file named by a change event or an earlier run. Only what the walk
+    /// would reach: a link is not followed, in the file or a folder on the way,
+    /// and nothing outside `root` is looked at.
     fn stat(root: &Path, rel: &str) -> Option<Self> {
+        // Stored paths are workspace relative: an absolute one would replace `root`.
+        if Path::new(rel).has_root() {
+            return None;
+        }
         let abs = root.join(rel);
-        let metadata = std::fs::metadata(&abs).ok().filter(std::fs::Metadata::is_file)?;
+        let metadata = brok_core::fsutil::metadata_without_links(root, &abs).ok().filter(std::fs::Metadata::is_file)?;
         Some(Self::from_metadata(rel.to_owned(), abs, &metadata))
     }
 }
@@ -831,6 +852,7 @@ enum Outcome {
 }
 
 fn read_and_chunk(
+    root: &Path,
     file: FileMeta,
     previous: &HashMap<String, FileRecord>,
     max_bytes: u64,
@@ -839,7 +861,12 @@ fn read_and_chunk(
     if file.size > max_bytes {
         return Outcome::Skipped { rel: file.rel };
     }
-    let Ok(bytes) = std::fs::read(&file.abs) else { return Outcome::Skipped { rel: file.rel } };
+    // The file may have been replaced by a link since it was listed.
+    let mut bytes = Vec::new();
+    let read = brok_core::fsutil::open_without_links(root, &file.abs).and_then(|mut open| open.read_to_end(&mut bytes));
+    if read.is_err() {
+        return Outcome::Skipped { rel: file.rel };
+    }
     if bytes[..bytes.len().min(8192)].contains(&0) {
         return Outcome::Skipped { rel: file.rel }; // binary
     }

@@ -1,0 +1,178 @@
+# Brokspace PR review: analysis job (ADR 0024 decision 7, brokspace/brok#174).
+#
+# Runs the deterministic `brok review --report` on a pull request and uploads the
+# report. It never builds, installs or runs code from the pull request: the base
+# is checked out, the head commit is only fetched and read from git objects, and
+# brok itself is a pinned release binary checked against a SHA-256 in this file.
+# No secrets, a read-only token, no `pull_request_target`, no comments or checks:
+# publishing results is a separate job (brokspace/brok#175).
+#
+# How to adopt it in another repository: docs/pr-intelligence/github-workflow.md.
+
+name: PR review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # The brok release that reviews, and the SHA-256 of its Linux x86_64 binary.
+  # The Release workflow opens a PR that bumps both (scripts/bump-review-pin.sh).
+  BROK_VERSION: v0.24.0
+  BROK_SHA256: 91441f597cfccae0182db0d607019f1126e1e9eee96c9d644cd7fe2fba58cd67
+
+jobs:
+  analyze:
+    name: Analyze
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          # The full history: the review compares the head with its merge base.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the head commit
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Read-only token, for private repositories; used by this one command.
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          # refs/pull/N/head exists in this repository for fork PRs too. Nothing
+          # is checked out: the files are only read from git objects.
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --no-recurse-submodules origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
+          git cat-file -e "${HEAD_SHA}^{commit}"
+
+      - name: Install brok ${{ env.BROK_VERSION }}
+        timeout-minutes: 3
+        env:
+          # Read-only; gh needs a token to read the public attestations.
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/brok-bin"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 \
+            -o "$dir/brok" \
+            "https://github.com/brokspace/brok/releases/download/${BROK_VERSION}/brok-linux-x86_64"
+          echo "${BROK_SHA256}  $dir/brok" | sha256sum --check --strict
+          # And that brokspace/brok's Release workflow built it from that tag.
+          GH_TOKEN="$TOKEN" gh attestation verify "$dir/brok" --repo brokspace/brok \
+            --signer-workflow brokspace/brok/.github/workflows/release.yml \
+            --source-ref "refs/tags/${BROK_VERSION}"
+          chmod +x "$dir/brok"
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Review
+        id: review
+        timeout-minutes: 5
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/brok-review"
+          mkdir -p "$out"
+          # No --verify: it would run commands on the files on disk, and the head
+          # is not on disk (it reports `verify` as unavailable). See the docs.
+          # GitHub runs this step with `bash -e`: capture the exit code instead of
+          # letting a finding (exit 1) or an unavailable analyzer (3) stop the step.
+          code=0
+          brok review --head "$HEAD_SHA" --report "$out/report.json" --format json || code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          # 0, 1 (a finding reaches --fail-on) and 3 (an analyzer could not run)
+          # write a report. Anything else is a broken run.
+          if [ ! -s "$out/report.json" ]; then
+            echo "::error::brok review wrote no report (exit code $code)"
+            exit 1
+          fi
+          brok review --head "$HEAD_SHA" --report "$out/report.sarif" --format sarif || true
+          brok review --head "$HEAD_SHA" --report "$out/report.md" --format markdown || true
+
+      - name: Write the metadata
+        env:
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EXIT_CODE: ${{ steps.review.outputs.exit_code }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/brok-review"
+          # The report must be about the head this run was started for.
+          reported=$(jq -r '.target.head' "$out/report.json")
+          if [ "$reported" != "$HEAD_SHA" ]; then
+            echo "::error::the report is about $reported, not $HEAD_SHA"
+            exit 1
+          fi
+          # What the publishing job (brokspace/brok#175) checks against the API.
+          jq -n \
+            --arg repository "$REPOSITORY" \
+            --argjson pr_number "$PR_NUMBER" \
+            --arg base_sha "$BASE_SHA" \
+            --arg head_sha "$HEAD_SHA" \
+            --arg merge_base "$(jq -r '.target.base' "$out/report.json")" \
+            --arg brok_version "$BROK_VERSION" \
+            --argjson exit_code "$EXIT_CODE" \
+            --arg run_id "$GITHUB_RUN_ID" \
+            --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
+            '{metadata_version: 1, repository: $repository, pr_number: $pr_number,
+              base_sha: $base_sha, head_sha: $head_sha, merge_base: $merge_base,
+              brok_version: $brok_version, exit_code: $exit_code,
+              run_id: $run_id, run_attempt: $run_attempt}' > "$out/metadata.json"
+          cat "$out/metadata.json"
+
+      - name: Job summary
+        run: |
+          set -euo pipefail
+          md="$RUNNER_TEMP/brok-review/report.md"
+          {
+            echo "## Brokspace review"
+            echo
+            if [ -s "$md" ]; then
+              # brok escapes every string of the report in Markdown. GitHub caps
+              # a step summary at 1 MiB: keep well under it.
+              head -c 900000 "$md"
+              [ "$(wc -c < "$md")" -le 900000 ] || printf '\n\n_Cut: the full report is in the artifact._\n'
+            else
+              echo "_No Markdown report: see the JSON report in the artifact._"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: brok-review
+          path: |
+            ${{ runner.temp }}/brok-review/report.json
+            ${{ runner.temp }}/brok-review/report.sarif
+            ${{ runner.temp }}/brok-review/report.md
+            ${{ runner.temp }}/brok-review/metadata.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Gate
+        # Advisory by default: findings do not fail the job. Set the repository
+        # variable BROK_REVIEW_GATE to `true` to fail when a finding reaches
+        # --fail-on (default error).
+        if: vars.BROK_REVIEW_GATE == 'true'
+        env:
+          EXIT_CODE: ${{ steps.review.outputs.exit_code }}
+        run: |
+          if [ "$EXIT_CODE" = "1" ]; then
+            echo "::error::a finding reaches --fail-on (see the job summary)"
+            exit 1
+          fi

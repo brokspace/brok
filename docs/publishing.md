@@ -6,7 +6,7 @@ Brokspace ships through independent release streams. Keep the CLI, agent and VS 
 
 | Channel | Source | Automation |
 |---|---|---|
-| GitHub Releases | Versioned standalone binaries, SHA-256 sidecars and Debian packages | Tag-triggered release workflow in each repository |
+| GitHub Releases | Versioned standalone binaries, SHA-256 sidecars, Debian packages and, for `brok`, `THIRD-PARTY-NOTICES.txt` | Tag-triggered release workflow in each repository |
 | crates.io | `brok-cli` workspace crates and `brok-agent` | Tag-triggered Trusted Publishing OIDC workflows |
 | Homebrew | `brokspace/homebrew-brok` tap | Formula pull request from `brokspace/brok`, merged by the tap's checks |
 | APT | `https://apt.brokspace.org` | Signed GitHub Pages deployment from `brokspace/brok` |
@@ -94,6 +94,24 @@ Create the `marketplace-production` environment in `brokspace/vscode`. The relea
 
 Official guidance: https://code.visualstudio.com/api/working-with-extensions/publishing-extension
 
+## What a `brok` release is built from
+
+| Input | Pinned by |
+|---|---|
+| Source | The tag |
+| Crates, `brok-sdk` included | `Cargo.lock` (`cargo build --locked`), with `brok-sdk` as published on crates.io |
+| Rust | `RUST_TOOLCHAIN` in `release.yml` |
+| Actions | Commit ids in `release.yml` |
+| ONNX Runtime | The version and checksum in the `ort-sys` crate |
+
+The runner images, the Ubuntu 20.04 packages and the C compilers are not pinned, so two builds of one tag need not be identical byte for byte. The build provenance of each file says which run made it.
+
+Because releases use the published `brok-sdk`, a change in `brok` that needs a new SDK can merge only after that SDK version is on crates.io and `Cargo.lock` names it: CI's `ubuntu-latest (default)` job checks this with `cargo check --locked` outside the polyrepo patch.
+
+**Dry run.** A pull request that changes `release.yml` or one of its scripts runs the Release workflow too: every platform is built and packaged, and nothing is uploaded, attested or published. It can also be started by hand (`gh workflow run release.yml --ref <branch>`).
+
+**Third-party notices.** `python3 -I scripts/third-party-notices.py --out THIRD-PARTY-NOTICES.txt` lists the crates linked into the release binaries with their license texts, where to get the source of the MPL-2.0 ones, and the notices of ONNX Runtime and OpenSSL. The release attaches the file and puts it in the `.deb` (`/usr/share/doc/brok/`). CI runs the script on every change and fails on a license that is not accepted in it, a crate with no license text, or a new ONNX Runtime version: update `ORT_VERSION`, `ORT_COMMIT` and the hashes in the script together. Homebrew and the install scripts download only the binary; the notices are on the release page.
+
 ## Release runbook
 
 ### CLI
@@ -101,7 +119,8 @@ Official guidance: https://code.visualstudio.com/api/working-with-extensions/pub
 1. Update the workspace and crate versions, internal version constraints, and `CHANGELOG.md`.
 2. Run the full CI and promote the intended changes to the release branch.
 3. Push a tag matching the workspace version, such as `v0.4.2`.
-4. Verify the GitHub Release has binaries, checksum sidecars and Linux `.deb` files. The crates.io workflow runs independently for the same tag.
+4. Verify the GitHub Release has binaries, checksum sidecars, Linux `.deb` files and `THIRD-PARTY-NOTICES.txt`. The crates.io workflow runs independently for the same tag.
+5. Review and merge the `ci(review): pin brok vX.Y.Z` PR into `staging`. The Release workflow's `bump-review-pin` job opens it after a stable release: it hashes the published `brok-linux-x86_64` (after `gh attestation verify`, not from the `.sha256` sidecar) and updates `BROK_VERSION` and `BROK_SHA256` in every workflow that pins them ([github-workflow.md](pr-intelligence/github-workflow.md)). It uses the brokspace-bot app token so CI runs; without the bot secrets it opens the PR with `GITHUB_TOKEN`, and CI starts only after you close and reopen it.
 
 ### Agent
 

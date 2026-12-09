@@ -23,15 +23,21 @@ Add `-v` (or `-vv`) to any command for more detail on stderr, and `--json` to
 | Answers are slow to start | A large local model on the CPU | `brok stats` shows the time to the first words; pick a smaller model with `brok setup llm` |
 | Search misses recent edits | The background brok is stopped | `brok start` (it follows your edits); or `brok index` |
 | Search only matches words | Embeddings are off or the model is missing | `brok model download`, then `brok index` |
+| A `.env`, key or secrets file is not in the results | brok never indexes [files that hold credentials](configuration.md#index) | Nothing to do |
+| An API route or a table is not found as one result | The index was built before brok 0.16 | `brok index --rebuild` |
+| `provider returned HTTP 429`, or "out of credit" | The hosted model's quota or rate limit | Wait, use `-p <provider>`, or set a [local fallback](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out) |
 | Results from a linked workspace are missing | The link is not indexed | `brok link list`, then `brok link sync <name>` |
 | Memories are not found | Memory is off | `brok config get memory`; `brok config set memory.enabled true` |
 | A workspace search skips a member | It is not cloned or indexed yet, its directory is missing, or its index is unreadable | `brok workspace status`, then `brok workspace sync <id>` (for a member with a Brokspace of its own, `brok index` in it); see [Concepts](concepts.md#when-a-provider-or-member-is-unavailable) |
+| "index made with LanceDB, which this brok cannot read" | Made by brok 0.17 or earlier | `brok index --rebuild`; for what brok indexes itself, `brok workspace sync --rebuild` (members) or `brok link sync --rebuild` (links) |
+| `... is not started`, `not used`, `withheld` or `not read: you have not approved` | The workspace asks for something you have not agreed to on this machine. Since brok 0.20.1 and 0.20.2 this includes setups you made yourself | [`brok trust`](configuration.md#where-your-keys-questions-and-files-may-go) lists it and asks; then `brok restart` |
+| `brok chat` seems to forget the start of a long conversation | Only the latest 12 turns are sent; the agent is told how many earlier turns were left out | `/clear` and restate what matters, or save it with `brok memory add` |
 | "another brok process is writing the index" | `brok run` is indexing | Wait, or `brok stop` before `brok index --rebuild` |
 
 ## Metrics
 
 brok records how long searches, answers and indexing take, and which
-commands failed, in `.brokspace/metrics/` (one JSON line per event, one file
+commands failed, in `metrics/` of the workspace state (`brok status` or `brok doctor` shows where; one JSON line per event, one file
 per month). They stay on your machine: nothing is sent anywhere.
 
 ```sh
@@ -94,7 +100,37 @@ Editors call `brok bug --json` (with `--title`, `--what-happened`,
 Security issues never go in a public issue: see the repository's security
 policy.
 
-## `.brokspace/` takes too much space
+## Where did the index, memory and logs of `.brokspace/` go?
+
+From brok 0.19 the project's `.brokspace/` keeps only its configuration (`brok.yml`, `skills/`, `local.yml`, `.gitignore`
+and an `id`). What brok generates on your machine is in `~/.brokspace/workspaces/<id>/` (`$BROKSPACE_HOME` changes the
+folder; the `id` file in the project says which one). `brok doctor` prints it, `brok logs` and `brok storage` show paths
+in it.
+
+A workspace of an older brok in a git repository moves there by itself the first time a command runs, if no brok is
+running in it. If one is, the command says so and the workspace keeps working where it is: `brok stop`, then any command (or `brok migrate`;
+`brok migrate --dry-run` shows what moves). Things to know:
+
+- **Nothing is deleted before it is copied whole**, and a move that was interrupted is finished by the next command.
+- **A folder without git moves only when you ask** (`brok migrate`, with `--yes` without a terminal): nothing there
+  tells your own state from files that came with a download.
+- **"Nothing was moved"** names what brok will not move: a link in `.brokspace/` that leads somewhere else, a
+  submodule, or files git cannot be asked about (git missing, or a repository of another user: see git's
+  `safe.directory`). Fix what it names, then run `brok migrate`. The workspace keeps working where it is meanwhile.
+- **Moved memories are not confirmed**: brok cannot know who wrote a file in the project, so it adds
+  `brok_origin: repository` to each. Read them and run `brok memory confirm <id>` for those that are yours.
+- **`.brokspace` linking out of the project** is refused by every command: replace the link with a real folder
+  (`BROKSPACE_HOME` puts the state on another disk).
+- **Git keeps its folders**: a folder git tracks (a team that commits `shards/`), one your `.gitignore` opts in with
+  `!/memory/`, and the index when you chose Git LFS (`brok setup sync`) stay in `.brokspace/`.
+- **Mixed versions**: a brok older than 0.19 on a migrated project starts an empty state in `.brokspace/`. Update
+  everyone who uses the workspace; `BROKSPACE_NO_MIGRATE=1` keeps a workspace where it is meanwhile.
+- **A project you deleted** leaves its folder in `~/.brokspace/workspaces/`; it holds a `workspace.json` that names the
+  project. `brok gc` lists it and removes what brok can make again (see below); its memories stay.
+- **A read only home** (some containers and CI) cannot hold the state: point `BROKSPACE_HOME` at a writable folder, or
+  brok keeps the state in the project as before.
+
+## A workspace takes too much space
 
 Run `brok storage` (or `brok storage --json`). It shows the size of each kind of data and of each
 partition's index, the embedding models shared by your workspaces, and what looks left over:
@@ -102,11 +138,43 @@ partition's index, the embedding models shared by your workspaces, and what look
 - the index of a submodule or nested repository that is not part of the workspace now (it is reused if
   the repository comes back);
 - chunk store generations that were replaced;
-- temporary files older than an hour.
+- temporary files older than an hour;
+- model downloads that stopped over an hour ago, and in the workspace's own model folder, models or
+  variants the configuration does not use;
+- the state of workspaces whose project folder is gone (its parent folder must still exist, so a
+  project on a disk that is not plugged in does not count).
 
-The command only reads. Check a path before removing it, with brok stopped. To rebuild an index from
-scratch, use `brok index --rebuild`. Old versions kept inside a LanceDB store are not reported as
+`brok storage` only reads. `brok gc` shows the same list and what removing it would free, and removes
+nothing. `brok gc --apply` removes it after asking; `brok gc --yes` does not ask (scripts), and
+`brok gc --json` prints the plan, or with `--yes` what was removed and what was kept.
+
+What `brok gc` never removes: memories (private, shared, global), `brok.yml` and the rest of the
+project's `.brokspace/`, sources, shard data, member clones, and any folder that holds an Obsidian vault.
+Of a workspace whose project is gone it removes `databases/`, `cache/`, `logs/`, `metrics/`, `run/`,
+`links/` and `shards/`, and the whole folder only when nothing else is in it. It is safe to run while
+brok works:
+
+- it takes the index lock first, so while `brok run` or `brok index` writes the index, index files are
+  kept and the output says to `brok stop` first;
+- it measures again just before removing and leaves what changed since the plan;
+- a workspace whose brok is running is skipped;
+- a file another program holds open (Windows does not delete those, and antivirus scanners hold new
+  files for a moment) is retried for a moment, then kept and reported.
+
+`brok doctor` shows the size of the workspace and what `brok gc` can free, and warns above the limits
+in `storage:` of `brok.yml` (see [configuration.md](configuration.md#storage)). To rebuild an index
+from scratch, use `brok index --rebuild`. Old versions kept inside a LanceDB store are not reported as
 left over.
+
+### An index made with LanceDB
+
+Releases before 0.18 made new indexes with LanceDB, and 0.18 and later builds do not include it. A brok
+without LanceDB that meets such an index says so and changes nothing; `brok search` still finds by words.
+To use it as it is, install a build that has it: `cargo install brok-cli --features lancedb` (needs `protoc`
+and a C++ toolchain; set `index.store: lancedb` to also make new indexes with it). To convert it, run
+`brok index --rebuild`: the index is made again in the built-in store, which embeds every file again (minutes
+to hours, depending on the size and the model). The built-in store searches exactly up to about 100 000
+chunks (15 000 source files); `brok status` says when an index is larger.
 
 Indexes created by brok 0.10 or earlier keep `float32` vectors, which take twice the space of the
 `float16` ones new indexes use. `brok index --rebuild` converts the index; it embeds every file again.
@@ -139,6 +207,11 @@ already tracks:
 
 To share one of these folders on purpose, add a rule such as `!/memory/` to `.brokspace/.gitignore`.
 Shared memories belong in `.brokspace-memory/`.
+
+The rule is not enough for private memories, usage metrics and the clones and indexes of linked workspaces
+and members: a repository you cloned can carry it too. Each person agrees once with `brok trust`. Until then
+brok reads the memories already there, refuses to save one that git would commit, and keeps the rest under
+the Brokspace home.
 
 ## Search finds words but not meaning
 

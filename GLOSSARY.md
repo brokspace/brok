@@ -89,6 +89,7 @@ _Avoid_: admin, root, user (when you mean the bus identity)
 
 **Skill**:
 A reusable instruction set for an agent in the Agent Skills format: a folder with a `SKILL.md` (frontmatter `name` and `description`) and optional reference files. Built-in skills ship inside `brok`; more come from **Skill shards** or the workspace's own `.brokspace/skills/`. Skills run in coding agents (after `brok skill export`) or through the **System shard** with `brok skill run`.
+Shown as **Quick Skills** in user-facing text (editor extension, docs headings and translations); CLI command names such as `brok skill` stay unchanged.
 _Avoid_: prompt, recipe, command, template
 
 **User-invoked skill**:
@@ -107,8 +108,40 @@ _Avoid_: connector, adapter (in prose)
 An OpenAI-compatible chat completions endpoint configured under `llm.providers` in `brok.yml`: Ollama, LM Studio, Anthropic, DeepSeek, and others.
 _Avoid_: model (a provider serves models), backend, vendor
 
+**Level**:
+How much autonomy the developer gives agents: Level 1 `guided`, Level 2 `copilot` or Level 3 `autonomous`, with an optional focus domain; no level is the default. Set with `brok level`. A level changes the collaboration policy only, never security rules or permissions.
+_Avoid_: mode, collaboration mode (the 0.21.0 name), role
+
 **MCP server**:
 `brok mcp`, the stdio Model Context Protocol server that exposes **Hybrid search** and workspace status to coding agents as tools.
+
+### Memory
+
+**Evidence**:
+A typed reference from a memory to what it is about (file, symbol, commit, pull request, test, document or another memory). It holds no content; whether it still resolves is worked out when reading (see [docs/memory.md](docs/memory.md#evidence)).
+_Avoid_: "link" (that is a linked workspace)
+
+**Review signal**:
+A reason to look at a memory again (superseded, marked, evidence gone or changed, commit off the branch, not verified for long), worked out when reading and never stored. What the user dismisses or confirms is kept in their configuration directory (see [docs/memory.md](docs/memory.md#review)).
+_Avoid_: "review" alone for this (that is `brok review`, of a pull request)
+
+**Decision**:
+What was decided and why: a memory of kind `decision`, or an **ADR** file. Both are explored with `brok memory decisions`; there is no separate decision store.
+
+**Context Pack**:
+What bears on one task, collected within a size limit from the index, memories, ADRs and git, each item with its source, **Evidence** and standing. Built by `brok pack` or `brok_pack`, with no model; it is not stored.
+_Avoid_: "context" alone, "bundle"
+
+**Timeline**:
+How a workspace evolved, newest first: **Decisions** and other knowledge, and the commits and pull requests behind them, each entry with its sources. Shown by `brok timeline` or `brok_timeline`; a view over the files and the git history, not a stored event log.
+_Avoid_: "history" alone (that is git's), "activity" (that is metrics)
+
+**Insight**:
+A hint about where recorded knowledge is thin (a module with no **Decision** or constraint, a decision with no evidence that resolves, two about one symbol, an item returned often), with what it rests on. Optional and off until the user turns it on; shown by `brok insights` or `brok_insights`, and only the user dismisses, saves or converts one.
+_Avoid_: "finding" (that is review's), "signal" (that is `brok memory review`'s)
+
+**ADR**:
+An architecture decision record: a Markdown file in the project (`docs/adr/NNNN-title.md`). The file is the source of truth; brok reads it and never writes it.
 
 ## Relationships
 
@@ -125,4 +158,6 @@ _Avoid_: model (a provider serves models), backend, vendor
 - "shard" was once used for slices of the index. Resolved: a slice of the index is a **Partition**; **Shard** always means a process on the **Bus**.
 - "agent" means three different things in the wild: the **System shard** (`brok-agent`), a coding agent (Claude Code, Codex, Cursor, Copilot) and an LLM. Resolved: say **System shard**, "coding agent" or **Provider** / model explicitly.
 - "plugin" is avoided: Brokspace extensions are **Shards** (processes) or **Skills** (instructions), and the distinction matters for security and installation.
+- "mode" was the 0.21.0 name (junior, pleno, senior, specialist) for what is now a **Level**. Resolved: say **Level**; `brok mode` and `--mode` remain hidden aliases.
+- "connector" is avoided for a link to an outside tool. Resolved: say **Integration**.
 - "semantic search" is only the vector half of **Hybrid search**; use "hybrid search" for what `brok search` does.

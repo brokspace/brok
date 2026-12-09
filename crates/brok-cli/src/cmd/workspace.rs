@@ -72,6 +72,9 @@ pub struct AddArgs {
 pub struct SyncArgs {
     /// Member ids (default: every git member).
     ids: Vec<String>,
+    /// Drop the indexes brok keeps for them and build them again.
+    #[arg(long)]
+    rebuild: bool,
     /// Print JSON.
     #[arg(long)]
     json: bool,
@@ -167,12 +170,16 @@ async fn add(workspace: &mut Workspace, args: AddArgs) -> Result<()> {
         super::outside::confirm(workspace, &args.target, args.yes, args.json)?;
         config.validate()?;
         workspace.save_config(config)?;
+        // Adding it is the user's own approval to read it.
+        if let Some(source) = Member::all(workspace).into_iter().find(|m| m.id == id).and_then(|m| m.blocked) {
+            super::trust::approve_folder(workspace, &source)?;
+        }
     }
     let mut synced = None;
     let managed = Member::all(workspace).iter().any(|m| m.id == id && m.as_link(workspace.root()).is_some());
     if managed && changed && !args.no_fetch {
         // Clone and index now, like `brok link add`; a failure leaves the registration in place.
-        let results = sync_members(workspace, std::slice::from_ref(&id), !args.json).await?;
+        let results = sync_members(workspace, std::slice::from_ref(&id), false, !args.json).await?;
         synced = results.into_iter().next();
     }
     if args.json {
@@ -190,10 +197,11 @@ async fn add(workspace: &mut Workspace, args: AddArgs) -> Result<()> {
 
 /// Clones or pulls the `git` members and indexes them and the directories
 /// without a Brokspace of their own (all, or the ids given). Nothing is
-/// written in a member: clones and indexes are in `.brokspace/members/<id>/`.
+/// written in a member: clones and indexes are in `members/<id>/` of the workspace state.
 pub(crate) async fn sync_members(
     workspace: &Workspace,
     ids: &[String],
+    rebuild: bool,
     verbose: bool,
 ) -> Result<Vec<serde_json::Value>> {
     let all = Member::all(workspace);
@@ -213,7 +221,7 @@ pub(crate) async fn sync_members(
     // A directory that is gone is reported when asked for, not on every sync.
     for member in all.iter().filter(|m| ids.contains(&m.id) || (ids.is_empty() && (m.is_git() || m.root.is_dir()))) {
         let Some(link) = member.as_link(workspace.root()) else { continue };
-        let value = match super::link::sync_one(workspace, &link, verbose).await {
+        let value = match super::link::sync_one(workspace, &link, "brok workspace sync", rebuild, verbose).await {
             Ok(mut value) => {
                 value["id"] = json!(member.id);
                 value
@@ -231,7 +239,7 @@ pub(crate) async fn sync_members(
 }
 
 async fn sync(workspace: &Workspace, args: &SyncArgs) -> Result<()> {
-    let results = sync_members(workspace, &args.ids, !args.json).await?;
+    let results = sync_members(workspace, &args.ids, args.rebuild, !args.json).await?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&results)?);
     } else if results.is_empty() {
@@ -250,9 +258,13 @@ fn remove(workspace: &mut Workspace, args: &RemoveArgs) -> Result<()> {
     };
     config.workspace.relationships.retain(|r| r.from != args.id && r.to != args.id);
     workspace.save_config(config)?;
-    // Only what brok made, `.brokspace/members/<id>/`. A member's own directory is never touched.
+    // Only what brok made, `members/<id>/` of the workspace state. A member's own directory is never touched.
     let dir = Member::managed_dir(workspace.root(), &args.id);
-    let had_state = dir.is_dir();
+    let mut had_state = dir.is_dir();
+    if had_state && let Err(e) = brok_core::fsutil::not_out_of_project(workspace.root(), &dir) {
+        ui::warn(&e.to_string());
+        had_state = false;
+    }
     if had_state {
         std::fs::remove_dir_all(&dir).map_err(|e| anyhow::anyhow!("cannot remove {}: {e}", dir.display()))?;
     }
@@ -365,6 +377,7 @@ fn status(workspace: &Workspace, json: bool) -> Result<()> {
             MemberState::Directory => style("directory").yellow(),
             MemberState::Missing => style("missing").red(),
             MemberState::NotCloned => style("not cloned").yellow(),
+            MemberState::NotApproved => style("not approved").yellow(),
         };
         let detail = match (changes, head) {
             (Some(n), Some(h)) => format!("{h}, {n} uncommitted change(s)"),

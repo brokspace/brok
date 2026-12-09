@@ -24,7 +24,7 @@ pub enum Command {
     Add(AddArgs),
     /// List linked workspaces and whether they are indexed.
     List(JsonArgs),
-    /// Unlink a workspace (its clone and index in .brokspace/links/ are deleted).
+    /// Unlink a workspace (its clone and index in the workspace state are deleted).
     Remove(RemoveArgs),
     /// Clone or pull git links and index the links brok manages.
     Sync(SyncArgs),
@@ -72,6 +72,9 @@ pub struct RemoveArgs {
 pub struct SyncArgs {
     /// Links to sync (all when omitted).
     names: Vec<String>,
+    /// Drop the indexes brok keeps for them and build them again.
+    #[arg(long)]
+    rebuild: bool,
     /// Print JSON.
     #[arg(long)]
     json: bool,
@@ -92,7 +95,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         Command::List(args) => list(&workspace, args.json).await,
         Command::Remove(args) => remove(&mut workspace, &args).await,
         Command::Sync(args) => {
-            let results = sync(&workspace, &args.names, !args.json).await?;
+            let results = sync(&workspace, &args.names, args.rebuild, !args.json).await?;
             if args.json {
                 println!("{}", serde_json::to_string_pretty(&results)?);
             }
@@ -133,13 +136,17 @@ async fn add(workspace: &mut Workspace, args: AddArgs) -> Result<()> {
     let mut config = workspace.config().clone();
     config.workspace.links.insert(args.name.clone(), link);
     workspace.save_config(config)?;
+    // Adding it is the user's own approval to read it.
+    if let Some(source) = Link::all(workspace).into_iter().find(|l| l.name == args.name).and_then(|l| l.blocked) {
+        super::trust::approve_folder(workspace, &source)?;
+    }
     if !args.json {
         ui::success(&format!("Linked `{}` ({})", args.name, args.target));
     }
 
     let mut result = json!({ "name": args.name });
     if !args.no_sync {
-        let synced = sync(workspace, std::slice::from_ref(&args.name), !args.json).await?;
+        let synced = sync(workspace, std::slice::from_ref(&args.name), false, !args.json).await?;
         result["sync"] = synced.into_iter().next().unwrap_or(Value::Null);
     }
     restart_daemon(workspace, args.json).await;
@@ -158,7 +165,12 @@ async fn remove(workspace: &mut Workspace, args: &RemoveArgs) -> Result<()> {
     // The clone and index brok made for it (never the linked directory itself).
     let dir = workspace.paths().links.join(&args.name);
     if dir.exists() {
-        std::fs::remove_dir_all(&dir).map_err(|e| anyhow::anyhow!("removing {}: {e}", dir.display()))?;
+        match brok_core::fsutil::not_out_of_project(workspace.root(), &dir) {
+            Ok(()) => {
+                std::fs::remove_dir_all(&dir).map_err(|e| anyhow::anyhow!("removing {}: {e}", dir.display()))?;
+            }
+            Err(e) => ui::warn(&e.to_string()),
+        }
     }
     restart_daemon(workspace, args.json).await;
     if args.json {
@@ -204,7 +216,7 @@ pub async fn statuses(workspace: &Workspace) -> Result<Vec<LinkStatus>> {
 /// Clones or pulls git links and indexes the ones brok manages (and linked
 /// Brokspace workspaces whose own brok is not running). One JSON result per
 /// link; failures are reported per link.
-pub async fn sync(workspace: &Workspace, names: &[String], verbose: bool) -> Result<Vec<Value>> {
+pub async fn sync(workspace: &Workspace, names: &[String], rebuild: bool, verbose: bool) -> Result<Vec<Value>> {
     let links = Link::all(workspace);
     for name in names {
         if !links.iter().any(|l| &l.name == name) {
@@ -213,7 +225,7 @@ pub async fn sync(workspace: &Workspace, names: &[String], verbose: bool) -> Res
     }
     let mut results = Vec::new();
     for link in links.into_iter().filter(|l| names.is_empty() || names.contains(&l.name)) {
-        let result = sync_one(workspace, &link, verbose).await;
+        let result = sync_one(workspace, &link, "brok link sync", rebuild, verbose).await;
         let value = match result {
             Ok(value) => value,
             Err(e) => {
@@ -228,7 +240,15 @@ pub async fn sync(workspace: &Workspace, names: &[String], verbose: bool) -> Res
     Ok(results)
 }
 
-pub(crate) async fn sync_one(workspace: &Workspace, link: &Link, verbose: bool) -> Result<Value> {
+/// `command` is what the user runs to sync it, named in errors. `rebuild`
+/// applies to the index brok keeps, never to one with a Brokspace of its own.
+pub(crate) async fn sync_one(
+    workspace: &Workspace,
+    link: &Link,
+    command: &str,
+    rebuild: bool,
+    verbose: bool,
+) -> Result<Value> {
     let mut out = json!({ "name": link.name });
     if link.kind == LinkKind::Git {
         let spinner = verbose.then(|| ui::spinner(format!("Fetching {}", link.name)));
@@ -250,7 +270,20 @@ pub(crate) async fn sync_one(workspace: &Workspace, link: &Link, verbose: bool) 
         out["indexed"] = json!("own");
         return Ok(out);
     }
-    let (report, _) = super::index::index_workspace(&target, false, verbose).await?;
+    let managed = link.index() == LinkIndex::Managed;
+    let old = brok_index::needs_conversion(&target.paths().databases);
+    if old && !(managed && rebuild) {
+        let fix = if managed {
+            format!("run `{command} --rebuild {}`", link.name)
+        } else {
+            format!("run `brok index --rebuild` in {}", link.root.display())
+        };
+        bail!(
+            "its index was made with LanceDB, which this brok was built without: nothing was changed. \
+             To convert it (embeds everything again), {fix}"
+        );
+    }
+    let (report, _) = super::index::index_workspace(&target, managed && rebuild, verbose).await?;
     if verbose {
         ui::success(&format!(
             "{}: {} files indexed, {} removed, {} unchanged",

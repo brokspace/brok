@@ -23,6 +23,10 @@ on:
         default: small
         type: choice
         options: [small, medium, large]
+      baselines:
+        description: Also produce baselines on Linux, macOS and Windows, text and semantic (artifacts)
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -92,3 +96,89 @@ jobs:
         with:
           name: bench-result-${{ env.SIZE }}
           path: brok/bench-result.json
+
+  # On demand only: one report per platform and mode, uploaded as artifacts
+  # for a maintainer to commit under crates/brok-bench/baselines/ci/
+  # (docs/benchmarks.md, "Platform baselines"). GitHub-hosted runners, so the
+  # numbers never come from a developer machine.
+  baselines:
+    name: baseline (${{ matrix.label }}, ${{ matrix.mode }})
+    if: github.event_name == 'workflow_dispatch' && inputs.baselines
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, label: linux, mode: text }
+          - { os: ubuntu-latest, label: linux, mode: semantic }
+          - { os: macos-latest, label: macos, mode: text }
+          - { os: macos-latest, label: macos, mode: semantic }
+          - { os: windows-latest, label: windows, mode: text }
+          - { os: windows-latest, label: windows, mode: semantic }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      NAME: ${{ matrix.label }}-${{ inputs.size || 'small' }}-${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: brok
+      - uses: actions/checkout@v7
+        with:
+          repository: brokspace/brok-sdk
+          path: brok-sdk
+      - name: Use the brok-sdk checkout
+        shell: bash
+        run: |
+          mkdir -p .cargo
+          echo '[patch.crates-io]' > .cargo/config.toml
+          echo 'brok-sdk = { path = "brok-sdk" }' >> .cargo/config.toml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+          workspaces: brok
+          key: bench-${{ matrix.mode }}
+      # Prebuilt ONNX Runtime objects call `__isPlatformVersionAtLeast`, which
+      # lives in clang's compiler runtime; rustc links with -nodefaultlibs.
+      - name: Link the clang runtime (macOS)
+        if: runner.os == 'macOS' && matrix.mode == 'semantic'
+        run: echo "RUSTFLAGS=-C link-arg=$(clang --print-resource-dir)/lib/darwin/libclang_rt.osx.a" >> "$GITHUB_ENV"
+      # Text mode measures the lean build, like the committed baselines;
+      # semantic mode needs the default features (ONNX), never LanceDB.
+      - name: Build brok (release)
+        working-directory: brok
+        shell: bash
+        run: |
+          if [ "${{ matrix.mode }}" = text ]; then features=--no-default-features; else features=; fi
+          cargo build --release -p brok-cli $features
+          cargo build --release -p brok-bench
+      - name: Run the benchmarks
+        working-directory: brok
+        shell: bash
+        run: |
+          brok=target/release/brok
+          bench=target/release/brok-bench
+          if [ "$RUNNER_OS" = Windows ]; then brok=$brok.exe; bench=$bench.exe; fi
+          semantic=
+          if [ "${{ matrix.mode }}" = semantic ]; then semantic=--semantic; fi
+          "$bench" run --brok "$brok" --size "$SIZE" --idle-secs 10 $semantic --out "$NAME.json" | tee "$RUNNER_TEMP/summary.md"
+          {
+            echo "## Baseline $NAME"
+            echo
+            cat "$RUNNER_TEMP/summary.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+          committed="crates/brok-bench/baselines/ci/$NAME.json"
+          if [ -f "$committed" ]; then
+            {
+              echo
+              echo "### Against \`$committed\` (informational)"
+              echo
+              "$bench" compare "$committed" "$NAME.json" || true
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: baseline-${{ env.NAME }}
+          path: brok/${{ env.NAME }}.json
+          if-no-files-found: warn

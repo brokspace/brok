@@ -7,22 +7,24 @@
 //! the repository. The stricter of the two wins. Both are read each time,
 //! so turning it on reaches processes that are already running, and anything
 //! that cannot be read counts as isolated.
+//!
+//! The local file also keeps this machine's level
+//! ([`crate::level`]); each setting leaves the other alone.
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::BrokConfig;
 use crate::error::{CoreError, Result};
+use crate::level::Choice;
 use crate::workspace::WorkspacePaths;
 
 /// The settings of this machine for one workspace, in `.brokspace/`.
 pub const LOCAL_FILE: &str = "local.yml";
 
-const ENABLED: &str = "\
-# Settings of this machine for this workspace (`brok isolate`). Not committed.
-isolated: true
-";
+const HEADER: &str =
+    "# Settings of this machine for this workspace (`brok isolate`, `brok level set`). Not committed.\n";
 
 /// Whether a workspace is isolated, and who says so.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -35,10 +37,17 @@ pub struct Isolation {
     pub problem: Option<String>,
 }
 
-#[derive(Deserialize)]
+/// The content of the local file.
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LocalFile {
-    isolated: bool,
+pub(crate) struct LocalFile {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) isolated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) level: Option<Choice>,
+    /// Deprecated 0.21.0 key, read only: folded into `level` when read.
+    #[serde(default, skip_serializing)]
+    pub(crate) collaboration: Option<crate::level::deprecated::Collaboration>,
 }
 
 /// The only key read here: the rest of `brok.yml` is not this module's.
@@ -56,7 +65,7 @@ impl Isolation {
             Ok(file) => isolation.by_config |= file.flatten().is_some_and(|file| file.isolated),
             Err(problem) => isolation.problem = Some(problem),
         }
-        match parse::<LocalFile>(&local_file(paths)) {
+        match parse_local(paths) {
             Ok(file) => isolation.by_local = file.is_some_and(|file| file.isolated),
             Err(problem) => isolation.problem = Some(problem),
         }
@@ -103,16 +112,47 @@ pub fn local_file(paths: &WorkspacePaths) -> PathBuf {
 /// Turns isolation on or off for this machine. Turning it off does not
 /// override `brok.yml`.
 pub fn set_local(paths: &WorkspacePaths, isolated: bool) -> Result<()> {
+    let mut file = read_local(paths).unwrap_or_default();
+    file.isolated = isolated;
+    write_local(paths, &file)
+}
+
+/// The local file, or the defaults when there is none. An unreadable file is
+/// an error, with the message to show.
+pub(crate) fn read_local(paths: &WorkspacePaths) -> std::result::Result<LocalFile, String> {
+    parse_local(paths).map(Option::unwrap_or_default)
+}
+
+/// A local file that says nothing was not written by brok (it removes the
+/// file instead), so it counts as unreadable, as it did before every key
+/// became optional.
+fn parse_local(paths: &WorkspacePaths) -> std::result::Result<Option<LocalFile>, String> {
+    let file = parse::<Option<LocalFile>>(&local_file(paths))?;
+    match file {
+        Some(None) => Err(format!("{LOCAL_FILE} is empty")),
+        Some(Some(mut file)) => {
+            if let Some(old) = file.collaboration.take() {
+                file.level = file.level.or(Some(old.choice()));
+            }
+            Ok(Some(file))
+        }
+        None => Ok(None),
+    }
+}
+
+/// Writes the local file, or removes it when nothing is set.
+pub(crate) fn write_local(paths: &WorkspacePaths, file: &LocalFile) -> Result<()> {
     let path = local_file(paths);
-    if isolated {
-        crate::fsutil::write_atomic(&path, ENABLED.as_bytes())?;
-        keep_out_of_git(paths);
-        return Ok(());
+    if !file.isolated && file.level.is_none() {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(CoreError::io(&path, e)),
+            _ => Ok(()),
+        };
     }
-    match std::fs::remove_file(&path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(CoreError::io(&path, e)),
-        _ => Ok(()),
-    }
+    let yaml = serde_yaml_ng::to_string(file).map_err(|e| CoreError::Config(e.to_string()))?;
+    crate::fsutil::write_atomic(&path, format!("{HEADER}{yaml}").as_bytes())?;
+    keep_out_of_git(paths);
+    Ok(())
 }
 
 /// Workspaces created before the local file existed do not ignore it. The
@@ -120,17 +160,25 @@ pub fn set_local(paths: &WorkspacePaths, isolated: bool) -> Result<()> {
 /// committed, so the repository's files stay as they are. Best effort: a
 /// committed local file could only turn isolation on.
 fn keep_out_of_git(paths: &WorkspacePaths) {
-    let state = &paths.brokspace;
-    if !crate::git::is_repository(state) || crate::git::run(state, &["check-ignore", "-q", LOCAL_FILE]).is_ok() {
+    // Git is asked from the folder that holds `.git`, never from inside
+    // `.brokspace/`, where the repository's files could pass for a repository.
+    let Ok(state) = crate::workspace::dunce_canonicalize(&paths.brokspace) else { return };
+    let Some(top) = crate::git::work_tree(&state) else { return };
+    let Ok(prefix) = state.strip_prefix(top) else { return };
+    let file: Vec<_> = prefix.iter().chain([LOCAL_FILE.as_ref()]).map(|part| part.to_string_lossy()).collect();
+    let file = file.join("/");
+    if !crate::git::query(top, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|out| out == "true")
+        || crate::git::query(top, &["check-ignore", "-q", "--", &file]).is_ok()
+    {
         return;
     }
-    let added = crate::git::run(state, &["rev-parse", "--show-prefix"]).and_then(|prefix| {
-        let exclude = state.join(crate::git::run(state, &["rev-parse", "--git-path", "info/exclude"])?);
+    let added = crate::git::query(top, &["rev-parse", "--git-path", "info/exclude"]).and_then(|exclude| {
+        let exclude = top.join(exclude);
         let mut text = std::fs::read_to_string(&exclude).unwrap_or_default();
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push_str(&format!("/{prefix}{LOCAL_FILE}\n"));
+        text.push_str(&format!("/{file}\n"));
         if let Some(dir) = exclude.parent() {
             std::fs::create_dir_all(dir).map_err(|e| CoreError::io(dir, e))?;
         }
@@ -212,6 +260,11 @@ mod tests {
         config.memory.obsidian.vault = Some("../vault".into());
         config.memory.obsidian.search = crate::config::ObsidianSearch::Vault;
         ws.save_config(config).unwrap();
+        let trust = crate::trust::Trust::at(dir.path().join("trust.json"));
+        let ws = ws.trusting(trust.clone());
+        assert_eq!(obsidian_vault(ws.paths(), ws.config()), None, "outside the project and not approved");
+        let vault = crate::links::absolute(ws.root(), "../vault");
+        trust.allow_folder(ws.root(), &vault.to_string_lossy()).unwrap();
         assert!(obsidian_dir(ws.paths(), ws.config()).is_some());
         assert!(obsidian_vault(ws.paths(), ws.config()).is_some());
 
@@ -225,9 +278,8 @@ mod tests {
                 id: None,
                 title: "x".into(),
                 body: String::new(),
-                kind: crate::memory::Kind::Note,
-                tags: Vec::new(),
-                source: None,
+                kind: Some(crate::memory::Kind::Note),
+                ..NewMemory::default()
             };
             let error = dirs.save(scope, new).unwrap_err().to_string();
             assert!(error.contains("isolated"), "{error}");

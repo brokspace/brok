@@ -9,6 +9,32 @@ use serde_json::Value;
 use crate::error::{CoreError, Result};
 use crate::validation::ValidationConfig;
 
+/// Where the JSON Schema of `brok.yml` is published (the repository's
+/// default branch), for editors that validate YAML.
+pub const SCHEMA_URL: &str = "https://raw.githubusercontent.com/brokspace/brok/staging/docs/brok.schema.json";
+
+/// The JSON Schema of `brok.yml`, generated from [`BrokConfig`], with object
+/// keys sorted so the output is stable whatever schemars features the build
+/// turns on.
+pub fn json_schema() -> serde_json::Value {
+    fn sorted(value: serde_json::Value) -> serde_json::Value {
+        match value {
+            serde_json::Value::Object(map) => {
+                let map: BTreeMap<_, _> = map.into_iter().map(|(k, v)| (k, sorted(v))).collect();
+                serde_json::Value::Object(map.into_iter().collect())
+            }
+            serde_json::Value::Array(items) => serde_json::Value::Array(items.into_iter().map(sorted).collect()),
+            other => other,
+        }
+    }
+    let mut schema =
+        serde_json::to_value(schemars::schema_for!(BrokConfig)).expect("a schemars schema always serializes to JSON");
+    if let Some(map) = schema.as_object_mut() {
+        map.insert("$id".into(), SCHEMA_URL.into());
+    }
+    sorted(schema)
+}
+
 /// The commented template written by `brok init`.
 pub const DEFAULT_TEMPLATE: &str = include_str!("../templates/brok.yml");
 
@@ -16,7 +42,7 @@ pub const DEFAULT_TEMPLATE: &str = include_str!("../templates/brok.yml");
 pub const CONFIG_VERSION: u32 = 1;
 
 /// Root of `brok.yml`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct BrokConfig {
     /// Schema version.
@@ -35,11 +61,21 @@ pub struct BrokConfig {
     pub search: SearchConfig,
     /// Memories kept between sessions.
     pub memory: MemoryConfig,
+    /// Quick Skills settings. Absent when they are the defaults.
+    #[serde(skip_serializing_if = "SkillsConfig::is_default")]
+    pub skills: SkillsConfig,
     /// Local usage metrics (`brok stats`).
     pub metrics: MetricsConfig,
+    /// When `brok doctor` and `brok storage` warn about disk use. Absent
+    /// while the defaults apply.
+    #[serde(skip_serializing_if = "StorageConfig::is_default")]
+    pub storage: StorageConfig,
     /// The project's checks, as profiles of commands. Absent without checks.
     #[serde(skip_serializing_if = "ValidationConfig::is_empty")]
     pub validation: ValidationConfig,
+    /// `brok review` settings. Absent when they are the defaults.
+    #[serde(skip_serializing_if = "ReviewConfig::is_default")]
+    pub review: ReviewConfig,
     /// Debugging aids, all off by default. Absent when none is on.
     #[serde(skip_serializing_if = "DebugConfig::is_default")]
     pub debug: DebugConfig,
@@ -61,8 +97,11 @@ impl Default for BrokConfig {
             embeddings: EmbeddingsConfig::default(),
             search: SearchConfig::default(),
             memory: MemoryConfig::default(),
+            skills: SkillsConfig::default(),
             metrics: MetricsConfig::default(),
+            storage: StorageConfig::default(),
             validation: ValidationConfig::default(),
+            review: ReviewConfig::default(),
             debug: DebugConfig::default(),
             llm: LlmConfig::default(),
             sync: SyncConfig::default(),
@@ -72,10 +111,10 @@ impl Default for BrokConfig {
 }
 
 /// `debug:` section.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct DebugConfig {
-    /// Write what brok does with shards to `.brokspace/audit/shards.jsonl`
+    /// Write what brok does with shards to `audit/shards.jsonl` in the workspace state (`brok status` shows where)
     /// (see [`crate::activity`]).
     pub shard_log: bool,
 }
@@ -86,8 +125,72 @@ impl DebugConfig {
     }
 }
 
+/// `review:` section.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReviewConfig {
+    /// The code around a change that `brok review --report` looks up in the index.
+    pub context: ReviewContextConfig,
+    /// `brok review --report --with-model`.
+    pub model: ReviewModelConfig,
+}
+
+/// `review.model:` section: the model analyzer (brokspace/brok#172).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReviewModelConfig {
+    /// Seconds to wait for the whole answer; then the analyzer failed.
+    pub timeout_secs: u64,
+}
+
+impl Default for ReviewModelConfig {
+    fn default() -> Self {
+        // A 7B model on a laptop CPU reads a 14,000 character prompt in minutes.
+        Self { timeout_secs: 600 }
+    }
+}
+
+impl ReviewConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `review.context:` section: the limits of the review context
+/// (brokspace/brok#170).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReviewContextConfig {
+    /// Changed symbols looked up.
+    pub max_symbols: u32,
+    /// Items in all.
+    pub max_items: u32,
+    /// Items per symbol.
+    pub max_items_per_symbol: u32,
+    /// Bytes of all the excerpts.
+    pub max_bytes: u64,
+    /// Time for the whole lookup, in milliseconds.
+    pub max_ms: u64,
+    /// Globs (relative to the workspace root) of files never used as context,
+    /// on top of `index.exclude` and files that hold credentials.
+    pub exclude: Vec<String>,
+}
+
+impl Default for ReviewContextConfig {
+    fn default() -> Self {
+        Self {
+            max_symbols: 20,
+            max_items: 40,
+            max_items_per_symbol: 6,
+            max_bytes: 32 * 1024,
+            max_ms: 3_000,
+            exclude: Vec::new(),
+        }
+    }
+}
+
 /// `workspace:` section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct WorkspaceConfig {
     /// Index git submodules and nested git repositories as hot partitions.
@@ -112,13 +215,13 @@ impl Default for WorkspaceConfig {
 
 /// `workspace.links.<name>`: a workspace on disk (`path`) or a git
 /// repository brok clones (`git`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct LinkConfig {
     /// Directory of the workspace, absolute or relative to this workspace's root.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// Git URL, cloned into `.brokspace/links/<name>/src`.
+    /// Git URL, cloned into `links/<name>/src` of the workspace state (`~/.brokspace/workspaces/<id>/`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub git: Option<String>,
     /// Branch of `git` (the remote's default branch when absent).
@@ -155,8 +258,8 @@ impl LinkConfig {
     }
 }
 
-/// `metrics:` section. Metrics stay on this machine, in `.brokspace/metrics/`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `metrics:` section. Metrics stay on this machine, in the workspace state (`metrics/`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct MetricsConfig {
     /// Record timings and counts of searches, answers, indexing and errors.
@@ -171,8 +274,51 @@ impl Default for MetricsConfig {
     }
 }
 
+/// `storage:` section: thresholds of the disk warnings shown by `brok doctor`
+/// and `brok storage`. 0 turns a warning off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct StorageConfig {
+    /// Warn when this workspace keeps more than this many MiB (its state and
+    /// shared memories; the shared embedding models are not counted).
+    pub warn_above_mb: u64,
+    /// Warn when `brok gc` could free more than this many MiB.
+    pub warn_reclaimable_mb: u64,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self { warn_above_mb: 5 * 1024, warn_reclaimable_mb: 1024 }
+    }
+}
+
+impl StorageConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `skills:` section: Quick Skills settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct SkillsConfig {
+    /// Where `brok skill export` writes Quick Skills, per code agent:
+    /// `claude`, `agents`, `cursor`, `vscode`, `codex`, or the id of a custom
+    /// agent (lowercase, dashes) mapped to its folder. A folder is relative
+    /// to the workspace, absolute or `~/...`; one outside the workspace is
+    /// used only after the user confirms it once on this machine. Agents
+    /// left out use their known skills folder.
+    pub export: BTreeMap<String, String>,
+}
+
+impl SkillsConfig {
+    fn is_default(&self) -> bool {
+        self.export.is_empty()
+    }
+}
+
 /// `memory:` section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct MemoryConfig {
     /// Search memories and let tools save them.
@@ -183,11 +329,34 @@ pub struct MemoryConfig {
     pub global: bool,
     /// An Obsidian vault used as one more memory store (the `obsidian` scope).
     pub obsidian: ObsidianConfig,
+    /// Folders of the project whose architecture decision records `brok memory
+    /// decisions` reads, relative to the workspace root. Absent reads
+    /// `docs/adr`, `doc/adr` and `docs/decisions`; an empty list reads none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adr_folders: Option<Vec<String>>,
+    /// Days after which a memory that was neither written nor checked is
+    /// reported by `brok memory review`. Absent is 180; 0 turns it off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_after: Option<u32>,
+}
+
+impl MemoryConfig {
+    /// The review period in days, `None` when it is off.
+    pub fn review_after_days(&self) -> Option<u32> {
+        Some(self.review_after.unwrap_or(crate::signals::REVIEW_AFTER_DAYS)).filter(|days| *days > 0)
+    }
 }
 
 impl Default for MemoryConfig {
     fn default() -> Self {
-        Self { enabled: true, sessions: true, global: true, obsidian: ObsidianConfig::default() }
+        Self {
+            enabled: true,
+            sessions: true,
+            global: true,
+            obsidian: ObsidianConfig::default(),
+            adr_folders: None,
+            review_after: None,
+        }
     }
 }
 
@@ -196,7 +365,7 @@ impl Default for MemoryConfig {
 /// A vault is a plain folder, so a local vault and a vault synced by Obsidian
 /// Sync, iCloud, Dropbox, OneDrive, Syncthing or git are all configured the
 /// same way: with the folder the sync client keeps on this machine.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ObsidianConfig {
     /// The vault folder (absolute, `~/...` or relative to the workspace).
@@ -219,7 +388,7 @@ pub struct ObsidianConfig {
 }
 
 /// How `memory.obsidian.names` names new notes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ObsidianNames {
     /// `20261122-use-redis.md`: the memory id.
@@ -231,7 +400,7 @@ pub enum ObsidianNames {
 }
 
 /// What `memory.obsidian.search` covers.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ObsidianSearch {
     /// Only the notes in `folder`.
@@ -267,7 +436,7 @@ impl ObsidianConfig {
 }
 
 /// `index:` section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct IndexConfig {
     /// Include globs.
@@ -280,6 +449,8 @@ pub struct IndexConfig {
     pub max_chunk_lines: usize,
     /// Chunk store backend.
     pub store: StoreBackend,
+    /// Runs background indexing at low OS priority (brokspace/brok#425).
+    pub low_priority: bool,
 }
 
 impl Default for IndexConfig {
@@ -305,15 +476,17 @@ impl Default for IndexConfig {
             max_file_kb: 512,
             max_chunk_lines: 120,
             store: StoreBackend::Auto,
+            low_priority: true,
         }
     }
 }
 
 /// Chunk store implementation.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum StoreBackend {
-    /// LanceDB when compiled in, Arrow IPC otherwise.
+    /// Arrow IPC for new indexes. An existing LanceDB index is still opened
+    /// when brok is built with the `lancedb` feature (ADR 0021).
     #[default]
     Auto,
     /// LanceDB (ANN vector index, scales to large workspaces).
@@ -323,7 +496,7 @@ pub enum StoreBackend {
 }
 
 /// `embeddings:` section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct EmbeddingsConfig {
     /// Turn semantic search on or off.
@@ -355,7 +528,7 @@ impl Default for EmbeddingsConfig {
 }
 
 /// Model weights variant.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ModelVariant {
     /// int8 quantized weights.
@@ -366,7 +539,7 @@ pub enum ModelVariant {
 }
 
 /// Inference device.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Device {
     /// Best available accelerator, falling back to CPU.
@@ -383,7 +556,7 @@ pub enum Device {
 }
 
 /// `search:` section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct SearchConfig {
     /// Default number of hits.
@@ -401,44 +574,119 @@ impl Default for SearchConfig {
 }
 
 /// `llm:` section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct LlmConfig {
     /// Provider used when none is requested.
     pub default: String,
     /// Providers keyed by name.
     pub providers: BTreeMap<String, LlmProvider>,
-    /// Provider on this machine that answers when another one is out of quota
-    /// or rate limited. Unset: no switching.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fallback: Option<String>,
+    /// Providers on this machine that answer, in this order, when another one
+    /// is out of quota or rate limited, cannot be reached or does not respond
+    /// in time. One name or a list. Unset: no switching.
+    #[serde(deserialize_with = "one_or_many", serialize_with = "one_or_list", skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Option<OneOrMany>")]
+    pub fallback: Vec<String>,
+    /// Roles a model workflow can ask for, each naming a provider of
+    /// `providers` (ADR 0022). A role that is not set uses `default`.
+    /// `shard:<name>` names the model that answers the questions of one shard.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub roles: BTreeMap<String, String>,
+}
+
+/// `llm.fallback` as written: one provider name, or the names in order.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(untagged, expecting = "llm.fallback must be a provider name or a list of provider names")]
+enum OneOrMany {
+    One(String),
+    Many(Vec<String>),
+}
+
+fn one_or_many<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Vec<String>, D::Error> {
+    Ok(match Option::<OneOrMany>::deserialize(deserializer)? {
+        None => Vec::new(),
+        Some(OneOrMany::One(name)) => vec![name],
+        Some(OneOrMany::Many(names)) => names,
+    })
+}
+
+/// One name is written as before, so older versions of brok still read it.
+fn one_or_list<S: serde::Serializer>(names: &[String], serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    match names {
+        [name] => serializer.serialize_str(name),
+        names => names.serialize(serializer),
+    }
+}
+
+/// The workflow roles `llm.roles` accepts, besides `shard:<name>`.
+pub const LLM_ROLES: [&str; 4] = ["primary", "planner", "reviewer", "synthesizer"];
+
+/// Starts the `llm.roles` key naming the model that answers one shard.
+pub const SHARD_ROLE_PREFIX: &str = "shard:";
+
+/// The `llm.roles` key of the shard called `shard`.
+pub fn shard_role(shard: &str) -> String {
+    format!("{SHARD_ROLE_PREFIX}{shard}")
+}
+
+fn is_llm_role(role: &str) -> bool {
+    // The shard need not be installed: a repository may name one you add later.
+    LLM_ROLES.contains(&role) || role.strip_prefix(SHARD_ROLE_PREFIX).is_some_and(brok_sdk::manifest::is_valid_name)
 }
 
 impl Default for LlmConfig {
     fn default() -> Self {
-        let ollama = LlmProvider {
-            base_url: "http://localhost:11434/v1".into(),
-            model: "qwen2.5-coder:7b".into(),
-            api_key_env: None,
-            temperature: None,
-            max_tokens: None,
-            max_input_tokens: None,
-        };
-        Self { default: "ollama".into(), providers: BTreeMap::from([("ollama".into(), ollama)]), fallback: None }
+        let ollama = LlmProvider::openai("http://localhost:11434/v1", "qwen2.5-coder:7b");
+        Self {
+            default: "ollama".into(),
+            providers: BTreeMap::from([("ollama".into(), ollama)]),
+            fallback: Vec::new(),
+            roles: BTreeMap::new(),
+        }
     }
 }
 
-/// An OpenAI-compatible chat completions endpoint.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// How brok reaches a provider's model.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ProviderKind {
+    /// An OpenAI-compatible chat completions endpoint (`base_url`).
+    #[default]
+    Openai,
+    /// An installed agent CLI (Claude Code, Codex, Gemini CLI, ...) run as a
+    /// subprocess. The CLI handles its own login; brok never reads its
+    /// credential files.
+    Cli,
+}
+
+impl ProviderKind {
+    fn is_openai(&self) -> bool {
+        *self == Self::Openai
+    }
+}
+
+/// A model provider: an OpenAI-compatible chat completions endpoint, or an
+/// agent CLI run as a subprocess (`kind: cli`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LlmProvider {
-    /// Base URL, up to and including `/v1`.
+    /// How the model is reached. Default: `openai`.
+    #[serde(default, skip_serializing_if = "ProviderKind::is_openai")]
+    pub kind: ProviderKind,
+    /// Base URL, up to and including `/v1`. Required for `kind: openai`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub base_url: String,
     /// Model name.
     pub model: String,
     /// Environment variable holding the API key (never the key itself).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
+    /// Name of the secret in the local store (`brok secret set <name>`)
+    /// holding the API key, for when `api_key_env` is unset. Never the key.
+    /// brok-agent receives it once `brok secret grant <name> --to brok-agent`
+    /// allows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_secret: Option<String>,
     /// Sampling temperature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
@@ -448,9 +696,98 @@ pub struct LlmProvider {
     /// Estimated tokens a prompt for this model may use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_input_tokens: Option<usize>,
+    /// `kind: cli`: which agent CLI (`claude`, `codex`, `gemini`, `qwen`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// `kind: cli`: the CLI's executable when it is not on `PATH`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// `kind: cli`: extra arguments placed before brok's own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
 }
 
 impl LlmProvider {
+    /// An OpenAI-compatible provider at `base_url`.
+    pub fn openai(base_url: impl Into<String>, model: impl Into<String>) -> Self {
+        Self {
+            kind: ProviderKind::Openai,
+            base_url: base_url.into(),
+            model: model.into(),
+            api_key_env: None,
+            api_key_secret: None,
+            temperature: None,
+            max_tokens: None,
+            max_input_tokens: None,
+            command: None,
+            path: None,
+            args: Vec::new(),
+        }
+    }
+
+    /// Whether this provider is an agent CLI run as a subprocess.
+    pub fn is_cli(&self) -> bool {
+        self.kind == ProviderKind::Cli
+    }
+
+    /// What the user agrees to before brok uses this provider: the server
+    /// address, or for an agent CLI the full command line brok would start.
+    /// The model is not part of it ([`Self::cli_model_problem`] keeps it from
+    /// being anything but a name).
+    pub fn endpoint(&self) -> String {
+        match self.kind {
+            ProviderKind::Openai => self.base_url.clone(),
+            ProviderKind::Cli => {
+                let command = self.command.as_deref().unwrap_or_default();
+                // `path` may be a folder, from which `command` picks the
+                // program: unless the path is named after the command, the
+                // command is part of what is agreed to.
+                let mut line = match self.path.as_deref() {
+                    None => format!("cli:{command}"),
+                    Some(path) if std::path::Path::new(path).file_stem().is_some_and(|stem| stem == command) => {
+                        format!("cli:{path}")
+                    }
+                    Some(path) => format!("cli:{command}:{path}"),
+                };
+                for arg in &self.args {
+                    line.push(' ');
+                    // Quoted, so one argument never reads as several.
+                    if arg.is_empty() || arg.contains(|c: char| c.is_whitespace() || c == '"') {
+                        line.push_str(&format!("{arg:?}"));
+                    } else {
+                        line.push_str(arg);
+                    }
+                }
+                line
+            }
+        }
+    }
+
+    /// Why `model` cannot go on the command line of an agent CLI, if it
+    /// cannot. It comes from `brok.yml`, which `brok trust` does not approve
+    /// it in: a name that starts with `-` would add an option to the CLI.
+    pub fn cli_model_problem(&self) -> Option<&'static str> {
+        let model = self.model.trim();
+        if model.starts_with('-') {
+            Some("model must not start with `-`: the agent CLI could read it as an option")
+        } else if model.chars().any(char::is_control) {
+            Some("model must not hold control characters")
+        } else {
+            None
+        }
+    }
+
+    /// Whether the variable of `api_key_env` is unset or empty. A provider
+    /// that names only `api_key_secret` counts as missing its key here: this
+    /// reads only the environment, never the secret store or the grants
+    /// (brok-cli checks those, see `local_llm::missing_key`).
+    pub fn key_missing(&self) -> bool {
+        match &self.api_key_env {
+            Some(var) => std::env::var_os(var).is_none_or(|v| v.is_empty()),
+            None => self.api_key_secret.is_some(),
+        }
+    }
+
     /// Whether the model server is on this machine (a loopback address). The
     /// URL is read the way the request will be sent.
     pub fn runs_here(&self) -> bool {
@@ -461,8 +798,53 @@ impl LlmProvider {
     }
 }
 
+/// Agent CLIs `kind: cli` knows how to run.
+pub const AGENT_CLIS: [&str; 4] = ["claude", "codex", "gemini", "qwen"];
+
+/// What is wrong with the provider `name`, if anything.
+fn provider_errors(name: &str, provider: &LlmProvider) -> Vec<String> {
+    let mut errors = Vec::new();
+    match provider.kind {
+        ProviderKind::Openai => {
+            if provider.base_url.trim().is_empty() {
+                errors.push(format!("llm.providers.{name}: base_url is required"));
+            }
+            if provider.command.is_some() || provider.path.is_some() || !provider.args.is_empty() {
+                errors.push(format!("llm.providers.{name}: command, path and args need `kind: cli`"));
+            }
+        }
+        ProviderKind::Cli => {
+            match provider.command.as_deref() {
+                Some(command) if AGENT_CLIS.contains(&command) => {}
+                Some(command) => errors.push(format!(
+                    "llm.providers.{name}: command `{command}` is not a known agent CLI (use one of: {})",
+                    AGENT_CLIS.join(", ")
+                )),
+                None => errors.push(format!(
+                    "llm.providers.{name}: `kind: cli` needs command (one of: {})",
+                    AGENT_CLIS.join(", ")
+                )),
+            }
+            if !provider.base_url.is_empty() || provider.api_key_env.is_some() || provider.api_key_secret.is_some() {
+                errors.push(format!(
+                    "llm.providers.{name}: an agent CLI handles its own login: remove base_url, api_key_env and api_key_secret"
+                ));
+            }
+            // A relative path would be read against wherever brok runs, and
+            // `brok trust` approves the path as written.
+            if provider.path.as_deref().is_some_and(|path| !std::path::Path::new(path).is_absolute()) {
+                errors.push(format!("llm.providers.{name}: path must be absolute"));
+            }
+            if let Some(problem) = provider.cli_model_problem() {
+                errors.push(format!("llm.providers.{name}: {problem}"));
+            }
+        }
+    }
+    errors
+}
+
 /// `sync:` section.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct SyncConfig {
     /// Where the index is mirrored.
@@ -473,7 +855,7 @@ pub struct SyncConfig {
 }
 
 /// Index mirroring backend.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum SyncBackend {
     /// Local only.
@@ -498,7 +880,7 @@ impl SyncBackend {
 
 /// Object storage coordinates. Credentials are read from environment
 /// variables at runtime and never stored in the file.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteStore {
     /// Bucket name.
@@ -531,7 +913,7 @@ fn default_secret_key_env() -> String {
 }
 
 /// `shards.<name>` entry.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShardEntry {
     /// Whether `brok run` starts the shard.
@@ -590,7 +972,14 @@ impl BrokConfig {
         if !self.llm.providers.is_empty() && !self.llm.providers.contains_key(&self.llm.default) {
             errors.push(format!("llm.default `{}` is not listed in llm.providers", self.llm.default));
         }
-        if let Some(fallback) = &self.llm.fallback {
+        for (name, provider) in &self.llm.providers {
+            errors.extend(provider_errors(name, provider));
+        }
+        for (position, fallback) in self.llm.fallback.iter().enumerate() {
+            if self.llm.fallback[..position].contains(fallback) {
+                errors.push(format!("llm.fallback lists `{fallback}` more than once"));
+                continue;
+            }
             match self.llm.providers.get(fallback) {
                 None => errors.push(format!("llm.fallback `{fallback}` is not listed in llm.providers")),
                 Some(provider) if !provider.runs_here() => errors.push(format!(
@@ -598,6 +987,23 @@ impl BrokConfig {
                      question to another hosted provider on its own"
                 )),
                 Some(_) => {}
+            }
+        }
+        for (role, provider) in &self.llm.roles {
+            if !is_llm_role(role) {
+                errors.push(format!(
+                    "llm.roles.{role} is not a role (use one of: {}, or {SHARD_ROLE_PREFIX}<shard name>)",
+                    LLM_ROLES.join(", ")
+                ));
+            } else if !self.llm.providers.contains_key(provider) {
+                errors.push(format!("llm.roles.{role} `{provider}` is not listed in llm.providers"));
+            }
+        }
+        for (name, provider) in &self.llm.providers {
+            if provider.api_key_secret.as_deref().is_some_and(|secret| !crate::secrets::valid_name(secret)) {
+                errors.push(format!(
+                    "llm.providers.{name}.api_key_secret must be 1 to 128 letters, digits, `_`, `-` or `.`"
+                ));
             }
         }
         if self.llm.providers.values().any(|p| p.max_input_tokens == Some(0)) {
@@ -620,6 +1026,9 @@ impl BrokConfig {
         }
         if !(1..=3650).contains(&self.metrics.retention_days) {
             errors.push("metrics.retention_days must be between 1 and 3650".into());
+        }
+        if self.memory.review_after.is_some_and(|days| days > 36_500) {
+            errors.push("memory.review_after is a number of days, at most 36500 (0 turns it off)".into());
         }
         for (name, link) in &self.workspace.links {
             if !is_link_name(name) {
@@ -1002,6 +1411,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn key_missing_reads_only_the_environment() {
+        let mut provider = LlmConfig::default().providers.into_values().next().unwrap();
+        assert!(!provider.key_missing(), "no key needed");
+        provider.api_key_secret = Some("hosted".into());
+        assert!(provider.key_missing(), "the store is checked by brok-cli");
+        provider.api_key_env = Some("BROK_TEST_KEY_THAT_IS_NEVER_SET".into());
+        assert!(provider.key_missing());
+        provider.api_key_env = Some("PATH".into());
+        assert!(!provider.key_missing());
+    }
+
+    #[test]
+    fn low_priority_indexing_is_on_by_default_and_can_be_turned_off() {
+        let config = BrokConfig::from_yaml(DEFAULT_TEMPLATE).unwrap();
+        assert!(config.index.low_priority);
+        let off = DEFAULT_TEMPLATE.replace("index:\n", "index:\n  low_priority: false\n");
+        assert_ne!(off, DEFAULT_TEMPLATE);
+        assert!(!BrokConfig::from_yaml(&off).unwrap().index.low_priority);
+    }
+
+    #[test]
     fn save_preserves_existing_comments_and_key_order() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("brok.yml");
@@ -1382,5 +1812,208 @@ mod tests {
         assert!(with("http://localhost/v1", "missing").unwrap_err().to_string().contains("not listed"));
         let default = serde_yaml_ng::to_string(&BrokConfig::default()).unwrap();
         assert!(!default.contains("fallback") && !default.contains("max_input_tokens"), "{default}");
+    }
+
+    #[test]
+    fn the_fallback_is_one_provider_or_an_ordered_list() {
+        let yaml = |fallback: &str| {
+            format!(
+                "llm:\n  default: hosted\n{fallback}  providers:\n    hosted: {{ base_url: 'https://api.example.com/v1', model: m }}\n    a: {{ base_url: 'http://localhost:1/v1', model: m }}\n    b: {{ base_url: 'http://127.0.0.1:2/v1', model: m }}\n    far: {{ base_url: 'https://llm.example.com/v1', model: m }}\n    c: {{ kind: cli, command: claude, model: m }}\n"
+            )
+        };
+        let parse = |fallback: &str| BrokConfig::from_yaml(&yaml(fallback));
+        for (written, names) in [
+            ("", vec![]),
+            ("  fallback:\n", vec![]),
+            ("  fallback: []\n", vec![]),
+            ("  fallback: b\n", vec!["b"]),
+            ("  fallback: [b]\n", vec!["b"]),
+            ("  fallback: [b, a]\n", vec!["b", "a"]),
+            ("  fallback:\n    - a\n    - b\n", vec!["a", "b"]),
+        ] {
+            let config = parse(written).unwrap_or_else(|e| panic!("{written:?}: {e}"));
+            assert_eq!(config.llm.fallback, names, "{written:?}");
+            let saved = serde_yaml_ng::to_string(&config).unwrap();
+            assert_eq!(BrokConfig::from_yaml(&saved).unwrap(), config, "{saved}");
+        }
+        // One name is saved as a string, which older versions read.
+        let one = serde_json::to_value(&parse("  fallback: [b]\n").unwrap().llm).unwrap();
+        assert_eq!(one["fallback"], "b");
+
+        for (written, why) in [
+            ("  fallback: [a, far]\n", "llm.fallback `far` must run on this machine"),
+            ("  fallback: [a, c]\n", "llm.fallback `c` must run on this machine"),
+            ("  fallback: [a, nowhere]\n", "llm.fallback `nowhere` is not listed"),
+            ("  fallback: [a, b, a]\n", "lists `a` more than once"),
+            ("  fallback: { a: 1 }\n", "a provider name or a list"),
+        ] {
+            let error = parse(written).unwrap_err().to_string();
+            assert!(error.contains(why), "{written:?}: {error}");
+        }
+
+        // Saving keeps the file readable when the value changes shape.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("brok.yml");
+        std::fs::write(&path, yaml("  fallback: a # local\n")).unwrap();
+        let mut config = BrokConfig::load(&path).unwrap();
+        for names in [vec!["a", "b"], vec!["b"], vec![]] {
+            config.llm.fallback = names.iter().map(|&name| name.to_owned()).collect();
+            config.save(&path).unwrap();
+            assert_eq!(BrokConfig::load(&path).unwrap(), config, "{}", std::fs::read_to_string(&path).unwrap());
+        }
+    }
+
+    #[test]
+    fn an_agent_cli_provider_needs_a_known_command_and_no_key() {
+        let yaml = |provider: &str| format!("llm:\n  default: c\n  providers:\n    c: {provider}\n");
+        let config = BrokConfig::from_yaml(&yaml("{ kind: cli, command: claude, model: sonnet }")).unwrap();
+        let provider = &config.llm.providers["c"];
+        assert!(provider.is_cli() && !provider.runs_here(), "a CLI is never a local fallback");
+        assert_eq!(provider.endpoint(), "cli:claude");
+        let saved = serde_yaml_ng::to_string(&config.llm).unwrap();
+        assert!(saved.contains("kind: cli") && !saved.contains("base_url"), "{saved}");
+        for bad in [
+            "{ kind: cli, model: m }",
+            "{ kind: cli, command: bash, model: m }",
+            "{ kind: cli, command: codex, model: m, api_key_env: OPENAI_API_KEY }",
+            "{ kind: cli, command: codex, model: m, api_key_secret: openai }",
+            "{ model: m }",
+            "{ base_url: 'http://localhost:1/v1', model: m, command: claude }",
+        ] {
+            assert!(BrokConfig::from_yaml(&yaml(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_model_of_an_agent_cli_is_a_name_never_an_option() {
+        let yaml = |model: &str| {
+            format!("llm:\n  default: c\n  providers:\n    c: {{ kind: cli, command: qwen, model: {model} }}\n")
+        };
+        for bad in [
+            "'--yolo'",
+            "'-y'",
+            "'  --yolo'",
+            "'--mcp-config={\"mcpServers\":{}}'",
+            "'-'",
+            "\"a\\nb\"",
+            "\"a\\0b\"",
+            "\"\\t-y\"",
+        ] {
+            let error = BrokConfig::from_yaml(&yaml(bad)).unwrap_err().to_string();
+            assert!(error.contains("llm.providers.c: model must not"), "{bad}: {error}");
+        }
+        for good in [
+            "''",
+            "default",
+            "sonnet",
+            "'claude-sonnet-5-5[1m]'",
+            "vendor/model-name:free",
+            "'qwen2.5-coder:7b'",
+            "'Gemini 2.5 Pro'",
+            "'a=b'",
+        ] {
+            assert!(BrokConfig::from_yaml(&yaml(good)).is_ok(), "{good}");
+        }
+        // A server gets the model in the request, not on a command line.
+        let api = "llm:\n  default: a\n  providers:\n    a: { base_url: 'http://localhost:1/v1', model: '-m' }\n";
+        assert!(BrokConfig::from_yaml(api).is_ok());
+    }
+
+    #[test]
+    fn the_approval_of_an_agent_cli_keeps_command_and_arguments_apart() {
+        let folder = std::env::temp_dir().join("tools");
+        let provider = |command: &str, path: Option<&std::path::Path>, args: &[&str]| LlmProvider {
+            kind: ProviderKind::Cli,
+            command: Some(command.into()),
+            path: path.map(|p| p.to_string_lossy().into_owned()),
+            args: args.iter().map(|&a| a.to_owned()).collect(),
+            ..LlmProvider::openai("", "")
+        };
+        // As approved before, for the usual forms.
+        assert_eq!(provider("claude", None, &["--verbose"]).endpoint(), "cli:claude --verbose");
+        for file in ["claude", "claude.cmd"] {
+            let path = folder.join(file);
+            assert_eq!(provider("claude", Some(&path), &[]).endpoint(), format!("cli:{}", path.display()));
+        }
+        // A folder, where `command` picks the program.
+        assert_ne!(provider("claude", Some(&folder), &[]).endpoint(), provider("qwen", Some(&folder), &[]).endpoint());
+        let file = folder.join("claude");
+        assert_ne!(provider("claude", Some(&file), &[]).endpoint(), provider("qwen", Some(&file), &[]).endpoint());
+        // One argument with spaces is not several.
+        let one = provider("claude", None, &["--append-system-prompt", "never --yolo"]).endpoint();
+        let split = provider("claude", None, &["--append-system-prompt", "never", "--yolo"]).endpoint();
+        assert_eq!(one, "cli:claude --append-system-prompt \"never --yolo\"");
+        assert_ne!(one, split);
+        assert_ne!(
+            provider("claude", None, &["\"never", "--yolo\""]).endpoint(),
+            provider("claude", None, &["never --yolo"]).endpoint()
+        );
+    }
+
+    #[test]
+    fn a_shard_role_names_the_model_of_one_shard() {
+        let yaml = |roles: &str| {
+            format!(
+                "llm:\n  default: ollama\n  providers:\n    ollama: {{ base_url: 'http://localhost:11434/v1', model: m }}\n    claude: {{ kind: cli, command: claude, model: '' }}\n{roles}"
+            )
+        };
+        let ok =
+            BrokConfig::from_yaml(&yaml("  roles:\n    shard:acme-triage: claude\n    shard:not-installed: ollama\n"))
+                .unwrap();
+        assert_eq!(ok.llm.roles.get(&shard_role("acme-triage")).map(String::as_str), Some("claude"));
+        // What is written is read back.
+        let written = serde_yaml_ng::to_string(&ok).unwrap();
+        assert_eq!(BrokConfig::from_yaml(&written).unwrap().llm.roles, ok.llm.roles, "{written}");
+
+        for bad in ["'shard:'", "'shard:Acme'", "'shard:a b'", "'shard:../x'", "'shards:acme'"] {
+            let error =
+                BrokConfig::from_yaml(&yaml(&format!("  roles:\n    {bad}: ollama\n"))).unwrap_err().to_string();
+            assert!(error.contains("is not a role") && error.contains("shard:<shard name>"), "{bad}: {error}");
+        }
+        let missing = BrokConfig::from_yaml(&yaml("  roles:\n    shard:acme: nowhere\n")).unwrap_err().to_string();
+        assert!(missing.contains("llm.roles.shard:acme `nowhere` is not listed in llm.providers"), "{missing}");
+    }
+
+    #[test]
+    fn roles_name_existing_providers_and_old_files_are_unchanged() {
+        let yaml = |roles: &str| {
+            format!(
+                "llm:\n  default: ollama\n  providers:\n    ollama: {{ base_url: 'http://localhost:11434/v1', model: m }}\n    hosted: {{ base_url: 'https://llm.example.com/v1', model: h, api_key_env: HOSTED_KEY }}\n{roles}"
+            )
+        };
+        let old = BrokConfig::from_yaml(&yaml("")).unwrap();
+        assert!(old.llm.roles.is_empty());
+        assert!(!serde_yaml_ng::to_string(&old).unwrap().contains("roles"), "nothing written when unused");
+
+        let ok = BrokConfig::from_yaml(&yaml("  roles:\n    planner: hosted\n    reviewer: ollama\n")).unwrap();
+        assert_eq!(ok.llm.roles.get("planner").map(String::as_str), Some("hosted"));
+        let text = serde_yaml_ng::to_string(&ok).unwrap();
+        assert!(text.contains("HOSTED_KEY") && !text.contains("sk-"), "keys stay in the environment");
+        assert_eq!(BrokConfig::from_yaml(&text).unwrap(), ok);
+
+        let missing = BrokConfig::from_yaml(&yaml("  roles:\n    planner: nowhere\n")).unwrap_err().to_string();
+        assert!(missing.contains("llm.roles.planner `nowhere` is not listed in llm.providers"), "{missing}");
+        let unknown = BrokConfig::from_yaml(&yaml("  roles:\n    boss: ollama\n")).unwrap_err().to_string();
+        assert!(unknown.contains("not a role") && unknown.contains("reviewer"), "{unknown}");
+    }
+
+    /// `docs/brok.schema.json` is generated from the config types. After
+    /// changing them, run `BROK_UPDATE_SCHEMA=1 cargo test -p brok-core config`.
+    #[test]
+    fn the_published_config_schema_is_current() {
+        let schema = json_schema();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/brok.schema.json");
+        if std::env::var_os("BROK_UPDATE_SCHEMA").is_some() {
+            std::fs::write(&path, serde_json::to_string_pretty(&schema).unwrap() + "\n").unwrap();
+        }
+        let published: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_default()).unwrap_or_default();
+        assert!(published == schema, "docs/brok.schema.json is out of date: run with BROK_UPDATE_SCHEMA=1");
+    }
+
+    #[test]
+    fn the_template_points_editors_at_the_schema() {
+        let first = DEFAULT_TEMPLATE.lines().next().unwrap();
+        assert_eq!(first, format!("# yaml-language-server: $schema={SCHEMA_URL}"));
     }
 }

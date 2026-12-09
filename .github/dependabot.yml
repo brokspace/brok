@@ -13,6 +13,10 @@ updates:
       # arrow must match the version lancedb is built on; it moves with lancedb.
       - dependency-name: "arrow*"
         update-types: ["version-update:semver-major"]
+      # Wasmtime stays on a long-term support line that builds with the MSRV
+      # (ADR 0025); patch releases carry its security fixes.
+      - dependency-name: "wasmtime*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

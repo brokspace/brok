@@ -84,7 +84,7 @@ public class Main {
         }
     }
 
-    /** stdout and stderr both end up in .brokspace/logs/<name>.log. */
+    /** stdout and stderr both end up in logs/<name>.log in the workspace state. */
     static void log(String message) {
         System.err.println(message);
     }

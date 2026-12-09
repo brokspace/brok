@@ -3,25 +3,66 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # A dry run, to prove a change to the release before it ships: it builds and
+  # packages every platform the same way, and publishes nothing.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/build-linux-compat.sh
+      - scripts/glibc-compat.c
+      - scripts/package-deb.sh
+      - scripts/third-party-notices.py
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
+  # Releases build with this Rust, not with the `stable` of the day. Moving it
+  # is a pull request, which runs the dry run above.
+  RUST_TOOLCHAIN: "1.100.1"
 
+# The inputs of a build are pinned: the tagged commit, its Cargo.lock
+# (`--locked`, with brok-sdk as published on crates.io), the Rust above and the
+# actions by commit. The runner images and their C compilers are not.
 # crates.io is published by publish-crates.yml, which is triggered by the same tag.
 jobs:
   create-release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Create draft release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --generate-notes --title "$GITHUB_REF_NAME"
 
+  # One file for all platforms: a release asset, and part of the .deb.
+  notices:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Write the third-party notices
+        run: python3 -I scripts/third-party-notices.py --out THIRD-PARTY-NOTICES.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: third-party-notices
+          path: THIRD-PARTY-NOTICES.txt
+          if-no-files-found: error
+
   build:
-    needs: create-release
+    needs: [create-release, notices]
     name: ${{ matrix.platform }}
     strategy:
       fail-fast: false
@@ -37,7 +78,7 @@ jobs:
           - { platform: linux-aarch64, os: ubuntu-24.04-arm, max_glibc: "2.39", deb_arch: arm64, deb_min_glibc: "2.39", deb_depends: "libgcc-s1, libstdc++6, libssl3t64 | libssl3", target: aarch64-unknown-linux-gnu }
           - { platform: macos-aarch64, os: macos-latest, target: aarch64-apple-darwin }
           # ONNX Runtime ships no prebuilt binaries for Intel Macs: text search there.
-          - { platform: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin, features: "--no-default-features --features ast,lancedb" }
+          - { platform: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin, features: "--no-default-features --features ast,wasm" }
           - { platform: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, ext: .exe }
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
@@ -75,29 +116,14 @@ jobs:
           echo "deb [arch=amd64 signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gh
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: brok
-      - uses: actions/checkout@v7
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
-          repository: brokspace/brok-sdk
-          path: brok-sdk
-      - name: Use the brok-sdk checkout
-        shell: bash
-        run: |
-          mkdir -p .cargo
-          echo '[patch.crates-io]' > .cargo/config.toml
-          echo 'brok-sdk = { path = "brok-sdk" }' >> .cargo/config.toml
-      - uses: dtolnay/rust-toolchain@stable
-        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: ${{ matrix.target }}
-      - uses: arduino/setup-protoc@v3
-        with:
-          repo-token: ${{ github.token }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: brok
-          key: ${{ matrix.target }}
       # Prebuilt ONNX Runtime objects call `__isPlatformVersionAtLeast`, which
       # lives in clang's compiler runtime; rustc links with -nodefaultlibs.
       - name: Link the clang runtime (macOS)
@@ -107,12 +133,12 @@ jobs:
         if: ${{ !matrix.container }}
         working-directory: brok
         shell: bash
-        run: cargo build --release -p brok-cli --target ${{ matrix.target }} ${{ matrix.features }}
+        run: cargo build --locked --release -p brok-cli --target ${{ matrix.target }} ${{ matrix.features }}
       - name: Build (portable Linux)
         if: matrix.container
         working-directory: brok
         shell: bash
-        run: scripts/build-linux-compat.sh
+        run: scripts/build-linux-compat.sh --locked
       # Fails the release if the binary needs a newer glibc than promised, and,
       # where the build is portable (static_libs), a libssl or libstdc++ the
       # machine may not have.
@@ -141,18 +167,28 @@ jobs:
           if command -v sha256sum >/dev/null; then sha256sum "$asset" | cut -d' ' -f1 > "$asset.sha256";
           else shasum -a 256 "$asset" | cut -d' ' -f1 > "$asset.sha256"; fi
           echo "ASSET=$asset" >> "$GITHUB_ENV"
+      - name: Get the third-party notices
+        if: startsWith(matrix.platform, 'linux-')
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: third-party-notices
+          path: brok
       - name: Build Debian package
         if: startsWith(matrix.platform, 'linux-')
         working-directory: brok
         shell: bash
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          scripts/package-deb.sh brok "$version" "${{ matrix.deb_arch }}" "$ASSET" "libc6 (>= ${{ matrix.deb_min_glibc }}), ${{ matrix.deb_depends }}"
-          echo "DEB_ASSET=brok_${version}_${{ matrix.deb_arch }}.deb" >> "$GITHUB_ENV"
+          # A dry run has no tag to take the version from.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; else version="0.0.0~dryrun"; fi
+          scripts/package-deb.sh brok "$version" "${{ matrix.deb_arch }}" "$ASSET" "libc6 (>= ${{ matrix.deb_min_glibc }}), ${{ matrix.deb_depends }}" THIRD-PARTY-NOTICES.txt
+          deb="brok_${version}_${{ matrix.deb_arch }}.deb"
+          dpkg-deb --contents "$deb"
+          echo "DEB_ASSET=$deb" >> "$GITHUB_ENV"
       # Lets anyone check, with `gh attestation verify`, that a file was built
       # by this workflow from the tagged commit. Only Linux builds have a .deb.
       - name: Attest the build's provenance
-        uses: actions/attest-build-provenance@v4
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             brok/brok-${{ matrix.platform }}${{ matrix.ext }}
@@ -166,15 +202,102 @@ jobs:
           assets=("$ASSET" "$ASSET.sha256")
           # Linux jobs also upload the .deb built above.
           if [ -n "${DEB_ASSET:-}" ]; then assets+=("$DEB_ASSET"); fi
+          # The notices cover every platform: one job uploads them.
+          if [ "${{ matrix.platform }}" = linux-x86_64 ]; then assets+=(THIRD-PARTY-NOTICES.txt); fi
+          ls -l "${assets[@]}"
+          if [ "$GITHUB_EVENT_NAME" != push ]; then echo "Dry run: nothing is uploaded."; exit 0; fi
           gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
 
   # Assets are uploaded to a draft; publish only when every platform built,
   # so `releases/latest/download/...` (used by the installers) never breaks.
   publish:
     needs: build
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+  # Opens a PR into staging that moves the brok pin of the PR review workflows
+  # (BROK_VERSION, BROK_SHA256) to this release. The hash is computed here from
+  # the published brok-linux-x86_64, the file those workflows download, after
+  # checking its build provenance; the .sha256 sidecar is not trusted for it.
+  # It runs in this workflow, not on `release: published`: the release is
+  # published with GITHUB_TOKEN, whose events start no workflows.
+  bump-review-pin:
+    needs: publish
+    # Stable releases only: a prerelease must not become the reviewer.
+    if: ${{ github.event_name == 'push' && !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      HAS_BOT: ${{ secrets.BROKSPACE_BOT_KEY != '' }}
+    steps:
+      # A PR opened with GITHUB_TOKEN starts no CI, so the brokspace-bot app
+      # (the one Promote uses) opens it when its secrets are available.
+      - name: Bot token
+        id: bot
+        if: env.HAS_BOT == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.BROKSPACE_BOT_ID }}
+          private-key: ${{ secrets.BROKSPACE_BOT_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: staging
+          token: ${{ steps.bot.outputs.token || github.token }}
+      - name: Hash the published Linux x86_64 binary
+        id: hash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/pin"
+          mkdir -p "$dir"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern brok-linux-x86_64 --dir "$dir"
+          gh attestation verify "$dir/brok-linux-x86_64" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "refs/tags/$GITHUB_REF_NAME"
+          sha="$(sha256sum "$dir/brok-linux-x86_64" | cut -d' ' -f1)"
+          echo "sha256 of brok-linux-x86_64 $GITHUB_REF_NAME: $sha"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+      - name: Open the pin PR
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token || github.token }}
+          SHA256: ${{ steps.hash.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          changed="$(scripts/bump-review-pin.sh "$GITHUB_REF_NAME" "$SHA256")"
+          if [ -z "$changed" ]; then echo "The pin is already $GITHUB_REF_NAME."; exit 0; fi
+          branch="ci/review-pin-$GITHUB_REF_NAME"
+          if [ "$HAS_BOT" = "true" ]; then
+            name="${{ steps.bot.outputs.app-slug }}[bot]"
+          else
+            name="github-actions[bot]"
+          fi
+          git config user.name "$name"
+          git config user.email "${name}@users.noreply.github.com"
+          git switch -c "$branch"
+          # shellcheck disable=SC2086
+          git add $changed
+          git commit -m "ci(review): pin brok $GITHUB_REF_NAME in the PR review workflows"
+          git push --force origin "$branch"
+          if [ -n "$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json number --jq '.[]')" ]; then
+            echo "The PR for $branch is already open."; exit 0
+          fi
+          body="Moves \`BROK_VERSION\` and \`BROK_SHA256\` to $GITHUB_REF_NAME in: $(echo $changed | tr ' ' ',').
+
+          SHA-256 of \`brok-linux-x86_64\`, computed by the Release workflow from the published file after \`gh attestation verify\`: \`$SHA256\`. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if [ "$HAS_BOT" != "true" ]; then
+            body="$body
+
+          Opened with GITHUB_TOKEN, so CI did not start: close and reopen this PR, or push an empty commit, to run it."
+          fi
+          gh pr create --repo "$GITHUB_REPOSITORY" --base staging --head "$branch" \
+            --title "ci(review): pin brok $GITHUB_REF_NAME in the PR review workflows" --body "$body"

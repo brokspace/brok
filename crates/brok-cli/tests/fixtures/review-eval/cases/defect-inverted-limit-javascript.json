@@ -1,0 +1,68 @@
+{
+ "id": "defect-inverted-limit-javascript",
+ "description": "A rate limiter whose comparison is reversed.",
+ "languages": [
+  "javascript"
+ ],
+ "tags": [
+  "defect",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "src/limit.js": [
+   "const LIMIT = 100;",
+   "",
+   "function count(store, key) {",
+   "  return store.get(key) || 0;",
+   "}",
+   "",
+   "module.exports = { LIMIT, count };"
+  ],
+  "test/limit.test.js": [
+   "test('count', () => {});"
+  ]
+ },
+ "head": {
+  "src/limit.js": [
+   "const LIMIT = 100;",
+   "",
+   "function count(store, key) {",
+   "  return store.get(key) || 0;",
+   "}",
+   "",
+   "// Rejects a client once it made LIMIT requests.",
+   "function allow(store, key) {",
+   "  const n = count(store, key);",
+   "  if (n < LIMIT) {",
+   "    return false;",
+   "  }",
+   "  store.set(key, n + 1);",
+   "  return true;",
+   "}",
+   "",
+   "module.exports = { LIMIT, count, allow };"
+  ],
+  "test/limit.test.js": [
+   "test('count', () => {});",
+   "test('allow', () => {});"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "hypotheses": [
+   {
+    "id": "inverted-condition",
+    "path": "src/limit.js",
+    "lines": [
+     10,
+     11
+    ],
+    "category": "correctness",
+    "description": "Inverted: clients under the limit are refused and those over it are let through."
+   }
+  ]
+ }
+}

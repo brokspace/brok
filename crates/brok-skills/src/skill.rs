@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
+use brok_core::fsutil::{read_dir_without_links, refuse_link};
 use include_dir::Dir;
 use serde::Deserialize;
 
@@ -92,16 +93,20 @@ impl Skill {
         })
     }
 
-    /// Loads a skill from a folder on disk.
+    /// Loads a skill from a folder on disk. A `SKILL.md` that is a link is
+    /// refused; whether the folder itself may be one is the caller's rule.
     pub fn load(dir: &Path, source: SkillSource) -> Result<Self> {
         let folder = dir.file_name().and_then(|n| n.to_str()).context("invalid skill folder")?;
+        refuse_link(&dir.join(SKILL_FILE))?;
         let text = std::fs::read_to_string(dir.join(SKILL_FILE))
             .with_context(|| format!("reading {}", dir.join(SKILL_FILE).display()))?;
         Self::parse(folder, &text, source, Files::Disk(dir.to_path_buf()))
             .with_context(|| format!("in {}", dir.display()))
     }
 
-    /// Every file of the skill as (relative path with `/`, bytes).
+    /// Every file of the skill as (relative path with `/`, bytes). A link in
+    /// the folder is an error, so neither an export nor a model gets what it
+    /// points to.
     pub fn files(&self) -> Result<Vec<(String, Vec<u8>)>> {
         let mut out = Vec::new();
         match &self.files {
@@ -182,12 +187,11 @@ fn collect_embedded(dir: &Dir<'_>, root: &Path, out: &mut Vec<(String, Vec<u8>)>
 }
 
 fn collect_disk(dir: &Path, root: &Path, out: &mut Vec<(String, Vec<u8>)>) -> Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.file_name().and_then(|n| n.to_str()) == Some(crate::MANAGED_MARKER) {
+    for (path, is_dir) in read_dir_without_links(dir)? {
+        if matches!(path.file_name().and_then(|n| n.to_str()), Some(crate::MANAGED_MARKER | crate::SOURCE_MARKER)) {
             continue;
         }
-        if path.is_dir() {
+        if is_dir {
             collect_disk(&path, root, out)?;
         } else {
             let rel = path.strip_prefix(root).unwrap_or(&path);

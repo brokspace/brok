@@ -11,7 +11,7 @@ crates/
   brok-core/    workspace discovery, .brokspace/ layout, brok.yml, partitions, git helpers
   brok-bus/     local event bus: listener, sessions, router actor, token auth and topic ACLs
   brok-index/   chunking (tree-sitter), Arrow schema, BM25, stores, embeddings, hybrid search
-  brok-shard/   shard registry, installer, sandbox environment, supervisor
+  brok-shard/   shard registry, installer, sandbox environment, supervisor, confinement of verify steps
   brok-cli/     the `brok` binary, one module per subcommand (src/cmd/)
   brok-bench/   developer tool (not published): reproducible resource benchmarks, see docs/benchmarks.md
 skills/         built-in Agent Skills (SKILL.md), embedded in the binary
@@ -31,7 +31,8 @@ Brokspace is a polyrepo. `brok-sdk` is consumed from crates.io; for local develo
 ```sh
 ./scripts/bootstrap.sh            # Windows: .\scripts\bootstrap.ps1 (clones siblings, writes ../.cargo/config.toml)
 cargo test --no-default-features  # pure-Rust build: text chunking, Arrow store, BM25. Always works.
-cargo test                        # default features: tree-sitter, LanceDB, ONNX Runtime (needs a C compiler + protoc)
+cargo test                        # default features: tree-sitter, ONNX Runtime (needs a C compiler)
+cargo test --features lancedb     # also the LanceDB store (needs protoc)
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 ```

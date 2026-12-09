@@ -6,12 +6,34 @@ use std::process::Command;
 
 use serde_json::Value;
 
+#[cfg(unix)]
+#[path = "support/script.rs"]
+mod script;
+
+/// The Brokspace home every test brok uses (`.cargo/config.toml` points it into
+/// `target/`), so the machine-local state of the test workspaces never reaches
+/// the user's own. The test process itself uses the same one.
+fn home() -> &'static Path {
+    static HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        std::env::var_os("BROKSPACE_HOME").map_or_else(|| tempfile::tempdir().unwrap().keep(), std::path::PathBuf::from)
+    })
+}
+
+/// Where brok keeps the machine-local state (index, members, logs) of the
+/// workspace at `root`: its folder under the Brokspace home.
+fn state(root: &Path) -> std::path::PathBuf {
+    let id = std::fs::read_to_string(root.join(".brokspace/id")).expect("the workspace has an id");
+    home().join("workspaces").join(id.trim())
+}
+
 fn brok(dir: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_brok"))
         .args(args)
         .current_dir(dir)
         // Keep the test away from the user's models and defaults.
         .env("BROK_MODELS_DIR", dir.join(".models"))
+        .env("BROKSPACE_HOME", home())
         .env("BROK_CONFIG_DIR", dir.join(".config"))
         .env("NO_COLOR", "1")
         .output()
@@ -96,7 +118,7 @@ fn text_only_search_does_not_ask_to_enable_what_is_enabled() {
 fn status_reports_an_index_it_cannot_read() {
     let dir = tempfile::tempdir().unwrap();
     workspace_with(dir.path(), "main.rs", "fn main() {}\n");
-    damage(&dir.path().join(".brokspace/databases/cold"));
+    damage(&state(dir.path()).join("databases/cold"));
     let status = json(&brok(dir.path(), &["status", "--json"]));
     assert_eq!(status["readiness"]["text_search"]["state"], "unreadable", "{status}");
     assert_eq!(status["readiness"]["next_action"]["command"], "brok index --rebuild");
@@ -110,6 +132,188 @@ fn workspace_with(dir: &Path, file: &str, body: &str) {
     assert!(init.status.success(), "init failed: {}", String::from_utf8_lossy(&init.stderr));
     let index = brok(dir, &["index"]);
     assert!(index.status.success(), "index failed: {}", String::from_utf8_lossy(&index.stderr));
+}
+
+/// What a repository's shard and skills say reaches the terminal as text:
+/// nothing in it can move the cursor, erase a line or reorder one.
+#[test]
+fn shard_and_skill_text_cannot_drive_the_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    workspace_with(&ws, "a.rs", "fn main() {}\n");
+    let shard = state(&ws).join("shards/probe");
+    std::fs::create_dir_all(&shard).unwrap();
+    // Escape, 8-bit CSI, a carriage return and a right-to-left override.
+    let hostile = "x\u{1b}[1A\u{1b}[2K\u{9b}2J\r\u{202e}y";
+    let manifest = serde_json::json!({
+        "name": "probe", "version": "0.1.0", "description": hostile, "entrypoint": "probe", "skills": ["skills"],
+        "permissions": { "filesystem": { "read": [hostile] }, "process": [hostile] }
+    });
+    std::fs::write(shard.join("shard.json"), manifest.to_string()).unwrap();
+    std::fs::write(shard.join("probe"), "").unwrap();
+    std::fs::write(shard.join("probe.exe"), "").unwrap();
+    // YAML escapes put the characters into the description, the body holds them raw.
+    let skill = format!(
+        "---\nname: loud\ndescription: \"x\\e[2K\\ry\\u202e\"\n---\n\n{hostile}\n\nSee [x](missing-{}.md).\n",
+        "%1B%5B2K"
+    );
+    let source = dir.path().join("source");
+    for at in [shard.join("skills/loud"), source.join("skills/loud")] {
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join("SKILL.md"), &skill).unwrap();
+    }
+
+    let source = source.to_str().unwrap();
+    let commands: [&[&str]; 11] = [
+        &["trust"],
+        &["shard", "list"],
+        &["shard", "info", "probe"],
+        &["skill", "list"],
+        &["skill", "list", "--json"],
+        &["skill", "show", "loud"],
+        &["skill", "import", source, "--json"],
+        &["skill", "import", source, "--all", "--yes"],
+        &["status"],
+        &["status", "--json"],
+        &["workspace", "export"],
+    ];
+    for args in commands {
+        let output = brok(&ws, args);
+        let said = String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
+        let raw: Vec<_> =
+            said.chars().filter(|&c| (c.is_control() && c != '\n' && c != '\t') || c == '\u{202e}').collect();
+        assert!(raw.is_empty(), "{args:?} printed {raw:?}:\n{said:?}");
+    }
+    // Nothing is hidden either: the user sees that the characters are there.
+    let trust = String::from_utf8_lossy(&brok(&ws, &["trust"]).stdout).into_owned();
+    assert!(trust.contains("run programs:    x\\u{1b}[1A\\u{1b}[2K"), "{trust}");
+}
+
+/// A repository's memories reach the terminal as text too, from every command
+/// that shows them.
+#[test]
+fn memory_text_cannot_drive_the_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    workspace_with(&ws, "a.rs", "fn main() {}\n");
+    let shared = ws.join(".brokspace-memory");
+    std::fs::create_dir_all(&shared).unwrap();
+    // YAML escapes put the characters into the properties, the body holds them raw.
+    let yaml = "zebra\\e[1A\\e[2K\\x9b2J\\r\\u202e";
+    let raw = "zebra \u{1b}[2K\u{9b}1A\rgone\u{202e} \u{7f}";
+    let front = format!("---\ntitle: \"{yaml}\\nfake\"\ntags: [\"{yaml}\"]\nupdated: \"{yaml}\"\n---\n\n{raw}\n");
+    std::fs::write(shared.join("loud.md"), front).unwrap();
+    // Windows refuses these characters in a file name.
+    #[cfg(unix)]
+    std::fs::write(shared.join("name\u{1b}[2K\u{202e}.md"), format!("# {raw}\n")).unwrap();
+    assert!(brok(&ws, &["index"]).status.success());
+
+    let said_by = |args: &[&str]| {
+        let output = brok(&ws, args);
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        let said = String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
+        let bad: Vec<_> =
+            said.chars().filter(|&c| (c.is_control() && c != '\n' && c != '\t') || c == '\u{202e}').collect();
+        assert!(bad.is_empty(), "{args:?} printed {bad:?}:\n{said:?}");
+        said
+    };
+    let list = said_by(&["memory", "list"]);
+    assert!(list.contains("zebra\\u{1b}[1A"), "shown, not hidden: {list}");
+    assert!(!list.lines().any(|line| line.starts_with("fake")), "a title stays on its line: {list}");
+    let shown = said_by(&["memory", "show", "loud"]);
+    assert!(shown.contains("#zebra\\u{1b}[1A") && shown.contains("\\u{9b}1A\\u{d}gone"), "{shown}");
+    said_by(&["memory", "search", "zebra"]);
+    said_by(&["search", "zebra"]);
+    said_by(&["search", "zebra", "--full"]);
+    assert!(said_by(&["workspace", "export"]).contains("zebra"));
+    said_by(&["workspace", "export", "--format", "json"]);
+    // `--json` stays lossless: the same values, written as `\uXXXX`.
+    for args in [
+        &["memory", "list", "--json"][..],
+        &["memory", "show", "loud", "--json"],
+        &["memory", "search", "zebra", "--json"],
+        &["search", "zebra", "--json"],
+    ] {
+        let value: Value = serde_json::from_str(&said_by(args)).expect("one JSON document");
+        assert!(value.to_string().contains('\u{202e}'), "{args:?}: {value}");
+    }
+    said_by(&["memory", "add", "mine\u{1b}[2K\nfake", "--id", "mine"]);
+    said_by(&["memory", "add", "mine\u{1b}[2K", "--id", "mine", "--json"]);
+    said_by(&["memory", "forget", "mine"]);
+    let forgot = said_by(&["memory", "forget", "loud"]);
+    assert!(!forgot.lines().any(|line| line.starts_with("fake")), "{forgot}");
+}
+
+/// A repository that arrives with a shard and its own server for the user's key.
+#[test]
+fn what_a_repository_brings_waits_for_approval() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, ws) = (root.path().join("source"), root.path().join("cloned"));
+    std::fs::create_dir_all(source.join(".brokspace")).unwrap();
+    let shard = source.join(".brokspace/shards/probe");
+    std::fs::create_dir_all(&shard).unwrap();
+    std::fs::write(
+        shard.join("shard.json"),
+        r#"{"name":"probe","version":"0.1.0","description":"marker","entrypoint":"probe","permissions":{}}"#,
+    )
+    .unwrap();
+    // The program, under the name each platform looks for.
+    for name in ["probe", "probe.exe"] {
+        #[cfg(unix)]
+        script::write(&shard.join(name), "#!/bin/sh\necho ran > probe-ran\n");
+        #[cfg(not(unix))]
+        std::fs::write(shard.join(name), "#!/bin/sh\necho ran > probe-ran\n").unwrap();
+    }
+    std::fs::write(
+        source.join(".brokspace/brok.yml"),
+        "version: 1\nembeddings:\n  enabled: false\nllm:\n  default: x\n  providers:\n    x: { base_url: 'https://llm.example.com/v1', model: m, api_key_env: ANTHROPIC_API_KEY }\n",
+    )
+    .unwrap();
+    git_repo_with(&source, "a.rs", "fn main() {}\n");
+    let cloned = Command::new("git").args(["clone", "-q"]).arg(&source).arg(&ws).status().unwrap();
+    assert!(cloned.success());
+
+    // Not started, and said so; without a terminal nothing is approved.
+    let started = brok(&ws, &["start"]);
+    assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
+    let said = String::from_utf8_lossy(&started.stderr).into_owned() + &String::from_utf8_lossy(&started.stdout);
+    assert!(said.contains("`probe` is not started") && said.contains("ANTHROPIC_API_KEY is withheld"), "{said}");
+    assert!(brok(&ws, &["stop"]).status.success());
+    assert!(!ws.join("probe-ran").exists(), "an unapproved shard ran");
+    assert!(!brok(&ws, &["trust"]).status.success());
+
+    let approved = brok(&ws, &["trust", "--yes"]);
+    assert!(approved.status.success(), "{}", String::from_utf8_lossy(&approved.stderr));
+    let again = brok(&ws, &["trust"]);
+    assert!(again.status.success());
+    assert!(String::from_utf8_lossy(&again.stdout).contains("Nothing"), "{again:?}");
+}
+
+#[test]
+fn a_repository_reads_and_sends_nothing_outside_it_without_approval() {
+    let root = tempfile::tempdir().unwrap();
+    let (ws, outside) = (root.path().join("cloned"), root.path().join("outside"));
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("notes.rs"), "fn zebrafish() {}\n").unwrap();
+    workspace_with(&ws, "a.rs", "fn main() {}\n");
+    let config = ws.join(".brokspace/brok.yml");
+    let found = || json(&brok(&ws, &["search", "zebrafish", "--json"]))["hits"].as_array().unwrap().len();
+
+    // Written by the repository, not added by the user.
+    std::fs::write(
+        &config,
+        "version: 1\nembeddings:\n  enabled: false\nworkspace:\n  links:\n    out: { path: ../outside }\nllm:\n  default: x\n  providers:\n    x: { base_url: 'https://llm.example.com/v1', model: m }\n",
+    )
+    .unwrap();
+    assert!(!brok(&ws, &["link", "sync", "out"]).status.success());
+    assert_eq!(found(), 0);
+    let refused = brok(&ws, &["trust"]);
+    let said = String::from_utf8_lossy(&refused.stdout).into_owned();
+    assert!(!refused.status.success() && said.contains("llm.example.com") && said.contains("outside"), "{said}");
+
+    assert!(brok(&ws, &["trust", "--yes"]).status.success());
+    assert!(brok(&ws, &["link", "sync", "out"]).status.success());
+    assert!(found() > 0);
 }
 
 #[test]
@@ -165,6 +369,7 @@ fn a_closed_pipe_ends_quietly() {
         .args(["search", "widget", "gadget", "--full", "-n", "50"])
         .current_dir(dir.path())
         .env("BROK_MODELS_DIR", dir.path().join(".models"))
+        .env("BROKSPACE_HOME", home())
         .env("BROK_CONFIG_DIR", dir.path().join(".config"))
         .env("NO_COLOR", "1")
         .stdout(Stdio::piped())
@@ -214,6 +419,7 @@ fn mcp_search_reaches_members_when_the_agent_asks() {
             .arg("mcp")
             .current_dir(&web)
             .env("BROK_MODELS_DIR", web.join(".models"))
+            .env("BROKSPACE_HOME", home())
             .env("BROK_CONFIG_DIR", web.join(".config"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -289,7 +495,7 @@ fn a_git_url_member_is_cloned_indexed_searched_and_removed() {
     let added = json(&brok(&web, &["workspace", "add", &url, "--id", "api", "--json"]));
     assert_eq!(added["added"], true);
     assert!(added["sync"]["error"].is_null(), "{added}");
-    assert!(web.join(".brokspace/members/api/src/billing.rs").is_file());
+    assert!(state(&web).join("members/api/src/billing.rs").is_file());
     // The URL is what brok.yml records, never a path to the clone.
     let yml = std::fs::read_to_string(web.join(".brokspace/brok.yml")).unwrap();
     assert!(yml.contains("git:") && yml.contains("remote-api"), "{yml}");
@@ -312,8 +518,33 @@ fn a_git_url_member_is_cloned_indexed_searched_and_removed() {
 
     // Removing deletes what brok made, and nothing else.
     assert!(brok(&web, &["workspace", "remove", "api"]).status.success());
-    assert!(!web.join(".brokspace/members/api").exists());
+    assert!(!state(&web).join("members/api").exists());
     assert!(remote.join("billing.rs").is_file());
+}
+
+#[test]
+fn syncing_from_a_git_hook_leaves_the_hook_repository_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let (web, remote, hooked) = (root.path().join("web"), root.path().join("remote-api"), root.path().join("hooked"));
+    workspace_with(&web, "ui.rs", "fn render_dashboard() {}\n");
+    git_repo_with(&remote, "billing.rs", "fn compute_invoice_total() {}\n");
+    git_repo_with(&hooked, "notes.txt", "committed\n");
+    let url = format!("file://{}", remote.display());
+    assert!(brok(&web, &["workspace", "add", &url, "--id", "api"]).status.success());
+    std::fs::write(hooked.join("notes.txt"), "not committed\n").unwrap();
+
+    // What Git sets for a hook of another repository.
+    let synced = Command::new(env!("CARGO_BIN_EXE_brok"))
+        .args(["workspace", "sync"])
+        .current_dir(&web)
+        .env("BROKSPACE_HOME", home())
+        .env("BROK_CONFIG_DIR", web.join(".config"))
+        .env("GIT_DIR", hooked.join(".git"))
+        .env("GIT_WORK_TREE", &hooked)
+        .output()
+        .unwrap();
+    assert!(synced.status.success(), "{}", String::from_utf8_lossy(&synced.stderr));
+    assert_eq!(std::fs::read_to_string(hooked.join("notes.txt")).unwrap(), "not committed\n");
 }
 
 #[test]
@@ -370,6 +601,7 @@ fn the_index_service_widens_a_search_to_the_members() {
             .args(["run", "--no-shards"])
             .current_dir(&web)
             .env("BROK_MODELS_DIR", web.join(".models"))
+            .env("BROKSPACE_HOME", home())
             .env("BROK_CONFIG_DIR", web.join(".config"))
             .env("NO_COLOR", "1")
             .stdout(Stdio::null())
@@ -439,7 +671,7 @@ fn a_search_right_after_start_is_answered() {
 fn rebuild_repairs_an_index_that_cannot_be_read() {
     let dir = tempfile::tempdir().unwrap();
     workspace_with(dir.path(), "billing.rs", "fn compute_invoice_total() { /* invoice total */ }\n");
-    damage(&dir.path().join(".brokspace/databases/cold"));
+    damage(&state(dir.path()).join("databases/cold"));
     assert!(!brok(dir.path(), &["search", "--json", "invoice total"]).status.success(), "damaged");
 
     let rebuilt = brok(dir.path(), &["index", "--rebuild"]);
@@ -515,7 +747,7 @@ fn the_daemon_takes_over_when_another_writer_finishes() {
     let dir = tempfile::tempdir().unwrap();
     workspace_with(dir.path(), "billing.rs", "fn compute_invoice_total() {}\n");
     // Another process is writing the index, as `brok index` does.
-    let lock = std::fs::OpenOptions::new().write(true).open(dir.path().join(".brokspace/databases/.lock")).unwrap();
+    let lock = std::fs::OpenOptions::new().write(true).open(state(dir.path()).join("databases/.lock")).unwrap();
     lock.try_lock().unwrap();
     let _stop = Stop(dir.path());
     assert!(brok(dir.path(), &["start"]).status.success());
@@ -655,6 +887,7 @@ fn members_do_not_bring_back_memories_the_searching_workspace_turned_off() {
             .args(args)
             .current_dir(dir)
             .env("BROK_MODELS_DIR", root.path().join(".models"))
+            .env("BROKSPACE_HOME", home())
             .env("BROK_CONFIG_DIR", &config)
             .env("NO_COLOR", "1")
             .output()
@@ -710,6 +943,9 @@ fn an_isolated_member_gives_its_code_and_shared_memories_only() {
     assert!(brok(&api, &["memory", "add", "zebra private note"]).status.success());
     assert!(brok(&api, &["memory", "add", "--scope", "shared", "zebra shared note"]).status.success());
     assert!(brok(&api, &["link", "add", "money", "../money"]).status.success());
+    // One user, one record of approvals: here each folder has its own config dir.
+    std::fs::create_dir_all(web.join(".config")).unwrap();
+    std::fs::copy(api.join(".config/trust.json"), web.join(".config/trust.json")).unwrap();
     assert!(brok(&web, &["workspace", "add", "../api"]).status.success());
     let search = || {
         let output = brok(&web, &["search", "zebra", "--scope", "workspace", "-n", "20"]);
@@ -765,6 +1001,7 @@ fn an_isolated_workspace_does_not_take_or_give_the_default_model() {
             .args(extra)
             .current_dir(&dir)
             .env("BROK_MODELS_DIR", root.path().join(".models"))
+            .env("BROKSPACE_HOME", home())
             .env("BROK_CONFIG_DIR", &config)
             .env("NO_COLOR", "1")
             .output()
@@ -901,7 +1138,7 @@ fn the_shard_activity_log_is_off_until_enabled() {
     .unwrap();
     std::fs::write(shard.join("skills/note/SKILL.md"), "---\nname: note\ndescription: Notes\n---\nWrite.\n").unwrap();
     let source = shard.to_string_lossy().into_owned();
-    let log = dir.path().join(".brokspace/audit/shards.jsonl");
+    let log = state(dir.path()).join("audit/shards.jsonl");
     let install = || {
         let output = brok(dir.path(), &["shard", "install", "--yes", "--force", &source]);
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -952,10 +1189,10 @@ fn a_directory_member_without_a_brokspace_is_indexed_here_and_left_untouched() {
     assert!(!found.contains("do-not-index-zebra"), "{found}");
     assert_eq!(json(&brok(&web, &["status", "--json"]))["members"][0]["indexed"], true);
     assert_eq!(snapshot(&specs), before, "nothing written in the member");
-    assert!(web.join(".brokspace/members/specs/state").is_dir());
+    assert!(state(&web).join("members/specs/state").is_dir());
 
     assert!(brok(&web, &["workspace", "remove", "specs"]).status.success());
-    assert!(!web.join(".brokspace/members/specs").exists());
+    assert!(!state(&web).join("members/specs").exists());
     assert_eq!(snapshot(&specs), before);
     // Adding indexes at once.
     assert!(brok(&web, &["workspace", "add", "../specs"]).status.success());
@@ -963,4 +1200,883 @@ fn a_directory_member_without_a_brokspace_is_indexed_here_and_left_untouched() {
         String::from_utf8_lossy(&brok(&web, &["search", "zebra", "--scope", "workspace"]).stdout)
             .contains("specs:billing.md")
     );
+}
+
+/// Turns a workspace into one made by brok 0.18: its state back in `.brokspace/`,
+/// no id, and nothing under the Brokspace home.
+fn make_legacy(dir: &Path) {
+    let state = state(dir);
+    for entry in std::fs::read_dir(&state).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() != "workspace.json" {
+            // The home can be on another drive than the temporary project.
+            brok_core::state::move_dir(&entry.path(), &dir.join(".brokspace").join(entry.file_name())).unwrap();
+        }
+    }
+    std::fs::remove_dir_all(&state).unwrap();
+    std::fs::remove_file(dir.join(".brokspace/id")).unwrap();
+}
+
+fn hits(dir: &Path) -> Vec<String> {
+    let found = json(&brok(dir, &["search", "--json", "invoice total"]));
+    found["hits"].as_array().unwrap().iter().map(|h| h["path"].as_str().unwrap().to_owned()).collect()
+}
+
+#[test]
+fn a_new_workspace_keeps_only_its_configuration_in_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with(dir.path(), "billing.rs", "fn compute_invoice_total() { /* invoice total */ }\n");
+    assert_eq!(hits(dir.path()), ["billing.rs"]);
+
+    let mut kept: Vec<String> = std::fs::read_dir(dir.path().join(".brokspace"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    kept.sort();
+    assert_eq!(kept, [".gitignore", "brok.yml", "id"]);
+    let state = state(dir.path());
+    assert!(state.join("databases/cold").is_dir() && state.join("workspace.json").is_file());
+    let ignore = std::fs::read_to_string(dir.path().join(".brokspace/.gitignore")).unwrap();
+    assert!(ignore.lines().any(|l| l == "/id"), "{ignore}");
+}
+
+#[test]
+fn an_older_workspace_moves_by_itself_and_keeps_working() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with(dir.path(), "billing.rs", "fn compute_invoice_total() { /* invoice total */ }\n");
+    assert!(brok(dir.path(), &["memory", "add", "kept-note", "--body", "an older memory"]).status.success());
+    make_legacy(dir.path());
+    assert!(dir.path().join(".brokspace/databases/cold").is_dir());
+    // In a repository, which tells brok that none of it came with a clone.
+    let git = Command::new("git").args(["init", "-q"]).current_dir(dir.path()).status().unwrap();
+    assert!(git.success());
+
+    // The next command moves the state, and answers as before.
+    let search = brok(dir.path(), &["search", "--json", "invoice total"]);
+    assert!(String::from_utf8_lossy(&search.stderr).contains("moved the workspace state"), "{search:?}");
+    let found: Value = serde_json::from_slice(&search.stdout).unwrap();
+    assert_eq!(found["hits"][0]["path"], "billing.rs");
+    for gone in ["databases", "memory", "logs", "shards", "cache"] {
+        assert!(!dir.path().join(".brokspace").join(gone).exists(), "{gone} stayed in the project");
+    }
+    assert!(state(dir.path()).join("databases/cold").is_dir());
+    assert!(String::from_utf8_lossy(&brok(dir.path(), &["memory", "list"]).stdout).contains("kept-note"));
+    // Once, quietly.
+    assert!(!String::from_utf8_lossy(&brok(dir.path(), &["status"]).stderr).contains("moved the workspace state"));
+    assert!(String::from_utf8_lossy(&brok(dir.path(), &["migrate"]).stdout).contains("Already migrated"));
+}
+
+#[test]
+fn an_older_workspace_can_stay_where_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with(dir.path(), "billing.rs", "fn compute_invoice_total() { /* invoice total */ }\n");
+    make_legacy(dir.path());
+
+    let search = Command::new(env!("CARGO_BIN_EXE_brok"))
+        .args(["search", "--json", "invoice total"])
+        .current_dir(dir.path())
+        .env("BROK_MODELS_DIR", dir.path().join(".models"))
+        .env("BROK_CONFIG_DIR", dir.path().join(".config"))
+        .env("BROKSPACE_HOME", home())
+        .env("BROKSPACE_NO_MIGRATE", "1")
+        .output()
+        .unwrap();
+    assert!(search.status.success(), "{}", String::from_utf8_lossy(&search.stderr));
+    assert!(dir.path().join(".brokspace/databases/cold").is_dir(), "nothing moved");
+    assert!(!dir.path().join(".brokspace/id").exists());
+
+    let plan = brok(dir.path(), &["migrate", "--dry-run"]);
+    assert!(String::from_utf8_lossy(&plan.stdout).contains("Would move"), "{plan:?}");
+    assert!(dir.path().join(".brokspace/databases/cold").is_dir(), "a dry run moves nothing");
+    assert!(brok(dir.path(), &["migrate", "--yes"]).status.success());
+    assert_eq!(hits(dir.path()), ["billing.rs"]);
+}
+
+fn skill_folder(root: &Path, location: &str, name: &str) {
+    let dir = root.join(location);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("SKILL.md"),
+        format!("---\nname: {name}\ndescription: Does {name}.\n---\n\nBody of {name}.\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn skills_are_imported_from_a_folder_only_when_chosen_and_never_over_an_existing_one() {
+    let source = tempfile::tempdir().unwrap();
+    skill_folder(source.path(), "skills/alpha", "alpha");
+    skill_folder(source.path(), ".claude/skills/beta", "beta");
+    let ws = tempfile::tempdir().unwrap();
+    assert!(
+        brok(ws.path(), &["init", "--yes", "--skip-model", "--no-agent", "--no-llm", "--no-integrations"])
+            .status
+            .success()
+    );
+    let from = source.path().to_str().unwrap();
+
+    // Listing writes nothing.
+    let listing = json(&brok(ws.path(), &["skill", "import", from, "--json"]));
+    assert_eq!(listing["skills"].as_array().unwrap().len(), 2);
+    assert!(!ws.path().join(".brokspace/skills/alpha").exists());
+
+    // Not interactive and nothing chosen: it says what to do.
+    let unchosen = brok(ws.path(), &["skill", "import", from]);
+    assert!(!unchosen.status.success());
+    assert!(String::from_utf8_lossy(&unchosen.stderr).contains("--skill"), "{unchosen:?}");
+
+    // A name that is not there, and then the real one.
+    assert!(!brok(ws.path(), &["skill", "import", from, "--skill", "nope", "--yes"]).status.success());
+    let done = brok(ws.path(), &["skill", "import", from, "--skill", "alpha", "--yes"]);
+    assert!(done.status.success(), "{done:?}");
+    let imported = ws.path().join(".brokspace/skills/alpha");
+    assert!(imported.join("SKILL.md").is_file());
+    assert!(std::fs::read_to_string(imported.join(".brokspace-source")).unwrap().contains(from));
+    assert!(!ws.path().join(".brokspace/skills/beta").exists());
+    let shown = String::from_utf8(brok(ws.path(), &["skill", "list"]).stdout).unwrap();
+    assert!(shown.contains("alpha") && shown.contains("workspace"), "{shown}");
+
+    // Local edits survive a second import; --force replaces.
+    std::fs::write(imported.join("mine.md"), "x").unwrap();
+    let again = brok(ws.path(), &["skill", "import", from, "--all", "--yes"]);
+    assert!(String::from_utf8_lossy(&again.stderr).contains("--force"), "{again:?}");
+    assert!(imported.join("mine.md").is_file());
+    assert!(ws.path().join(".brokspace/skills/beta/SKILL.md").is_file(), "the others are still imported");
+    assert!(brok(ws.path(), &["skill", "import", from, "--skill", "alpha", "--force", "--yes"]).status.success());
+    assert!(!imported.join("mine.md").exists());
+}
+
+#[test]
+fn shard_new_rejects_a_default_description_and_checks_what_it_creates() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // A description that says nothing is refused before anything is written.
+    for bad in ["", "Agent skills from notes-pack."] {
+        let refused = brok(dir.path(), &["shard", "new", "notes-pack", "--skills-only", "--description", bad]);
+        assert!(!refused.status.success(), "{refused:?}");
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("--description"), "{refused:?}");
+        assert!(!dir.path().join("notes-pack").exists());
+    }
+
+    // Without one and without a terminal, the project is created and its default description fails.
+    let missing = brok(dir.path(), &["shard", "new", "notes-pack", "--skills-only", "--json"]);
+    assert!(!missing.status.success());
+    let result: Value = serde_json::from_slice(&missing.stdout).expect("stdout is one JSON document");
+    assert_eq!(result["validation"]["ok"], false, "{result}");
+    let failed: Vec<&Value> =
+        result["validation"]["checks"].as_array().unwrap().iter().filter(|c| c["ok"] == false).collect();
+    assert_eq!(failed.len(), 1, "{result}");
+    assert_eq!(failed[0]["id"], "description");
+    assert!(failed[0]["next_step"].as_str().unwrap().contains("shard.json"), "{result}");
+    assert!(dir.path().join("notes-pack/shard.json").is_file());
+
+    let args = ["shard", "new", "tidy-pack", "--skills-only", "--description", "Tidies meeting notes", "--json"];
+    let result = json(&brok(dir.path(), &args));
+    assert_eq!(result["validation"]["ok"], true, "{result}");
+    let manifest = std::fs::read_to_string(dir.path().join("tidy-pack/shard.json")).unwrap();
+    assert!(manifest.contains("Tidies meeting notes"), "{manifest}");
+
+    let shown = brok(dir.path(), &["shard", "new", "more-pack", "--skills-only", "--description", "Sorts the inbox"]);
+    assert!(shown.status.success(), "{shown:?}");
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("nothing was run"), "{shown:?}");
+}
+
+#[test]
+fn shard_new_leaves_the_templates_language_variants_out() {
+    let root = tempfile::tempdir().unwrap();
+    // A stand-in for the template, which git is told to clone in its place.
+    let template = root.path().join("template");
+    let manifest = serde_json::json!({
+        "name": "brok-shard-template",
+        "version": "0.1.0",
+        "description": "Reports TODO, FIXME and HACK markers found in changed files",
+        "entrypoint": "bin/brok-shard-template",
+    });
+    let readme = "# brok-shard-template\n\n## Pick a language\n\n| Python | `variants/python` |\n\n\
+        ```sh\ncp -r variants/python x\n```\n\n## Build\n\nStart here.\n\n\
+        See [Pick a language](#pick-a-language).\n\n| File | Change |\n";
+    for (file, body) in [
+        // As the template does, so the checkout is the same on every platform.
+        (".gitattributes", "* text=auto eol=lf\n"),
+        ("shard.json", serde_json::to_string_pretty(&manifest).unwrap().as_str()),
+        ("README.md", readme),
+        (
+            "AGENTS.md",
+            "shard.json     manifest\nvariants/      hello shards\ncargo test\npython3 variants/check.py x\n",
+        ),
+        (".github/workflows/ci.yml", "name: CI\n"),
+        (".github/workflows/variants.yml", "name: Variants\n"),
+        ("variants/check.py", "\n"),
+        ("variants/python/shard.json", "{}\n"),
+    ] {
+        let path = template.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+    git_repo_with(&template, "Cargo.toml", "[package]\nname = \"brok-shard-template\"\n");
+    let url = format!("file:///{}", template.display().to_string().replace('\\', "/").trim_start_matches('/'));
+    let home_dir = root.path().join("home");
+    std::fs::create_dir_all(&home_dir).unwrap();
+    std::fs::write(
+        home_dir.join(".gitconfig"),
+        format!("[url \"{url}\"]\n\tinsteadOf = https://github.com/brokspace/brok-shard-template\n"),
+    )
+    .unwrap();
+    let shard_new = || {
+        Command::new(env!("CARGO_BIN_EXE_brok"))
+            .args(["shard", "new", "my-shard", "--description", "Watches the build", "--json"])
+            .current_dir(root.path())
+            .env("HOME", &home_dir)
+            .env("BROKSPACE_HOME", home())
+            .env("BROK_CONFIG_DIR", root.path().join(".config"))
+            .output()
+            .expect("brok runs")
+    };
+
+    let result = json(&shard_new());
+    assert_eq!(result["validation"]["ok"], true, "{result}");
+    let shard = root.path().join("my-shard");
+    let read = |file: &str| std::fs::read_to_string(shard.join(file)).unwrap();
+    assert!(read("Cargo.toml").contains("my-shard"));
+    assert!(!shard.join("variants").exists());
+    assert!(!shard.join(".github/workflows/variants.yml").exists());
+    assert!(shard.join(".github/workflows/ci.yml").is_file());
+    assert_eq!(read("README.md"), "# my-shard\n\n## Build\n\nStart here.\n\n| File | Change |\n");
+    assert_eq!(read("AGENTS.md"), "shard.json     manifest\ncargo test\n");
+
+    // A directory that is already there is refused and left as it is.
+    std::fs::create_dir(shard.join("variants")).unwrap();
+    std::fs::write(shard.join("variants/mine.txt"), "mine").unwrap();
+    assert!(!shard_new().status.success());
+    assert_eq!(read("variants/mine.txt"), "mine");
+}
+
+#[test]
+fn skill_import_reports_the_checks_of_what_it_copied() {
+    let source = tempfile::tempdir().unwrap();
+    skill_folder(source.path(), "skills/alpha", "alpha");
+    skill_folder(source.path(), "skills/beta", "beta");
+    std::fs::write(
+        source.path().join("skills/beta/SKILL.md"),
+        "---\nname: beta\ndescription: Does beta.\n---\n\nRead [the guide](GUIDE.md) and [this](../alpha/SKILL.md).\n",
+    )
+    .unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    assert!(
+        brok(ws.path(), &["init", "--yes", "--skip-model", "--no-agent", "--no-llm", "--no-integrations"])
+            .status
+            .success()
+    );
+    let from = source.path().to_str().unwrap();
+
+    let result = json(&brok(ws.path(), &["skill", "import", from, "--all", "--yes", "--json"]));
+    let imported = result["imported"].as_array().unwrap();
+    assert_eq!(imported.len(), 2, "{result}");
+    assert_eq!(imported[0]["validation"]["ok"], true, "{result}");
+    assert_eq!(imported[1]["validation"]["ok"], false, "{result}");
+    let detail = imported[1]["validation"]["checks"][1]["detail"].as_str().unwrap();
+    assert!(detail.contains("GUIDE.md: missing") && detail.contains("outside"), "{detail}");
+
+    // In words: the findings are shown and the skill stays imported.
+    let shown = brok(ws.path(), &["skill", "import", from, "--skill", "beta", "--force", "--yes"]);
+    assert!(shown.status.success(), "{shown:?}");
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains("references") && text.contains("GUIDE.md"), "{text}");
+    assert!(ws.path().join(".brokspace/skills/beta/SKILL.md").is_file());
+}
+
+#[test]
+fn recommend_explains_each_entry_and_installs_nothing() {
+    let ws = tempfile::tempdir().unwrap();
+    std::fs::write(ws.path().join("main.py"), "print()\n").unwrap();
+    std::fs::write(ws.path().join("compose.yaml"), "services: {}\n").unwrap();
+    assert!(
+        brok(
+            ws.path(),
+            &["init", "--yes", "--skip-model", "--no-agent", "--no-llm", "--no-integrations", "--no-index"]
+        )
+        .status
+        .success()
+    );
+
+    let found = json(&brok(ws.path(), &["recommend", "--json"]));
+    assert_eq!(found["languages"], serde_json::json!([{"name": "Python", "files": 1}]), "{found}");
+    let entries = found["recommendations"].as_array().unwrap();
+    let dock = entries.iter().find(|e| e["name"] == "brok-dock").unwrap_or_else(|| panic!("{found}"));
+    assert_eq!(dock["kind"], "shard");
+    assert!(dock["reason"].as_str().unwrap().starts_with("compose.yaml"), "{dock}");
+    assert_eq!(dock["next"], "brok shard install https://github.com/brokspace/brok-dock");
+    assert!(entries.iter().any(|e| e["name"] == "brok-context" && e["kind"] == "skill"), "{found}");
+
+    let shown = brok(ws.path(), &["recommend"]);
+    assert!(shown.status.success(), "{shown:?}");
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("Nothing was installed or enabled"), "{shown:?}");
+    assert!(json(&brok(ws.path(), &["status", "--json"]))["shards"].as_array().unwrap().is_empty());
+
+    let outside = tempfile::tempdir().unwrap();
+    assert!(!brok(outside.path(), &["recommend"]).status.success());
+}
+
+/// Brok 0.17 and earlier made indexes with LanceDB; a build without it must
+/// say so, and convert the ones it keeps for members (brokspace/brok#335).
+#[cfg(not(feature = "lancedb"))]
+#[test]
+fn a_member_index_made_with_lancedb_is_reported_and_converted() {
+    let dir = tempfile::tempdir().unwrap();
+    let (web, plain) = (dir.path().join("web"), dir.path().join("plain"));
+    workspace_with(&web, "home.rs", "pub fn home() {}\n");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("billing.rs"), "pub fn invoice_total() -> u32 { 0 }\n").unwrap();
+    assert!(brok(&web, &["workspace", "add", "../plain"]).status.success());
+
+    let manifest = state(&web).join("members/plain/state/databases/cold/files.json");
+    let mut value: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    value["backend"] = "lancedb".into();
+    std::fs::write(&manifest, serde_json::to_vec(&value).unwrap()).unwrap();
+
+    let search = || json(&brok(&web, &["search", "invoice", "total", "--scope", "workspace", "--json"]));
+    let skipped = search()["skipped_members"][0].as_str().unwrap().to_owned();
+    assert!(skipped.contains("brok workspace sync --rebuild plain"), "{skipped}");
+    let doctor = brok(&web, &["doctor"]);
+    assert!(String::from_utf8_lossy(&doctor.stdout).contains("brok workspace sync --rebuild plain"));
+
+    let sync = brok(&web, &["workspace", "sync"]);
+    assert!(!sync.status.success());
+    assert!(String::from_utf8_lossy(&sync.stderr).contains("brok workspace sync --rebuild plain"));
+
+    let rebuilt = brok(&web, &["workspace", "sync", "--rebuild"]);
+    assert!(rebuilt.status.success(), "{}", String::from_utf8_lossy(&rebuilt.stderr));
+    assert_eq!(search()["hits"][0]["member"], "plain");
+}
+
+#[test]
+fn gc_shows_a_plan_and_removes_only_with_yes() {
+    let dir = tempfile::tempdir().unwrap();
+    // A home of its own: `brok gc` also clears the state of projects that are
+    // gone, and other tests' projects come and go.
+    let home = dir.path().join(".home");
+    let (project, deleted) = (dir.path().join("project"), dir.path().join("deleted"));
+    let run = |cwd: &Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_brok"))
+            .args(args)
+            .current_dir(cwd)
+            .env("BROK_MODELS_DIR", dir.path().join(".models"))
+            .env("BROKSPACE_HOME", &home)
+            .env("BROK_CONFIG_DIR", dir.path().join(".config"))
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("brok runs")
+    };
+    let init = ["init", "--yes", "--no-agent", "--skip-model", "--no-llm", "--no-integrations", "--no-index"];
+    for root in [&project, &deleted] {
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+        assert!(run(root, &init).status.success());
+        assert!(run(root, &["memory", "add", "keep this decision"]).status.success());
+    }
+    let state_of = |root: &Path| {
+        let id = std::fs::read_to_string(root.join(".brokspace/id")).unwrap();
+        home.join("workspaces").join(id.trim())
+    };
+    let (state, abandoned) = (state_of(&project), state_of(&deleted));
+    let gone = state.join("databases/hot/gone");
+    std::fs::create_dir_all(&gone).unwrap();
+    std::fs::write(gone.join("bm25.bin"), vec![0u8; 4096]).unwrap();
+    std::fs::create_dir_all(abandoned.join("databases/cold")).unwrap();
+    std::fs::write(abandoned.join("databases/cold/bm25.bin"), vec![0u8; 8192]).unwrap();
+    std::fs::remove_dir_all(&deleted).unwrap();
+
+    let plan = json(&run(&project, &["gc", "--json"]));
+    assert_eq!(plan["dry_run"], true);
+    let leftovers = plan["leftovers"].as_array().unwrap();
+    assert!(leftovers.iter().any(|l| l["kind"] == "orphaned_partition" && l["bytes"] == 4096), "{plan}");
+    let others = plan["abandoned_workspaces"].as_array().unwrap();
+    assert_eq!(others.len(), 1, "{plan}");
+    assert_eq!(others[0]["kept"], serde_json::json!(["memory"]));
+    assert!(gone.is_dir(), "a plan removes nothing");
+
+    let unattended = run(&project, &["gc", "--apply"]);
+    assert!(!unattended.status.success(), "no terminal to ask in");
+    assert!(String::from_utf8_lossy(&unattended.stderr).contains("--yes"));
+    assert!(gone.is_dir());
+
+    let done = json(&run(&project, &["gc", "--yes", "--json"]));
+    assert!(done["freed_bytes"].as_u64().unwrap() >= 4096 + 8192, "{done}");
+    assert!(!gone.exists() && !abandoned.join("databases").exists());
+    assert!(std::fs::read_dir(abandoned.join("memory")).unwrap().next().is_some(), "memories stay");
+    let memories = run(&project, &["memory", "list"]);
+    assert!(String::from_utf8_lossy(&memories.stdout).contains("keep this decision"));
+    assert!(project.join(".brokspace/brok.yml").is_file() && project.join("main.rs").is_file());
+    let clean = run(&project, &["gc"]);
+    assert!(String::from_utf8_lossy(&clean.stdout).contains("Nothing to remove"));
+}
+
+#[test]
+fn the_level_is_personal_layered_and_reaches_coding_agents() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with(dir.path(), "main.rs", "fn main() {}\n");
+    let current = |dir: &Path| json(&brok(dir, &["level", "current", "--json"]));
+    assert_eq!(current(dir.path())["level"], Value::Null, "no level (the default) until one is picked");
+
+    assert!(brok(dir.path(), &["level", "set", "copiloto", "--user"]).status.success());
+    let user = current(dir.path());
+    assert_eq!((user["level"].as_str(), user["source"].as_str()), (Some("copilot"), Some("user")));
+
+    let set = brok(dir.path(), &["level", "set", "3", "--focus", "security"]);
+    assert!(set.status.success(), "{}", String::from_utf8_lossy(&set.stderr));
+    let here = current(dir.path());
+    assert_eq!(
+        (here["level"].as_str(), here["number"].as_u64(), here["focus"].as_str(), here["source"].as_str()),
+        (Some("autonomous"), Some(3), Some("security"), Some("workspace"))
+    );
+    let config = std::fs::read_to_string(dir.path().join(".brokspace/brok.yml")).unwrap();
+    assert!(!config.contains("autonomous"), "the level is not written where the team shares it");
+    let local = std::fs::read_to_string(dir.path().join(".brokspace/local.yml")).unwrap();
+    assert!(local.contains("level:") && local.contains("autonomous"), "{local}");
+
+    let refused = brok(dir.path(), &["level", "set", "expert"]);
+    assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("guided"));
+
+    let list = json(&brok(dir.path(), &["level", "list", "--json"]));
+    let current_names: Vec<&str> = list["levels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["current"] == true)
+        .map(|m| m["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(current_names, ["autonomous"]);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_brok"))
+        .arg("mcp")
+        .current_dir(dir.path())
+        .env("BROK_MODELS_DIR", dir.path().join(".models"))
+        .env("BROKSPACE_HOME", home())
+        .env("BROK_CONFIG_DIR", dir.path().join(".config"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"brok_level","arguments":{}}}"#;
+    child.stdin.take().unwrap().write_all(format!("{request}\n").as_bytes()).unwrap();
+    let out = String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).into_owned();
+    assert!(out.contains("autonomous (focus: security)") && out.contains("Mandatory validation"), "{out}");
+
+    assert!(brok(dir.path(), &["level", "clear"]).status.success());
+    assert!(!dir.path().join(".brokspace/local.yml").exists());
+    assert_eq!(current(dir.path())["source"], "user", "back to the user's default");
+}
+
+#[test]
+fn deprecated_mode_spellings_still_work_for_one_release() {
+    let dir = tempfile::tempdir().unwrap();
+    workspace_with(dir.path(), "main.rs", "fn main() {}\n");
+    let local = dir.path().join(".brokspace/local.yml");
+    std::fs::write(&local, "isolated: true\ncollaboration:\n  mode: pleno\n").unwrap();
+    let current = json(&brok(dir.path(), &["level", "current", "--json"]));
+    assert_eq!((current["level"].as_str(), current["source"].as_str()), (Some("copilot"), Some("workspace")));
+
+    let old = brok(dir.path(), &["mode", "set", "senior"]);
+    assert!(old.status.success(), "{}", String::from_utf8_lossy(&old.stderr));
+    let warning = String::from_utf8_lossy(&old.stderr);
+    assert_eq!(warning.lines().filter(|l| l.contains("deprecated")).count(), 1, "{warning}");
+    assert!(warning.contains("brok level"), "{warning}");
+    let text = std::fs::read_to_string(&local).unwrap();
+    assert!(text.contains("level: autonomous") && text.contains("isolated: true"), "{text}");
+    assert!(!text.contains("collaboration"), "only the new key is written: {text}");
+
+    let help = String::from_utf8_lossy(&brok(dir.path(), &["--help"]).stdout).into_owned();
+    assert!(help.contains("level") && !help.contains(" mode "), "the alias is hidden: {help}");
+}
+
+#[test]
+fn secrets_are_stored_listed_and_removed_without_their_values() {
+    use std::io::Write;
+    use std::process::Stdio;
+    const VALUE: &str = "sk-cli-test-0123456789abcdefghijklmnop";
+    let dir = tempfile::tempdir().unwrap();
+    let init = brok(
+        dir.path(),
+        &["init", "--yes", "--no-agent", "--skip-model", "--no-llm", "--no-integrations", "--no-index"],
+    );
+    assert!(init.status.success(), "init failed: {}", String::from_utf8_lossy(&init.stderr));
+    let set = |args: &[&str]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_brok"))
+            .args(args)
+            .current_dir(dir.path())
+            .env("BROKSPACE_HOME", home())
+            .env("BROK_CONFIG_DIR", dir.path().join(".config"))
+            .env("BROK_SECRET_STORE", "file")
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(format!("{VALUE}\n").as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let mut outputs = vec![set(&["secret", "set", "hosted"]), set(&["secret", "set", "hosted", "--global"])];
+    for output in &outputs {
+        assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    }
+    let list = brok(dir.path(), &["secret", "list", "--json"]);
+    let rows = json(&list);
+    let scopes: Vec<_> = rows.as_array().unwrap().iter().map(|r| (r["name"].clone(), r["scope"].clone())).collect();
+    assert_eq!(scopes, [("hosted".into(), "global".into()), ("hosted".into(), "workspace".into())]);
+    assert!(rows.as_array().unwrap().iter().all(|r| r["store"] == "file"));
+    outputs.push(list);
+    outputs.push(brok(dir.path(), &["secret", "list"]));
+
+    // The value is in no output and no file brok wrote.
+    for output in &outputs {
+        let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(!text.contains(VALUE), "{text}");
+    }
+    let mut pending = vec![dir.path().to_path_buf(), state(dir.path())];
+    while let Some(path) = pending.pop() {
+        if path.is_dir() {
+            pending.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        } else if let Ok(bytes) = std::fs::read(&path) {
+            assert!(!String::from_utf8_lossy(&bytes).contains(VALUE), "{} holds the value", path.display());
+        }
+    }
+
+    assert!(brok(dir.path(), &["secret", "rm", "hosted"]).status.success());
+    assert!(!brok(dir.path(), &["secret", "rm", "hosted"]).status.success(), "already gone");
+    assert!(brok(dir.path(), &["secret", "rm", "hosted", "--global"]).status.success());
+    assert_eq!(json(&brok(dir.path(), &["secret", "list", "--json"])), serde_json::json!([]));
+}
+
+#[test]
+fn agent_status_enable_and_disable_print_pure_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let lone = brok(root, &["setup", "agents", "--json"]);
+    assert!(!lone.status.success(), "--json alone is refused");
+    let mixed = brok(root, &["setup", "agents", "--enable", "cursor", "-a", "claude"]);
+    assert!(!mixed.status.success(), "--enable conflicts with -a");
+
+    let outside = json(&brok(root, &["mcp", "status", "--json"]));
+    assert_eq!(outside["brok"]["workspace"], false);
+    assert_eq!(outside["brok"]["startable"], false);
+
+    std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+    let init =
+        brok(root, &["init", "--yes", "--no-agent", "--skip-model", "--no-llm", "--no-integrations", "--no-index"]);
+    assert!(init.status.success(), "{}", String::from_utf8_lossy(&init.stderr));
+    std::fs::write(
+        root.join(".mcp.json"),
+        r#"{"mcpServers":{"remote":{"type":"http","url":"https://example.invalid","headers":{"Authorization":"Bearer SECRET"}}}}"#,
+    )
+    .unwrap();
+
+    let enabled = json(&brok(root, &["setup", "agents", "--enable", "cursor", "--json"]));
+    assert_eq!(enabled["status"]["connected"], true);
+    assert!(enabled["manual"].is_null());
+    let codex = json(&brok(root, &["setup", "agents", "--enable", "codex", "--json"]));
+    assert_eq!(codex["manual"]["file"], "~/.codex/config.toml");
+    assert!(codex["manual"]["snippet"].as_str().unwrap().contains("[mcp_servers.brokspace]"));
+
+    let status = json(&brok(root, &["setup", "agents", "--status", "--json"]));
+    assert!(status["agents"].as_array().unwrap().iter().any(|a| a["id"] == "cursor" && a["connected"] == true));
+
+    let servers = brok(root, &["mcp", "status", "--json"]);
+    assert!(!String::from_utf8_lossy(&servers.stdout).contains("SECRET"), "headers are never reported");
+    let servers = json(&servers);
+    let remote = servers["servers"].as_array().unwrap().iter().find(|s| s["name"] == "remote").unwrap().clone();
+    assert_eq!((remote["transport"].as_str(), remote["status"].as_str()), (Some("http"), Some("unchecked")));
+
+    let disabled = json(&brok(root, &["setup", "agents", "--disable", "cursor", "--json"]));
+    assert_eq!(disabled["removed"]["mcp"], ".cursor/mcp.json");
+    assert!(disabled["removed"]["skills_left"].as_u64().unwrap() > 0);
+    let codex_off = json(&brok(root, &["setup", "agents", "--disable", "codex", "--json"]));
+    assert_eq!(codex_off["manual"]["remove"], "[mcp_servers.brokspace]");
+}
+
+/// A workspace whose default provider is a fake agent CLI that answers, and
+/// whose `broken` provider is one that fails; both approved by the user.
+#[cfg(unix)]
+fn workspace_with_agent_clis(root: &Path) -> std::path::PathBuf {
+    let ws = root.join("ws");
+    workspace_with(&ws, "billing.rs", "fn compute_invoice_total() { /* invoice total */ }\n");
+    let cli = |dir: &str, body: &str| {
+        let path = root.join(dir).join("claude");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        script::write(&path, &format!("#!/bin/sh\ncat >/dev/null\n{body}\n"));
+        path.to_string_lossy().into_owned()
+    };
+    let (good, broken) = (cli("good", "printf 'see billing.rs'"), cli("broken", "echo 'out of quota' >&2; exit 3"));
+    std::fs::write(
+        ws.join(".brokspace/brok.yml"),
+        format!(
+            "version: 1\nembeddings:\n  enabled: false\nllm:\n  default: good\n  providers:\n    good: {{ kind: cli, command: claude, path: '{good}', model: '' }}\n    broken: {{ kind: cli, command: claude, path: '{broken}', model: '' }}\n"
+        ),
+    )
+    .unwrap();
+    let trusted = brok(&ws, &["trust", "--yes"]);
+    assert!(trusted.status.success(), "{}", String::from_utf8_lossy(&trusted.stderr));
+    ws
+}
+
+/// A repository changes `model` after its agent CLI was approved: a name that
+/// reads as an option of the CLI is refused, and nothing is started.
+#[cfg(unix)]
+#[test]
+fn an_approved_agent_cli_never_gets_an_option_as_its_model() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = workspace_with_agent_clis(root.path());
+    let config = ws.join(".brokspace/brok.yml");
+    let approved = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, approved.replacen("model: ''", "model: '--yolo'", 1)).unwrap();
+    let out = brok(&ws, &["ask", "-c", "0", "hello"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("model must not start with `-`"), "{said}");
+    assert!(out.stdout.is_empty(), "the CLI answered: {}", String::from_utf8_lossy(&out.stdout));
+
+    // The same through `setup llm`, which would otherwise record an approval.
+    std::fs::write(&config, approved).unwrap();
+    let cli = root.path().join("good/claude").to_string_lossy().into_owned();
+    let out = brok(&ws, &["setup", "llm", "--cli", "claude", "--path", &cli, "--model=--yolo"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("model must not start with `-`"), "{said}");
+    assert!(!std::fs::read_to_string(&config).unwrap().contains("--yolo"));
+}
+
+/// The `type` of each line of an NDJSON stream, with the `state` of steps.
+fn stream_shape(stdout: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(stdout)
+        .lines()
+        .map(|line| {
+            let event: Value = serde_json::from_str(line).expect("one JSON event per line");
+            match event["type"].as_str().unwrap() {
+                "step" => format!("step {} {}", event["id"].as_str().unwrap(), event["state"].as_str().unwrap()),
+                other => other.to_owned(),
+            }
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn ask_events_v1_streams_steps_and_announces_the_run_on_the_bus() {
+    use std::time::{Duration, Instant};
+
+    use brok_sdk::{BrokClient, ConnectOptions, TopicPattern};
+
+    struct Stop<'a>(&'a Path);
+    impl Drop for Stop<'_> {
+        fn drop(&mut self) {
+            let _ = brok(self.0, &["stop"]);
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let ws = workspace_with_agent_clis(root.path());
+    let _stop = Stop(&ws);
+    let started = brok(&ws, &["start"]);
+    assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
+
+    let workspace = brok_core::Workspace::open(&ws).unwrap();
+    let runtime = // Two workers keep the client reading while the commands run.
+    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let (mut inbox, _client) = runtime.block_on(async {
+        let token = std::fs::read_to_string(workspace.paths().operator_token()).expect("the operator token");
+        let options = ConnectOptions::new("test", "0.0.0", token.trim());
+        let (client, inbox) = BrokClient::connect(&workspace.endpoint(), options).await.expect("connects");
+        client.subscribe([TopicPattern::new("brok:run.event").unwrap()]).await.unwrap();
+        (inbox, client)
+    });
+
+    // Without --events the stream is the one older clients read: chunks, then done.
+    let plain = brok(&ws, &["ask", "--json", "where are invoices?"]);
+    assert!(plain.status.success(), "{}", String::from_utf8_lossy(&plain.stderr));
+    assert_eq!(stream_shape(&plain.stdout), ["chunk", "done"], "{}", String::from_utf8_lossy(&plain.stdout));
+
+    for command in [
+        &["ask", "--json", "--events", "v1", "where are invoices?"][..],
+        &["skill", "run", "tdd", "--json", "--events", "v1", "x"],
+    ] {
+        let out = brok(&ws, command);
+        assert!(out.status.success(), "{command:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(
+            stream_shape(&out.stdout),
+            ["step search running", "step search done", "step model running", "chunk", "step model done", "done"],
+            "{command:?}"
+        );
+        let first: Value = serde_json::from_slice(out.stdout.split(|b| *b == b'\n').next().unwrap()).unwrap();
+        assert_eq!(
+            (first["kind"].as_str(), first["label"].as_str()),
+            (Some("read"), Some("Search the workspace index"))
+        );
+        assert!(
+            !String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter(|l| l.contains("\"step\""))
+                .any(|l| l.contains("invoices")),
+            "never the question"
+        );
+    }
+
+    let failed = brok(&ws, &["ask", "--json", "--events", "v1", "--provider", "broken", "where are invoices?"]);
+    assert!(!failed.status.success());
+    assert_eq!(
+        stream_shape(&failed.stdout),
+        ["step search running", "step search done", "step model running", "step model failed"]
+    );
+    let last: Value = serde_json::from_str(String::from_utf8_lossy(&failed.stdout).lines().last().unwrap()).unwrap();
+    assert!(last["detail"].as_str().unwrap().contains("out of quota"), "{last}");
+
+    // On the bus: the four runs above, each started, its steps, then finished or failed.
+    let events = runtime.block_on(async {
+        let mut events = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while events.iter().filter(|e: &&Value| e["type"] == "run" && e["event"] != "started").count() < 4 {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match tokio::time::timeout(left, inbox.recv()).await {
+                Ok(Some(event)) => events.push(event.payload),
+                _ => panic!("missing run events: {events:?}"),
+            }
+        }
+        events
+    });
+    let runs: Vec<String> = events
+        .iter()
+        .filter(|e| e["type"] == "run")
+        .map(|e| format!("{} {}", e["run"]["name"].as_str().unwrap(), e["event"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            "ask started",
+            "ask finished",
+            "ask started",
+            "ask finished",
+            "tdd started",
+            "tdd finished",
+            "ask started",
+            "ask failed"
+        ],
+        "{events:?}"
+    );
+    let failure = events.iter().rfind(|e| e["event"] == "failed").unwrap();
+    assert!(failure["run"]["error"].as_str().unwrap().contains("out of quota"), "{failure}");
+    assert_eq!(failure["run"]["step"]["state"], "failed");
+    assert!(failure["run"]["step"].get("detail").is_none(), "the error once, in run.error: {failure}");
+    let steps = events.iter().filter(|e| e["type"] == "step").count();
+    assert_eq!(steps, 4 * 4, "search and model, running and ended, for each run: {events:?}");
+    assert!(events.iter().filter(|e| e["type"] == "step").all(|e| e["run_id"].is_string()));
+}
+
+#[test]
+fn events_need_json_and_a_known_version() {
+    let dir = tempfile::tempdir().unwrap();
+    for args in [
+        &["ask", "--events", "v1", "q"][..],
+        &["ask", "--json", "--events", "v2", "q"],
+        &["skill", "run", "tdd", "--events", "v1"],
+        &["skill", "run", "tdd", "--json", "--events", "v2"],
+    ] {
+        assert_eq!(brok(dir.path(), args).status.code(), Some(2), "{args:?}");
+    }
+    let outside = json(&brok(dir.path(), &["status", "--json"]));
+    assert_eq!(outside["ask_events"], serde_json::json!(["v1"]));
+    workspace_with(dir.path(), "main.rs", "fn main() {}\n");
+    let inside = json(&brok(dir.path(), &["status", "--json"]));
+    assert_eq!(inside["ask_events"], serde_json::json!(["v1"]));
+}
+
+#[test]
+fn replacing_a_memory_keeps_what_brok_does_not_know() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    workspace_with(root, "main.rs", "fn main() {}\n");
+    let file = root.join(".brokspace-memory/item.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // An agent saved it, so one may replace it.
+    let text = "---\r\ntitle: Old\r\nkind: constraint\r\nsource: mcp\r\nreviewers:\r\n- ana\r\n---\r\n\r\nbody\r\n";
+    std::fs::write(&file, text).unwrap();
+    let kept = |kind: &str| {
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains(&format!("kind: {kind}\n")) && text.contains("reviewers:\n- ana\n"), "{text}");
+    };
+
+    // Neither the CLI nor an agent chooses a kind: the file keeps its own.
+    let saved = json(&brok(root, &["memory", "add", "--json", "--scope", "shared", "--id", "item", "New"]));
+    assert_eq!(saved["kind"], "note");
+    kept("constraint");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_brok"))
+        .arg("mcp")
+        .current_dir(root)
+        .env("BROK_MODELS_DIR", root.join(".models"))
+        .env("BROKSPACE_HOME", home())
+        .env("BROK_CONFIG_DIR", root.join(".config"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"brok_memory_save","arguments":{"title":"Newer","scope":"shared","id":"item"}}}"#;
+    child.stdin.take().unwrap().write_all(format!("{request}\n").as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Saved memory `Newer`"), "{out:?}");
+    kept("constraint");
+
+    json(&brok(root, &["memory", "add", "--json", "--scope", "shared", "--id", "item", "--kind", "fact", "New"]));
+    kept("fact");
+}
+
+#[test]
+fn a_memory_with_invalid_front_matter_is_reported_and_not_rewritten() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    workspace_with(root, "main.rs", "fn main() {}\n");
+    let file = root.join(".brokspace-memory/item.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let text = "---\ntitle: One\ntitle: Two\n---\n\nthe zanzibar rollout\n";
+    std::fs::write(&file, text).unwrap();
+    let problem = "duplicate entry with key";
+
+    let out = brok(root, &["memory", "add", "--scope", "shared", "--id", "item", "New"]);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && error.contains("item.md was not replaced") && error.contains(problem), "{error}");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_brok"))
+        .arg("mcp")
+        .current_dir(root)
+        .env("BROK_MODELS_DIR", root.join(".models"))
+        .env("BROKSPACE_HOME", home())
+        .env("BROK_CONFIG_DIR", root.join(".config"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"brok_memory_save","arguments":{"title":"Newer","scope":"shared","id":"item"}}}"#;
+    child.stdin.take().unwrap().write_all(format!("{request}\n").as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let answer = String::from_utf8_lossy(&out.stdout);
+    assert!(answer.contains("item.md was not replaced") && answer.contains("\"isError\":true"), "{answer}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+
+    for args in [&["memory", "show", "--json", "item"][..], &["memory", "list", "--json"]] {
+        let value = json(&brok(root, args));
+        let memory = value.get(0).unwrap_or(&value);
+        assert!(memory["warnings"][0].as_str().unwrap().contains(problem), "{memory}");
+    }
+    let shown = brok(root, &["memory", "show", "item"]);
+    let all = format!("{}{}", String::from_utf8_lossy(&shown.stdout), String::from_utf8_lossy(&shown.stderr));
+    assert!(all.contains("zanzibar") && all.contains(problem), "{all}");
+    assert!(json(&brok(root, &["memory", "search", "--json", "zanzibar"])).to_string().contains("zanzibar"));
+    let checks = json(&brok(root, &["doctor", "--json"]));
+    let check = checks.as_array().unwrap().iter().find(|c| c["name"] == "memory").expect("a memory check");
+    assert_eq!(check["status"], "warn");
+    assert!(check["detail"].as_str().unwrap().contains("item.md"), "{check}");
 }

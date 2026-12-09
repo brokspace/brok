@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "tool": {
+    "name": "brok",
+    "version": "0.21.0"
+  },
+  "target": {
+    "kind": "range",
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "status": "complete",
+  "summary": {
+    "files": 0,
+    "findings": {
+      "error": 0,
+      "warning": 0,
+      "note": 0
+    }
+  },
+  "context": {
+    "status": "partial",
+    "basis": "base",
+    "notes": [
+      "context comes from the index of the working tree (the base), not from the reviewed head bbbbbbbbbbbb"
+    ],
+    "symbols": [
+      "load_config"
+    ],
+    "items": [
+      {
+        "kind": "definition",
+        "symbol": "load_config",
+        "location": {
+          "path": "src/config.rs"
+        },
+        "found_by": "index_symbol",
+        "approximate": false,
+        "in_diff": true,
+        "excerpt": "pub fn load_config(path: &str) -> String {"
+      },
+      {
+        "kind": "reference",
+        "symbol": "load_config",
+        "location": {
+          "path": "src/main.rs",
+          "start_line": 2,
+          "end_line": 2
+        },
+        "found_by": "name_search",
+        "approximate": true,
+        "enclosing": "main",
+        "excerpt": "let c = load_config(\"a\");"
+      },
+      {
+        "kind": "caller",
+        "symbol": "load_config",
+        "location": {
+          "path": "src/cli.rs"
+        },
+        "found_by": "call_graph",
+        "approximate": false,
+        "excerpt": "load_config(args)"
+      }
+    ],
+    "omitted": 3,
+    "stale_files": 0,
+    "bytes": 84,
+    "limits": {
+      "max_symbols": 20,
+      "max_items": 40,
+      "max_items_per_symbol": 6,
+      "max_bytes": 32768,
+      "max_ms": 3000
+    },
+    "duration_ms": 4
+  }
+}

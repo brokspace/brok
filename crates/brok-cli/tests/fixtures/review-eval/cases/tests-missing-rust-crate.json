@@ -1,0 +1,51 @@
+{
+ "id": "tests-missing-rust-crate",
+ "description": "A crate's source changes and none of its tests do.",
+ "languages": [
+  "rust"
+ ],
+ "tags": [
+  "tests",
+  "positive"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "crates/billing/src/invoice.rs": [
+   "pub fn total(lines: &[u64]) -> u64 {",
+   "    lines.iter().sum()",
+   "}"
+  ],
+  "crates/billing/tests/invoice.rs": [
+   "#[test]",
+   "fn sums() {}"
+  ]
+ },
+ "head": {
+  "crates/billing/src/invoice.rs": [
+   "pub fn total(lines: &[u64]) -> u64 {",
+   "    lines.iter().sum()",
+   "}",
+   "",
+   "pub fn total_with_tax(lines: &[u64], rate: u64) -> u64 {",
+   "    total(lines) * (100 + rate) / 100",
+   "}"
+  ]
+ },
+ "expect": {
+  "findings": [
+   {
+    "rule_id": "tests/source-without-test",
+    "path": "crates/billing/src/invoice.rs",
+    "line": null,
+    "severity": "note",
+    "confidence": "low"
+   }
+  ],
+  "symbols": {
+   "crates/billing/src/invoice.rs": [
+    "total_with_tax"
+   ]
+  },
+  "known": "false positive: a definition among the context lines before the change is taken for the one the change sits in, even when it ends before the change"
+ }
+}

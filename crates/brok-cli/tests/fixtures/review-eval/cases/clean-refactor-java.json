@@ -1,0 +1,62 @@
+{
+ "id": "clean-refactor-java",
+ "description": "A rename with its test: nothing to report, by rules or by a model.",
+ "languages": [
+  "java"
+ ],
+ "tags": [
+  "clean",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "core/src/main/java/app/Totals.java": [
+   "package app;",
+   "",
+   "public class Totals {",
+   "    public static int sum(int[] xs) {",
+   "        int t = 0;",
+   "        for (int x : xs) t += x;",
+   "        return t;",
+   "    }",
+   "}"
+  ],
+  "core/src/test/java/app/TotalsTest.java": [
+   "package app;",
+   "",
+   "class TotalsTest {}"
+  ]
+ },
+ "head": {
+  "core/src/main/java/app/Totals.java": [
+   "package app;",
+   "",
+   "public class Totals {",
+   "    public static int sum(int[] values) {",
+   "        int total = 0;",
+   "        for (int value : values) total += value;",
+   "        return total;",
+   "    }",
+   "}"
+  ],
+  "core/src/test/java/app/TotalsTest.java": [
+   "package app;",
+   "",
+   "class TotalsTest {",
+   "    // sum of nothing is 0",
+   "}"
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ],
+  "symbols": {
+   "core/src/main/java/app/Totals.java": [
+    "Totals",
+    "sum"
+   ]
+  },
+  "known": "false negative: Java methods have no keyword the pattern knows"
+ }
+}

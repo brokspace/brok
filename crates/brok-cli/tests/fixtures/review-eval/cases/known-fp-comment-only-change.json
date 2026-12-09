@@ -1,0 +1,34 @@
+{
+ "id": "known-fp-comment-only-change",
+ "description": "A typo fixed in a comment: no test is needed.",
+ "languages": [
+  "ruby"
+ ],
+ "tags": [
+  "tests",
+  "known-limit"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "lib/format.rb": [
+   "# Fromats a price.",
+   "def format_price(cents)",
+   "  format('%.2f', cents / 100.0)",
+   "end"
+  ]
+ },
+ "head": {
+  "lib/format.rb": [
+   "# Formats a price.",
+   "def format_price(cents)",
+   "  format('%.2f', cents / 100.0)",
+   "end"
+  ]
+ },
+ "expect": {
+  "symbols": {
+   "lib/format.rb": []
+  },
+  "known": "false positive: the rule does not tell comments from code"
+ }
+}

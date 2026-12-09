@@ -79,7 +79,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     if args.no_agent {
         ui::step("Skipped");
     } else {
-        match install_agent(&Registry::new(workspace.paths())).await {
+        match install_agent(&workspace).await {
             Ok(version) => {
                 ui::success(&format!("Installed {SYSTEM_AGENT} {version}"));
                 brok_core::activity::ActivityLog::new(workspace.paths(), workspace.config()).record(
@@ -188,7 +188,10 @@ async fn use_user_llm(workspace: &mut Workspace, llm: brok_core::config::LlmConf
         "Using your default LLM: {} via {} (change it with `brok setup llm`)",
         provider.model, llm.default
     ));
-    if crate::local_llm::list_models(&provider.base_url).await.is_none() && provider.api_key_env.is_none() {
+    if !provider.is_cli()
+        && crate::local_llm::list_models(&provider.base_url).await.is_none()
+        && provider.api_key_env.is_none()
+    {
         ui::warn(&format!(
             "{} is not reachable at {} right now; start it before `brok ask`",
             llm.default, provider.base_url
@@ -243,18 +246,21 @@ fn disable_embeddings(workspace: &mut Workspace, why: &str) -> Result<()> {
 
 /// Installs the `brok-agent` binary found next to `brok` or on PATH. The
 /// agent describes itself with `brok-agent --manifest`.
-async fn install_agent(registry: &Registry) -> Result<semver::Version> {
+async fn install_agent(workspace: &Workspace) -> Result<semver::Version> {
+    let registry = &Registry::new(workspace.paths());
     let binary = find_executable(SYSTEM_AGENT).context("`brok-agent` was not found next to brok or on PATH")?;
     let manifest = agent_manifest(&binary).await?;
     let version = manifest.version.clone();
-    brok_shard::install::install_builtin(registry, manifest, &binary)?;
+    let shard = brok_shard::install::install_builtin(registry, manifest, &binary)?;
+    super::trust::approve_shard(workspace.root(), &shard)?;
     Ok(version)
 }
 
 /// Each workspace runs its own copy of `brok-agent`. After `brok upgrade`
 /// the one next to `brok` is newer: copy it in again. Only the builtin
 /// agent is refreshed; one installed from git or a folder is left alone.
-pub(crate) async fn refresh_agent(registry: &Registry) -> Result<Option<semver::Version>> {
+pub(crate) async fn refresh_agent(workspace: &Workspace) -> Result<Option<semver::Version>> {
+    let registry = &Registry::new(workspace.paths());
     let Some(installed) = registry.get(SYSTEM_AGENT)? else { return Ok(None) };
     if installed.lock.as_ref().is_none_or(|lock| lock.source != ShardSource::Builtin) {
         return Ok(None);
@@ -265,8 +271,26 @@ pub(crate) async fn refresh_agent(registry: &Registry) -> Result<Option<semver::
         return Ok(None);
     }
     let version = manifest.version.clone();
-    brok_shard::install::install_builtin(registry, manifest, &binary)?;
+    let shard = brok_shard::install::install_builtin(registry, manifest, &binary)?;
+    super::trust::approve_shard(workspace.root(), &shard)?;
     Ok(Some(version))
+}
+
+/// Puts back the agent next to `brok` over a builtin one that this user never
+/// installed here (it came with the folder, or from before approvals): what
+/// runs is then brok's own, so there is nothing to ask.
+pub(crate) async fn restore_agent(workspace: &Workspace) {
+    let registry = Registry::new(workspace.paths());
+    let Ok(Some(installed)) = registry.get(SYSTEM_AGENT) else { return };
+    let builtin = installed.lock.as_ref().is_some_and(|lock| lock.source == ShardSource::Builtin);
+    let waiting = super::trust::Pending::of(workspace)
+        .is_ok_and(|pending| pending.shards.iter().any(|shard| shard.dir == installed.dir));
+    if builtin
+        && waiting
+        && let Err(e) = install_agent(workspace).await
+    {
+        tracing::warn!(error = format!("{e:#}"), "cannot reinstall brok-agent");
+    }
 }
 
 /// The agent describes itself with `brok-agent --manifest`.

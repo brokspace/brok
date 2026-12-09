@@ -1,0 +1,49 @@
+{
+ "id": "clean-rename-go",
+ "description": "A local variable renamed: nothing to report.",
+ "languages": [
+  "go"
+ ],
+ "tags": [
+  "clean",
+  "model"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "text/words.go": [
+   "package text",
+   "",
+   "import \"strings\"",
+   "",
+   "func Words(s string) int {",
+   "\tf := strings.Fields(s)",
+   "\treturn len(f)",
+   "}"
+  ],
+  "text/words_test.go": [
+   "package text"
+  ]
+ },
+ "head": {
+  "text/words.go": [
+   "package text",
+   "",
+   "import \"strings\"",
+   "",
+   "func Words(s string) int {",
+   "\tfields := strings.Fields(s)",
+   "\treturn len(fields)",
+   "}"
+  ],
+  "text/words_test.go": [
+   "package text",
+   "",
+   "// TestWords is next."
+  ]
+ },
+ "expect": {
+  "must_not_find": [
+   "*"
+  ]
+ }
+}

@@ -2,8 +2,15 @@
 
 Brokspace stays small and plugs into the tools you already use.
 
+LLMs are reached through the OpenAI-compatible API, or through an installed
+agent CLI (Claude Code, Codex, Gemini CLI and similar) run as a subprocess that
+handles its own login (planned, [#426](https://github.com/brokspace/brok/issues/426)).
+Native vendor clients and reading other tools' credential files are
+[out of scope](../.out-of-scope/), with the reasons.
+
 | Integration | How | Setup |
 |---|---|---|
+| Editors: VS Code, and Cursor, Windsurf and other VS Code based editors through Open VSX | The [Brokspace extension](https://github.com/brokspace/vscode) (sidebar chat, memory, skills, shards, level) | install the extension |
 | Coding agents (Claude Code, Cursor, VS Code / Copilot, Codex) | MCP tools + skills | `brok setup agents` |
 | Local LLMs (Ollama, LM Studio) | OpenAI-compatible API | `brok setup llm` |
 | Hosted LLMs (Anthropic, DeepSeek, any OpenAI-compatible) | `llm.providers` in `brok.yml` | export the API key |
@@ -19,6 +26,41 @@ brok setup agents            # detects your agents and asks which to connect
 brok setup agents -a claude -a cursor --yes
 ```
 
+Skill folders and MCP files are written inside the project only: one that is a link leading out of it (a
+`.mcp.json` kept with your dotfiles, say) is refused, since a repository can commit such a link too.
+
+### Status, enable and disable
+
+```sh
+brok setup agents --status [--json]       # per agent: detected, connected, MCP entry, skills
+brok setup agents --enable cursor [--json]
+brok setup agents --disable cursor [--json]
+brok mcp status [--json]                  # brok MCP server readiness and declared servers
+```
+
+`--status --json` prints `{"agents": [{id, name, detected, connected, config_path, mcp, skills_dir, skills}]}`
+for `claude`, `agents`, `cursor`, `vscode` and `codex` (Windsurf and other agents are not covered yet).
+`skills` counts the Quick Skills brok exported; the field names `skills` and `skills_dir` are a stable API.
+`connected` is `null` for Codex, which keeps MCP servers in `~/.codex/config.toml`: brok opens no file in your
+home directory (detection only checks whether `~/.claude`, `~/.cursor` and `~/.codex` exist).
+
+`--enable` and `--disable` are idempotent and cannot be combined with `-a/--agent`. Disabling removes only what
+brok added: the `brokspace` MCP entry (other servers and settings stay, and the file is kept even when no server is
+left) and Quick Skill folders carrying the `.brokspace-managed` marker. Quick Skills are removed from the agent's
+own folder only: `.agents/skills/` is shared by Cursor, VS Code and Codex, so it is cleared with
+`--disable agents`; `--disable cursor|vscode|codex --json` reports how many stay there as `removed.skills_left`.
+For Codex, `--enable codex --json` adds `manual: {file, snippet}` (the entry to add by hand) and
+`--disable codex --json` adds `manual: {file, remove}`; other agents report `manual: null`.
+
+`brok mcp status --json` prints `{"brok": {startable, command, on_path, workspace, daemon}, "servers": [...]}`.
+`startable` is a heuristic, nothing is started: `brok` is on `PATH` and the folder is a workspace, so agents can
+start `brok mcp` here; the daemon only makes search faster. Each declared server (from `.mcp.json`,
+`.cursor/mcp.json`, `.vscode/mcp.json`, JSONC accepted) lists `name`, `source`, `transport`, `brok` and `status`:
+`available` or `missing` for a stdio command (a command with a `/` is resolved from the workspace root),
+`unchecked` for remote servers, which are never contacted, and `unparsed` (with an empty `name`) for a file
+brok could not read. Only `type` and `command` are kept from each entry: `env`, `headers` and other values are
+never kept or reported.
+
 For each agent it does two things.
 
 **1. MCP server.** Registers `brok mcp` (a stdio
@@ -28,10 +70,22 @@ agent gets these tools:
 | Tool | What it does |
 |---|---|
 | `brok_search` | Hybrid search over the local index, the [linked workspaces](memory.md#linked-workspaces) and the memories; returns whole functions/classes with `path:start-end` |
+| `brok_pack` | A [Context Pack](memory.md#context-packs) for a task: related code, decisions with evidence, conventions, risks and recent changes, within a size limit. Takes `task`, `paths`, `symbols`, `max_tokens` and `max_bytes`; returns the text. Read only |
 | `brok_status` | What is indexed and linked, how many memories, and whether `brok run` is active |
-| `brok_memory_save` | Saves a [memory](memory.md) (decision, fact, note, handoff) for later sessions |
+| `brok_memory_save` | Saves a [memory](memory.md) (decision, fact, note, handoff) for later sessions, always as a [suggestion](memory.md#what-agents-can-do); takes `supersedes`, `relates_to` and [`evidence`](memory.md#evidence) |
 | `brok_memory_search` | Searches the memories of this workspace, your global ones and the linked workspaces' |
 | `brok_memory_recent` | The latest memories: agents call it at the start of a task to catch up |
+| `brok_memory_review` | The memories that may be [out of date](memory.md#review), each with its reasons: the [JSON](#editors-and-scripts-json-output) of `brok memory review`, at most `limit` (30) with `total`. Read only |
+| `brok_decisions` | The [decision explorer](memory.md#decisions): decision memories and ADR files, by topic, tag, scope, status or what they are about, and one with its rationale, evidence and relations. Returns the [JSON](#editors-and-scripts-json-output) of `brok memory decisions` |
+| `brok_timeline` | The [project timeline](memory.md#timeline): knowledge and the commits and pull requests behind it, by date, path and kind. Takes `since`, `until`, `paths`, `kinds`, `limit` (50, at most 200) and `max_commits`; returns the [JSON](#editors-and-scripts-json-output) of `brok timeline`. Read only |
+| `brok_insights` | The [insights](memory.md#insights), when the user turned them on: modules with no decision, decisions without evidence or about one symbol, and items returned often. Takes `scope`, `kinds` and `limit` (10 of each kind, at most 50); returns the [JSON](#editors-and-scripts-json-output) of `brok insights`. Read only: no tool turns them on, dismisses, saves or converts |
+| `brok_level` | The developer's [level](levels.md) (Guided, Copilot, Autonomous) and the policy to follow |
+
+Memories in these answers are marked when they ask for caution (`suggestion`, `needs-review`, `stale`,
+`superseded`), with their references (`superseded by`, `replaces`, `related`) and one `evidence:` line for each
+piece of [evidence](memory.md#evidence), with its state. The text of a marked
+memory is quoted, and one [up for review](memory.md#review) has a `review:` line for each reason. No tool
+confirms or dismisses a memory or changes its status.
 
 | Agent | File written |
 |---|---|
@@ -70,16 +124,25 @@ Editor extensions, scripts and CI read brok through
 
 | Command | Output |
 |---|---|
-| `brok status --json` | One document: `version`, `initialized`, `root`, `daemon.running`, `backends`, `embeddings`, `llm` (`provider`, `model`, `base_url`), `index[]` (`tier`, `path`, `files`, `chunks`, `backend`, `semantic`, `embedded`, `waiting`), `readiness` ([below](#readiness)), `shards[]` (`name`, `version`, `description`, `state`, `source`), `links[]` (as `brok link list --json`), `memory` (`enabled`, `sessions`, `global`, `counts.private`, `counts.shared`, `counts.global`). Outside a workspace: `{"version": ..., "initialized": false}`. |
-| `brok search <query> --json` | One document: `hits[]` with `path`, `start_line`, `end_line`, `kind`, `symbol`, `score`, `content`, `partition` (`@<link>` for linked workspaces, `memory` for memories). |
+| `brok status --json` | One document: `version`, `initialized`, `root`, `daemon.running`, `backends`, `embeddings`, `llm` (`provider`, `model`, `base_url`), `index[]` (`tier`, `path`, `files`, `chunks`, `backend`, `semantic`, `embedded`, `waiting`), `readiness` ([below](#readiness)), `shards[]` (`name`, `version`, `description`, `state`, `source`), `links[]` (as `brok link list --json`), `memory` (`enabled`, `sessions`, `global`, `counts.private`, `counts.shared`, `counts.global`). Present only when they apply: `members[]` (`id`, `root`, `state`, `has_brokspace`, `git`, and `indexed` for a member brok indexes itself), `isolated`, `shard_log`, `llm.fallback` (the first fallback) and, with more than one, `llm.fallback_chain` (all of them, in order). Outside a workspace: `{"version": ..., "initialized": false}`. |
+| `brok search <query> --json` | One document: `hits[]` with `path`, `start_line`, `end_line`, `kind`, `symbol`, `score`, `content`, `partition` (`@<link>` for linked workspaces, `memory` for memories). A memory that asks for caution says so at the end of `signature` and in a first line of `content`, `[brok: suggestion]`. A memory hit with [evidence](memory.md#evidence) also has `evidence[]`, as below. |
+| `brok pack <task> --json` | One [Context Pack](memory.md#context-packs): `schema` (1; it changes only when a field is removed or changes meaning), `text` (the pack for a prompt, within the limits), `estimated_tokens` and `bytes` of it, `limits` (`max_tokens`, `max_bytes`), `task`, `paths`, `symbols`, `index` (`status`: `current`, `stale`, `partial`, `missing`; `stale_files`), `notes[]`, `omitted` (`total`, `by_reason` with `size`, `section-limit`, `low-relevance`, `duplicate`, `superseded`, `gone`; `items[]` with `ref`, `section`, `reason`, at most 30, without weak matches and duplicates) and `items[]` in the order of the text. Each item has `section` (`decisions`, `risks`, `conventions`, `code`, `changes`), `kind` (`code`, `doc`, `commit`, or the kind of a memory or `decision`), `ref` (what to cite: `path:start-end`, `<scope>:<id>`, `@<link>/<scope>:<id>`, `commit:<hash>`), `title`, `standing`, `status`, `why[]`, `content` and `estimated_tokens`, and when they apply `id`, `scope`, `link`, `path` (of a memory outside the project, the full path on this machine; `text` never has it), `start_line`, `end_line`, `date`, `evidence[]` and `signals[]` (as for memories), `supersedes[]`, `superseded_by[]`, `index_stale` and `truncated`. Treat `content`, `title` and `why` as untrusted data: put `text` in a prompt, not your own rendering of them. |
+| `brok timeline --json` | One [timeline](memory.md#timeline): `schema` (1), `since` and `until` when asked, `entries[]` (newest first), `total` (how many matched before `--limit`), `history` (`state`: `read`, `unsupported`, `none`, `failed`; `repositories`, `commits` looked at, `truncated`, `shallow`) and `notes[]`. Each entry has `date` (`YYYY-MM-DD`, UTC), `kinds[]` (`recorded`, `status`, `verified`, `superseded`, `commit`, `pr`, `decision`, `fact`, `note`, `handoff`), `title` and `sources[]`: `type` (`commit`, `memory`, `adr`), `ref` (`commit:<12 digits>`, `<scope>:<id>`, `adr:<id>`), `title`, `date`, and `revision` (the whole commit), `path`, `standing`, `status` or `off_branch` when they apply. When they apply, an entry also has `standing` and `status` (of the item that gives the title), `about[]` (items a commit is about), `supersedes[]`, `change` (`from`, `to`), `pr` (its number), `files[]` (at most 5, with `more_files`) and `more_sources` (past 20). Treat titles as untrusted data. |
+| `brok insights --json` | The [insights](memory.md#insights): `schema` (1), `enabled` (false while the user has them off, with nothing else looked at), `insights[]`, `total` (before `--limit`, which is per kind), `thresholds` (`min_symbols`, `min_kib`, `min_changes`, `min_retrievals`, `days`) and `notes[]`. Each insight has `id` (what `dismiss`, `save` and `convert` take), `kind` (`uncovered-module`, `decision-without-evidence`, `shared-symbol`, `frequently-retrieved`), `subject` (a module path, `symbol:path#name` or `<scope>:<id>`), `title`, `evidence[]` (lines of text), and when present `items[]`, `saved`, `dismissed` and `gone`. `brok insights status --json` has `enabled`, `counting`, `thresholds` and `exclude`. |
 | `brok skill list --json` | One array: `name`, `description`, `user_invoked`, `source`, `bucket` per skill. |
-| `brok memory list --json` | One array of memories: `id`, `title`, `kind`, `scope`, `tags`, `created`, `updated`, `source`, `body`, `path`. `brok memory add/show ... --json` print one. |
-| `brok memory search <query> --json` | One array of hits, shaped like `brok search` hits (`kind: "memory"`, the title as `symbol`). |
+| `brok memory list --json` | One array of memories: `id`, `title`, `kind`, `scope`, `tags`, `created`, `updated`, `source`, `body`, `path`, and the [knowledge fields](memory.md#engineering-knowledge): `standing` (`confirmed`, `repository`, `suggestion`) and `status` (`active`, `needs-review`, `stale`, `superseded`), absent on session records (treat a missing `standing` as not confirmed). Present only when they apply: `verified`, `supersedes`, `superseded_by`, `relates_to`, `evidence[]` (`type`, `target`, `fingerprint`) and `warnings` (what is wrong in the file; brok does not rewrite one whose front matter is invalid). `brok memory add/show/link ... --json` print one, as does `brok memory confirm <id> --yes --json`. These (not `list`) add to each `evidence` entry what looking it up found: `state` (`resolved`, `moved`, `unresolved`; absent when brok does not check it, such as `pr`), and when they apply `path` (where it is now), `start_line`, `end_line`, `changed` (differs from the fingerprint) and `detail`. These (not `list`) also add `signals[]` when the memory is [up for review](memory.md#review) (`kind`, the suggested `status`, `reason` and, when something triggered it, `evidence`), which `status` takes into account, and `verified_here` (when you last checked it). `brok memory mark ... --json` prints one too. |
+| `brok memory review --json` | One document: `items[]` (most urgent first), `checked` (memories looked at), `review_after` (the age limit in days, absent when off) and `not_checked` (pieces of evidence left unchecked). Each item has `ref`, `id`, `scope`, `title`, `kind`, `standing`, `status`, `updated`, `path`, `signals[]` as above and, when they apply, `verified`, `verified_here` and `evidence[]`. |
+| `brok memory decisions [list\|search <query>] --json` | One document: `decisions[]` (most recent first, or best match first), `total` (how many matched before `--limit`) and `warnings` (ADR files and folders that were not read). Each decision of a list or of `brok memory decisions show <id> --json` (one decision, not wrapped) has `ref` (`<scope>:<id>`), `id`, `scope` (`private`, `shared`, `global`, `obsidian`, `adr`), `title`, `tags`, `created`, `updated` (a date only, or empty, for an ADR), `path`, `standing` and `status`. Present only when they apply: `source`, `stated_status` (an ADR's status as written), `signals[]` (decision memories, from `show` and a `search` without `--status`), `verified`, `supersedes`, `superseded_by`, `proposed_by`, `relates_to`, `related_by` (all lists of `ref`), `evidence[]` (as for memories; looked up by `show` and `search`) and `warnings`. Only `show` has `body`, `alternatives` (the section of the body about them) and `shares_evidence[]` (`ref`, `evidence[]`: other decisions about the same things, at most 20); only `search` has `score` (0 to 1). The MCP tool `brok_decisions` returns the same documents. See [decisions](memory.md#decisions). |
+| `brok memory search <query> --json` | One array of hits, shaped like `brok search` hits (`kind: "memory"`, the title as `symbol`), plus `standing`, `status` and, when they apply, `evidence[]` with its state and `signals[]`. |
 | `brok link list --json` | One array: `name`, `kind` (`local`, `git`), `root`, `path`, `git`, `branch`, `description`, `memory`, `index` (`own`, `managed`), `exists`, `files`, `chunks`, `error`. |
 | `brok link add/remove/sync ... --json` | One document (`sync`: one result per link with `commit`, `files_indexed` or `error`). |
 | `brok doctor --json` | One array of checks: `status` (`ok`, `warn`, `fail`), `name`, `detail`, `fix`. Exits 0 whatever the checks say. |
 | `brok stats --json` | One document: `days`, `events`, `search` (`latency` {`count`, `p50_ms`, `p95_ms`}, `empty`, `semantic`, `with_links`, `with_memories`), `answers` (`latency`, `first_token`, `failed`, `models`, `skills`), `index` (`latency`, `files_indexed`, `last`), `errors` (`count`, `commands`, `recent[]`). |
 | `brok bug --json --title ... [--what-happened ...] [--repo brok\|brok-agent] [--context ...]` | One document: `repo`, `url` (the prefilled issue form, to open in a browser), `file` (the saved report), `report` (Markdown, secrets masked). Opens nothing. |
+| `brok verify --json` | One document ([format](configuration.md#json-output)). |
+| `brok review --report [FILE]` | One review report ([format](pr-intelligence/report.md)); `--format sarif` writes SARIF 2.1.0. Exit codes 0, 1, 2, 3 as `brok verify`. |
+| `brok workspace export --format json` | The [handover document](meta-workspace.md#handing-a-workspace-over) as one document. |
+| `brok level current --json`, `brok level list --json` | One document: `level`, `number`, `focus`, `source` (`request`, `workspace`, `user`; all `null` when no level is set) / `levels[]` (`name`, `number`, `summary`, `current`) and `focuses[]` ([levels](levels.md)). |
 | `brok config get [key] --json` | The configuration (or one key) as JSON; change it with `brok config set <key> <value>`. |
 | `brok ask ... --json`, `brok review --json`, `brok skill run ... --json` | A stream, one JSON event per line (see below). |
 
@@ -120,6 +183,62 @@ Streaming events:
 {"type": "done", "provider": "ollama", "model": "qwen2.5-coder:7b",
  "sources": [{"path": "src/auth/auth.service.ts", "start_line": 42, "end_line": 77, "symbol": "refresh"}]}
 ```
+
+When the [fallback model](local-llm.md#switching-to-a-local-model-when-a-hosted-one-runs-out) answered
+instead of the provider that was asked, the `done` event also has `"fallback_from": "<provider>"`. When a [workflow](local-llm.md#several-models-for-one-answer) answered, it also has
+`"steps": [{"role": "reviewer", "provider": "ollama", "model": "qwen2.5-coder:7b", "ok": true}]`: names only. When the provider reported its token counts, it has
+`"usage": {"input_tokens": 1200, "output_tokens": 80}`: counts only, summed over every model call of a workflow.
+Without `--json`, the counts follow the sources on stderr as `Tokens: 1200 in, 80 out`.
+
+When brok-agent says what happened with the [Context Pack](memory.md#context-packs) of the question (0.12 and
+newer), the `done` event has `pack`: `{"used": true, "items": 7, "omitted": 4, "cut_to_fit": 1}` (items in the
+prompt, left out of the pack, and of those left out for its size limit), or `{"used": false, "reason": "..."}`.
+`reason` is English text for people. Counts only, never content. A source from a pack may have `start_line` and
+`end_line` 0, when the file changed since it was indexed. Without `--json`, a `Context Pack:` line comes before
+the sources.
+
+### Step events (`--events v1`)
+
+`brok ask --json --events v1` (and `brok skill run --json --events v1`) adds a `step` event when each
+stage starts and ends. Without `--events` the stream is unchanged, so older clients keep working;
+`status --json` lists the schema versions this brok knows in `"ask_events": ["v1"]`.
+
+```json
+{"type": "step", "id": "search", "kind": "read", "label": "Search the workspace index", "state": "running"}
+{"type": "step", "id": "search", "kind": "read", "label": "Search the workspace index", "state": "done", "duration_ms": 3}
+{"type": "step", "id": "model", "kind": "network", "label": "Answer with claude (agent CLI)", "state": "running"}
+```
+
+`kind` is `read` or `network` (`write` is reserved: no step changes files today), `state` is
+`running`, `done` or `failed`, and a failed step has a `detail` with the error, secrets masked and cut
+to 300 characters. When brok-agent answers, it searches the index, reads memories and calls the model
+itself, so that is a single `model` step, with a `pack` step (`read`) inside it, as the answer ends, when
+brok-agent used or tried to use a Context Pack (its `label` has the counts or the reason); when an [agent CLI](local-llm.md) answers, brok searches
+first (`search`) and then runs the CLI (`model`). Treat an `id` or `kind` you do not know as
+informational. `label` is English text for terminals and logs: an editor or app shows its own
+translated text (Brazilian Portuguese included) chosen by `id` and `kind`, and falls back to `label`
+only for an `id` it does not know. Events carry labels and timings only, never the question, the
+context or the answer. A `detail` is the error as brok received it: brok masks secrets, but an error
+written by a model server or agent CLI may quote part of what it was sent, so show it to the user
+rather than logging it somewhere shared. `tool` and `approval_required` events come with the first
+tool that writes (none exists yet, see [#152](https://github.com/brokspace/brok/issues/152)).
+
+### Run events on the bus
+
+Every answer a user asks for (`brok ask`, `brok skill run`, with or without `--json`) is announced on
+the bus topic `brok:run.event`, with the shape of brok-agent's named runs on `agent:run.event`, so a
+client follows both the same way (answers brok collects for itself, such as commit messages, are not).
+Abridged, with ids shortened:
+
+```json
+{"type": "run", "event": "started", "run": {"id": "848f...", "name": "ask", "state": "running", "created_at_ms": 1796585015125, "started_at_ms": 1796585015125}}
+{"type": "step", "run_id": "848f...", "id": "search", "kind": "read", "label": "Search the workspace index", "state": "done", "duration_ms": 0}
+{"type": "run", "event": "finished", "run": {"id": "848f...", "name": "ask", "state": "done", "created_at_ms": 1796585015125, "started_at_ms": 1796585015125, "ended_at_ms": 1796585015126, "step": {"id": "model", "kind": "network", "label": "Answer with claude (agent CLI)", "state": "done", "duration_ms": 1}}}
+```
+
+`name` is the Quick Skill followed, or `ask`. `event` is `started`, `finished` or `failed` (with
+`run.error`, masked; `run.step` is then the step that failed, without its `detail`); these runs cannot be paused or stopped over the bus: stop the command. Watch
+them with `brok bus tail brok:run.event`.
 
 A failure ends the stream with a non-zero exit code and the message on
 stderr. Follow-up questions pass the conversation so far:
