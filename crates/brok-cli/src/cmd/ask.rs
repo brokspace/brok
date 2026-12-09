@@ -200,6 +200,7 @@ async fn receive(
 ) -> Result<(String, AskDone)> {
     let mut replies = client.request(Event::from_payload(request)?).await?;
     let mut stdout = std::io::stdout().lock();
+    let mut shown = ui::Answer::default();
     let mut text = String::new();
     loop {
         let timeout = if text.is_empty() { FIRST_TOKEN_TIMEOUT } else { IDLE_TIMEOUT };
@@ -216,9 +217,10 @@ async fn receive(
             }
             first_token.get_or_insert_with(Instant::now);
             match output {
-                Output::Terminal => stdout.write_all(chunk.text.as_bytes())?,
+                Output::Terminal => stdout.write_all(shown.show(&chunk.text).as_bytes())?,
                 Output::Json | Output::JsonEvents => {
-                    writeln!(stdout, "{}", json!({ "type": "chunk", "text": chunk.text }))?
+                    let event = json!({ "type": "chunk", "text": chunk.text }).to_string();
+                    writeln!(stdout, "{}", ui::printable_json(&event))?
                 }
                 Output::Silent => {}
             }
@@ -227,6 +229,7 @@ async fn receive(
         } else if let Ok(done) = reply.decode::<AskDone>() {
             let replaced = replaced_provider(fallback, &done.provider);
             if output == Output::Terminal {
+                write!(stdout, "{}", shown.end())?;
                 writeln!(stdout)?;
             }
             // On stderr, so the answer (or a commit message) stays as it is.
@@ -317,14 +320,18 @@ async fn answer_with_cli(
     let step = tracker.start(MODEL_STEP, StepKind::Network, &format!("Answer with {name} (agent CLI)")).await;
     let mut stdout = std::io::stdout().lock();
     let limits = crate::agent_cli::Limits { first_output: FIRST_TOKEN_TIMEOUT, idle: IDLE_TIMEOUT };
+    let mut shown = ui::Answer::default();
     let text = crate::agent_cli::run(provider, workspace.root(), &prompt, limits, |piece| {
         if let Some(spinner) = waiting.take() {
             spinner.finish_and_clear();
         }
         first_token.get_or_insert_with(Instant::now);
         match output {
-            Output::Terminal => stdout.write_all(piece.as_bytes())?,
-            Output::Json | Output::JsonEvents => writeln!(stdout, "{}", json!({ "type": "chunk", "text": piece }))?,
+            Output::Terminal => stdout.write_all(shown.show(piece).as_bytes())?,
+            Output::Json | Output::JsonEvents => {
+                let event = json!({ "type": "chunk", "text": piece }).to_string();
+                writeln!(stdout, "{}", ui::printable_json(&event))?
+            }
             Output::Silent => {}
         }
         stdout.flush()?;
@@ -338,6 +345,7 @@ async fn answer_with_cli(
     let done = AskDone { provider: name.to_owned(), model: provider.model.clone(), sources, ..Default::default() };
     match output {
         Output::Terminal => {
+            write!(stdout, "{}", shown.end())?;
             if !text.ends_with('\n') {
                 writeln!(stdout)?;
             }

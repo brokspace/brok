@@ -193,13 +193,19 @@ async fn list(workspace: &Workspace, json: bool) -> Result<()> {
     }
     for link in &links {
         let state = match &link.error {
-            Some(error) => style(error.clone()).yellow().to_string(),
+            Some(error) => style(ui::printable(error)).yellow().to_string(),
             None => style(format!("{} files, {} chunks", link.files, link.chunks)).green().to_string(),
         };
         let source = link.git.clone().unwrap_or_else(|| link.root.clone());
-        println!("  {:<16} {:<6} {}  {}", style(&link.name).bold(), kind(link.kind), source, state);
+        println!(
+            "  {:<16} {:<6} {}  {}",
+            style(ui::printable(&link.name)).bold(),
+            kind(link.kind),
+            ui::printable(&source),
+            state
+        );
         if let Some(description) = &link.description {
-            println!("  {:<16} {}", "", style(description).dim());
+            println!("  {:<16} {}", "", style(ui::printable(description)).dim());
         }
     }
     Ok(())

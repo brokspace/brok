@@ -77,6 +77,32 @@ pub fn printable_block(text: &str) -> String {
         .collect()
 }
 
+/// An answer that arrives in pieces, written to the terminal as
+/// [`printable_block`] would write it whole: a model chooses its text, and what
+/// it says may come from the files it was given. A line break split between two
+/// pieces stays one.
+#[derive(Debug, Default)]
+pub struct Answer {
+    held: bool,
+}
+
+impl Answer {
+    /// The next piece as the terminal may get it.
+    pub fn show(&mut self, piece: &str) -> String {
+        let mut text = if std::mem::take(&mut self.held) { format!("\r{piece}") } else { piece.to_owned() };
+        if text.ends_with('\r') {
+            text.pop();
+            self.held = true;
+        }
+        printable_block(&text)
+    }
+
+    /// What is left when the answer ends: a carriage return that was waiting.
+    pub fn end(&mut self) -> String {
+        if std::mem::take(&mut self.held) { printable_block("\r") } else { String::new() }
+    }
+}
+
 /// JSON as `serde_json` writes it, with what a terminal would act on written
 /// as `\uXXXX`: the same values for a program, safe to read on screen.
 pub fn printable_json(json: &str) -> String {
@@ -153,6 +179,20 @@ pub fn bytes(total: Option<u64>, message: impl Into<String>) -> ProgressBar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_in_pieces_is_shown_like_a_whole_one() {
+        let whole = "one\r\ntwo \u{1b}[2J\u{202e}three\r";
+        for cut in 0..=whole.len() {
+            if !whole.is_char_boundary(cut) {
+                continue;
+            }
+            let mut answer = Answer::default();
+            let shown = answer.show(&whole[..cut]) + &answer.show(&whole[cut..]) + &answer.end();
+            assert_eq!(shown, printable_block(whole), "cut at {cut}");
+            assert!(!shown.contains('\u{1b}') && !shown.contains('\u{202e}'));
+        }
+    }
 
     /// Escape, 8-bit CSI, OSC, bell, backspace, DEL, a lone carriage return,
     /// bidi overrides and isolates, the Arabic letter mark and tag characters.

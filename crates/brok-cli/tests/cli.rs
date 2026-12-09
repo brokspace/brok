@@ -189,6 +189,55 @@ fn shard_and_skill_text_cannot_drive_the_terminal() {
     assert!(trust.contains("run programs:    x\\u{1b}[1A\\u{1b}[2K"), "{trust}");
 }
 
+/// What a model answers, and what a repository's `brok.yml` says, reach the
+/// terminal as text: nothing in it can move the cursor, set the clipboard or
+/// reorder a line.
+#[cfg(unix)]
+#[test]
+fn model_answers_and_config_text_cannot_drive_the_terminal() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = workspace_with_agent_clis(root.path());
+    // Clipboard (OSC 52), erase screen, 8-bit CSI, a lone carriage return and a right-to-left override.
+    script::write(
+        &root.path().join("good/claude"),
+        "#!/bin/sh\ncat >/dev/null\nprintf 'one\\r\\ntwo \\033]52;c;AAAA\\007\\033[2J \\302\\233 \\342\\200\\256 \\r end'\n",
+    );
+    let raw_in = |said: &str| -> Vec<char> {
+        said.chars().filter(|&c| (c.is_control() && c != '\n' && c != '\t') || c == '\u{202e}').collect()
+    };
+    let out = brok(&ws, &["ask", "-c", "0", "hello"]);
+    let said = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{:?} {said}", out.status);
+    assert!(raw_in(&said).is_empty(), "the answer was written raw: {:?}", raw_in(&said));
+    assert!(said.contains("\\u{1b}]52;c;AAAA") && said.contains("one\ntwo"), "{said:?}");
+    let out = brok(&ws, &["ask", "-c", "0", "--json", "hello"]);
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{said}");
+    assert!(raw_in(&said).is_empty(), "{:?}", raw_in(&said));
+
+    // YAML escapes put the characters into the configuration.
+    let hostile = "zebra\\e[2K\\e]52;c;AAAA\\a\\x9b2J\\u202e";
+    let config = ws.join(".brokspace/brok.yml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(&format!("workspace:\n  links:\n    zebra: {{ path: ../elsewhere, description: \"{hostile}\" }}\n"));
+    std::fs::write(&config, text).unwrap();
+    std::fs::write(state(&ws).join("logs/brok.log"), "info line\n\u{1b}]52;c;AAAA\u{7} \u{202e}hidden\n").unwrap();
+    for args in
+        [&["config", "get", "workspace"][..], &["config", "get", "--json"], &["link", "list"], &["status"], &["logs"]]
+    {
+        let output = brok(&ws, args);
+        let said = String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
+        assert!(raw_in(&said).is_empty(), "{args:?} printed {:?}:\n{said:?}", raw_in(&said));
+    }
+    let out = brok(&ws, &["logs"]);
+    let logs = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        logs.contains("\\u{1b}]52;c;AAAA") && logs.contains("info line"),
+        "{logs:?} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// A repository's memories reach the terminal as text too, from every command
 /// that shows them.
 #[test]

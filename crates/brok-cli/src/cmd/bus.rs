@@ -50,14 +50,14 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                     event = inbox.recv() => {
                         let Some(event) = event else { break };
                         if json {
-                            println!("{}", serde_json::to_string(&event)?);
+                            println!("{}", ui::printable_json(&serde_json::to_string(&event)?));
                         } else {
                             println!(
                                 "{} {} {} {}",
                                 style(time_of_day(event.timestamp_ms)).dim(),
-                                style(&event.topic).cyan().bold(),
-                                style(format!("from {}", event.source)).dim(),
-                                event.payload
+                                style(ui::printable(event.topic.as_str())).cyan().bold(),
+                                style(ui::printable(&format!("from {}", event.source))).dim(),
+                                ui::printable(&event.payload.to_string())
                             );
                         }
                     }

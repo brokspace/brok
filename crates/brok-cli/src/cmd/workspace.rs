@@ -332,13 +332,17 @@ fn list(workspace: &Workspace, json: bool) -> Result<()> {
         return Ok(());
     }
     for member in Member::all(workspace) {
-        println!("  {:<20} {}", style(&member.id).bold(), member.config.git.as_deref().unwrap_or(&member.config.path));
+        println!(
+            "  {:<20} {}",
+            style(ui::printable(&member.id)).bold(),
+            ui::printable(member.config.git.as_deref().unwrap_or(&member.config.path))
+        );
         if let Some(description) = &member.config.description {
-            println!("  {:<20} {}", "", style(description).dim());
+            println!("  {:<20} {}", "", style(ui::printable(description)).dim());
         }
     }
     for edge in &config.relationships {
-        println!("  {} {} {}", edge.from, style(edge.kind.as_str()).cyan(), edge.to);
+        println!("  {} {} {}", ui::printable(&edge.from), style(edge.kind.as_str()).cyan(), ui::printable(&edge.to));
     }
     Ok(())
 }
@@ -385,7 +389,7 @@ fn status(workspace: &Workspace, json: bool) -> Result<()> {
             _ => String::new(),
         };
         let own = if own { "own brokspace" } else { "" };
-        println!("  {:<20} {:<10} {:<14} {}", style(id).bold(), label, own, detail);
+        println!("  {:<20} {:<10} {:<14} {}", style(ui::printable(&id)).bold(), label, own, ui::printable(&detail));
     }
     Ok(())
 }
@@ -403,10 +407,10 @@ fn discover(workspace: &Workspace, args: &DiscoverArgs) -> Result<()> {
         return Ok(());
     }
     if found.is_empty() {
-        ui::step(&format!("no unregistered repositories in {}", dir.display()));
+        ui::step(&format!("no unregistered repositories in {}", ui::printable(&dir.display().to_string())));
     }
     for path in found {
-        println!("  {}", path.display());
+        println!("  {}", ui::printable(&path.display().to_string()));
     }
     Ok(())
 }
