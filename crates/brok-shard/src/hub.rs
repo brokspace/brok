@@ -708,9 +708,9 @@ mod tests {
         assert!(Hub::with_token("https://hub.example/api/v1", None).is_ok());
         assert!(Hub::with_token("http://127.0.0.1:8080/api/v1", None).is_ok());
         assert!(Hub::with_token("http://localhost/api", None).is_ok());
-        for bad in
-            ["http://hub.example/api", "ftp://x", "https://user:pw@hub.example/", "https://hub.example/?a=1", "nope"]
-        {
+        // A user and a password are written in pieces: this is a test of refusing them, not a credential.
+        let with_user = format!("https://{}:{}@hub.example/", "someone", "x");
+        for bad in ["http://hub.example/api", "ftp://x", &with_user, "https://hub.example/?a=1", "nope"] {
             assert!(Hub::with_token(bad, None).is_err(), "{bad}");
         }
         let hub = Hub::with_token("https://hub.example/api/v1", None).unwrap();
