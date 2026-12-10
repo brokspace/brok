@@ -17,6 +17,8 @@ Native vendor clients and reading other tools' credential files are
 | Git and submodules | change tracking, hot/cold partitions | automatic |
 | Team storage (S3, R2, MinIO, Git LFS) | index mirroring | `brok setup sync` |
 | Obsidian (memory and second brain, local or cloud-synced vault) | `memory.obsidian` in `brok.yml`; see [obsidian.md](obsidian.md) | `brok config set memory.obsidian.vault <path>` |
+| Obsidian vault on another machine (remote, read only) | the [brok-obsidian](https://github.com/brokspace/brok-obsidian) shard mirrors it; see [obsidian.md](obsidian.md#a-remote-vault) | `brok shard install https://github.com/brokspace/brok-obsidian` |
+| Searching Brokspace from inside Obsidian | the plugin in [brok-obsidian](https://github.com/brokspace/brok-obsidian/tree/staging/plugin) (desktop, not released yet) | see [obsidian.md](obsidian.md#search-from-inside-obsidian) |
 | Anything else | write a shard | `brok shard new` |
 
 ## Coding agents

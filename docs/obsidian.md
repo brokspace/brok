@@ -123,6 +123,30 @@ memory:
 
 With `read_only: true` brok reads every note and never writes: saving to the `obsidian` scope and `memory export --obsidian` are refused with an explanation. Use it for a copy that something else keeps up to date, such as the mirror of a remote vault made by the [brok-obsidian](https://github.com/brokspace/brok-obsidian) shard, where anything brok wrote would be overwritten by the next sync.
 
+## A remote vault
+
+For a vault that lives on another machine or device and that none of the sync methods below bring here, the
+[brok-obsidian](https://github.com/brokspace/brok-obsidian) shard reads it through the community
+[Local REST API](https://github.com/coddingtonbear/obsidian-local-rest-api) plugin and **mirrors it into a
+local, read-only folder** that brok searches like any other vault (the setup is in the shard's README; its
+mirror is the vault shown in [a read-only vault](#a-read-only-vault)). Nothing changes for you until you
+install it: brok itself makes no network request for a vault and has no setting for an API key.
+
+Why a mirror and not a live connection (the decision and the threat model are in
+[ADR 0016](adr/0016-remote-obsidian-vaults-by-mirroring.md)):
+
+| | Mirror (the shard) | A live source inside brok (not built) |
+|---|---|---|
+| Notes found, ranked and shown | Exactly as for a local vault: paths, titles, tags, wikilinks, secrets masked | A second code path with its own ranking |
+| Vault offline | The last copy is still searched | Every search waits for the other machine or fails |
+| The API key (it can change and delete notes) | In the shard, from an environment variable, never in `brok.yml`; the shard sends only `GET` | In the core binary |
+| Approval | The shard's permissions at install, and `brok trust` for the folder as for any vault | A new network target for `brok trust` |
+| Cost | A copy of the notes under `.brokspace/` on this machine (use the shard's `exclude`) | None |
+
+The shard trusts only the certificate authority you give it (no option to skip verification), refuses
+redirects and other hosts, and bounds time, notes and bytes. It has not been run against the real plugin on a
+release yet.
+
 ## Searching the whole vault
 
 Off by default. To let search, `brok ask` and your agents read every note of the vault:
@@ -175,8 +199,8 @@ Things to know:
   Windows (`C:/Users/you/Obsidian/Main`), and `/mnt/c/Users/you/Obsidian/Main`
   when it runs in WSL. Avoid putting the vault inside a Linux-only path
   Obsidian on Windows cannot see.
-- **Remote vaults without a local copy** (for example through the community
-  Local REST API plugin) are not supported yet.
+- **A vault on another machine or device** that no sync client brings here:
+  see [a remote vault](#a-remote-vault).
 
 ## A second brain with your coding agents
 
@@ -245,10 +269,18 @@ Memory must be on (`memory.enabled: true`, the default). See
 [memory.md](memory.md) for the other scopes and [configuration.md](configuration.md)
 for every key.
 
+## Search from inside Obsidian
+
+The [Brokspace plugin for Obsidian](https://github.com/brokspace/brok-obsidian/tree/staging/plugin) adds the
+command "Search Brokspace" to the vault: it runs `brok search --json` on this computer (the
+[JSON contract](integrations.md#editors-and-scripts-json-output)) and opens a result that is a note of the
+vault. Desktop only, read only, no network. It is not released yet and not in the community plugin store; the
+plugin's README has the install steps.
+
 ## Not yet
 
 These are not implemented:
 
-- Remote vaults through an Obsidian REST API plugin, for a vault that is
-  not on this machine.
-- An Obsidian plugin to browse `brok search` results from inside Obsidian.
+- Saving memories to a vault on another machine: the remote vault is read only.
+- A live search of a remote vault without a local copy (see [a remote vault](#a-remote-vault) for why not).
+- The Obsidian plugin in the community plugin store, and for mobile Obsidian.
