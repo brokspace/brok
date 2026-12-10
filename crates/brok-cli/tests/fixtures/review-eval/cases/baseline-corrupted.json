@@ -1,0 +1,44 @@
+{
+ "id": "baseline-corrupted",
+ "description": "A baseline that is not JSON accepts nothing and the run says so.",
+ "languages": [
+  "typescript"
+ ],
+ "tags": [
+  "secrets",
+  "baseline",
+  "guard",
+  "fail-closed"
+ ],
+ "refs": [
+  "#497"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "docs/setup.md": [
+   "# Setup"
+  ],
+  ".brokspace/review-baseline.json": "{ this is not a baseline\n"
+ },
+ "head": {
+  "tests/auth.test.ts": [
+   "import { login } from './auth';",
+   "// the helpers",
+   "const token = \"{{fake:github-token}}\";",
+   "login(token);"
+  ]
+ },
+ "expect": {
+  "findings": [
+   {
+    "rule_id": "secrets/secret-value",
+    "path": "tests/auth.test.ts",
+    "line": 3,
+    "severity": "error",
+    "confidence": "low"
+   }
+  ],
+  "baseline_analyzer": "failed",
+  "exit_code": 1
+ }
+}

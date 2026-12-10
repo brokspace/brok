@@ -84,7 +84,29 @@ struct Case {
     base: BTreeMap<String, Content>,
     /// Files of the head that differ from the base; `null` deletes one.
     head: BTreeMap<String, Option<Content>>,
+    /// Findings of the base that its committed baseline accepts, made with
+    /// `brok review baseline init`, as a maintainer would.
+    #[serde(default)]
+    baseline: Option<Accept>,
+    /// The same for the head: a change that accepts its own findings.
+    #[serde(default)]
+    head_baseline: Option<Accept>,
     expect: Expect,
+}
+
+/// Findings to accept in a baseline, by file and line of the revision it is made from.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Accept {
+    accept: Vec<Place>,
+    reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Place {
+    path: String,
+    line: u32,
 }
 
 /// The content of a file.
@@ -109,9 +131,20 @@ enum Content {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Expect {
-    /// Every observed finding a careful reviewer wants, and no other.
+    /// Every observed finding a careful reviewer wants, and no other. Those
+    /// accepted by a baseline are in `suppressed` instead.
     #[serde(default)]
     findings: Vec<ExpectedFinding>,
+    /// Every finding the base's baseline accepts (`suppression.source: baseline`),
+    /// and no other: they must stay in the report and count nowhere.
+    #[serde(default)]
+    suppressed: Vec<ExpectedFinding>,
+    /// What became of the `baseline` analyzer: `ran`, `failed` or `absent` [default].
+    #[serde(default)]
+    baseline_analyzer: Option<String>,
+    /// The exit code of `brok review --report`, when it is part of the case.
+    #[serde(default)]
+    exit_code: Option<i32>,
     /// Rule id prefixes (`secrets/`, or `*` for any) that must not be found:
     /// a hit fails the run whatever the thresholds.
     #[serde(default)]
@@ -184,6 +217,7 @@ fn fake(name: &str) -> Option<(String, bool)> {
     // (value, whether it is a secret that must never reach the report)
     let value = match name {
         "github-token" => format!("{}_{}", "ghp", "a1B2c3D4e5".repeat(4)),
+        "github-token-other" => format!("{}_{}", "ghp", "Z9y8X7w6V5".repeat(4)),
         "aws-access-key-id" => format!("{}{}", "AK", "IAZ9Y8X7W6V5U4T3S2"),
         "slack-bot-token" => format!("{}-{}", "xoxb", "1029384756-fakefakefake"),
         "stripe-live-key" => format!("{}_{}_{}", "sk", "live", "0Fake1Fake2Fake3Fake4"),
@@ -192,6 +226,7 @@ fn fake(name: &str) -> Option<(String, bool)> {
         "private-key-begin" => return Some((format!("-----{} RSA {}-----", "BEGIN", "PRIVATE KEY"), false)),
         "private-key-end" => return Some((format!("-----{} RSA {}-----", "END", "PRIVATE KEY"), false)),
         "private-key-body" => format!("{}{}", "MIIBOgIBAAJBAK", "FakeKeyMaterialForTestsOnly0123456789abcdef"),
+        "private-key-body-other" => format!("{}{}", "MIIBVgIBADANBg", "OtherFakeKeyMaterialOnly9876543210fedcba"),
         _ => return None,
     };
     Some((value, true))
@@ -347,6 +382,9 @@ struct Run {
     hunks: BTreeMap<String, Vec<(u32, u32)>>,
     secrets: BTreeSet<String>,
     duration_ms: u64,
+    exit_code: Option<i32>,
+    /// The baseline files brok wrote for the case (base and head).
+    baselines: Vec<String>,
 }
 
 fn run_case(case: &Case, extra: &[String]) -> Run {
@@ -389,6 +427,12 @@ fn run_case(case: &Case, extra: &[String]) -> Run {
     }
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "base"]);
+    let mut baselines = Vec::new();
+    if let Some(accept) = &case.baseline {
+        baselines.push(accept_findings(root, &case.id, accept));
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "baseline"]);
+    }
     // Not `head`: on a case-insensitive file system git reads that as `HEAD`.
     git(root, &["switch", "-q", "-c", "feature"]);
     for (path, content) in &case.head {
@@ -399,6 +443,11 @@ fn run_case(case: &Case, extra: &[String]) -> Run {
     }
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "head"]);
+    if let Some(accept) = &case.head_baseline {
+        baselines.push(accept_findings(root, &case.id, accept));
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "head baseline"]);
+    }
     git(root, &["switch", "-q", "main"]);
     if indexed {
         ok(&brok(root, &["index"]), "brok index");
@@ -423,7 +472,31 @@ fn run_case(case: &Case, extra: &[String]) -> Run {
     );
     let raw = String::from_utf8(out.stdout).expect("the report is UTF-8");
     let report = Report::from_json(&raw).unwrap_or_else(|e| panic!("{}: not a valid report: {e}", case.id));
-    Run { report, raw, hunks: hunks(&diff), secrets, duration_ms }
+    Run { report, raw, hunks: hunks(&diff), secrets, duration_ms, exit_code: out.status.code(), baselines }
+}
+
+/// Writes the baseline of the checked-out revision that accepts what `accept`
+/// names, with `brok review baseline`, and returns the file.
+fn accept_findings(root: &Path, id: &str, accept: &Accept) -> String {
+    let preview = brok(root, &["review", "baseline", "update", "--rev", "HEAD", "--json"]);
+    ok(&preview, "brok review baseline update --json");
+    let preview: serde_json::Value = serde_json::from_slice(&preview.stdout).expect("the preview is JSON");
+    let mut args: Vec<String> = ["review", "baseline", "update", "--rev", "HEAD", "--yes", "--reason", &accept.reason]
+        .map(str::to_owned)
+        .to_vec();
+    for place in &accept.accept {
+        let found = preview["new"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .find(|f| f["path"] == place.path.as_str() && f["line"] == place.line);
+        let Some(found) = found else {
+            panic!("{id}: no new finding at {}:{} to accept: {preview}", place.path, place.line)
+        };
+        args.extend(["--accept".to_owned(), found["id"].as_str().expect("an id").to_owned()]);
+    }
+    ok(&brok(root, &args.iter().map(String::as_str).collect::<Vec<_>>()), "brok review baseline update");
+    std::fs::read_to_string(root.join(".brokspace/review-baseline.json")).expect("the baseline was written")
 }
 
 // ---------------------------------------------------------------------------
@@ -606,8 +679,66 @@ impl Score {
             }
         }
 
+        // What a baseline accepted: still in the report, marked, and counted nowhere.
+        let quiet: Vec<&Finding> = report.findings.iter().filter(|f| f.suppression.is_some()).collect();
+        let mut used_quiet = vec![false; quiet.len()];
+        for e in &expect.suppressed {
+            let hit = (0..quiet.len()).find(|&i| {
+                !used_quiet[i]
+                    && quiet[i].rule_id == e.rule_id
+                    && quiet[i].location.path == e.path
+                    && quiet[i].location.start_line == e.line
+            });
+            match hit {
+                Some(i) => {
+                    used_quiet[i] = true;
+                    if quiet[i].suppression.as_ref().map(|s| s.source)
+                        != Some(brok_core::review::SuppressionSource::Baseline)
+                    {
+                        self.failures
+                            .push(format!("{id}: {} at {} is not suppressed by the baseline", e.rule_id, e.path));
+                    }
+                }
+                None => self
+                    .failures
+                    .push(format!("{id}: expected {} at {}:{:?} to be accepted", e.rule_id, e.path, e.line)),
+            }
+        }
+        for (f, _) in quiet.iter().zip(&used_quiet).filter(|(_, used)| !**used) {
+            self.failures.push(format!(
+                "{id}: {} at {} is suppressed, and the case does not expect it",
+                f.rule_id, f.location.path
+            ));
+        }
+        let active = report.findings.len() - quiet.len();
+        let counted =
+            (report.summary.findings.error + report.summary.findings.warning + report.summary.findings.note) as usize;
+        if counted != active {
+            self.failures.push(format!("{id}: the summary counts {counted} findings, {active} are not suppressed"));
+        }
+        let analyzer =
+            report.analyzers.iter().find(|a| a.id == "baseline").map_or("absent".to_owned(), |a| word(a.status));
+        let wanted = expect.baseline_analyzer.as_deref().unwrap_or("absent");
+        if analyzer != wanted {
+            self.failures.push(format!("{id}: the baseline analyzer is {analyzer}, expected {wanted}"));
+        }
+        if let Some(code) = expect.exit_code
+            && run.exit_code != Some(code)
+        {
+            self.failures.push(format!("{id}: brok review exited with {:?}, expected {code}", run.exit_code));
+        }
+        // A baseline holds no secret, whatever it accepted.
+        for baseline in &run.baselines {
+            for secret in &run.secrets {
+                if baseline.contains(secret.as_str()) {
+                    self.failures.push(format!("{id}: a secret of the case is in the baseline file"));
+                }
+            }
+        }
+
         // Rule findings.
-        let observed: Vec<&Finding> = report.findings.iter().filter(|f| f.kind == FindingKind::Observed).collect();
+        let observed: Vec<&Finding> =
+            report.findings.iter().filter(|f| f.kind == FindingKind::Observed && f.suppression.is_none()).collect();
         let mut used = vec![false; observed.len()];
         for e in &expect.findings {
             let same = |i: usize, line: bool| {

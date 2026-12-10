@@ -1,0 +1,66 @@
+{
+ "id": "baseline-private-key-replaced",
+ "description": "Another key under the same header replaces the accepted one: the block differs, so it is a new finding.",
+ "languages": [
+  "none"
+ ],
+ "tags": [
+  "secrets",
+  "baseline",
+  "positive",
+  "regression"
+ ],
+ "refs": [
+  "#497"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "docs/setup.md": [
+   "# Setup"
+  ],
+  "tests/fixtures/signing-notes.txt": [
+   "{{fake:private-key-begin}}",
+   "{{fake:private-key-body}}",
+   "{{fake:private-key-end}}",
+   "note 1",
+   "note 2",
+   "note 3",
+   "note 4",
+   "note 5"
+  ]
+ },
+ "head": {
+  "tests/fixtures/signing-notes.txt": [
+   "note 1",
+   "note 2",
+   "note 3",
+   "note 4",
+   "note 5",
+   "{{fake:private-key-begin}}",
+   "{{fake:private-key-body-other}}",
+   "{{fake:private-key-end}}"
+  ]
+ },
+ "baseline": {
+  "accept": [
+   {
+    "path": "tests/fixtures/signing-notes.txt",
+    "line": 1
+   }
+  ],
+  "reason": "made-up key of the signing tests"
+ },
+ "expect": {
+  "findings": [
+   {
+    "rule_id": "secrets/private-key",
+    "path": "tests/fixtures/signing-notes.txt",
+    "line": 6,
+    "severity": "error",
+    "confidence": "low"
+   }
+  ],
+  "baseline_analyzer": "ran",
+  "exit_code": 1
+ }
+}

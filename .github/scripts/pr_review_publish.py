@@ -328,10 +328,18 @@ def headline(report):
     return f"{', '.join(parts)} in {report['summary']['files']} files ({esc(report['status'], 40)})"
 
 
+def accepted_note(report):
+    """Findings dismissed by a baseline or a config: kept in the report, counted nowhere."""
+    quiet = sum(1 for f in report["findings"] if f.get("suppression") is not None)
+    if not quiet:
+        return ""
+    return f"\n_{quiet} accepted finding{'s' if quiet != 1 else ''} (suppressed, not counted, not annotated) in the artifact._\n"
+
+
 def findings_table(report, rows):
     shown = [f for f in report["findings"] if f.get("suppression") is None][:rows]
     if not shown:
-        return "No findings.\n"
+        return "No findings.\n" + accepted_note(report)
     lines = ["| Severity | Confidence | Rule | Location | Finding |", "|---|---|---|---|---|"]
     for f in shown:
         loc = f["location"]
@@ -341,7 +349,7 @@ def findings_table(report, rows):
     rest = sum(1 for f in report["findings"] if f.get("suppression") is None) - len(shown)
     if rest > 0:
         lines.append(f"\n_{rest} more in the Check Run and the artifact._")
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n" + accepted_note(report)
 
 
 def check_output(meta, report, run_url, gate):
