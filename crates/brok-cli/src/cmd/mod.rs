@@ -39,6 +39,7 @@ pub mod storage;
 pub mod timeline;
 pub mod trust;
 pub mod upgrade;
+pub mod usage;
 pub mod verify;
 pub mod workspace;
 

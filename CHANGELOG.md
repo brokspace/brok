@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `brok usage` (and `--json`, schema 1) adds up the tokens the model providers reported for answers: totals, per model, per day (`--utc-offset` for the reader's own days), the latest answers and, with `--since`, a session. The `answer` metrics event now carries `input_tokens` and `output_tokens` when the provider reported them, and `cli` when an agent CLI answered. An answer without counts (an agent CLI, a provider that reports none, an older brok) is counted as an answer and adds no tokens, so a reader can say "not reported" instead of showing zero. Counts only: no question, answer or path is recorded, nothing leaves the machine, and `metrics.enabled: false` records nothing. No prices: brok does not claim a cost. `brok stats --json` is unchanged ([#521](https://github.com/brokspace/brok/issues/521)).
+
 ### Changed
 
 - The guide to shards in other languages names the thin SDKs: the TypeScript SDK `@brokspace/sdk` is on npm, and the Python and Java ones are not yet on PyPI and Maven Central (install them from the `brok-sdk` repository).

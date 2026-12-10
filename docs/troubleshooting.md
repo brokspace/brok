@@ -51,6 +51,8 @@ per month). They stay on your machine: nothing is sent anywhere.
 brok stats            # the last 7 days
 brok stats --days 30
 brok stats --json     # for scripts and editors
+brok usage            # tokens in and out per model (what the provider reported)
+brok usage --json     # per model and per day, for editors
 ```
 
 ```text
@@ -67,9 +69,14 @@ What is recorded, by event:
 | Event | Fields |
 |---|---|
 | `search` | duration, hits, whether embeddings were used, hits from linked workspaces, memories |
-| `answer` | duration, time to the first words, provider and model, skill, success, number of earlier turns |
+| `answer` | duration, time to the first words, provider and model, skill, success, number of earlier turns, and when the provider reported them the tokens of the prompt and of the answer (`input_tokens`, `output_tokens`; counts only), and whether an agent CLI answered |
 | `index` | duration, files scanned, indexed and removed, chunks, full run or live update |
 | `error` | the command and the first line of its message (secrets masked) |
+
+`brok usage` adds the tokens up. Providers report counts at the end of an answer and not all do: an
+answer from an agent CLI, or from a provider that reports none, counts as an answer and adds no
+tokens, so `brok usage` says "tokens not reported" for it instead of a zero. brok knows no prices
+and shows no cost.
 
 Queries, answers and file contents are never recorded. Turn metrics off with
 `brok config set metrics.enabled false`; months older than
