@@ -1,4 +1,4 @@
-# 0030. Index synchronization: immutable objects, a manifest per generation, a conditional head
+# 0032. Index synchronization: immutable objects, a manifest per generation, a conditional head
 
 - **Status**: Proposed
 - **Date**: 2026-12-10

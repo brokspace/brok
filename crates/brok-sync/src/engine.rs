@@ -2,7 +2,7 @@
 //!
 //! It knows manifests, generations and checksums, and nothing about S3: it
 //! speaks to a [`Remote`]. It knows what an index is made of only through
-//! `local` (hash, stage, swap). The protocol is described in ADR 0030.
+//! `local` (hash, stage, swap). The protocol is described in ADR 0032.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

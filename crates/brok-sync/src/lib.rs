@@ -1,7 +1,7 @@
 //! Manifest-driven synchronization of Brokspace index snapshots through
 //! S3-compatible object storage (AWS S3, Cloudflare R2, MinIO).
 //!
-//! Four parts with clear boundaries (ADR 0030):
+//! Four parts with clear boundaries (ADR 0032):
 //!
 //! - [`remote`]: reaching the bucket and the few operations the protocol needs
 //!   (read, create if absent, replace if unchanged, list). Any

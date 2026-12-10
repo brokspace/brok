@@ -1,7 +1,7 @@
 //! The manifest: what a snapshot of the index is made of.
 //!
 //! `manifest.json` names the current snapshot, and `snapshots/<generation>.json`
-//! keeps every one that was published, unchanged (ADR 0030). Both hold this
+//! keeps every one that was published, unchanged (ADR 0032). Both hold this
 //! document. It is written by one brok and read by another, so reading is
 //! tolerant (unknown fields are kept and ignored, which lets a later brok add
 //! some) and strict about what it relies on: the protocol version, the

@@ -1,7 +1,7 @@
 //! `brok sync`: share the index through S3, Cloudflare R2 or MinIO.
 //!
 //! Manual only: nothing here runs unless the person types it. The protocol and
-//! its safety rules are in `brok-sync` and ADR 0030; this file is the
+//! its safety rules are in `brok-sync` and ADR 0032; this file is the
 //! command line: reading `brok.yml`, progress, output, exit codes.
 
 use std::collections::BTreeMap;

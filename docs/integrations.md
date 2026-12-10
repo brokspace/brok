@@ -174,7 +174,7 @@ BROK_SYNC_TEST_ACCESS_KEY=brok BROK_SYNC_TEST_SECRET_KEY=brok-secret-123 \
   cargo test -p brok-sync --test sync -- --ignored against_a_real_minio
 ```
 
-See [ADR 0030](adr/0030-index-synchronization-protocol.md) for the protocol and its limits (no automatic sync, no
+See [ADR 0032](adr/0032-index-synchronization-protocol.md) for the protocol and its limits (no automatic sync, no
 deletion of old generations yet, no client-side encryption yet).
 
 ## Local and hosted LLMs

@@ -619,7 +619,7 @@ so the index travels with the repository (it stays in `.brokspace/databases/` of
 
 The object storage backends are driven by `brok sync push | pull | status | plan | history | restore`: see
 [integrations.md](integrations.md#sharing-the-index-brok-sync) for the commands, and
-[ADR 0030](adr/0030-index-synchronization-protocol.md) for the protocol. The index can only be pulled into a workspace
+[ADR 0032](adr/0032-index-synchronization-protocol.md) for the protocol. The index can only be pulled into a workspace
 whose `embeddings` and `index.store` settings match the ones it was built with.
 
 ## `debug`
