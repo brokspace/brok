@@ -158,7 +158,7 @@ that is removed from the corpus is hidden, not fixed.
 
 ### Baseline cases
 
-The `baseline-*` cases ([#497](https://github.com/brokspace/brok/issues/497), [ADR 0028](../adr/0028-review-gate-accepted-findings-baseline.md))
+The `baseline-*` cases ([#497](https://github.com/brokspace/brok/issues/497), [ADR 0031](../adr/0031-review-gate-accepted-findings-baseline.md))
 cover: an accepted line moved (stays accepted), a new secret in an accepted file, a replaced secret, the same secret
 in another file, a renamed file, no baseline, an empty baseline, a corrupted one, a newer version, a duplicate
 fingerprint, a change that accepts its own finding, and a private key moved or replaced. The matching rules

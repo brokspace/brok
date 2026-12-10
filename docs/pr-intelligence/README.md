@@ -199,7 +199,7 @@ code, not in the Check Run.
 
 Made-up credentials in tests look like real ones, so a gate would fail pull requests that leak nothing. A
 **baseline** is a committed list of findings a person looked at and accepted
-([ADR 0028](../adr/0028-review-gate-accepted-findings-baseline.md), [#497](https://github.com/brokspace/brok/issues/497)).
+([ADR 0031](../adr/0031-review-gate-accepted-findings-baseline.md), [#497](https://github.com/brokspace/brok/issues/497)).
 A review marks the findings on it as suppressed: they stay in the JSON, Markdown and SARIF reports, are not
 counted and never fail the gate. A new secret, a replaced secret, or the same secret in another file is a new
 finding and fails as before. Without the file nothing changes.
@@ -260,7 +260,7 @@ contain a value and nothing built in advance applies to it. A guessable value (a
 confirmed by someone who has the file and tries, which is why it is only for made-up values that are in the
 repository anyway. Only `secrets/secret-value` and `secrets/private-key` can be accepted: credential files are never
 read, and model findings are not accepted. The baseline is as trustworthy as the base branch is protected: anyone who
-can push to it can accept findings. See [the ADR](../adr/0028-review-gate-accepted-findings-baseline.md) for the format,
+can push to it can accept findings. See [the ADR](../adr/0031-review-gate-accepted-findings-baseline.md) for the format,
 the fingerprint and the threat model, and [`baseline.schema.json`](baseline.schema.json) for the file.
 
 **If the baseline is broken** (not JSON, an unknown field, a duplicate fingerprint, an unsupported version, too

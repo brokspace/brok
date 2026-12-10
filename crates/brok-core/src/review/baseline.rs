@@ -1,5 +1,5 @@
 //! The accepted findings baseline of `brok review`
-//! ([ADR 0028](https://github.com/brokspace/brok/blob/staging/docs/adr/0028-review-gate-accepted-findings-baseline.md),
+//! ([ADR 0031](https://github.com/brokspace/brok/blob/staging/docs/adr/0031-review-gate-accepted-findings-baseline.md),
 //! brokspace/brok#497).
 //!
 //! A repository can commit a list of findings a person looked at and

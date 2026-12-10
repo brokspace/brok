@@ -16,7 +16,7 @@
 //! builds what is sent to a model through brok-agent and checks what comes
 //! back; the caller does the asking.
 //!
-//! The accepted findings baseline ([`Baseline`], ADR 0028) marks findings a
+//! The accepted findings baseline ([`Baseline`], ADR 0031) marks findings a
 //! person accepted as suppressed. It is read from the base revision's git
 //! objects, never from the reviewed head ([`apply_trusted`]).
 //!

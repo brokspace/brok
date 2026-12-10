@@ -524,7 +524,7 @@ pub enum SuppressionSource {
     /// A comment next to the code.
     Inline,
     /// The accepted findings baseline of the base revision
-    /// (`.brokspace/review-baseline.json`, ADR 0028).
+    /// (`.brokspace/review-baseline.json`, ADR 0031).
     Baseline,
     /// A source added by a later version.
     #[serde(other)]

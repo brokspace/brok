@@ -884,7 +884,7 @@
         },
         {
           "const": "baseline",
-          "description": "The accepted findings baseline of the base revision\n(`.brokspace/review-baseline.json`, ADR 0028).",
+          "description": "The accepted findings baseline of the base revision\n(`.brokspace/review-baseline.json`, ADR 0031).",
           "type": "string"
         },
         {

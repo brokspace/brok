@@ -1,4 +1,4 @@
-# 0030. Review gate: an accepted findings baseline, read from the base revision
+# 0031. Review gate: an accepted findings baseline, read from the base revision
 
 - **Status**: Accepted
 - **Date**: 2026-12-10

@@ -1,6 +1,6 @@
 //! `brok review baseline`: keeps the list of findings a person accepted, such
 //! as made-up credentials in tests
-//! ([ADR 0028](https://github.com/brokspace/brok/blob/staging/docs/adr/0028-review-gate-accepted-findings-baseline.md)).
+//! ([ADR 0031](https://github.com/brokspace/brok/blob/staging/docs/adr/0031-review-gate-accepted-findings-baseline.md)).
 //!
 //! The file is `.brokspace/review-baseline.json` at the top of the
 //! repository. A review reads it from the base revision, never from the

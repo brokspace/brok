@@ -1,5 +1,5 @@
 //! `brok review baseline` and the baseline in `brok review --report`, against
-//! real git repositories and the real binary (brokspace/brok#497, ADR 0028):
+//! real git repositories and the real binary (brokspace/brok#497, ADR 0031):
 //! nothing is accepted without being named and confirmed, the exit codes say
 //! what is wrong, and a review reads the baseline from its base revision only.
 
