@@ -201,7 +201,7 @@ pub(crate) async fn open_partitions(workspace: &Workspace) -> (Vec<PartitionInde
             continue;
         }
         match PartitionIndex::open(paths, partition.clone(), config.index.store, None, false).await {
-            Ok(part) => parts.push(part),
+            Ok(part) => parts.push(part.with_ann(crate::store::ann::Settings::from_config(&config.index))),
             Err(e) => failed.push(format!("partition `{}` could not be read: {e:#}", partition.id)),
         }
     }

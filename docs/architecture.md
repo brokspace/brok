@@ -172,7 +172,17 @@ Both stores share one Arrow schema (`brok-index/src/schema.rs`): `id`, `path`,
   is mostly removed rows is rewritten. Files are memory-mapped and decoded
   zero-copy; immutability is what makes `mmap` sound and lets readers keep an
   old generation (Windows cannot replace a mapped file). Vector search is exact (dot product over
-  normalized vectors).
+  normalized vectors) up to `index.ann_threshold` chunks (100 000).
+- **Approximate vector index** ([ADR 0029](adr/0029-ann-vector-index-for-the-built-in-store.md)): above that
+  size, each big segment (8 192 vectors or more) gets a sidecar `<segment>.ann`, an HNSW graph of links only
+  (128 bytes a row); the vectors are read from the mapped segment, so there is no second copy. A search goes
+  through the graph of every segment that has one, skipping removed rows, scans the segments that have none
+  (small new ones, or any whose graph is missing, damaged, made for other data or measured below 90% recall
+  when built), and merges. A sidecar belongs to one immutable segment, so it cannot go stale: a merge writes a
+  new segment and graph, and saving a file changes only a small segment and the removed-row marks. Graphs are
+  written before the manifest is published, built in row order with seeded levels (the same data gives the same
+  file), and `index.ann: off` or an index without graph files searches exactly, as before. Old brok versions
+  ignore the files.
 
 ## Search
 
