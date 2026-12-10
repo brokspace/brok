@@ -209,6 +209,10 @@ brok config set embeddings.batch_size 1
 brok restart
 ```
 
+On a machine that is short of memory for other reasons (an IDE, containers, a local model), choose the `low`
+[resource profile](configuration.md#runtime): `brok config set runtime.resource_profile low`. Indexing takes longer, and
+the embedding model is loaded only while it is needed.
+
 ## Private files were committed
 
 brok 0.10 and earlier did not tell git to ignore `.brokspace/memory/`, `metrics/`, `members/`,

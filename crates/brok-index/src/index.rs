@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use brok_core::config::IndexConfig;
+use brok_core::resources::Resources;
 use brok_core::{BrokConfig, PartitionMap, Tier, Workspace, WorkspacePaths};
 use brok_sdk::payload::IndexUpdated;
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -22,17 +23,12 @@ use crate::memory::MemorySearch;
 use crate::os;
 use crate::partition_index::{EmbeddingInfo, FileRecord, MANIFEST_FILE, PartitionIndex};
 
-/// Files read, hashed and chunked per batch (bounds memory on big repos).
-const FILE_BATCH: usize = 512;
-/// Chunks embedded and appended per batch.
-const CHUNK_BATCH: usize = 256;
 /// How often the vector pass saves what it embedded (ADR 0018).
 const CHECKPOINT: Duration = Duration::from_secs(60);
 /// A save may take at most this fraction (1 / n) of the time between saves.
 const SAVE_SHARE: u32 = 50;
-/// Fewest and most chunks embedded between two saves.
+/// Fewest chunks embedded between two saves.
 const MIN_JOB: usize = 64;
-const MAX_JOB: usize = 4096;
 /// Replaced data younger than this is kept: a reader may still be using it.
 const KEEP_REPLACED: Duration = Duration::from_secs(10 * 60);
 
@@ -151,6 +147,10 @@ pub struct VectorJob {
     max_bytes: u64,
     /// Runs at low OS priority (`index.low_priority`).
     low_priority: bool,
+    /// Chunks embedded per call.
+    chunk_batch: usize,
+    /// Free memory after the job (`runtime.resource_profile: low`).
+    trim: bool,
 }
 
 /// What a [`VectorJob`] computed.
@@ -173,8 +173,8 @@ struct EmbeddedFile {
 impl VectorJob {
     /// Reads, chunks and embeds the files.
     pub async fn run(self) -> Result<VectorBatch> {
-        let VectorJob { partition, files, root, embedder, options, max_bytes, low_priority } = self;
-        crate::priority::background(low_priority, move || {
+        let VectorJob { partition, files, root, embedder, options, max_bytes, low_priority, chunk_batch, trim } = self;
+        crate::priority::background(low_priority, None, move || {
             let read: Vec<ReadFile> = files
                 .into_iter()
                 .map(|(rel, expected)| {
@@ -194,7 +194,7 @@ impl VectorJob {
                 .flat_map(|(_, chunks)| chunks.iter().map(Chunk::embedding_text))
                 .collect();
             let mut vectors = Vec::with_capacity(texts.len());
-            for group in texts.chunks(CHUNK_BATCH) {
+            for group in texts.chunks(chunk_batch) {
                 vectors.extend(embedder.embed(group, EmbedKind::Document)?);
             }
             anyhow::ensure!(
@@ -214,6 +214,9 @@ impl VectorJob {
                     EmbeddedFile { rel, expected, content }
                 })
                 .collect();
+            if trim {
+                os::release_freed_memory();
+            }
             Ok(VectorBatch { partition, files: out })
         })
         .await?
@@ -224,6 +227,8 @@ impl VectorJob {
 pub struct Index {
     pub(crate) root: PathBuf,
     pub(crate) config: BrokConfig,
+    /// What indexing may use (`runtime.resource_profile` and its keys).
+    resources: Resources,
     pub(crate) partitions: PartitionMap,
     pub(crate) parts: Vec<PartitionIndex>,
     pub(crate) embedder: Option<Arc<dyn Embedder>>,
@@ -274,6 +279,7 @@ impl Index {
         Ok(Self {
             root: workspace.root().to_path_buf(),
             filter: FileFilter::new(&config.index)?,
+            resources: config.resources(),
             config,
             partitions,
             parts,
@@ -381,9 +387,16 @@ impl Index {
                 continue;
             }
             let mut chunks = 0;
+            let mut bytes = 0u64;
             let mut files = Vec::new();
             for (rel, record) in part.files().iter().filter(|(_, record)| record.pending) {
+                // The first file always goes, however large: the job must move.
+                if !files.is_empty() && self.resources.inflight_bytes.is_some_and(|budget| bytes + record.size > budget)
+                {
+                    break;
+                }
                 chunks += record.chunks as usize;
+                bytes += record.size;
                 files.push((rel.clone(), record.hash.clone()));
                 if chunks >= max_chunks {
                     break;
@@ -398,6 +411,8 @@ impl Index {
                     options: ChunkOptions { max_lines: self.config.index.max_chunk_lines },
                     max_bytes: self.config.index.max_file_kb * 1024,
                     low_priority: self.config.index.low_priority,
+                    chunk_batch: self.resources.chunk_batch,
+                    trim: self.resources.trim_each_batch,
                 });
             }
         }
@@ -407,6 +422,7 @@ impl Index {
     /// Stores what a job computed and returns the chunks that got a vector.
     /// A file indexed again since the job was made is left for a later one.
     pub async fn save_vectors(&mut self, batch: VectorBatch) -> Result<usize> {
+        let chunk_batch = self.resources.chunk_batch;
         let part = &mut self.parts[batch.partition];
         let mut replaced = Vec::new();
         let mut apply = Vec::new();
@@ -435,7 +451,7 @@ impl Index {
                     part.bm25.add(&chunk.id, &chunk.path, &chunk.embedding_text());
                 }
             }
-            for (group, vectors) in chunks.chunks(CHUNK_BATCH).zip(vectors.chunks(CHUNK_BATCH)) {
+            for (group, vectors) in chunks.chunks(chunk_batch).zip(vectors.chunks(chunk_batch)) {
                 part.store.append(group, Some(vectors)).await?;
             }
             saved += chunks.len();
@@ -454,7 +470,7 @@ impl Index {
             return Ok(0);
         }
         progress(Progress::TextReady { waiting: total });
-        let mut pace = Pace::new(self.checkpoint);
+        let mut pace = self.pace();
         let mut done = 0;
         while let Some(job) = self.vector_job(pace.chunks) {
             let started = Instant::now();
@@ -480,7 +496,7 @@ impl Index {
     }
 
     pub(crate) fn pace(&self) -> Pace {
-        Pace::new(self.checkpoint)
+        Pace::new(self.checkpoint, self.resources.vector_job_chunks)
     }
 
     /// When any partition was last saved to disk: a reader holding an older
@@ -489,6 +505,12 @@ impl Index {
         let manifest = |dir: PathBuf| std::fs::metadata(dir.join(MANIFEST_FILE)).and_then(|m| m.modified()).ok();
         let nested = std::fs::read_dir(paths.databases.join("hot")).into_iter().flatten().flatten();
         std::iter::once(paths.databases.join("cold")).chain(nested.map(|e| e.path())).filter_map(manifest).max()
+    }
+
+    /// Replaces the resolved limits (tests).
+    #[doc(hidden)]
+    pub fn set_resources(&mut self, resources: Resources) {
+        self.resources = resources;
     }
 
     /// Saves vectors this often instead of about once a minute (tests).
@@ -629,23 +651,33 @@ impl Index {
             report.files_removed += deleted.len();
         }
 
+        let resources = self.resources;
         let mut done = 0;
+        // File bytes indexed since the last commit.
+        let mut uncommitted = 0u64;
         let mut remaining = candidates;
         while !remaining.is_empty() {
-            let batch: Vec<FileMeta> = remaining.drain(..remaining.len().min(FILE_BATCH)).collect();
+            // The next batch is read only once this one is written, so the bytes in
+            // flight are the bytes of one batch: a file over `max_bytes` is not read.
+            let admitted = crate::budget::admit(&remaining, resources.file_batch, resources.inflight_bytes, |file| {
+                if file.size > max_bytes { 0 } else { file.size }
+            });
+            let batch: Vec<FileMeta> = remaining.drain(..admitted).collect();
+            uncommitted += batch.iter().map(|file| if file.size > max_bytes { 0 } else { file.size }).sum::<u64>();
             done += batch.len();
             let previous: HashMap<String, FileRecord> = batch
                 .iter()
                 .filter_map(|f| self.parts[i].files().get(&f.rel).map(|r| (f.rel.clone(), r.clone())))
                 .collect();
             let root = self.root.clone();
-            let outcomes = crate::priority::background(self.config.index.low_priority, move || {
-                batch
-                    .into_par_iter()
-                    .map(|file| read_and_chunk(&root, file, &previous, max_bytes, options))
-                    .collect::<Vec<_>>()
-            })
-            .await?;
+            let outcomes =
+                crate::priority::background(self.config.index.low_priority, resources.parallel_files, move || {
+                    batch
+                        .into_par_iter()
+                        .map(|file| read_and_chunk(&root, file, &previous, max_bytes, options))
+                        .collect::<Vec<_>>()
+                })
+                .await?;
 
             let mut stale = Vec::new();
             let mut chunks: Vec<Chunk> = Vec::new();
@@ -681,7 +713,7 @@ impl Index {
             // A store that allows it gets the text now and the vectors in
             // the second pass.
             let defer = self.embedder.is_some() && self.parts[i].defers_vectors();
-            for group in chunks.chunks(CHUNK_BATCH) {
+            for group in chunks.chunks(resources.chunk_batch) {
                 let vectors = if defer { None } else { self.embed_documents(group).await? };
                 self.parts[i].store.append(group, vectors.as_deref()).await?;
                 for chunk in group {
@@ -694,6 +726,15 @@ impl Index {
                 self.parts[i].record(rel, record);
             }
             progress(Progress::Files { done, total });
+            // The store keeps what is appended in memory until it is committed:
+            // a run bounded by `commit_after_bytes` writes it out as it goes.
+            if resources.commit_after_bytes.is_some_and(|limit| uncommitted >= limit) && !remaining.is_empty() {
+                self.parts[i].save().await?;
+                uncommitted = 0;
+            }
+            if resources.trim_each_batch {
+                os::release_freed_memory();
+            }
         }
 
         self.parts[i].save().await
@@ -703,7 +744,8 @@ impl Index {
         let Some(embedder) = self.embedder.clone() else { return Ok(None) };
         let texts: Vec<String> = chunks.iter().map(Chunk::embedding_text).collect();
         let low = self.config.index.low_priority;
-        let vectors = crate::priority::background(low, move || embedder.embed(&texts, EmbedKind::Document)).await??;
+        let vectors =
+            crate::priority::background(low, None, move || embedder.embed(&texts, EmbedKind::Document)).await??;
         Ok(Some(vectors))
     }
 }
@@ -712,12 +754,14 @@ impl Index {
 /// of work, longer when saving is slow (a large Arrow store).
 pub(crate) struct Pace {
     checkpoint: Duration,
+    /// Most chunks between two saves.
+    max_job: usize,
     pub(crate) chunks: usize,
 }
 
 impl Pace {
-    pub(crate) fn new(checkpoint: Duration) -> Self {
-        Self { checkpoint, chunks: MIN_JOB }
+    pub(crate) fn new(checkpoint: Duration, max_job: usize) -> Self {
+        Self { checkpoint, max_job: max_job.max(MIN_JOB), chunks: MIN_JOB }
     }
 
     pub(crate) fn record(&mut self, saved: usize, embedding: Duration, saving: Duration) {
@@ -727,7 +771,7 @@ impl Pace {
         let per_second = saved as f64 / embedding.as_secs_f64().max(0.001);
         // Grows at most four times at once: the first measure is rough.
         let wanted = (per_second * interval.as_secs_f64()) as usize;
-        self.chunks = wanted.clamp(MIN_JOB, MAX_JOB.min(self.chunks * 4));
+        self.chunks = wanted.clamp(MIN_JOB, self.max_job.min(self.chunks * 4));
     }
 }
 
@@ -948,16 +992,16 @@ mod tests {
     #[test]
     fn the_pace_follows_the_machine_within_limits() {
         let second = Duration::from_secs(1);
-        let mut pace = Pace::new(Duration::from_secs(60));
+        let mut pace = Pace::new(Duration::from_secs(60), 4096);
         assert_eq!(pace.chunks, MIN_JOB);
         pace.record(64, second, Duration::ZERO);
         assert_eq!(pace.chunks, 256, "grows gradually");
         pace.record(256, second * 4, Duration::ZERO);
         pace.record(1024, second * 16, Duration::ZERO);
-        assert_eq!(pace.chunks, MAX_JOB.min(64 * 60));
+        assert_eq!(pace.chunks, 64 * 60);
         pace.record(100, second * 1000, Duration::ZERO);
         assert_eq!(pace.chunks, MIN_JOB, "a slow machine still saves whole files");
-        let mut paused = Pace::new(Duration::ZERO);
+        let mut paused = Pace::new(Duration::ZERO, 4096);
         paused.record(1000, second, Duration::ZERO);
         assert_eq!(paused.chunks, MIN_JOB);
         pace.record(64, second, second * 10);

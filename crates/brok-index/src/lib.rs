@@ -12,6 +12,7 @@
 //! memory-mapped Arrow IPC storage and BM25-only search.
 
 pub mod bm25;
+mod budget;
 pub mod chunk;
 pub mod context;
 mod decisions;
@@ -37,7 +38,7 @@ mod vault;
 
 pub use context::{ChangedFile, ContextRequest, review_context, unavailable as unavailable_context};
 pub use decisions::{Decision, DecisionQuery, DecisionScope, Decisions, Sharing, decision, decisions, parse_status};
-pub use embed::{EmbedKind, Embedder, ModelFiles, load_embedder};
+pub use embed::{EmbedKind, Embedder, LazyEmbedder, Loader, ModelFiles, load_embedder, load_embedder_for};
 pub use evidence::prepare_evidence;
 pub use index::{Access, EXACT_SEARCH_CHUNKS, Index, IndexReport, PartitionStatus, Progress, VectorBatch, VectorJob};
 pub use insights::{

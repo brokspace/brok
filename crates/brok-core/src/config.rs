@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{CoreError, Result};
+use crate::resources::{RuntimeConfig, Workers};
 use crate::validation::ValidationConfig;
 
 /// Where the JSON Schema of `brok.yml` is published (the repository's
@@ -53,6 +54,10 @@ pub struct BrokConfig {
     pub isolated: bool,
     /// Workspace topology.
     pub workspace: WorkspaceConfig,
+    /// How much of the machine indexing may use. Absent while the default
+    /// profile applies, so older versions still read the file.
+    #[serde(skip_serializing_if = "RuntimeConfig::is_default")]
+    pub runtime: RuntimeConfig,
     /// What gets indexed and how.
     pub index: IndexConfig,
     /// Local embedding model.
@@ -93,6 +98,7 @@ impl Default for BrokConfig {
             version: CONFIG_VERSION,
             isolated: false,
             workspace: WorkspaceConfig::default(),
+            runtime: RuntimeConfig::default(),
             index: IndexConfig::default(),
             embeddings: EmbeddingsConfig::default(),
             search: SearchConfig::default(),
@@ -451,6 +457,14 @@ pub struct IndexConfig {
     pub store: StoreBackend,
     /// Runs background indexing at low OS priority (brokspace/brok#425).
     pub low_priority: bool,
+    /// Files read and chunked at the same time (`auto`: every core). Absent:
+    /// the resource profile decides (brokspace/brok#72).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_parallel_files: Option<Workers>,
+    /// Bytes of files read and chunked before they are written (`0`: no
+    /// limit). Absent: the resource profile decides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_inflight_bytes: Option<u64>,
 }
 
 impl Default for IndexConfig {
@@ -477,6 +491,8 @@ impl Default for IndexConfig {
             max_chunk_lines: 120,
             store: StoreBackend::Auto,
             low_priority: true,
+            max_parallel_files: None,
+            max_inflight_bytes: None,
         }
     }
 }
@@ -511,7 +527,17 @@ pub struct EmbeddingsConfig {
     pub device: Device,
     /// Texts per inference batch. On a CPU a batch costs memory without
     /// saving time (see docs/benchmarks.md); GPU builds may want more.
-    pub batch_size: usize,
+    /// Absent: 1, or what the resource profile says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch_size: Option<usize>,
+    /// Threads of the model (`auto`: the machine's, at most 8). Absent: the
+    /// resource profile decides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Workers>,
+    /// Frees the model after this many seconds without use (`0`: never) and
+    /// loads it again when needed. Absent: the resource profile decides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unload_after_secs: Option<u64>,
 }
 
 impl Default for EmbeddingsConfig {
@@ -522,7 +548,9 @@ impl Default for EmbeddingsConfig {
             variant: ModelVariant::Quantized,
             dimensions: 768,
             device: Device::Auto,
-            batch_size: 1,
+            batch_size: None,
+            threads: None,
+            unload_after_secs: None,
         }
     }
 }
@@ -1012,8 +1040,14 @@ impl BrokConfig {
         if ![64, 128, 256, 512, 768].contains(&self.embeddings.dimensions) {
             errors.push("embeddings.dimensions must be one of 64, 128, 256, 512, 768".into());
         }
-        if self.embeddings.batch_size == 0 {
+        if self.embeddings.batch_size == Some(0) {
             errors.push("embeddings.batch_size must be greater than zero".into());
+        }
+        if self.embeddings.threads.and_then(Workers::count) == Some(0) {
+            errors.push("embeddings.threads must be `auto` or at least 1".into());
+        }
+        if self.index.max_parallel_files.and_then(Workers::count) == Some(0) {
+            errors.push("index.max_parallel_files must be `auto` or at least 1".into());
         }
         if self.index.max_chunk_lines < 10 {
             errors.push("index.max_chunk_lines must be at least 10".into());

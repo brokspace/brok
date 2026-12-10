@@ -236,6 +236,36 @@ Result lists differ between batch sizes (about 85% top 10 overlap), because the 
 scales its numbers per batch; the same batch size gave the same results twice. Queries are always
 embedded one at a time.
 
+## Resource profiles
+
+`runtime.resource_profile` ([configuration](configuration.md#runtime), [ADR 0028](adr/0028-resource-profiles.md))
+against the same code without profiles. Peak resident memory of one text-only `brok index` (no model, no
+network) of a synthetic workspace of 300 files, measured with `scripts/measure-index-rss.sh` (GNU
+`/usr/bin/time -v`, "Maximum resident set size"), 5 runs each, release builds without LTO of the staging
+commit before the change (`old`) and of this change, Linux x86_64 with 20 cores and 32 GB, other work running on
+the machine:
+
+| 300 files of | profile | peak memory (range) | wall time |
+|---|---|---:|---:|
+| 300 KiB (90 MiB, 103 000 chunks) | old (before profiles) | 545 to 547 MB | 4.9 to 5.8 s |
+| | `balanced` (default) | 546 to 547 MB | 5.6 to 5.7 s |
+| | `low` | 288 to 305 MB | 6.6 to 7.1 s |
+| | `fast` | 542 to 544 MB | 5.5 to 5.7 s |
+| 8 KiB (2.4 MiB) | old | 33 to 35 MB | 0.13 to 0.6 s |
+| | `balanced` | 32 to 34 MB | 0.13 to 0.17 s |
+| | `low` | 31 MB | 0.17 to 0.20 s |
+| | `fast` | 33 to 34 MB | 0.17 to 0.18 s |
+
+What it says: `balanced` is the old behaviour (same memory, same time). `low` takes about 45% less memory on
+a workspace with large files, for about 20% more time; with ordinary small files there is little to save, as
+the process itself is most of it. `fast` was not faster or lighter on this fixture, so it is not worth
+recommending until a measurement shows a gain. What is not measured: semantic mode (it needs the model
+downloaded, the memory of the model dominates it, and freeing the idle model was only tested with a stand-in
+model, not timed), other platforms, workspaces of thousands of files, and CPU contention with other programs.
+One machine, one fixture and one binary each: read the ratios, not the megabytes. The method is
+`scripts/measure-index-rss.sh <brok> 300 300 runtime.resource_profile=low` (the key is applied with
+`brok config set`; an older brok cannot read it).
+
 ## Vector index
 
 LanceDB store, `float16` vectors, 32 results, 50 queries, one Linux x86_64 machine. Real embeddings

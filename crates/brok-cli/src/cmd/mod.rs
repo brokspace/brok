@@ -57,7 +57,7 @@ pub fn workspace(cwd: &Path) -> Result<Workspace> {
 
 /// Loads the embedder for search: failures degrade to BM25 with a warning.
 pub fn embedder_for_search(workspace: &Workspace) -> Option<Arc<dyn Embedder>> {
-    match brok_index::load_embedder(&workspace.config().embeddings, &workspace.paths().models) {
+    match brok_index::load_embedder_for(workspace.config(), &workspace.paths().models) {
         Ok(embedder) => embedder,
         Err(e) => {
             crate::ui::warn(&format!("semantic search unavailable, using text search only: {e:#}"));

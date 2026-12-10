@@ -12,7 +12,7 @@ use ort::session::{Session, SessionInputValue};
 use ort::value::Tensor;
 use tokenizers::{PaddingParams, PaddingStrategy, Tokenizer, TruncationParams};
 
-use super::{EmbedKind, Embedder, ModelFiles, postprocess};
+use super::{EmbedKind, Embedder, ModelFiles, Tuning, postprocess};
 
 /// Longest input in tokens. The embedding text starts with the path, symbol
 /// and signature, which carry most of a chunk's meaning; the tail of very
@@ -42,9 +42,10 @@ pub(super) struct NomicEmbedder {
 }
 
 impl NomicEmbedder {
-    pub(super) fn load(files: &ModelFiles, config: &EmbeddingsConfig) -> Result<Self> {
+    pub(super) fn load(files: &ModelFiles, config: &EmbeddingsConfig, tuning: Tuning) -> Result<Self> {
         let environment = environment()?;
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
+        let threads =
+            tuning.threads.unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get().min(8)));
         let mut builder = Session::builder(&environment)?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(ort::Error::<()>::from)?
@@ -68,7 +69,7 @@ impl NomicEmbedder {
             tokenizer,
             input_names,
             dims: config.dimensions,
-            batch_size: config.batch_size.max(1),
+            batch_size: tuning.batch_size.max(1),
         })
     }
 
