@@ -33,6 +33,7 @@ pub mod secret;
 pub mod service;
 pub mod setup;
 pub mod shard;
+pub mod shard_hub;
 pub mod skill;
 pub mod stats;
 pub mod status;

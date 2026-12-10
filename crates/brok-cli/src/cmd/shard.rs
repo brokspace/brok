@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use brok_core::activity::ActivityLog;
 use brok_core::config::{LlmConfig, shard_role};
 use brok_core::resources::ShardSandbox;
@@ -15,6 +15,8 @@ use semver::Version;
 use serde_json::json;
 
 use crate::ui;
+
+use super::shard_hub;
 
 /// `brok shard` subcommands.
 #[derive(Debug, clap::Subcommand)]
@@ -36,26 +38,119 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Install a shard from a git repository or a local directory.
+    /// Install a shard from the Shard Hub (`namespace/name[@version]`), a git repository or a local directory.
     Install {
-        /// Git URL (https://, ssh://, git@…) or path to a shard directory.
+        /// `namespace/name[@version]` on the Shard Hub, a git URL (https://, ssh://, git@…) or a path to a shard directory.
         source: String,
-        /// Tag or branch to install.
+        /// Tag or branch to install (git only).
         #[arg(long)]
         tag: Option<String>,
         /// Approve the requested capabilities without asking.
         #[arg(short, long)]
         yes: bool,
-        /// Reinstall even if the same version is installed.
+        /// Reinstall even if the same version is installed, or replace a shard that came from somewhere else.
         #[arg(long)]
         force: bool,
+        #[command(flatten)]
+        hub: shard_hub::HubFlags,
+        /// Hub only: install although the Hub's policy says `warn` (the package is not verified).
+        #[arg(long)]
+        allow_unverified: bool,
+        /// Hub only: let the `build` command of a package with no program for this platform run.
+        #[arg(long)]
+        allow_build: bool,
+        /// Hub only: with `--yes`, also approve a version that asks for more permissions than the one approved.
+        #[arg(long)]
+        accept_permission_changes: bool,
+    },
+    /// Search the Shard Hub.
+    Search {
+        /// Words to look for (empty: the newest packages).
+        query: Vec<String>,
+        /// Only these kinds: `shard`, `agent`, `skill`, `integration` (comma separated).
+        #[arg(long = "type", value_delimiter = ',')]
+        types: Vec<String>,
+        /// How many results (at most 50).
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+        /// The `nextCursor` of a previous page.
+        #[arg(long)]
+        cursor: Option<String>,
+        /// Print the Hub's answer as JSON.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        hub: shard_hub::HubFlags,
+    },
+    /// Update shards installed from the Shard Hub to their newest version.
+    Update {
+        /// Shard name (default: every shard installed from the Hub).
+        name: Option<String>,
+        /// Only say which updates exist.
+        #[arg(long)]
+        check: bool,
+        /// Approve the requested capabilities without asking.
+        #[arg(short, long)]
+        yes: bool,
+        #[command(flatten)]
+        hub: shard_hub::HubFlags,
+        /// Install although the Hub's policy says `warn`.
+        #[arg(long)]
+        allow_unverified: bool,
+        /// Let the `build` command of a package with no program for this platform run.
+        #[arg(long)]
+        allow_build: bool,
+        /// With `--yes`, also approve a version that asks for more permissions than the one approved.
+        #[arg(long)]
+        accept_permission_changes: bool,
+    },
+    /// Check installed shards against `shards.lock`: files, permissions and, with `--online`, the Hub's current verdict.
+    Verify {
+        /// Shard name (default: every installed shard).
+        name: Option<String>,
+        /// Ask the Hub for the current verdict of shards installed from it.
+        #[arg(long)]
+        online: bool,
+        /// Print the findings as JSON.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        hub: shard_hub::HubFlags,
+    },
+    /// Publish a version of a shard to the Shard Hub. The Hub resolves and verifies the artifact from the source you name.
+    Publish {
+        /// The shard folder.
+        #[arg(default_value = ".")]
+        path: std::path::PathBuf,
+        /// Your publisher namespace on the Hub.
+        #[arg(long)]
+        namespace: String,
+        /// Where the artifact is: `github:owner/repository` (a release) or `npm:package`.
+        #[arg(long)]
+        source: String,
+        /// Create the package first (the first time).
+        #[arg(long)]
+        create: bool,
+        /// Tags for the version: `latest`, `stable`, `beta` (comma separated).
+        #[arg(long = "tag", value_delimiter = ',')]
+        tags: Vec<String>,
+        /// Print what would be sent and stop. Needs no token and sends nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Publish without asking.
+        #[arg(short, long)]
+        yes: bool,
+        #[command(flatten)]
+        hub: shard_hub::HubFlags,
     },
     /// List installed shards.
     List,
-    /// Show a shard's manifest and provenance.
+    /// Show an installed shard's manifest and provenance, or a package of the Shard Hub (`namespace/name[@version]`).
     Info {
-        /// Shard name.
+        /// Shard name, or `namespace/name[@version]` on the Hub.
         name: String,
+        #[command(flatten)]
+        hub: shard_hub::HubFlags,
     },
     /// Uninstall a shard.
     Remove {
@@ -66,8 +161,8 @@ pub enum Command {
 
 /// Interactive consent prompt, with what the system would enforce of the
 /// permissions under `mode`.
-struct Prompt {
-    mode: ShardSandbox,
+pub(super) struct Prompt {
+    pub(super) mode: ShardSandbox,
 }
 
 impl Consent for Prompt {
@@ -85,7 +180,7 @@ impl Consent for Prompt {
 
 /// What the user reads before approving. The description and the report quote
 /// `shard.json`, which must not be able to repaint or hide any of it.
-fn consent_lines(manifest: &ShardManifest, report: &[String]) -> Vec<String> {
+pub(super) fn consent_lines(manifest: &ShardManifest, report: &[String]) -> Vec<String> {
     let mut lines =
         vec![format!("{} {} {}", style("Installing").bold(), style(&manifest.name).cyan().bold(), manifest.version)];
     if !manifest.description.is_empty() {
@@ -101,7 +196,7 @@ fn consent_lines(manifest: &ShardManifest, report: &[String]) -> Vec<String> {
 
 /// What the system would enforce of the permissions just shown: said before
 /// the user decides, so that "declared" is never read as "enforced".
-fn sandbox_lines(manifest: &ShardManifest, mode: ShardSandbox) -> Vec<String> {
+pub(super) fn sandbox_lines(manifest: &ShardManifest, mode: ShardSandbox) -> Vec<String> {
     if !manifest.has_process() {
         return Vec::new();
     }
@@ -114,11 +209,32 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         let target = dir.unwrap_or_else(|| cwd.join(&name));
         return new_shard(&name, &target, skills_only, description, json).await;
     }
+    match &command {
+        Command::Search { .. } => return shard_hub::search(command).await,
+        Command::Publish { .. } => return shard_hub::publish(command).await,
+        Command::Info { name, hub } if brok_shard::hub::Coordinate::looks_like(name) => {
+            return shard_hub::info(name, hub).await;
+        }
+        _ => {}
+    }
     let workspace = super::workspace(cwd)?;
     let registry = Registry::new(workspace.paths());
     let activity = ActivityLog::new(workspace.paths(), workspace.config());
     match command {
-        Command::Install { source, tag, yes, force } => {
+        Command::Install { source, tag, yes, force, hub, allow_unverified, allow_build, accept_permission_changes } => {
+            if brok_shard::hub::Coordinate::looks_like(&source) && !Path::new(&source).is_dir() {
+                ensure!(tag.is_none(), "--tag is for git sources; for the Hub write namespace/name@version");
+                let flags = shard_hub::Flags { yes, force, allow_unverified, allow_build, accept_permission_changes };
+                return shard_hub::install(&workspace, &registry, &activity, &hub, &source, flags).await;
+            }
+            for (flag, given) in [
+                ("--allow-unverified", allow_unverified),
+                ("--allow-build", allow_build),
+                ("--accept-permission-changes", accept_permission_changes),
+            ] {
+                ensure!(!given, "{flag} is for packages of the Shard Hub (namespace/name)");
+            }
+            let _ = hub;
             let consent: &dyn Consent = if yes {
                 &AutoApprove
             } else if ui::interactive() {
@@ -132,42 +248,17 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 brok_shard::install(&registry, source, InstallOptions { force }, consent, &|line| ui::step(line))
                     .await
                     .inspect_err(|e| activity.record("install_failed", "", json!({ "error": format!("{e:#}") })))?;
-            super::trust::approve_shard(workspace.root(), &outcome.shard)?;
-            let manifest = &outcome.shard.manifest;
-            activity.record(
-                "installed",
-                &manifest.name,
-                json!({
-                    "version": manifest.version.to_string(),
-                    "source": outcome.shard.lock.as_ref().map(|l| l.source.to_string()),
-                    "approval": approval,
-                    "permissions": manifest.capability_report(),
-                    "runtime": outcome.shard.runtime,
-                    "secrets": outcome.shard.secrets,
-                }),
-            );
-            let how = match outcome.method {
-                InstallMethod::Release => "verified release",
-                InstallMethod::Build => "built from source",
-                InstallMethod::Prebuilt => "prebuilt",
-                InstallMethod::SkillsOnly => "skills",
-            };
-            match outcome.replaced {
-                Some(old) if old == manifest.version => {
-                    ui::success(&format!("Reinstalled {} {old} ({how})", manifest.name))
-                }
-                Some(old) => ui::success(&format!("Upgraded {} {old} → {} ({how})", manifest.name, manifest.version)),
-                None => ui::success(&format!("Installed {} {} ({how})", manifest.name, manifest.version)),
-            }
-            if manifest.has_process() {
-                ui::hint("Run `brok restart` to start it.");
-            }
-            if !manifest.skills.is_empty() {
-                ui::hint(
-                    "Its skills are available now: `brok skill list`; refresh your agents with `brok skill export`.",
-                );
-            }
+            finish_install(&workspace, &activity, &outcome, approval, json!({}))?;
         }
+        Command::Update { name, check, yes, hub, allow_unverified, allow_build, accept_permission_changes } => {
+            let flags =
+                shard_hub::Flags { yes, force: false, allow_unverified, allow_build, accept_permission_changes };
+            shard_hub::update(&workspace, &registry, &activity, &hub, name.as_deref(), check, flags).await?;
+        }
+        Command::Verify { name, online, json, hub } => {
+            shard_hub::verify(&registry, &hub, name.as_deref(), online, json).await?;
+        }
+        Command::Search { .. } | Command::Publish { .. } => unreachable!("handled above"),
         Command::List => {
             let shards = registry.list()?;
             if shards.is_empty() {
@@ -183,7 +274,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 );
             }
         }
-        Command::Info { name } => {
+        Command::Info { name, .. } => {
             let Some(shard) = registry.get(&name)? else { bail!("shard `{name}` is not installed") };
             println!("{}", ui::printable_json(&shard.manifest.to_json_pretty()));
             if let Some(purpose) = brok_shard::manifest::purpose(&shard.dir) {
@@ -194,6 +285,9 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 println!();
                 println!("source:  {}", ui::printable(&lock.source.to_string()));
                 println!("sha256:  {}", ui::printable(&lock.binary_sha256));
+                if let Some(hub) = &lock.hub {
+                    shard_hub::print_record(hub);
+                }
             }
             match shard.executable() {
                 Some(path) if shard.runtime.is_empty() => {
@@ -242,6 +336,49 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 bail!("shard `{name}` is not installed");
             }
         }
+    }
+    Ok(())
+}
+
+/// Everything after a shard was installed, from wherever: approve it for this machine, log it, say what happened.
+/// `extra` is added to the activity record.
+pub(super) fn finish_install(
+    workspace: &brok_core::Workspace,
+    activity: &ActivityLog,
+    outcome: &brok_shard::InstallOutcome,
+    approval: &str,
+    extra: serde_json::Value,
+) -> Result<()> {
+    super::trust::approve_shard(workspace.root(), &outcome.shard)?;
+    let manifest = &outcome.shard.manifest;
+    let mut detail = json!({
+        "version": manifest.version.to_string(),
+        "source": outcome.shard.lock.as_ref().map(|l| l.source.to_string()),
+        "approval": approval,
+        "permissions": manifest.capability_report(),
+        "runtime": outcome.shard.runtime,
+        "secrets": outcome.shard.secrets,
+    });
+    if let (Some(detail), serde_json::Value::Object(extra)) = (detail.as_object_mut(), extra) {
+        detail.extend(extra);
+    }
+    activity.record("installed", &manifest.name, detail);
+    let how = match outcome.method {
+        InstallMethod::Release => "verified release",
+        InstallMethod::Build => "built from source",
+        InstallMethod::Prebuilt => "prebuilt",
+        InstallMethod::SkillsOnly => "skills",
+    };
+    match &outcome.replaced {
+        Some(old) if *old == manifest.version => ui::success(&format!("Reinstalled {} {old} ({how})", manifest.name)),
+        Some(old) => ui::success(&format!("Upgraded {} {old} → {} ({how})", manifest.name, manifest.version)),
+        None => ui::success(&format!("Installed {} {} ({how})", manifest.name, manifest.version)),
+    }
+    if manifest.has_process() {
+        ui::hint("Run `brok restart` to start it.");
+    }
+    if !manifest.skills.is_empty() {
+        ui::hint("Its skills are available now: `brok skill list`; refresh your agents with `brok skill export`.");
     }
     Ok(())
 }

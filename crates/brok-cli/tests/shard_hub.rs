@@ -1,0 +1,305 @@
+//! `brok shard search | info | install | update | verify | publish` on the command line, against a mock Shard Hub on
+//! this machine. The client and the checks are tested in `brok-shard`; this is what a person sees and the exit codes.
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::Path;
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+fn brok(dir: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_brok"));
+    command
+        .current_dir(dir)
+        .env("BROK_MODELS_DIR", dir.join(".models"))
+        .env("BROK_CONFIG_DIR", dir.join(".config"))
+        .env("NO_COLOR", "1")
+        .env_remove("BROK_HUB_URL")
+        .env_remove("BROK_HUB_TOKEN");
+    if std::env::var_os("BROKSPACE_HOME").is_none() {
+        command.env("BROKSPACE_HOME", dir.join(".home"));
+    }
+    command
+}
+
+fn workspace() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let output = brok(dir.path())
+        .args(["init", "--yes", "--no-agent", "--skip-model", "--no-llm", "--no-integrations", "--no-index"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    dir
+}
+
+fn text(output: &Output) -> (String, String) {
+    (String::from_utf8_lossy(&output.stdout).into_owned(), String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+fn program() -> &'static str {
+    if cfg!(windows) { "bin/demo.exe" } else { "bin/demo" }
+}
+
+fn artifact() -> Vec<u8> {
+    let manifest = json!({
+        "name": "demo-shard", "version": "1.0.0", "entrypoint": "bin/demo",
+        "permissions": { "filesystem": { "read": ["src/"] } },
+        "subscribes_to": ["file:changed"], "publishes_to": ["demo:found"]
+    })
+    .to_string();
+    let mut builder = tar::Builder::new(Vec::new());
+    for (path, content) in [("shard.json", manifest.as_bytes()), (program(), b"#!/bin/sh\necho demo\n".as_slice())] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o755);
+        header.set_cksum();
+        builder.append_data(&mut header, format!("package/{path}"), content).unwrap();
+    }
+    let raw = builder.into_inner().unwrap();
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut gz, &raw).unwrap();
+    gz.finish().unwrap()
+}
+
+/// A Hub on this machine. `decision` and `moderation` are what it says about version 1.0.0; requests are logged.
+struct Hub {
+    url: String,
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
+fn hub(decision: &'static str, version_moderation: &'static str) -> Hub {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let requests: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (log, base) = (requests.clone(), origin.clone());
+    let bytes = artifact();
+    let digest = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let (log, base, bytes, digest) = (log.clone(), base.clone(), bytes.clone(), digest.clone());
+            std::thread::spawn(move || {
+                let mut buffer = [0u8; 8192];
+                let n = stream.read(&mut buffer).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buffer[..n]).into_owned();
+                let target = head.split(' ').nth(1).unwrap_or("/").to_owned();
+                log.lock().unwrap().push(target.clone());
+                let path = target.split('?').next().unwrap();
+                let (status, body): (u16, Vec<u8>) = if path == "/artifact" {
+                    (200, bytes)
+                } else if path == "/api/v1/packages" {
+                    let page = json!({ "items": [{
+                        "namespace": "acme", "name": "demo-shard", "displayName": "Demo", "description": "A demo \u{1b}[31mshard",
+                        "contentTypes": ["shard"], "latestVersion": "1.0.0",
+                        "trust": { "unverified": true, "quarantined": false, "blocked": false, "signals": [] }
+                    }], "nextCursor": null });
+                    (200, page.to_string().into_bytes())
+                } else if path == "/api/v1/packages/acme/demo-shard" {
+                    let detail = json!({
+                        "namespace": "acme", "name": "demo-shard", "displayName": "Demo", "description": "A demo shard",
+                        "contentTypes": ["shard"], "latestVersion": "1.0.0", "license": "MIT",
+                        "trust": { "unverified": true, "quarantined": false, "blocked": false, "signals": [] },
+                        "versions": [{ "version": "1.0.0", "digest": digest }]
+                    });
+                    (200, detail.to_string().into_bytes())
+                } else if path.starts_with("/api/v1/packages/acme/demo-shard/versions/") && path.ends_with("/install") {
+                    let info = json!({
+                        "namespace": "acme", "name": "demo-shard", "version": "1.0.0", "digest": digest,
+                        "packageModeration": "active", "versionModeration": version_moderation,
+                        "sources": [{ "provider": "github_releases", "externalId": "acme/demo-shard", "ref": format!("{base}/artifact"), "digest": digest }],
+                        "evidence": { "verdict": "passed", "checkerVersion": "0.1.0", "rulesetVersion": "1.0.0", "signatureVerified": false, "provenanceVerified": false },
+                        "policy": { "ruleset": { "id": "hub-policy", "version": "1.0.0" }, "decision": decision, "tier": "community",
+                            "reasons": if decision == "allow" { json!([]) } else { json!([{ "code": "no_analysis", "severity": "warn", "message": "No analysis." }]) } },
+                        "installCommand": "brok shard install acme/demo-shard"
+                    });
+                    (200, info.to_string().into_bytes())
+                } else {
+                    (
+                        404,
+                        json!({ "error": { "code": "not_found", "message": "no such thing", "requestId": "r1" } })
+                            .to_string()
+                            .into_bytes(),
+                    )
+                };
+                let head =
+                    format!("HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            });
+        }
+    });
+    Hub { url: format!("{origin}/api/v1"), requests }
+}
+
+#[test]
+fn search_and_info_show_the_hub_without_trusting_its_text() {
+    let hub = hub("allow", "active");
+    let dir = tempfile::tempdir().unwrap();
+    let out =
+        brok(dir.path()).args(["shard", "search", "demo", "--type", "shard", "--hub", &hub.url]).output().unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stdout.contains("acme/demo-shard") && stdout.contains("unverified"), "{stdout}");
+    assert!(!stdout.contains('\u{1b}'), "terminal escapes from the Hub are shown escaped: {stdout:?}");
+    assert!(hub.requests.lock().unwrap().iter().any(|r| r.contains("q=demo") && r.contains("type=shard")));
+
+    let json_out = brok(dir.path()).args(["shard", "search", "--json", "--hub", &hub.url]).output().unwrap();
+    let parsed: Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    assert_eq!(parsed["items"][0]["name"], "demo-shard");
+
+    let out = brok(dir.path()).args(["shard", "info", "acme/demo-shard", "--hub", &hub.url]).output().unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    for needle in ["verdict:     allow", "hub-policy", "signature not verified", "not a claim that the package is safe"]
+    {
+        assert!(stdout.contains(needle), "{needle}: {stdout}");
+    }
+}
+
+#[test]
+fn install_then_verify_then_a_changed_file_fails_verify() {
+    let hub = hub("allow", "active");
+    let dir = workspace();
+    // A terminal is needed to approve, or --yes.
+    let out = brok(dir.path()).args(["shard", "install", "acme/demo-shard", "--hub", &hub.url]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).1.contains("--yes"), "{:?}", text(&out));
+    assert!(
+        hub.requests.lock().unwrap().iter().all(|r| r != "/artifact"),
+        "nothing is downloaded when there is no way to approve"
+    );
+
+    let out =
+        brok(dir.path()).args(["shard", "install", "acme/demo-shard", "--yes", "--hub", &hub.url]).output().unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("Installed demo-shard 1.0.0"), "{stdout}");
+
+    let info = text(&brok(dir.path()).args(["shard", "info", "demo-shard"]).output().unwrap()).0;
+    for needle in
+        ["hub:     acme/demo-shard", "artifact sha256:", "tree:    tree-v1:sha256:", "verdict: allow", "sandbox: "]
+    {
+        assert!(info.contains(needle), "{needle}: {info}");
+    }
+    // `binary:` is `<shards>/demo-shard/bin/demo`: the lock is in `<shards>`.
+    let binary = info.lines().find_map(|l| l.strip_prefix("binary:  ")).expect("binary line");
+    let installed = Path::new(binary).parent().unwrap().parent().unwrap().to_path_buf();
+    let lock: Value =
+        serde_json::from_slice(&std::fs::read(installed.parent().unwrap().join("shards.lock")).unwrap()).unwrap();
+    assert_eq!(lock["version"], 2);
+    assert_eq!(lock["shards"]["demo-shard"]["hub"]["verdict"]["decision"], "allow");
+
+    let out = brok(dir.path()).args(["shard", "verify", "demo-shard"]).output().unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    let out = brok(dir.path())
+        .args(["shard", "verify", "demo-shard", "--online", "--hub", &hub.url, "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap()[0]["ok"], true);
+
+    std::fs::write(installed.join(program()), b"changed").unwrap();
+    let out = brok(dir.path()).args(["shard", "verify", "demo-shard"]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).0.contains("does not match the SHA-256"), "{:?}", text(&out));
+
+    // Nothing to update: the Hub has no newer version.
+    let out = brok(dir.path()).args(["shard", "update", "--check", "--hub", &hub.url]).output().unwrap();
+    assert!(text(&out).0.contains("up to date"), "{:?}", text(&out));
+}
+
+#[test]
+fn a_package_the_hub_denies_or_a_blocked_version_is_refused_with_every_flag() {
+    for (decision, moderation) in [("deny", "active"), ("allow", "blocked"), ("allow", "quarantined")] {
+        let hub = hub(decision, moderation);
+        let dir = workspace();
+        let args = [
+            "shard",
+            "install",
+            "acme/demo-shard",
+            "--yes",
+            "--allow-unverified",
+            "--allow-build",
+            "--force",
+            "--accept-permission-changes",
+            "--hub",
+        ];
+        let out = brok(dir.path()).args(args).arg(&hub.url).output().unwrap();
+        assert!(!out.status.success(), "{decision} {moderation}");
+        assert!(hub.requests.lock().unwrap().iter().all(|r| r != "/artifact"), "{decision} {moderation}: downloaded");
+        let listed = text(&brok(dir.path()).args(["shard", "list"]).output().unwrap()).0;
+        assert!(listed.contains("No shards installed"), "{listed}");
+    }
+}
+
+#[test]
+fn a_warn_verdict_is_installed_only_with_the_flag() {
+    let hub = hub("warn", "active");
+    let dir = workspace();
+    let out =
+        brok(dir.path()).args(["shard", "install", "acme/demo-shard", "--yes", "--hub", &hub.url]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).1.contains("--allow-unverified"), "{:?}", text(&out));
+    let out = brok(dir.path())
+        .args(["shard", "install", "acme/demo-shard", "--yes", "--allow-unverified", "--hub", &hub.url])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    let info = text(&brok(dir.path()).args(["shard", "info", "demo-shard"]).output().unwrap()).0;
+    assert!(info.contains("installed with --allow-unverified"), "{info}");
+}
+
+#[test]
+fn hub_flags_do_not_apply_to_other_sources() {
+    let dir = workspace();
+    std::fs::create_dir_all(dir.path().join("local")).unwrap();
+    let out = brok(dir.path()).args(["shard", "install", "./local", "--allow-build", "--yes"]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).1.contains("packages of the Shard Hub"), "{:?}", text(&out));
+}
+
+#[test]
+fn publish_dry_run_sends_nothing_and_needs_no_token_but_a_real_publish_does() {
+    let hub = hub("allow", "active");
+    let dir = tempfile::tempdir().unwrap();
+    let shard = dir.path().join("my-shard");
+    std::fs::create_dir_all(&shard).unwrap();
+    std::fs::write(
+        shard.join("shard.json"),
+        json!({ "name": "my-shard", "version": "0.1.0", "description": "Does a thing", "license": "MIT", "entrypoint": "bin/my-shard" }).to_string(),
+    )
+    .unwrap();
+    std::fs::create_dir_all(shard.join("bin")).unwrap();
+    std::fs::write(shard.join("bin/my-shard"), b"x").unwrap();
+    let args = [
+        "shard",
+        "publish",
+        "my-shard",
+        "--namespace",
+        "acme",
+        "--source",
+        "github:acme/my-shard",
+        "--create",
+        "--hub",
+    ];
+
+    let out = brok(dir.path()).args(args).arg(&hub.url).arg("--dry-run").output().unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("github_releases") && stdout.contains("nothing was sent"), "{stdout}");
+    assert!(hub.requests.lock().unwrap().is_empty());
+
+    let out = brok(dir.path()).args(args).arg(&hub.url).arg("--yes").output().unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).1.contains("BROK_HUB_TOKEN"), "{:?}", text(&out));
+    assert!(hub.requests.lock().unwrap().is_empty(), "no token, no request");
+
+    let bad = brok(dir.path())
+        .args(["shard", "publish", "my-shard", "--namespace", "acme", "--source", "ftp:x", "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+}

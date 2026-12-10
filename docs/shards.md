@@ -67,6 +67,50 @@ shards:
     enabled: false
 ```
 
+## The Shard Hub
+
+`brok shard search`, `info`, `install`, `update`, `verify` and `publish` talk to the Shard Hub, an index of shards with
+the evidence the Hub has about them. **The Hub service is not live yet**: the default address
+(`https://hub.brokspace.org/api/v1`) does not answer until it is, and `--hub <url>` or `BROK_HUB_URL` points brok at
+another one. Everything below is about the client; installing from a git repository or a folder works as before.
+
+```sh
+brok shard search lint --type shard           # packages, with the trust words the Hub has evidence for
+brok shard info acme/license-check            # versions, verdict, evidence, where the artifact is
+brok shard install acme/license-check         # newest version; acme/license-check@1.2.0 for one
+brok shard update                             # every shard installed from the Hub (--check only lists)
+brok shard verify --online                    # files against shards.lock, and the Hub's current verdict
+brok shard publish ./my-shard --namespace acme --source github:acme/license-check --create
+```
+
+**What install does.** The Hub does not host files: a version lists where its artifact is and the SHA-256 it must have.
+brok refuses a package or version that is quarantined, suspended, delisted or blocked, and a `deny` verdict, whatever
+flag you pass, before it downloads anything. A `warn` verdict means a signal is missing ("not verified", never "safe"):
+it needs `--allow-unverified`, and the lock remembers you did. It then downloads the artifact (without sending your
+token), refuses it unless its digest is the listed one, reads it as a `.tar.gz` that can hold only plain files (no
+links, no paths that leave the folder, size and file count limits), and shows the permissions together with the verdict,
+the evidence, the artifact digest and what the system enforces, before it asks. It never runs `postinstall` or package
+scripts, and it does not run the `build` command of a package that has no program for your platform unless you pass
+`--allow-build`. A package cannot replace brok's system agent, or a shard installed from elsewhere (without `--force`),
+and its `shard.json` must be named like the package.
+
+**What a verdict is.** It says which published rules the recorded evidence meets. It is not a claim that the package is
+safe, and the checker's `passed` means its rules found nothing. Signatures and provenance are shown as "not verified"
+until the Hub verifies them.
+
+**Updates and permissions.** `brok shard update` asks the Hub the package came from. A version that asks for more than the
+one you approved (a new path, network, a program, a topic) is listed with a warning, and `--yes` does not approve it:
+run the update in a terminal, or pass `--accept-permission-changes`.
+
+**`shards.lock`.** A Hub install adds a record to the entry: Hub, artifact digest, tree hash of the download and of the
+installed folder, the permissions you read, what the system enforced (`enforced`, `not_enforced`, `unsupported`, or
+`declared` when it limits only part of it) and the verdict. The lock is `version: 2` only while it holds such a record;
+older versions of brok refuse it instead of dropping the records ([ADR 0033](adr/0033-shard-hub-client-and-lock-version-2.md)).
+
+**Publishing** sends the Hub where your artifact is (`github:owner/repo` release or `npm:package`) and your manifest;
+the Hub resolves and checks the artifact itself. It needs an access token in `BROK_HUB_TOKEN` (read from the
+environment, never stored). `--dry-run` prints what would be sent and needs no token.
+
 ## `shard.json`
 
 ```json

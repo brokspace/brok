@@ -1,0 +1,366 @@
+//! Installing, updating and verifying shards from the Shard Hub: the steps around [`crate::install`]'s checks.
+//!
+//! Order of an install, and what stops it:
+//!
+//! 1. ask the Hub for the version, its sources and its verdict; refuse a package or version that is quarantined,
+//!    suspended, delisted or blocked, and a `deny` verdict, whatever flag is given; refuse `warn` without
+//!    `--allow-unverified`;
+//! 2. download the artifact for this platform, outside the workspace's shards, and refuse it unless its SHA-256 is the
+//!    one the Hub listed;
+//! 3. read it as an archive that can hold only plain files and folders (see [`crate::archive`]), and compute its
+//!    [tree hash](crate::treehash);
+//! 4. ask the Hub again with the digest that was computed (a digest that changed after publication is refused);
+//! 5. the checks of every install: `shard.json` valid, named like the package, compatible, no link, and the
+//!    capabilities shown with the verdict for approval. A `build` command is not run unless `--allow-build`;
+//!    `postinstall` and package scripts are never run (npm tarballs are only read, never installed with npm).
+
+use anyhow::{Context, Result, ensure};
+use brok_core::resources::ShardSandbox;
+use brok_sdk::ShardManifest;
+use sha2::{Digest, Sha256};
+
+use crate::archive::{ArchiveLimits, extract_tar_gz, package_root};
+use crate::hub::{self, Coordinate, Gate, Hub, InstallInfo};
+use crate::install::{Folder, HubContext, InstallOptions, InstallOutcome, Staging, install_from, staging_id};
+use crate::os_sandbox::{self, Level, Support};
+use crate::registry::{ArtifactRecord, HubRecord, InstalledShard, Registry, SandboxRecord, ShardSource, VerdictRecord};
+use crate::treehash::{self, Limits};
+
+/// What to do when installing from the Hub.
+#[derive(Debug, Clone, Copy)]
+pub struct HubInstallOptions {
+    /// Reinstall the same version, or replace a shard that came from somewhere else.
+    pub force: bool,
+    /// Install although the Hub's verdict is `warn` (a missing signal means "not verified", never "safe").
+    pub allow_unverified: bool,
+    /// Run the `build` command of the manifest when the package has no program for this platform.
+    pub allow_build: bool,
+    /// An update may ask for more permissions than the version the user approved.
+    pub allow_widening: bool,
+    /// The sandbox mode of the workspace, recorded in `shards.lock`.
+    pub sandbox: ShardSandbox,
+    /// Limits of the artifact.
+    pub limits: ArchiveLimits,
+}
+
+impl Default for HubInstallOptions {
+    fn default() -> Self {
+        Self {
+            force: false,
+            allow_unverified: false,
+            allow_build: false,
+            allow_widening: false,
+            sandbox: ShardSandbox::Off,
+            limits: ArchiveLimits::default(),
+        }
+    }
+}
+
+/// An install from the Hub and what the Hub said about it.
+#[derive(Debug, Clone)]
+pub struct HubOutcome {
+    /// The install.
+    pub outcome: InstallOutcome,
+    /// The verdict and the sources the install was based on.
+    pub info: InstallInfo,
+}
+
+fn level_word(level: Level) -> &'static str {
+    match level {
+        Level::Enforced => "enforced",
+        Level::NotEnforced => "not_enforced",
+        Level::Unsupported => "unsupported",
+        // Part of it is limited, or the manifest grants it: declared, never `enforced`.
+        Level::Partial | Level::Allowed => "declared",
+    }
+}
+
+/// What the system enforces of the manifest's permissions now, in the words of `shards.lock`.
+pub fn sandbox_record(manifest: &ShardManifest, mode: ShardSandbox) -> SandboxRecord {
+    if !manifest.has_process() {
+        return SandboxRecord {
+            mode: mode.name().to_owned(),
+            status: "declared".into(),
+            files: "declared".into(),
+            network: "declared".into(),
+            process: "declared".into(),
+            detail: "skills only: there is no process to limit".into(),
+        };
+    }
+    let status = os_sandbox::assess(manifest, mode, &Support::detect());
+    SandboxRecord {
+        mode: mode.name().to_owned(),
+        status: level_word(status.overall()).to_owned(),
+        files: level_word(status.files).to_owned(),
+        network: level_word(status.network).to_owned(),
+        process: level_word(status.process).to_owned(),
+        detail: status.headline(),
+    }
+}
+
+fn evidence_line(info: &InstallInfo) -> String {
+    let e = &info.evidence;
+    let flag = |on: bool, what: &str| if on { format!("{what} verified") } else { format!("{what} not verified") };
+    let checked = match (&e.verdict, &e.checker_version) {
+        (Some(verdict), Some(checker)) if verdict != "not_run" => {
+            format!("checker {checker} (ruleset {}): {verdict}", e.ruleset_version.as_deref().unwrap_or("?"))
+        }
+        _ => "no checker result".to_owned(),
+    };
+    format!("{checked}; {}; {}", flag(e.signature_verified, "signature"), flag(e.provenance_verified, "provenance"))
+}
+
+fn verdict_record(info: &InstallInfo, accepted_unverified: bool) -> VerdictRecord {
+    VerdictRecord {
+        decision: info.policy.decision.clone(),
+        tier: info.policy.tier.clone(),
+        ruleset: info.policy.ruleset.id.clone(),
+        ruleset_version: info.policy.ruleset.version.clone(),
+        reasons: info.policy.reasons.iter().map(|r| r.code.clone()).collect(),
+        evidence: info.evidence.verdict.clone(),
+        accepted_unverified,
+    }
+}
+
+/// Installs `coordinate` from `hub`.
+pub async fn install_from_hub(
+    registry: &Registry,
+    hub: &Hub,
+    coordinate: &Coordinate,
+    options: HubInstallOptions,
+    consent: &dyn crate::Consent,
+    log: &(dyn Fn(&str) + Sync),
+) -> Result<HubOutcome> {
+    log(&format!("asking the Hub about {coordinate}"));
+    let info = hub.install_info(coordinate, None).await?;
+    check_answer(&info, coordinate)?;
+    // Refused here, before anything is downloaded.
+    let first = hub::gate(&info, options.allow_unverified)?;
+    let source = hub::pick_source(&info.sources, &hub::platform_names())?.clone();
+    let expected = hub::parse_digest(&source.digest)?;
+
+    let staging = Staging(registry.staging_dir().join(staging_id()));
+    std::fs::create_dir_all(&staging.0).with_context(|| format!("creating {}", staging.0.display()))?;
+    let archive = staging.0.join("artifact.tgz");
+    log(&format!("downloading {} ({})", source.reference, source.provider));
+    hub.download(&source.reference, &source.digest, options.limits.max_compressed, &archive).await?;
+    // Computed from the file that was written, not from what the transport said.
+    let actual = format!("sha256:{}", hex::encode(Sha256::digest(std::fs::read(&archive)?)));
+    ensure!(actual == format!("sha256:{expected}"), "the artifact does not match its digest");
+
+    let extracted = staging.0.join("extracted");
+    extract_tar_gz(&archive, &extracted, &options.limits)?;
+    let root = package_root(&extracted)?;
+    let tree_hash = treehash::hash_dir(&root, &Limits::default())
+        .map_err(|e| anyhow::anyhow!("the artifact cannot be hashed: {e}"))?
+        .to_string();
+
+    // The Hub once more, with the digest that was computed: a version that was changed after publication is refused,
+    // and so is a verdict that moved while the artifact was downloaded.
+    let pinned = Coordinate { version: Some(info.version.parse()?), ..coordinate.clone() };
+    let last = hub.install_info(&pinned, Some(&actual)).await?;
+    check_answer(&last, &pinned)?;
+    ensure!(
+        last.digest == info.digest && last.sources.contains(&source),
+        "the Hub's description of {coordinate} changed while it was being installed: nothing was installed"
+    );
+    let gated = hub::gate(&last, options.allow_unverified)?;
+    let accepted = matches!(gated, Gate::AcceptedUnverified(_)) || matches!(first, Gate::AcceptedUnverified(_));
+
+    let mut report = vec![
+        format!("hub package:     {}/{} {}", last.namespace, last.name, last.version),
+        format!(
+            "install verdict: {} ({}, {} {})",
+            last.policy.decision, last.policy.tier, last.policy.ruleset.id, last.policy.ruleset.version
+        ),
+        format!("evidence:        {}", evidence_line(&last)),
+        format!("artifact:        {actual} from {}", source.reference),
+        format!("tree hash:       {tree_hash}"),
+    ];
+    if let Gate::AcceptedUnverified(reasons) = &gated {
+        report.push(
+            "warning: this package is NOT verified by the Hub's policy; you accepted that with --allow-unverified"
+                .into(),
+        );
+        report.extend(reasons.iter().map(|r| format!("warning:   {} ({})", r.message, r.code)));
+    }
+    report.push("note: a verdict says which published rules the evidence meets, not that the package is safe".into());
+
+    let previous = registry.get(&last.name)?.and_then(|shard| shard.lock?.hub.map(|h| h.declared_permissions));
+    let record = HubRecord {
+        url: hub.base_url(),
+        namespace: last.namespace.clone(),
+        package: last.name.clone(),
+        version_digest: last.digest.clone(),
+        artifact: ArtifactRecord {
+            provider: source.provider.clone(),
+            url: source.reference.clone(),
+            digest: actual,
+            platform: source.platform.clone(),
+        },
+        tree_hash,
+        installed_tree_hash: String::new(),
+        declared_permissions: Vec::new(),
+        sandbox: SandboxRecord {
+            mode: String::new(),
+            status: String::new(),
+            files: String::new(),
+            network: String::new(),
+            process: String::new(),
+            detail: String::new(),
+        },
+        verdict: verdict_record(&last, accepted),
+    };
+    let context = HubContext {
+        expect_name: last.name.clone(),
+        report,
+        previous_declared: previous,
+        allow_widening: options.allow_widening,
+        allow_build: options.allow_build,
+        sandbox: options.sandbox,
+        record,
+    };
+    let folder = Folder {
+        src: root,
+        provenance: ShardSource::Hub { url: hub.base_url(), package: format!("{}/{}", last.namespace, last.name) },
+        cloned: true,
+    };
+    let outcome =
+        install_from(registry, &staging, folder, InstallOptions { force: options.force }, consent, log, Some(context))
+            .await?;
+    Ok(HubOutcome { outcome, info: last })
+}
+
+fn check_answer(info: &InstallInfo, asked: &Coordinate) -> Result<()> {
+    ensure!(
+        info.namespace == asked.namespace && info.name == asked.name,
+        "the Hub answered about {}/{} when {}/{} was asked: refused",
+        info.namespace,
+        info.name,
+        asked.namespace,
+        asked.name
+    );
+    let version: semver::Version =
+        info.version.parse().with_context(|| format!("the Hub gave `{}` as a version", info.version))?;
+    if let Some(wanted) = &asked.version {
+        ensure!(&version == wanted, "the Hub answered with version {version} when {wanted} was asked: refused");
+    }
+    Ok(())
+}
+
+/// One thing `brok shard verify` found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    /// Whether it is a problem (`false`: a note).
+    pub problem: bool,
+    /// For a person.
+    pub message: String,
+}
+
+/// Checks the installed files against `shards.lock`, offline: the executable, the tree hash of the folder and the
+/// permissions that were approved. Shards that did not come from the Hub have only the executable to check.
+pub fn verify_installed(shard: &InstalledShard) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let mut add = |problem: bool, message: String| findings.push(Finding { problem, message });
+    let name = &shard.manifest.name;
+    let Some(lock) = &shard.lock else {
+        add(true, format!("{name} has no entry in shards.lock: there is nothing to check it against"));
+        return findings;
+    };
+    if let Some(executable) = shard.executable() {
+        match std::fs::read(&executable) {
+            Ok(bytes) if hex::encode(Sha256::digest(&bytes)) == lock.binary_sha256 => {
+                add(false, "the executable matches shards.lock".into());
+            }
+            Ok(_) => {
+                add(true, format!("{} does not match the SHA-256 in shards.lock: it was changed", executable.display()))
+            }
+            Err(e) => add(true, format!("cannot read {}: {e}", executable.display())),
+        }
+    }
+    let Some(hub) = &lock.hub else {
+        add(false, format!("{name} was not installed from the Hub: there is no tree hash or verdict to check"));
+        return findings;
+    };
+    match treehash::hash_dir(&shard.dir, &Limits::default()) {
+        Ok(digest) if digest.to_string() == hub.installed_tree_hash => {
+            add(false, format!("the installed files match their tree hash ({})", hub.installed_tree_hash));
+        }
+        Ok(digest) => add(
+            true,
+            format!(
+                "the files in {} are not the ones that were installed (tree hash {digest}, shards.lock has {}). A shard \
+                 that writes into its own folder causes this too; reinstall with --force to be sure",
+                shard.dir.display(),
+                hub.installed_tree_hash
+            ),
+        ),
+        Err(e) => add(true, format!("the installed files cannot be hashed: {e}")),
+    }
+    let now = shard.manifest.capability_report();
+    let widened = hub::permissions_widened(&hub.declared_permissions, &now);
+    if widened.is_empty() {
+        add(false, "the permissions are the ones that were approved".into());
+    } else {
+        add(true, format!("the manifest asks for more than was approved: {}", widened.join("; ")));
+    }
+    if hub.verdict.accepted_unverified {
+        add(false, "it was installed with --allow-unverified: the Hub's policy had said `warn`".into());
+    }
+    findings
+}
+
+/// Asks the Hub for the version that is installed and reports what changed since: moderation, a verdict that is now
+/// `deny`, a digest that is no longer the one that was installed.
+pub async fn verify_online(hub: &Hub, shard: &InstalledShard) -> Result<Vec<Finding>> {
+    let record = shard
+        .lock
+        .as_ref()
+        .and_then(|lock| lock.hub.as_ref())
+        .with_context(|| format!("{} was not installed from the Hub", shard.manifest.name))?;
+    let coordinate = Coordinate {
+        namespace: record.namespace.clone(),
+        name: record.package.clone(),
+        version: Some(shard.manifest.version.clone()),
+    };
+    let info = hub.install_info(&coordinate, Some(&record.artifact.digest)).await?;
+    let mut findings = Vec::new();
+    match hub::gate(&info, true) {
+        Ok(_) if info.policy.decision == "allow" => {
+            findings.push(Finding { problem: false, message: "the Hub's policy still allows it".into() })
+        }
+        Ok(_) => findings.push(Finding {
+            problem: false,
+            message: format!(
+                "the Hub's policy says `{}` for this version: {}",
+                info.policy.decision,
+                info.policy.reasons.iter().map(|r| r.code.as_str()).collect::<Vec<_>>().join(", ")
+            ),
+        }),
+        Err(e) => findings.push(Finding { problem: true, message: format!("{e:#}") }),
+    }
+    if info.digest != record.version_digest {
+        findings.push(Finding {
+            problem: true,
+            message: format!(
+                "the Hub now lists digest {} for this version, not {}",
+                info.digest, record.version_digest
+            ),
+        });
+    }
+    Ok(findings)
+}
+
+/// The version `brok shard update` would install, or `None` when the installed one is the newest the Hub lists
+/// (or newer).
+pub async fn newer_version(hub: &Hub, shard: &InstalledShard) -> Result<Option<(Coordinate, InstallInfo)>> {
+    let Some(record) = shard.lock.as_ref().and_then(|lock| lock.hub.as_ref()) else { return Ok(None) };
+    let latest = Coordinate { namespace: record.namespace.clone(), name: record.package.clone(), version: None };
+    let info = hub.install_info(&latest, None).await?;
+    check_answer(&info, &latest)?;
+    let version: semver::Version = info.version.parse()?;
+    if version <= shard.manifest.version {
+        return Ok(None);
+    }
+    Ok(Some((Coordinate { version: Some(version), ..latest }, info)))
+}

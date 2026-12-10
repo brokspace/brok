@@ -76,6 +76,12 @@ embed-manifest = "1.4"
 [dev-dependencies]
 tempfile.workspace = true
 wat.workspace = true
+# The tests build the .tar.gz artifact a Shard Hub lists.
+tar.workspace = true
+flate2.workspace = true
+sha2.workspace = true
+hex.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

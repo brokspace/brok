@@ -1,0 +1,829 @@
+//! The client of the Shard Hub: the public HTTP contract that `brok shard search | info | install | update | publish`
+//! call. The Hub is an index and a trust-evidence service, not an artifact host ([ADR 0009](../../../docs/adr/0009-federated-distribution-and-distribution-provider.md)):
+//! a version lists where its artifact is (a GitHub release asset or an npm tarball) and the SHA-256 it must have, and
+//! this client downloads it from there and checks the digest itself. Nothing the Hub says is taken as proof.
+//!
+//! What the client relies on, all of it the documented contract (`GET <base>/openapi.json`):
+//!
+//! | call | path | auth |
+//! |---|---|---|
+//! | search | `GET /packages?q=&type=&limit=&cursor=` | none |
+//! | package | `GET /packages/{namespace}/{name}` | none |
+//! | install info | `GET /packages/{namespace}/{name}/versions/{version|latest}/install[?observedDigest=]` | none |
+//! | create package | `POST /publishers/{namespace}/packages` | bearer token |
+//! | publish version | `POST /packages/{namespace}/{name}/versions` | bearer token |
+//!
+//! Every response is parsed leniently (unknown fields are ignored, as the Hub adds fields) and read with a size limit.
+//! The token is sent only to the Hub's own origin, never to the host an artifact is downloaded from.
+
+use std::path::Path;
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use futures::StreamExt;
+use reqwest::{Client, Url};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
+
+/// The Hub's public API. **Not live yet**: it is where the Hub is meant to be served, so a brok built today fails
+/// with "cannot reach the Hub" until it is. Point `BROK_HUB_URL` (or `--hub`) at another one, for example a local one.
+pub const DEFAULT_URL: &str = "https://hub.brokspace.org/api/v1";
+/// Environment variable that replaces [`DEFAULT_URL`].
+pub const ENV_URL: &str = "BROK_HUB_URL";
+/// Environment variable with the access token used by `publish`. It is read when needed and never stored.
+pub const ENV_TOKEN: &str = "BROK_HUB_TOKEN";
+
+const MAX_JSON: usize = 4 * 1024 * 1024;
+const TIMEOUT: Duration = Duration::from_secs(30);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// `namespace/name`, with an optional `@version` (`latest` when left out).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Coordinate {
+    /// The publisher.
+    pub namespace: String,
+    /// The package.
+    pub name: String,
+    /// `Some` when a version was asked for.
+    pub version: Option<semver::Version>,
+}
+
+fn valid_part(part: &str) -> bool {
+    let mut chars = part.chars();
+    (2..=39).contains(&part.len())
+        && chars.next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && !part.ends_with('-')
+        && !part.contains("--")
+        && part.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+impl Coordinate {
+    /// Whether `text` has the shape of a coordinate (`ns/name` or `ns/name@1.2.3`), so that it is not read as a
+    /// path or a URL.
+    pub fn looks_like(text: &str) -> bool {
+        Self::parse(text.trim_start_matches('@')).is_ok()
+    }
+
+    /// Parses `namespace/name[@version]`; a leading `@` (the Hub's `@namespace/name`) is allowed.
+    pub fn parse(text: &str) -> Result<Self> {
+        let text = text.strip_prefix('@').unwrap_or(text);
+        let (slug, version) = match text.split_once('@') {
+            Some((slug, version)) => (slug, Some(version)),
+            None => (text, None),
+        };
+        let (namespace, name) = slug.split_once('/').with_context(|| format!("`{text}` is not `namespace/name`"))?;
+        ensure!(
+            valid_part(namespace) && valid_part(name),
+            "`{slug}` is not a Hub package: namespace and name are lowercase letters, digits and single dashes"
+        );
+        let version =
+            match version {
+                None | Some("latest") => None,
+                Some(version) => Some(semver::Version::parse(version).with_context(|| {
+                    format!("`{version}` is not a version (use 1.2.3 or leave it out for the latest)")
+                })?),
+            };
+        Ok(Self { namespace: namespace.to_owned(), name: name.to_owned(), version })
+    }
+}
+
+impl std::fmt::Display for Coordinate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.namespace, self.name)?;
+        match &self.version {
+            Some(version) => write!(f, "@{version}"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A Hub error response (`{ "error": { "code", "message", "requestId" } }`), or a failure to get one.
+#[derive(Debug, thiserror::Error)]
+pub enum HubError {
+    /// The Hub answered with an error. Codes are stable, messages are not.
+    #[error("the Hub refused the request: {code}: {message}{}", request.as_ref().map(|r| format!(" (request {r})")).unwrap_or_default())]
+    Api {
+        /// HTTP status.
+        status: u16,
+        /// Stable machine code, for example `not_found`.
+        code: String,
+        /// For a person.
+        message: String,
+        /// `X-Request-Id`, to quote in a bug report.
+        request: Option<String>,
+    },
+    /// No usable answer.
+    #[error("cannot use the Hub at {url}: {reason}")]
+    Unreachable {
+        /// The base URL.
+        url: String,
+        /// What went wrong.
+        reason: String,
+    },
+}
+
+/// Trust signals of a package or version.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Trust {
+    /// No verification evidence exists.
+    pub unverified: bool,
+    /// Quarantined by the Hub.
+    pub quarantined: bool,
+    /// Blocked by the Hub.
+    pub blocked: bool,
+    /// Every dimension, present or not.
+    pub signals: Vec<Signal>,
+}
+
+/// One trust dimension.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Signal {
+    /// Its name.
+    pub key: String,
+    /// Whether the Hub has evidence for it.
+    pub present: bool,
+}
+
+/// A package in search results.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PackageSummary {
+    /// Publisher.
+    pub namespace: String,
+    /// Package.
+    pub name: String,
+    /// Title.
+    pub display_name: String,
+    /// One paragraph.
+    pub description: String,
+    /// `shard`, `agent`, `skill`, `integration`.
+    pub content_types: Vec<String>,
+    /// SPDX id.
+    pub license: Option<String>,
+    /// Newest version.
+    pub latest_version: Option<String>,
+    /// Trust signals.
+    pub trust: Trust,
+}
+
+/// A page of search results.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PackagePage {
+    /// The packages.
+    pub items: Vec<PackageSummary>,
+    /// Pass back for the next page.
+    pub next_cursor: Option<String>,
+}
+
+/// A version in a package's list.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VersionSummary {
+    /// SemVer.
+    pub version: String,
+    /// When.
+    pub published_at: Option<String>,
+    /// Version digest.
+    pub digest: Option<String>,
+    /// Runtime versions it supports.
+    pub runtime_compat: Option<String>,
+    /// `latest`, `stable`, `beta`.
+    pub tags: Vec<String>,
+    /// Trust signals.
+    pub trust: Trust,
+    /// `active`, `quarantined` or `blocked`.
+    pub moderation: Option<String>,
+}
+
+/// One package.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PackageDetail {
+    /// The summary fields.
+    #[serde(flatten)]
+    pub summary: PackageSummary,
+    /// Project page.
+    pub homepage: Option<String>,
+    /// Source repository.
+    pub repository_url: Option<String>,
+    /// Published versions, newest first.
+    pub versions: Vec<VersionSummary>,
+    /// README, declared permissions, sources and checker evidence of the latest version, as the Hub sent them.
+    pub latest: Option<Value>,
+}
+
+/// Where one artifact of a version can be downloaded, and what it must hash to.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Source {
+    /// `github_releases` or `npm`.
+    pub provider: String,
+    /// `owner/repository`, or the npm package.
+    pub external_id: String,
+    /// The immutable URL of the artifact.
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// `sha256:<hex>` of the artifact.
+    pub digest: String,
+    /// `os-arch` for a platform specific artifact.
+    pub platform: Option<String>,
+}
+
+/// The checker evidence the Hub recorded.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Evidence {
+    /// `not_run`, `passed`, `failed` or `error`.
+    pub verdict: Option<String>,
+    /// The digest the checker analysed.
+    pub analyzed_digest: Option<String>,
+    /// Checker version.
+    pub checker_version: Option<String>,
+    /// Ruleset version.
+    pub ruleset_version: Option<String>,
+    /// Whether a signature was verified.
+    pub signature_verified: bool,
+    /// Whether provenance was verified.
+    pub provenance_verified: bool,
+}
+
+/// A reason in a policy verdict.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Reason {
+    /// Stable code.
+    pub code: String,
+    /// `deny` or `warn`.
+    pub severity: String,
+    /// For a person.
+    pub message: String,
+}
+
+/// The identity of the ruleset that gave a verdict.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct RulesetId {
+    /// Its id.
+    pub id: String,
+    /// Its version.
+    pub version: String,
+}
+
+/// The install verdict of the Hub's public ruleset.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Policy {
+    /// The ruleset that decided.
+    pub ruleset: RulesetId,
+    /// `allow`, `warn` or `deny`.
+    pub decision: String,
+    /// `official` or `community`.
+    pub tier: String,
+    /// Why.
+    pub reasons: Vec<Reason>,
+}
+
+/// Everything the Hub says about installing one version.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct InstallInfo {
+    /// Publisher.
+    pub namespace: String,
+    /// Package.
+    pub name: String,
+    /// The resolved version.
+    pub version: String,
+    /// Version digest.
+    pub digest: String,
+    /// Whether it is an official package.
+    pub official: bool,
+    /// `active`, `suspended`, `quarantined` or `delisted`.
+    pub package_moderation: String,
+    /// `active`, `quarantined` or `blocked`.
+    pub version_moderation: String,
+    /// Where the artifacts are.
+    pub sources: Vec<Source>,
+    /// Recorded checker evidence.
+    pub evidence: Evidence,
+    /// The verdict.
+    pub policy: Policy,
+}
+
+/// What `search` filters on.
+#[derive(Debug, Clone, Default)]
+pub struct Search {
+    /// Free text.
+    pub query: Option<String>,
+    /// Content types (`shard`, `skill`, ...).
+    pub types: Vec<String>,
+    /// Page size.
+    pub limit: Option<u32>,
+    /// From a previous page.
+    pub cursor: Option<String>,
+}
+
+/// A client of one Hub.
+#[derive(Debug, Clone)]
+pub struct Hub {
+    base: Url,
+    http: Client,
+    token: Option<String>,
+}
+
+/// Whether `url` is allowed: https, or http to this machine (a local Hub, or a test).
+fn allowed_scheme(url: &Url) -> bool {
+    match url.scheme() {
+        "https" => true,
+        "http" => {
+            let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
+            host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        }
+        _ => false,
+    }
+}
+
+fn client(timeout: Duration) -> Result<Client> {
+    // A redirect may go to https, or to this machine: never from https to a plain http server.
+    let redirects = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            attempt.error("too many redirects")
+        } else if allowed_scheme(attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.error("redirected to a connection that is not https")
+        }
+    });
+    Ok(Client::builder()
+        .timeout(timeout)
+        .redirect(redirects)
+        .user_agent(concat!("brok/", env!("CARGO_PKG_VERSION")))
+        .build()?)
+}
+
+impl Hub {
+    /// A client of the Hub at `base` (`None`: `BROK_HUB_URL`, else [`DEFAULT_URL`]). The token is read from
+    /// `BROK_HUB_TOKEN` when there is one.
+    pub fn new(base: Option<&str>) -> Result<Self> {
+        let env = std::env::var(ENV_URL).ok().filter(|v| !v.trim().is_empty());
+        let base = base.map(str::to_owned).or(env).unwrap_or_else(|| DEFAULT_URL.to_owned());
+        Self::with_token(&base, std::env::var(ENV_TOKEN).ok().filter(|t| !t.trim().is_empty()))
+    }
+
+    /// A client with an explicit token (tests).
+    pub fn with_token(base: &str, token: Option<String>) -> Result<Self> {
+        let mut base = Url::parse(base).with_context(|| format!("`{base}` is not a URL"))?;
+        ensure!(allowed_scheme(&base), "the Hub URL must be https (http only for localhost): {base}");
+        ensure!(
+            base.username().is_empty() && base.password().is_none(),
+            "the Hub URL must not hold a user or password"
+        );
+        ensure!(base.query().is_none() && base.fragment().is_none(), "the Hub URL must not hold a query or a fragment");
+        if !base.path().ends_with('/') {
+            base.set_path(&format!("{}/", base.path()));
+        }
+        Ok(Self { base, http: client(TIMEOUT)?, token })
+    }
+
+    /// The base URL, as given.
+    pub fn base_url(&self) -> String {
+        self.base.as_str().trim_end_matches('/').to_owned()
+    }
+
+    fn url(&self, segments: &[&str]) -> Url {
+        let mut url = self.base.clone();
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.pop_if_empty().extend(segments);
+        }
+        url
+    }
+
+    async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value> {
+        let unreachable =
+            |e: &dyn std::fmt::Display| HubError::Unreachable { url: self.base_url(), reason: e.to_string() };
+        let response = request.send().await.map_err(|e| unreachable(&e))?;
+        let status = response.status();
+        let request_id = response.headers().get("x-request-id").and_then(|v| v.to_str().ok()).map(str::to_owned);
+        let mut body = Vec::new();
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            body.extend_from_slice(&chunk.map_err(|e| unreachable(&e))?);
+            if body.len() > MAX_JSON {
+                return Err(unreachable(&"the answer is larger than 4 MiB").into());
+            }
+        }
+        let value: Result<Value, _> = serde_json::from_slice(&body);
+        if status.is_success() {
+            return value.map_err(|e| unreachable(&format!("the answer is not JSON ({e})")).into());
+        }
+        let error = value.ok().and_then(|v| v.get("error").cloned());
+        let field = |name: &str| error.as_ref().and_then(|e| e.get(name)).and_then(Value::as_str).map(str::to_owned);
+        Err(HubError::Api {
+            status: status.as_u16(),
+            code: field("code").unwrap_or_else(|| format!("http_{}", status.as_u16())),
+            message: field("message").unwrap_or_else(|| status.to_string()),
+            request: field("requestId").or(request_id),
+        }
+        .into())
+    }
+
+    async fn get<T: serde::de::DeserializeOwned>(&self, url: Url) -> Result<T> {
+        let value = self.send(self.http.get(url)).await?;
+        serde_json::from_value(value).map_err(|e| {
+            HubError::Unreachable { url: self.base_url(), reason: format!("the answer has an unexpected shape ({e})") }
+                .into()
+        })
+    }
+
+    /// `GET /packages`.
+    pub async fn search(&self, search: &Search) -> Result<PackagePage> {
+        let mut url = self.url(&["packages"]);
+        {
+            let mut query = url.query_pairs_mut();
+            if let Some(q) = search.query.as_deref().filter(|q| !q.trim().is_empty()) {
+                query.append_pair("q", q);
+            }
+            if !search.types.is_empty() {
+                query.append_pair("type", &search.types.join(","));
+            }
+            if let Some(limit) = search.limit {
+                query.append_pair("limit", &limit.to_string());
+            }
+            if let Some(cursor) = &search.cursor {
+                query.append_pair("cursor", cursor);
+            }
+        }
+        self.get(url).await
+    }
+
+    /// `GET /packages/{namespace}/{name}`.
+    pub async fn package(&self, namespace: &str, name: &str) -> Result<PackageDetail> {
+        self.get(self.url(&["packages", namespace, name])).await
+    }
+
+    /// `GET /packages/{namespace}/{name}/versions/{version}/install`. `observed` is the digest of an artifact the
+    /// caller holds: the Hub then reports a digest that changed since publication as a refusal.
+    pub async fn install_info(&self, coordinate: &Coordinate, observed: Option<&str>) -> Result<InstallInfo> {
+        let version = coordinate.version.as_ref().map_or_else(|| "latest".to_owned(), ToString::to_string);
+        let mut url = self.url(&["packages", &coordinate.namespace, &coordinate.name, "versions", &version, "install"]);
+        if let Some(observed) = observed {
+            url.query_pairs_mut().append_pair("observedDigest", observed);
+        }
+        self.get(url).await
+    }
+
+    fn authorized(&self, request: reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder> {
+        let token = self.token.as_deref().with_context(|| {
+            format!(
+                "publishing needs an access token: set {ENV_TOKEN} (it is read from the environment and never stored)"
+            )
+        })?;
+        Ok(request.bearer_auth(token))
+    }
+
+    /// `POST /publishers/{namespace}/packages`.
+    pub async fn create_package(&self, namespace: &str, body: &Value) -> Result<Value> {
+        let url = self.url(&["publishers", namespace, "packages"]);
+        self.send(self.authorized(self.http.post(url).json(body))?).await
+    }
+
+    /// `POST /packages/{namespace}/{name}/versions`.
+    pub async fn publish_version(&self, namespace: &str, name: &str, body: &Value) -> Result<Value> {
+        let url = self.url(&["packages", namespace, name, "versions"]);
+        self.send(self.authorized(self.http.post(url).json(body))?).await
+    }
+
+    /// Downloads `url` to `target` and fails unless its SHA-256 is `expected` (`sha256:<hex>`). The artifact is
+    /// fetched without the token, over https (or from this machine), through redirects that stay so. `target` is only
+    /// written once the digest is right.
+    pub async fn download(&self, url: &str, expected: &str, max_bytes: u64, target: &Path) -> Result<()> {
+        let parsed = Url::parse(url).with_context(|| format!("the artifact URL `{url}` is not a URL"))?;
+        ensure!(allowed_scheme(&parsed), "the artifact URL must be https: {parsed}");
+        let expected_hex = parse_digest(expected)?;
+        let http = client(DOWNLOAD_TIMEOUT)?;
+        let response = http.get(parsed.clone()).send().await.with_context(|| format!("downloading {parsed}"))?;
+        let response = response.error_for_status().with_context(|| format!("downloading {parsed}"))?;
+        if let Some(length) = response.content_length() {
+            ensure!(length <= max_bytes, "the artifact is {length} bytes, more than the limit of {max_bytes}");
+        }
+        let partial = target.with_extension("part");
+        let mut file = tokio::fs::File::from_std(brok_core::fsutil::create_replacing(&partial)?);
+        let mut hasher = Sha256::new();
+        let mut size = 0u64;
+        let mut stream = response.bytes_stream();
+        let mut outcome: Result<()> = Ok(());
+        while let Some(chunk) = stream.next().await {
+            let chunk = match chunk {
+                Ok(chunk) => chunk,
+                Err(e) => {
+                    outcome = Err(anyhow!(e).context(format!("downloading {parsed}")));
+                    break;
+                }
+            };
+            size += chunk.len() as u64;
+            if size > max_bytes {
+                outcome = Err(anyhow!("the artifact is larger than the limit of {max_bytes} bytes"));
+                break;
+            }
+            hasher.update(&chunk);
+            if let Err(e) = file.write_all(&chunk).await {
+                outcome = Err(e.into());
+                break;
+            }
+        }
+        if outcome.is_ok() {
+            outcome = file.sync_all().await.map_err(Into::into);
+        }
+        drop(file);
+        let actual = hex::encode(hasher.finalize());
+        if outcome.is_ok() && actual != expected_hex {
+            outcome = Err(anyhow!(
+                "the artifact does not match its digest: the Hub says sha256:{expected_hex}, the download is sha256:{actual}"
+            ));
+        }
+        if let Err(e) = outcome {
+            let _ = tokio::fs::remove_file(&partial).await;
+            return Err(e);
+        }
+        tokio::fs::rename(&partial, target).await?;
+        Ok(())
+    }
+}
+
+/// The hex of a `sha256:<64 hex>` digest, lowercase.
+pub fn parse_digest(digest: &str) -> Result<String> {
+    let hex = digest.strip_prefix("sha256:").unwrap_or_default();
+    ensure!(
+        hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "`{digest}` is not a digest (sha256:<64 hex digits>)"
+    );
+    Ok(hex.to_owned())
+}
+
+/// The platform names of the Hub (`linux-x64`, `darwin-arm64`, `win32-x64`) and brok's (`linux-x86_64`, `macos-aarch64`
+/// ...) that mean this machine.
+pub fn platform_names() -> Vec<String> {
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    let hub_os: &[&str] = match os {
+        "macos" => &["darwin", "macos"],
+        "windows" => &["win32", "windows"],
+        other => &[other],
+    };
+    let hub_arch: &[&str] = match arch {
+        "x86_64" => &["x64", "x86_64", "amd64"],
+        "aarch64" => &["arm64", "aarch64"],
+        other => &[other],
+    };
+    let mut names = vec![format!("{os}-{arch}")];
+    for o in hub_os {
+        for a in hub_arch {
+            names.push(format!("{o}-{a}"));
+        }
+    }
+    names.dedup();
+    names
+}
+
+/// The artifact for this machine: the one made for this platform, else the one for every platform.
+pub fn pick_source<'a>(sources: &'a [Source], platforms: &[String]) -> Result<&'a Source> {
+    if let Some(source) = sources
+        .iter()
+        .find(|s| s.platform.as_deref().is_some_and(|p| platforms.iter().any(|name| name.eq_ignore_ascii_case(p))))
+    {
+        return Ok(source);
+    }
+    if let Some(source) = sources.iter().find(|s| s.platform.as_deref().is_none_or(str::is_empty)) {
+        return Ok(source);
+    }
+    if sources.is_empty() {
+        bail!("the Hub lists no artifact for this version");
+    }
+    let available: Vec<_> = sources.iter().filter_map(|s| s.platform.as_deref()).collect();
+    bail!("no artifact for this platform ({}); the version has: {}", platforms.join(" / "), available.join(", "))
+}
+
+/// What brok does with the Hub's verdict before it asks anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Gate {
+    /// The ruleset allows it.
+    Allowed,
+    /// The ruleset warns and the user said they accept an unverified package: the reasons are shown with the
+    /// permissions.
+    AcceptedUnverified(Vec<Reason>),
+}
+
+/// Applies the install verdict. A quarantined or blocked package, version or verdict is refused whatever flag is given.
+pub fn gate(info: &InstallInfo, allow_unverified: bool) -> Result<Gate> {
+    let name = format!("{}/{}@{}", info.namespace, info.name, info.version);
+    let describe = |reasons: &[Reason]| {
+        reasons.iter().map(|r| format!("{} ({})", r.message, r.code)).collect::<Vec<_>>().join("; ")
+    };
+    if info.package_moderation != "active" {
+        bail!("{name} is refused: the package is {} on the Hub", moderation_word(&info.package_moderation));
+    }
+    if info.version_moderation != "active" {
+        bail!("{name} is refused: this version is {} on the Hub", moderation_word(&info.version_moderation));
+    }
+    match info.policy.decision.as_str() {
+        "allow" => Ok(Gate::Allowed),
+        "warn" => {
+            ensure!(
+                allow_unverified,
+                "{name} is not verified: the Hub's policy {} says `warn`: {}. Nothing was installed. If you trust the \
+                 publisher anyway, install it with --allow-unverified",
+                info.policy.ruleset.version,
+                describe(&info.policy.reasons)
+            );
+            Ok(Gate::AcceptedUnverified(info.policy.reasons.clone()))
+        }
+        "deny" => bail!("{name} is refused by the Hub's install policy: {}", describe(&info.policy.reasons)),
+        other => {
+            bail!("{name}: the Hub answered with a policy decision this brok does not know (`{other}`): update brok")
+        }
+    }
+}
+
+fn moderation_word(status: &str) -> &str {
+    if status.is_empty() { "in an unknown state" } else { status }
+}
+
+/// The lines of two capability reports (`ShardManifest::capability_report`) in which `new` asks for more than `old`:
+/// an item that was not listed, or a switch turned on. Narrowing is not reported.
+pub fn permissions_widened(old: &[String], new: &[String]) -> Vec<String> {
+    fn split(line: &str) -> Option<(&str, Vec<&str>)> {
+        let (key, value) = line.split_once(':')?;
+        if line.starts_with("warning") {
+            return None;
+        }
+        let items = value.split(',').map(str::trim).filter(|i| !matches!(*i, "" | "none" | "no")).collect();
+        Some((key.trim(), items))
+    }
+    let mut widened = Vec::new();
+    for line in new {
+        let Some((key, items)) = split(line) else {
+            if line.starts_with("warning") && !old.contains(line) {
+                widened.push(line.clone());
+            }
+            continue;
+        };
+        let before = old.iter().filter_map(|l| split(l)).find(|(k, _)| *k == key).map(|(_, items)| items);
+        let before = before.unwrap_or_default();
+        let added: Vec<&str> =
+            items.iter().copied().filter(|i| !before.contains(i) && !i.starts_with("no (")).collect();
+        if !added.is_empty() {
+            widened.push(format!("{key}: + {}", added.join(", ")));
+        }
+    }
+    widened
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coordinates() {
+        let c = Coordinate::parse("acme/license-check@1.2.3").unwrap();
+        assert_eq!((c.namespace.as_str(), c.name.as_str()), ("acme", "license-check"));
+        assert_eq!(c.version, Some(semver::Version::new(1, 2, 3)));
+        assert_eq!(Coordinate::parse("@acme/license-check").unwrap().version, None);
+        assert_eq!(Coordinate::parse("acme/license-check@latest").unwrap().version, None);
+        assert_eq!(Coordinate::parse("acme/x-y@1.0.0").unwrap().to_string(), "acme/x-y@1.0.0");
+        for bad in ["acme", "acme/", "/x", "Acme/x", "a/b/c", "acme/x@", "acme/x@one", "acme/..", "acme/a--b", "../x/y"]
+        {
+            assert!(Coordinate::parse(bad).is_err(), "{bad}");
+        }
+        assert!(Coordinate::looks_like("acme/tool"));
+        assert!(!Coordinate::looks_like("https://github.com/acme/tool"));
+        assert!(!Coordinate::looks_like("./tool"));
+        assert!(!Coordinate::looks_like("git@github.com:acme/tool.git"));
+    }
+
+    #[test]
+    fn the_url_must_be_safe() {
+        assert!(Hub::with_token("https://hub.example/api/v1", None).is_ok());
+        assert!(Hub::with_token("http://127.0.0.1:8080/api/v1", None).is_ok());
+        assert!(Hub::with_token("http://localhost/api", None).is_ok());
+        for bad in
+            ["http://hub.example/api", "ftp://x", "https://user:pw@hub.example/", "https://hub.example/?a=1", "nope"]
+        {
+            assert!(Hub::with_token(bad, None).is_err(), "{bad}");
+        }
+        let hub = Hub::with_token("https://hub.example/api/v1", None).unwrap();
+        assert_eq!(hub.url(&["packages", "a b", "c/d"]).as_str(), "https://hub.example/api/v1/packages/a%20b/c%2Fd");
+    }
+
+    fn info(decision: &str, package: &str, version: &str) -> InstallInfo {
+        InstallInfo {
+            namespace: "acme".into(),
+            name: "tool".into(),
+            version: "1.0.0".into(),
+            package_moderation: package.into(),
+            version_moderation: version.into(),
+            policy: Policy {
+                decision: decision.into(),
+                reasons: vec![Reason {
+                    code: "no_analysis".into(),
+                    severity: "warn".into(),
+                    message: "No analysis.".into(),
+                }],
+                ..Policy::default()
+            },
+            ..InstallInfo::default()
+        }
+    }
+
+    #[test]
+    fn the_gate_refuses_what_must_be_refused() {
+        assert_eq!(gate(&info("allow", "active", "active"), false).unwrap(), Gate::Allowed);
+        assert!(gate(&info("warn", "active", "active"), false).unwrap_err().to_string().contains("--allow-unverified"));
+        assert!(
+            matches!(gate(&info("warn", "active", "active"), true).unwrap(), Gate::AcceptedUnverified(r) if r.len() == 1)
+        );
+        for (decision, package, version) in [
+            ("deny", "active", "active"),
+            ("allow", "quarantined", "active"),
+            ("allow", "suspended", "active"),
+            ("allow", "delisted", "active"),
+            ("allow", "active", "quarantined"),
+            ("allow", "active", "blocked"),
+            ("allow", "", "active"),
+            ("surprise", "active", "active"),
+            ("", "active", "active"),
+        ] {
+            // Not even the flag opens these.
+            assert!(gate(&info(decision, package, version), true).is_err(), "{decision} {package} {version}");
+        }
+    }
+
+    #[test]
+    fn the_source_is_the_one_for_this_platform() {
+        let source = |platform: Option<&str>| Source {
+            provider: "npm".into(),
+            reference: format!("https://x/{}", platform.unwrap_or("any")),
+            platform: platform.map(str::to_owned),
+            ..Source::default()
+        };
+        let platforms = vec!["linux-x86_64".to_owned(), "linux-x64".to_owned()];
+        let all = [source(Some("darwin-arm64")), source(Some("linux-x64")), source(None)];
+        assert_eq!(pick_source(&all, &platforms).unwrap().platform.as_deref(), Some("linux-x64"));
+        assert!(pick_source(&all[..1], &platforms).unwrap_err().to_string().contains("darwin-arm64"));
+        assert_eq!(pick_source(&[source(None)], &platforms).unwrap().platform, None);
+        assert!(pick_source(&[], &platforms).is_err());
+        assert!(
+            platform_names()
+                .iter()
+                .any(|n| n.starts_with(std::env::consts::OS) || n.starts_with("darwin") || n.starts_with("win32"))
+        );
+    }
+
+    #[test]
+    fn widened_permissions() {
+        let old: Vec<String> = [
+            "read files:      src/",
+            "write files:     none",
+            "network access:  no",
+            "run programs:    git",
+            "runs a process:  yes",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert!(permissions_widened(&old, &old).is_empty());
+        let new: Vec<String> = [
+            "read files:      src/, secrets/",
+            "write files:     out/",
+            "network access:  yes",
+            "run programs:    git",
+            "warning: subscribes to every topic on the bus",
+            "runs a process:  yes",
+        ]
+        .map(String::from)
+        .to_vec();
+        let widened = permissions_widened(&old, &new);
+        assert_eq!(
+            widened,
+            [
+                "read files: + secrets/",
+                "write files: + out/",
+                "network access: + yes",
+                "warning: subscribes to every topic on the bus"
+            ]
+        );
+        // Narrowing is not widening.
+        assert!(permissions_widened(&new, &old).is_empty());
+    }
+
+    #[test]
+    fn digests_are_parsed_strictly() {
+        assert!(parse_digest(&format!("sha256:{}", "a".repeat(64))).is_ok());
+        for bad in
+            ["", "sha256:", &format!("sha256:{}", "A".repeat(64)), &format!("md5:{}", "a".repeat(32)), &"a".repeat(64)]
+        {
+            assert!(parse_digest(bad).is_err(), "{bad}");
+        }
+    }
+}
