@@ -1,6 +1,6 @@
 # 0004. Shard file system and network permissions are advisory for now
 
-- **Status**: Accepted (opt-in Landlock enforcement on Linux added by [0030](0030-landlock-for-shard-permissions.md))
+- **Status**: Accepted (opt-in Landlock enforcement on Linux added by [0030](0030-landlock-for-shard-permissions.md); macOS and Windows stay advisory, see [0037](0037-macos-and-windows-stay-unsupported-for-now.md))
 - **Date**: 2026-10-24
 
 ## Context

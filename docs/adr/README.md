@@ -39,3 +39,4 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0032](0032-index-synchronization-protocol.md) | Index synchronization: immutable objects, a manifest per generation, a conditional head | Accepted |
 | [0033](0033-shard-hub-client-and-lock-version-2.md) | The Shard Hub client verifies everything locally and records it in `shards.lock` version 2, only when needed | Accepted |
 | [0035](0035-local-first-shard-run-metrics.md) | Local first metrics of shard runs (memory, CPU, outcome), before any export | Accepted |
+| [0037](0037-macos-and-windows-stay-unsupported-for-now.md) | macOS and Windows: no shard sandbox yet, and what a future one must prove | Accepted |
