@@ -16,6 +16,10 @@
 //! builds what is sent to a model through brok-agent and checks what comes
 //! back; the caller does the asking.
 //!
+//! The accepted findings baseline ([`Baseline`], ADR 0028) marks findings a
+//! person accepted as suppressed. It is read from the base revision's git
+//! objects, never from the reviewed head ([`apply_trusted`]).
+//!
 //! [`ReviewContext`] is filled by `brok-index` (it needs the index), never
 //! by the analyzers here.
 //!
@@ -24,6 +28,7 @@
 //! [`SCHEMA_VERSION`]. The JSON Schema is `docs/pr-intelligence/report.schema.json`.
 
 mod analyze;
+mod baseline;
 mod diff;
 mod model;
 mod render;
@@ -33,6 +38,10 @@ pub use analyze::{
     Checks, MAX_CHANGED_LINES, MAX_FILE_BYTES, Options, Source, analyze, definition_name, is_test as is_test_path,
 };
 
+pub use baseline::{
+    Applied, BASELINE_ANALYZER, BASELINE_PATH, BASELINE_VERSION, Baseline, BaselineError, Candidate, Entry,
+    MAX_BASELINE_BYTES, MAX_ENTRIES, MAX_REASON_CHARS, RULES as BASELINE_RULES, apply_trusted, candidate_id,
+};
 pub use diff::{ChangeKind, Diff, DiffFile, LineRange};
 pub use model::{
     LeftOut, MODEL_ANALYZER, ModelAnswer, ModelLimits, ModelOutcome, ModelRequest, ParsedAnswer, add_model_review,

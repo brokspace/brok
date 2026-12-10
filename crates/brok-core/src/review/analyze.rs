@@ -100,7 +100,7 @@ impl Source {
     }
 }
 
-fn git(root: &std::path::Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub(super) fn git(root: &std::path::Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let output =
         Command::new("git").arg("-C").arg(root).args(args).output().map_err(|e| format!("cannot run git: {e}"))?;
     if !output.status.success() {

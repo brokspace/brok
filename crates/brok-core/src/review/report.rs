@@ -523,7 +523,8 @@ pub enum SuppressionSource {
     Config,
     /// A comment next to the code.
     Inline,
-    /// A list of known findings.
+    /// The accepted findings baseline of the base revision
+    /// (`.brokspace/review-baseline.json`, ADR 0028).
     Baseline,
     /// A source added by a later version.
     #[serde(other)]
@@ -814,7 +815,7 @@ fn is_rule_id(id: &str) -> bool {
 
 /// Relative, with `/`, inside the repository: publishers put these paths in
 /// links and comments.
-fn check_path(path: &str) -> Result<(), ReportError> {
+pub(super) fn check_path(path: &str) -> Result<(), ReportError> {
     let bad = path.is_empty()
         || path.starts_with('/')
         || path.contains('\\')

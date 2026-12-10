@@ -24,6 +24,11 @@ brok review --report --with-model                 # also ask your model, through
 machine. Without it, `brok review` works as before: it sends the diff to your LLM with the `code-review`
 skill.
 
+If the base revision of the review (`--base`, else `HEAD`) has `.brokspace/review-baseline.json`, the findings it
+accepts are marked as suppressed and counted nowhere ([the baseline](README.md#accept-known-findings-the-baseline),
+kept with `brok review baseline`). The file is read from git objects of the base, never from the head or the
+working tree.
+
 | Flag | Meaning |
 |---|---|
 | `--report [FILE]` | Write the report to `FILE`, or to stdout without one. A one-line summary goes to stderr. |
@@ -66,6 +71,7 @@ Exit codes, as `brok verify`:
 | `changes` | yes | Lines added and removed per file, and the names of the definitions the change touches (`files[].symbols`). Patterns over the diff, not a parser. | none |
 | `secrets` | yes | Files that hold credentials, by name (`.env`, private keys, key stores; never read), and added lines that look like secrets (provider tokens, private keys, values assigned to names such as `password`). Values that point elsewhere (`${VAR}`, `process.env.X`, `changeme`) are left out, and so is syntax that holds no value: paths (`a::b`) and type annotations in source files, unless the line is a comment, has a string or ends with `=`; the name of an environment variable under a key ending in `_env`; `inherit` for the secrets of a called workflow; and `${NAME:?message}`. Evidence is masked. | `secrets/credential-file` (error, high), `secrets/secret-value` (error, low), `secrets/private-key` (error, low) |
 | `tests` | no | Source changed without a test change nearby: in the same package (the part of the path before `src/`, `lib/` and the like) or named after the file, and no tests added in the file itself. A hint. | `tests/source-without-test` (note, low) |
+| `baseline` | yes, when the file exists | Only when `.brokspace/review-baseline.json` exists in the **base** revision (read from git objects, never from the head or the working tree): marks the findings it accepts as suppressed (`secrets/secret-value` and `secrets/private-key` only). `failed`, with a message, when the file cannot be used (invalid, unsupported version, too large, not a regular file): then nothing is accepted and the run is `incomplete`. Absent when there is no file. | none |
 | `verify` | yes, when asked | The result of `--verify <profile>`, in `verification`. Unavailable when not approved, when a step cannot start, or when the reviewed head is not on disk. | none: a failed required step fails the run |
 | `model` | no, when asked | `--with-model`: a model's findings, checked against the diff ([Model review](#model-review)). Unavailable without a workspace, provider or agent; failed on an agent error, a timeout or an answer that is not the JSON asked for. | `model/<rule>`, any severity, `low` or `medium` confidence, always `hypothesis` |
 
@@ -235,7 +241,7 @@ items in all (40) and per symbol (6), bytes of excerpts (32 KiB), time (3 s), an
 | `location_adjusted` | no | The lines were outside the diff, so the finding was moved to the file. |
 | `evidence` | yes, not empty | What it is based on: the matched text with secrets masked, a command's output, the model's quote. |
 | `provenance` | yes | `analyzer`, `kind` (`rule`, `local_model`, `hosted_model`; open), and `model` and `provider` (the name in `llm.providers`, never a URL or key) for a model. |
-| `suppression` | no | `{source, reason}` when dismissed; `source` is `config`, `inline` or `baseline` (open). |
+| `suppression` | no | `{source, reason}` when dismissed; `source` is `config`, `inline` or `baseline` (open). Only `baseline` is written today: the finding is in the accepted findings [baseline](README.md#accept-known-findings-the-baseline) of the base revision, and `reason` is the entry's. A suppressed finding stays in `findings` (and in Markdown and SARIF, as an `external` suppression with its justification), is not counted in `summary`, and never fails a run. |
 | `related` | no | Symbols, tests or files it relates to: `{kind, name, location}`. |
 
 ### Severity: how much it matters if it is true

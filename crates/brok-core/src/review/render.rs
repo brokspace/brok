@@ -28,6 +28,10 @@ pub fn to_markdown(report: &Report) -> String {
         counts.note,
         plural(counts.note, "note", "notes"),
     ));
+    let quiet = report.findings.iter().filter(|f| f.suppression.is_some()).count();
+    if quiet > 0 {
+        out.push_str(&format!("- **Accepted:** {quiet} suppressed, kept below and counted nowhere\n"));
+    }
     if report.dropped_findings > 0 {
         out.push_str(&format!("- **Left out:** {} about files outside the diff\n", report.dropped_findings));
     }
@@ -502,6 +506,23 @@ mod tests {
         ] {
             assert_eq!(text(value), escaped, "{value}");
         }
+    }
+
+    #[test]
+    fn a_baseline_suppression_stays_visible_in_every_format() {
+        let json =
+            include_str!("../../tests/fixtures/review/valid/suppressed.json").replace("\"config\"", "\"baseline\"");
+        let report = Report::from_json(&json).unwrap();
+        let markdown = to_markdown(&report);
+        assert!(markdown.contains("- **Accepted:** 1 suppressed"), "{markdown}");
+        assert!(markdown.contains("Suppressed in the baseline: test fixture."), "{markdown}");
+        let sarif = to_sarif(&report);
+        let results = sarif["runs"][0]["results"].as_array().unwrap();
+        assert_eq!(results.len(), report.findings.len(), "suppressed findings are results too");
+        let quiet: Vec<_> = results.iter().filter(|r| r.get("suppressions").is_some()).collect();
+        assert_eq!(quiet.len(), 1);
+        assert_eq!(quiet[0]["suppressions"][0]["kind"], "external");
+        assert_eq!(quiet[0]["suppressions"][0]["justification"], "test fixture");
     }
 
     #[test]
