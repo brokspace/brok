@@ -520,6 +520,12 @@ sandbox is on) `brok status` and `brok doctor` say, per shard, one of:
 | `not enforced (<why>)` | The sandbox is `off`, or the kernel is older than 5.13 or has Landlock disabled. The permissions are declared and shown, nothing more. |
 | `unsupported (<system>)` | macOS and Windows: brok has no sandbox there yet. |
 
+**macOS and Windows.** There is no sandbox, so declared permissions are shown for consent and never enforced, whatever
+`shard_sandbox` says (`auto` says so once and starts the shard; `strict` does not start a shard whose permissions it cannot enforce). The mechanisms were looked
+at and are not shipped, and what a future one must prove is in [ADR 0037](adr/0037-macos-and-windows-stay-unsupported-for-now.md).
+`shards.lock` records the status each install had (`sandbox.status`), so a lock made on one system says what that
+system did.
+
 `auto` warns once at `brok start` when the system cannot enforce everything and starts the shard as it would be
 without the sandbox. `strict` writes why the shard was not started to the log (`brok logs`). Tests prove each claim:
 `crates/brok-shard/tests/sandbox.rs` runs a shard under the sandbox and shows reads, writes and TCP connections
