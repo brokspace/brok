@@ -50,8 +50,9 @@ Installing:
 
 1. clones the repository (`--depth 1`, optional `--tag`) or uses the local directory;
 2. validates `shard.json` and the `brok` version requirement;
-3. **shows the requested capabilities and asks for consent** (`--yes` to skip in scripts);
-4. obtains the executable, in order of preference:
+3. **shows the requested capabilities, and the runtime that runs the shard if it declares one, and asks for consent**
+   (`--yes` to skip in scripts);
+4. obtains the executable (or the script, with a [`runtime`](#scripts-and-runtimes)), in order of preference:
    - a release asset for this platform, verified against its SHA-256;
    - the manifest's `build.command`, run in the repository;
    - an `entrypoint` already present in the repository;
@@ -103,10 +104,10 @@ shards:
 | `version` | ✓ | SemVer |
 | `description` | | One line saying what the shard does; shown when it is installed |
 | `purpose` | | Why the shard exists, in a few sentences. See the note below the table |
-| `entrypoint` | ✓¹ | Relative path inside the shard directory; `.exe` is appended on Windows |
+| `entrypoint` | ✓¹ | Relative path inside the shard directory. A program gets `.exe` appended on Windows when it has no extension; a file a `runtime` runs is used as written |
 | `skills` | ✓¹ | Directories whose subfolders each hold a `SKILL.md` ([skills](skills.md)) |
 | `brok` | | SemVer requirement on the runtime version |
-| `runtime` | | `native` (default) |
+| `runtime` | | `native` (default: the entrypoint is a program), or the command that runs the entrypoint, as a list: `["python3"]`, `["node"]`, `["java", "-jar"]`. See [Scripts and runtimes](#scripts-and-runtimes) |
 | `permissions.filesystem.read/write` | | Workspace relative paths, no `..`, no absolute paths |
 | `permissions.network` | | `false` by default |
 | `permissions.process` | | Bare program names the shard intends to run |
@@ -130,6 +131,69 @@ A shard holds its files itself: `brok shard install` follows no links. `shard.js
 Windows junction) stops the install before you are asked to approve it, and so does a `build.artifact` the
 repository ships as a link.
 
+## Scripts and runtimes
+
+A script starts on Linux and macOS through its `#!` line. Windows does not read one, so a script cannot be a shard's
+`entrypoint` there. Name the command that runs it in `runtime`, and the same `shard.json` installs and starts on every
+system, with no native executable to build:
+
+```json
+{
+  "name": "todo-python",
+  "version": "0.1.0",
+  "entrypoint": "bin/todo.py",
+  "runtime": ["python3"]
+}
+```
+
+| Language | `runtime` | `entrypoint` is |
+|---|---|---|
+| Python | `["python3"]` | one `.py` file, or a [zipapp](https://docs.python.org/3/library/zipapp.html) (`.pyz`) |
+| JavaScript, TypeScript | `["node"]` | one file, bundled and compiled to JavaScript (`.mjs` or `.cjs`, so that the `package.json` of the workspace does not decide) |
+| Java | `["java", "-jar"]` | one jar |
+
+brok starts the first entry with the other entries, the installed `entrypoint` and the shard's `args`, in that order:
+`python3 <shard dir>/bin/todo.py`. The entrypoint is still the **single file** that installs ([packaging](shards-other-languages.md#packaging-brok-installs-one-file)),
+and `build.command`, `build.artifact` and `releases` work as for a program: `build.artifact` is copied to `entrypoint`
+as it is written (no `.exe`).
+
+The list is checked when the manifest is read, and every entry must be 1 to 64 letters, digits or `.`, `_`, `+`, `-`,
+`=`, `,`, at most 8 entries:
+
+- the first entry is a bare program name, which brok looks up on the `PATH` the shard is given, in the absolute
+  directories of it. A path (`/usr/bin/python3`, `.\python`) is refused, so a file of the shard or of the workspace
+  cannot be the runtime;
+- the others are arguments for it, one per entry: `["java", "-jar"]`, `["node", "--no-warnings"]`;
+- there is **no shell**, so a space, a quote, `;`, `|`, `$` and the like are refused rather than interpreted.
+
+What runs is part of what you approve. The consent shown by `brok shard install` and `brok trust` has a line
+`runs with:       python3 <entrypoint>`, with a warning when the program is not on `PATH`. `shard.json` is part of what
+`brok trust` fingerprints, so a later change of `runtime` (or of anything else in the shard) is asked about again, like a
+change of the entrypoint. The runtime itself is not pinned: it is whatever `python3` is on your `PATH`.
+A shard that has a runtime still runs with your user's rights, like any shard: declaring one adds no
+protection and no permission.
+
+### On Windows
+
+A shard in Python, JavaScript, TypeScript or Java installs and runs on Windows without a native executable when the
+runtime is installed and on `PATH` (open a new terminal after installing it). The shard talks to the bus over the named
+pipe in `BROK_ENDPOINT`, as every shard does there.
+
+- **`python3` runs as `python`.** python.org, winget and conda provide `python.exe` and `py.exe` but no `python3.exe`,
+  and the `python3.exe` that Windows puts on `PATH` is a stub that opens the Microsoft Store. So one manifest can say
+  `["python3"]`, which is what Linux and macOS have. Install Python 3 and turn off the Store aliases in *Settings,
+  Apps, Advanced app settings, App execution aliases* if `python` opens the Store.
+- **Only programs are found, not scripts.** brok looks for `name.exe`. `node`, `python`, `java`, `deno` and `bun`
+  are programs; the `.cmd` shims of npm (`npx`, `tsx`, `ts-node`) are not. Run a bundled file with `node`.
+- **`build.command` is a program too**, run without a shell: `["node", "build.mjs"]` works on every system,
+  `["npm", "run", "build"]` does not on Windows (`npm` is `npm.cmd`).
+- A program shard (no `runtime`) is unchanged: `.exe` is appended on Windows and the shard needs a `windows-x86_64`
+  release or a build.
+
+A `runtime` list is new: brok 0.25 and older, and the `brok-sdk` crate and published `shard.schema.json` of that time,
+refuse a manifest that has one, with an error about the field. Require a newer brok in `brok`, or ship `"native"` as
+before for them. `"runtime": "native"` and a manifest without `runtime` behave exactly as they did.
+
 ## Topics
 
 `namespace:name`, lowercase letters, digits, `-`, `_` and `.` for sub-topics:
@@ -140,7 +204,7 @@ listed in [architecture.md](architecture.md#well-known-topics).
 
 ## Runtime contract
 
-`brok run` starts the entrypoint with:
+`brok run` starts the entrypoint (or, with a [`runtime`](#scripts-and-runtimes), the runtime with the entrypoint) with:
 
 - working directory = workspace root;
 - an environment containing only OS basics (`PATH`, `HOME`, `TEMP`, …),

@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-10
+
+### Added
+
+- A shard in Python, JavaScript, TypeScript or Java can be installed and run on Windows without a native `.exe`: `runtime` in `shard.json` may now be the command that runs the entrypoint, as a list (`["python3"]`, `["node"]`, `["java", "-jar"]`), on every system. brok starts it with the installed entrypoint and the shard's `args` after it, with no shell, and adds no `.exe` to the file. The first entry is a bare program name looked up on the shard's `PATH`; a path, a space or a shell character in an entry is refused. The runtime is shown in the install and `brok trust` approval text (`runs with:`), with a warning when it is not on `PATH`, and `brok shard info` lists it; it is part of `shard.json`, which `brok trust` fingerprints, so changing it asks again. On Windows `python3` starts `python`, since python.org and winget provide no `python3.exe`. `"native"` and manifests without `runtime` behave as before. brok 0.25 and older refuse a manifest with a list. See [shards.md](docs/shards.md#scripts-and-runtimes) ([#500](https://github.com/brokspace/brok/issues/500)).
+
 ## [0.25.0] - 2026-12-09
 
 ### Added

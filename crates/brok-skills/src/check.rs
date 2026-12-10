@@ -92,7 +92,7 @@ pub fn shard(dir: &Path, template_description: Option<&str>) -> Report {
     let parsed = read_text(&path, MAX_MANIFEST_BYTES)
         .and_then(|json| brok_shard::manifest::parse(&json).map_err(|e| format!("{e:#}")));
     let manifest = match parsed {
-        Ok((manifest, _)) => manifest,
+        Ok(declared) => declared.manifest,
         Err(why) => {
             let next = format!("Fix {}", path.display());
             return vec![Check::fail("manifest", why, next)].into();
