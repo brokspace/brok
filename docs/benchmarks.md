@@ -403,3 +403,34 @@ Search takes about 2.2 times as long. Update times follow the disk more than the
 ```sh
 cargo test --release -p brok-index store_benchmark -- --ignored --nocapture   # BROK_BENCH_SIZES=10000,100000
 ```
+
+## Approximate vector index
+
+For brokspace/brok#367 and [ADR 0029](adr/0029-ann-vector-index-for-the-built-in-store.md): the built-in store
+with and without graphs (`index.ann`), and LanceDB to compare with. `ann_benchmark` is `store_benchmark` with
+a third store, the same synthetic `float16` vectors of 768 dimensions in 200 clusters, recall counted as the share of the exact top 10
+that search returns. "graphs MB" is the size of the `.ann` files, included in "disk MB". Graphs are built while
+writing, so "write s" includes them.
+
+A quick check on a development machine (4 threads, release, 20 000 chunks, `BROK_BENCH_ANN_THRESHOLD=10000`
+because graphs start at 100 000 by default; one run):
+
+| chunks | store | write s | update ms | disk MB | open ms | p50 ms | p95 ms | search peak MB | recall@10 | graphs MB |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 20 000 | arrow (exact) | 0.2 | 9 | 57 | 22.6 | 4.7 | 5.0 | 32 | 100.0% | 0 |
+| 20 000 | arrow (graphs) | 8.0 | 6 | 59 | 6.4 | 0.9 | 1.1 | 40 | 100.0% | 3 |
+
+The 400 000 chunk acceptance of brokspace/brok#367 (search p50 and memory within twice LanceDB's, recall@10 at
+least 0.95, saving one file within the brokspace/brok#308 target) is measured on the 4 core runner by the **ANN
+benchmark** workflow (`.github/workflows/ann-benchmark.yml`, on demand only):
+
+```sh
+gh workflow run ann-benchmark.yml --ref staging                      # 100 000 and 400 000 chunks, with LanceDB
+gh workflow run ann-benchmark.yml --ref staging -f lancedb=false     # without the LanceDB build: much faster
+cargo test --release -p brok-index ann_benchmark -- --ignored --nocapture   # locally, BROK_BENCH_SIZES=20000 BROK_BENCH_ANN_THRESHOLD=10000
+```
+
+The results of that run are not in this page yet.
+
+A comparison of the candidates for the ADR (30 000 synthetic vectors, 4 threads, a throwaway benchmark, not kept)
+is in the ADR.

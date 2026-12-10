@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bm25::Bm25Index;
 use crate::schema::Precision;
-use crate::store::{ChunkStore, resolve_backend};
+use crate::store::{ChunkStore, ann, resolve_backend};
 
 pub(crate) const MANIFEST_FILE: &str = "files.json";
 pub(crate) const BM25_FILE: &str = "bm25.bin";
@@ -80,6 +80,7 @@ pub struct PartitionIndex {
     pub(crate) store: ChunkStore,
     pub(crate) bm25: Bm25Index,
     manifest: Manifest,
+    ann: ann::Settings,
 }
 
 impl PartitionIndex {
@@ -143,7 +144,31 @@ impl PartitionIndex {
 
         let store = ChunkStore::open(&dir, backend, embedding.as_ref().map(|e| e.dims)).await?;
         let bm25 = Bm25Index::load(&dir.join(BM25_FILE));
-        Ok(Self { partition, dir, store, bm25, manifest })
+        Ok(Self { partition, dir, store, bm25, manifest, ann: ann::Settings::default() })
+    }
+
+    /// Sets when the store builds and uses approximate vector graphs (`index.ann`).
+    #[must_use]
+    pub fn with_ann(mut self, settings: ann::Settings) -> Self {
+        self.ann = settings;
+        self.store.set_ann(settings);
+        self
+    }
+
+    /// Builds the vector graphs the store lacks (when it is big enough and
+    /// `index.ann` allows), without any other change.
+    pub async fn build_ann(&mut self) -> Result<()> {
+        self.store.commit().await
+    }
+
+    /// What the approximate vector graphs of the store are doing.
+    pub fn ann_status(&self) -> Option<ann::Status> {
+        self.store.ann_status()
+    }
+
+    /// Percent of the exact top 10 that graph searches return (a sampled check).
+    pub fn ann_recall(&self, queries: usize) -> Option<u8> {
+        self.store.ann_recall(queries)
     }
 
     /// Embedding model and dimensions the stored vectors were made with.
@@ -207,6 +232,7 @@ impl PartitionIndex {
         let embedding = self.manifest.embedding.clone();
         wipe(&self.dir)?;
         self.store = ChunkStore::open(&self.dir, backend, embedding.as_ref().map(|e| e.dims)).await?;
+        self.store.set_ann(self.ann);
         self.bm25 = Bm25Index::default();
         self.manifest = Manifest::empty(self.store.backend_name(), embedding);
         Ok(())
@@ -326,6 +352,20 @@ mod tests {
         let workspace = Workspace::open(dir.path()).unwrap();
         let partition = PartitionMap::discover(dir.path(), false).root().clone();
         (dir, workspace, partition)
+    }
+
+    #[tokio::test]
+    async fn the_graph_settings_stay_with_the_partition_after_a_rebuild() {
+        let (_dir, workspace, partition) = workspace_with_partition();
+        let off = ann::Settings { enabled: false, ..ann::Settings::default() };
+        let mut index = PartitionIndex::open(workspace.paths(), partition, StoreBackend::Auto, None, true)
+            .await
+            .unwrap()
+            .with_ann(off);
+        assert!(index.ann_status().is_some_and(|status| !status.enabled));
+        index.reset(StoreBackend::Auto).await.unwrap();
+        assert!(index.ann_status().is_some_and(|status| !status.enabled && !status.active));
+        index.build_ann().await.unwrap();
     }
 
     #[tokio::test]

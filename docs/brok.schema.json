@@ -1,5 +1,20 @@
 {
   "$defs": {
+    "AnnMode": {
+      "description": "Approximate vector index of the built-in store (ADR 0029).",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "Build and use the index in partitions above `index.ann_threshold`\nchunks; smaller ones keep exact search.",
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "Exact search only. Index files already written are left unused.",
+          "type": "string"
+        }
+      ]
+    },
     "AutoKeyword": {
       "description": "The word `auto`.",
       "oneOf": [
@@ -133,6 +148,18 @@
       "additionalProperties": false,
       "description": "`index:` section.",
       "properties": {
+        "ann": {
+          "$ref": "#/$defs/AnnMode",
+          "default": "auto",
+          "description": "Approximate vector index for large built-in stores (ADR 0029)."
+        },
+        "ann_threshold": {
+          "default": 100000,
+          "description": "Chunks of a partition from which `ann: auto` builds and uses the index.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "exclude": {
           "default": [
             "**/.git/**",
@@ -1142,6 +1169,8 @@
     "index": {
       "$ref": "#/$defs/IndexConfig",
       "default": {
+        "ann": "auto",
+        "ann_threshold": 100000,
         "exclude": [
           "**/.git/**",
           "**/.brokspace/**",

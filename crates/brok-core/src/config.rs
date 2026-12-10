@@ -465,6 +465,10 @@ pub struct IndexConfig {
     /// limit). Absent: the resource profile decides.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_inflight_bytes: Option<u64>,
+    /// Approximate vector index for large built-in stores (ADR 0029).
+    pub ann: AnnMode,
+    /// Chunks of a partition from which `ann: auto` builds and uses the index.
+    pub ann_threshold: usize,
 }
 
 impl Default for IndexConfig {
@@ -493,6 +497,8 @@ impl Default for IndexConfig {
             low_priority: true,
             max_parallel_files: None,
             max_inflight_bytes: None,
+            ann: AnnMode::Auto,
+            ann_threshold: 100_000,
         }
     }
 }
@@ -509,6 +515,18 @@ pub enum StoreBackend {
     Lancedb,
     /// Memory-mapped Arrow IPC files with exact (flat) vector search.
     Arrow,
+}
+
+/// Approximate vector index of the built-in store (ADR 0029).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AnnMode {
+    /// Build and use the index in partitions above `index.ann_threshold`
+    /// chunks; smaller ones keep exact search.
+    #[default]
+    Auto,
+    /// Exact search only. Index files already written are left unused.
+    Off,
 }
 
 /// `embeddings:` section.
@@ -2029,6 +2047,15 @@ mod tests {
         assert!(missing.contains("llm.roles.planner `nowhere` is not listed in llm.providers"), "{missing}");
         let unknown = BrokConfig::from_yaml(&yaml("  roles:\n    boss: ollama\n")).unwrap_err().to_string();
         assert!(unknown.contains("not a role") && unknown.contains("reviewer"), "{unknown}");
+    }
+
+    #[test]
+    fn the_vector_index_is_automatic_unless_switched_off() {
+        let default = BrokConfig::from_yaml("version: 1\n").unwrap();
+        assert_eq!((default.index.ann, default.index.ann_threshold), (AnnMode::Auto, 100_000));
+        let tuned = BrokConfig::from_yaml("version: 1\nindex:\n  ann: off\n  ann_threshold: 50000\n").unwrap();
+        assert_eq!((tuned.index.ann, tuned.index.ann_threshold), (AnnMode::Off, 50_000));
+        assert!(BrokConfig::from_yaml("version: 1\nindex:\n  ann: sometimes\n").is_err());
     }
 
     /// `docs/brok.schema.json` is generated from the config types. After

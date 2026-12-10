@@ -22,6 +22,7 @@ use crate::links::{LinkStatus, LinkedIndex};
 use crate::memory::MemorySearch;
 use crate::os;
 use crate::partition_index::{EmbeddingInfo, FileRecord, MANIFEST_FILE, PartitionIndex};
+use crate::store::ann;
 
 /// How often the vector pass saves what it embedded (ADR 0018).
 const CHECKPOINT: Duration = Duration::from_secs(60);
@@ -133,6 +134,8 @@ pub struct PartitionStatus {
     pub waiting: usize,
     /// Whether searches use the vectors: enough chunks have one.
     pub semantic: bool,
+    /// The approximate vector graphs of the built-in store (`None` for other stores).
+    pub ann: Option<ann::Status>,
 }
 
 /// Embeds some waiting files. It borrows nothing from the index, so searches
@@ -267,8 +270,9 @@ impl Index {
             if access == Access::Rebuild {
                 PartitionIndex::discard(paths, partition, config.index.store)?;
             }
-            let part =
-                PartitionIndex::open(paths, partition.clone(), config.index.store, embedding.clone(), writable).await?;
+            let part = PartitionIndex::open(paths, partition.clone(), config.index.store, embedding.clone(), writable)
+                .await?
+                .with_ann(ann::Settings::from_config(&config.index));
             parts.push(part);
         }
 
@@ -299,6 +303,11 @@ impl Index {
         let started = Instant::now();
         let mut report = self.index_text(rebuild, progress).await?;
         report.vectors_added = self.fill_vectors(progress).await?;
+        // A store that grew past `index.ann_threshold`, or came from a brok
+        // without vector graphs, gets them here even when nothing changed.
+        for part in &mut self.parts {
+            part.build_ann().await?;
+        }
         report.duration = started.elapsed();
         Ok(report)
     }
@@ -604,9 +613,17 @@ impl Index {
                 embedded: if part.store.dims().is_some() { chunks - waiting } else { 0 },
                 waiting: if part.store.dims().is_some() { waiting } else { 0 },
                 semantic: part.searches_by_meaning(),
+                ann: part.ann_status(),
             });
         }
         Ok(out)
+    }
+
+    /// For each partition whose searches use vector graphs, the percent of the
+    /// exact top 10 they return over `queries` stored vectors. Compares
+    /// against exact search: use it in a check, not on every command.
+    pub fn ann_recall(&self, queries: usize) -> Vec<(String, u8)> {
+        self.parts.iter().filter_map(|part| Some((part.partition.id.clone(), part.ann_recall(queries)?))).collect()
     }
 
     /// Linked workspaces and whether they can be searched.
