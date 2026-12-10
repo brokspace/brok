@@ -178,15 +178,23 @@ pub async fn answer_done(
         Err(_) => (None, None),
     };
     let first_token_ms = first_token.map(|at: Instant| u64::try_from((at - started).as_millis()).unwrap_or(u64::MAX));
-    crate::metrics::recorder().record(
-        "answer",
-        Some(started.elapsed()),
-        json!({
-            "ok": result.is_ok(), "skill": request.skill.as_ref().map(|s| s.name.as_str()),
-            "provider": provider, "model": model, "first_token_ms": first_token_ms, "turns": request.history.len(),
-            "workflow": request.workflow, "steps": result.as_ref().map_or(0, |(_, done)| done.steps.len()),
-        }),
-    );
+    let mut data = json!({
+        "ok": result.is_ok(), "skill": request.skill.as_ref().map(|s| s.name.as_str()),
+        "provider": provider, "model": model, "first_token_ms": first_token_ms, "turns": request.history.len(),
+        "workflow": request.workflow, "steps": result.as_ref().map_or(0, |(_, done)| done.steps.len()),
+    });
+    // What the provider reported, counts only (`brok usage`). Absent when it reported none, and for an agent
+    // CLI, which never does: a reader must tell "not reported" from zero.
+    if let Ok((_, done)) = &result {
+        if let Some(usage) = &done.usage {
+            data["input_tokens"] = json!(usage.input_tokens);
+            data["output_tokens"] = json!(usage.output_tokens);
+        }
+        if llm.providers.get(&done.provider).is_some_and(|p| p.is_cli()) {
+            data["cli"] = json!(true);
+        }
+    }
+    crate::metrics::recorder().record("answer", Some(started.elapsed()), data);
     result
 }
 

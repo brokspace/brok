@@ -143,7 +143,7 @@ See [memory.md](memory.md) for where memories live and how they are captured.
 
 | Key | Default | Description |
 |---|---|---|
-| `enabled` | `true` | Record timings and counts of searches, answers, indexing and errors in `metrics/` of the workspace state. They never leave the machine; `brok stats` shows them. |
+| `enabled` | `true` | Record timings and counts of searches, answers, indexing and errors in `metrics/` of the workspace state. They never leave the machine; `brok stats` shows them, and `brok usage` the tokens the providers reported. |
 | `retention_days` | `90` | Older months are deleted when brok starts (1 to 3650). |
 
 See [troubleshooting.md](troubleshooting.md#metrics) for what is recorded.

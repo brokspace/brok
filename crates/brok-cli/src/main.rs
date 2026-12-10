@@ -104,6 +104,8 @@ enum Command {
     Workspace(cmd::workspace::Command),
     /// Local metrics: how searches, answers and indexing perform, and what failed.
     Stats(cmd::stats::Args),
+    /// Tokens the model providers reported for answers, per model and per day (local metrics; counts only).
+    Usage(cmd::usage::Args),
     /// Move this workspace's machine-local state (index, memory, logs, ...) out of the project into ~/.brokspace.
     Migrate(cmd::migrate::Args),
     /// Disk used by this workspace, per kind of data, and what is left over (read only).
@@ -246,6 +248,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Link(command) => cmd::link::run(&cwd, command).await,
         Command::Workspace(command) => cmd::workspace::run(&cwd, command).await,
         Command::Stats(args) => cmd::stats::run(&cwd, args).await,
+        Command::Usage(args) => cmd::usage::run(&cwd, args).await,
         Command::Migrate(args) => cmd::migrate::run(&cwd, args).await,
         Command::Storage(args) => cmd::storage::run(&cwd, args).await,
         Command::Gc(args) => cmd::storage::gc(&cwd, args).await,
@@ -302,6 +305,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Link(_) => "link",
         Command::Workspace(_) => "workspace",
         Command::Stats(_) => "stats",
+        Command::Usage(_) => "usage",
         Command::Migrate(_) => "migrate",
         Command::Storage(_) => "storage",
         Command::Gc(_) => "gc",

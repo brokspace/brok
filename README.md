@@ -175,6 +175,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok trust` | Approve what a repository asks of your machine: shards to run, keys and questions to send, folders to read |
 | `brok status` / `brok doctor` | What is indexed and running / health check with fixes |
 | `brok stats [--days N]` | Local metrics: search and answer latency, indexing, recent errors |
+| `brok usage [--days N] [--json]` | Tokens the model providers reported for answers, per model and per day (local metrics, counts only) |
 | `brok storage [--json]` | Disk used per kind of data and partition, and what is left over (read only) |
 | `brok gc [--apply \| --yes] [--json]` | Shows what is left over and what removing it frees; `--apply` removes it after asking, `--yes` without asking |
 | `brok bug` | A bug report with diagnostics (secrets masked) and a prefilled issue |
