@@ -191,7 +191,82 @@ Rules today: `secrets/credential-file`, `secrets/secret-value`, `secrets/private
 | `2` | Usage error: a flag, a revision that is not a commit, an unknown profile, `--provider` without `--with-model`. |
 | `3` | A required analyzer could not run (`incomplete`) and nothing reached `--fail-on`. |
 
-`--fail-on note|warning|error` sets the threshold. Hypotheses count only with `--fail-on-hypotheses`.
+`--fail-on note|warning|error` sets the threshold. Hypotheses count only with `--fail-on-hypotheses`. Findings
+accepted by the [baseline](#accept-known-findings-the-baseline) count nowhere: not in the summary, not in the exit
+code, not in the Check Run.
+
+## Accept known findings: the baseline
+
+Made-up credentials in tests look like real ones, so a gate would fail pull requests that leak nothing. A
+**baseline** is a committed list of findings a person looked at and accepted
+([ADR 0028](../adr/0028-review-gate-accepted-findings-baseline.md), [#497](https://github.com/brokspace/brok/issues/497)).
+A review marks the findings on it as suppressed: they stay in the JSON, Markdown and SARIF reports, are not
+counted and never fail the gate. A new secret, a replaced secret, or the same secret in another file is a new
+finding and fails as before. Without the file nothing changes.
+
+The file is `.brokspace/review-baseline.json` at the top of the repository (next to `brok.yml`; `brok init`
+does not git-ignore it). It holds fingerprints, rules, paths and reasons, never a value or a line of code.
+
+**1. Look at what would be accepted.** This writes nothing:
+
+```sh
+brok review baseline init
+#   New findings, not accepted (2)
+#   3f9a1c2b4d5e  secrets/secret-value  tests/auth.test.ts:3  const password = "[secret]";
+#   a81e0c77b2f4  secrets/private-key   tests/keys/test.pem.txt:1  -----BEGIN RSA PRIVATE KEY-----
+```
+
+It scans every file of a revision (`--rev`, default `HEAD`; commit your fixtures first), or only `--path tests`.
+Each line has an id: 12 hex digits that depend only on the rule, the file and the text of the line, so the same finding has the same id in every run. Open each file and check that the value is made up.
+**A real secret must be removed and rotated, not accepted.**
+
+**2. Accept the ones you checked**, by id. In a terminal, `brok review baseline init` lists them with nothing
+selected and asks for a reason and a confirmation instead.
+
+```sh
+brok review baseline init --accept 3f9a1c2b4d5e --reason "made-up token of the auth tests" --yes
+```
+
+There is no way to accept everything. `--accept` can be repeated, an id is 8 to 12 digits and must match exactly one
+finding, and nothing is written without `--yes` or a confirmation (a script without `--yes` gets exit code 2).
+
+**3. Commit it to the base branch.** A review reads the baseline from its **base revision** (the base branch of a
+pull request), as git objects, never from the change under review. So a pull request cannot accept its own
+findings: the file in the pull request is only a part of its diff, and it takes effect after it is merged. For a
+pull request that adds a fixture with a made-up value, merge the baseline first (a pull request with only that
+file, made from the branch that has the fixture), then the code. Put `.brokspace/review-baseline.json` in
+`CODEOWNERS` so that accepting a finding needs the people who own the gate.
+
+**Maintain it:**
+
+```sh
+brok review baseline list                      # fingerprint, rule, path, reason
+brok review baseline check                     # valid? any stale entries? exit 1 if not
+brok review baseline check --at origin/main    # the file as committed there: what a review of a branch would trust
+brok review baseline update                    # preview of new findings and stale entries
+brok review baseline update --accept <id> --reason "..." --yes
+brok review baseline update --remove-stale --yes   # drop entries no finding matches any more
+brok review baseline update --remove <id> --yes    # drop one entry
+brok review baseline update --json             # the preview as JSON, for scripts; writes nothing
+```
+
+An entry is stale when no finding of the scanned revision matches it: the line was deleted or changed, the file was
+renamed twice, or the file is generated, binary or too large for the `secrets` analyzer to read. An entry matches
+the exact text of the added line (the whole block for a private key) in the exact file, so editing the line makes
+it a new finding that needs accepting again. Moving the line in the file, or renaming the file, keeps it.
+
+**What it protects, and what it does not.** The fingerprint is a salted, stretched hash, so the file does not
+contain a value and nothing built in advance applies to it. A guessable value (a word, `hunter2`) can still be
+confirmed by someone who has the file and tries, which is why it is only for made-up values that are in the
+repository anyway. Only `secrets/secret-value` and `secrets/private-key` can be accepted: credential files are never
+read, and model findings are not accepted. The baseline is as trustworthy as the base branch is protected: anyone who
+can push to it can accept findings. See [the ADR](../adr/0028-review-gate-accepted-findings-baseline.md) for the format,
+the fingerprint and the threat model, and [`baseline.schema.json`](baseline.schema.json) for the file.
+
+**If the baseline is broken** (not JSON, an unknown field, a duplicate fingerprint, an unsupported version, too
+large, a link in git), a review accepts **nothing**: every finding stays active, the analyzer `baseline` is
+`failed` and the run is `incomplete` (exit code 3 when nothing else fails it). Run `brok review baseline check` (or
+`--at <base>`) for the reason. A baseline of a newer brok says so: upgrade brok.
 
 ## What stays compatible
 
@@ -236,9 +311,12 @@ From [evaluation.md](evaluation.md#what-the-misses-are), each kept as a case in 
 - With `--head`, the context comes from the index of the working tree (the base in CI), not the head.
 - Model findings vary by model and run; measure one on the corpus before gating on it.
 - No model has been measured on the corpus, local or hosted: `--with-model` ships without quality numbers.
-- A finding cannot be accepted: there is no allow list and no inline comment that suppresses one. A gate
-  therefore fails on made-up values in tests, and brok's own repository leaves `BROK_REVIEW_GATE` off
-  ([#497](https://github.com/brokspace/brok/issues/497)).
+- A finding can only be accepted through the [baseline](#accept-known-findings-the-baseline), read from the base
+  revision. There is no path allow list and no inline comment that suppresses one. Without a baseline a gate fails
+  on made-up values in tests. brok's own repository leaves `BROK_REVIEW_GATE` off until its baseline is in the base
+  branch and the workflow's pinned brok has the feature ([#497](https://github.com/brokspace/brok/issues/497)).
+- The baseline binds an entry to the text of the line: editing the line, or moving it to another file, makes it a new
+  finding. A pull request that adds a fixture and its baseline entry together still fails until the baseline is merged.
 
 ## Troubleshooting
 
@@ -252,6 +330,9 @@ From [evaluation.md](evaluation.md#what-the-misses-are), each kept as a case in 
 | Exit code 2 on `--head` | The revision is not a commit here: fetch it first (`git fetch origin <ref>`). |
 | No comment or Check Run on a pull request | The publisher runs only from the default branch, only for `pull_request` runs of "PR review" that succeeded or failed. A head pushed since is skipped as stale (a notice in the log). A run cancelled by a newer push publishes nothing. |
 | Publishing job fails with a rule name | The artifact broke a report rule and nothing was published. Check the analysis run and its brok version. |
+| Analyzer `baseline` is `failed`, exit code 3 | The baseline in the base revision cannot be used, so nothing was accepted. `brok review baseline check --at <base>` says why; fix it on the base branch. |
+| A finding you accepted is active again | The line or the file changed (the fingerprint binds the rule, the file and the text of the line): accept it again. `brok review baseline check` lists stale entries. |
+| A pull request's own baseline change does not help it | By design: the baseline is read from the base revision. Merge the baseline first. |
 | A false positive | Check [the known list](#limitations-and-known-false-positives). Otherwise open an issue with a minimal diff; it becomes a corpus case. |
 
 More: the general [troubleshooting](../troubleshooting.md) page.
