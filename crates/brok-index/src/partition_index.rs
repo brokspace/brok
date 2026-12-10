@@ -297,13 +297,16 @@ pub fn stored_partition(dir: &Path) -> Result<StoredPartition> {
 }
 
 /// Checks that the store of the partition in `dir` is complete: for the
-/// built-in store, that the live generation and every segment it names exist.
+/// built-in store, that the live generation and every segment it names exist
+/// (an approximate index graph that is missing does not count: search is exact without it).
 pub fn check_partition(dir: &Path) -> Result<()> {
     let stored = stored_partition(dir)?;
     if stored.backend == "arrow"
         && let Some(files) = crate::store::arrow::live_files(dir)
     {
-        let mut missing: Vec<&String> = files.iter().filter(|file| !dir.join(file).is_file()).collect();
+        // A graph file (`.ann`) is optional: search is exact without it (ADR 0029).
+        let mut missing: Vec<&String> =
+            files.iter().filter(|file| !file.ends_with(".ann") && !dir.join(file).is_file()).collect();
         missing.sort();
         if let Some(file) = missing.first() {
             anyhow::bail!("{} is missing {file} of its live generation", dir.display());
