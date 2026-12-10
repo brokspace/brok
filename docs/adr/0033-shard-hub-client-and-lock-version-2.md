@@ -1,6 +1,6 @@
 # 0033. The Shard Hub client: verify everything locally, record it in `shards.lock` version 2
 
-- **Status**: Proposed (accepted when the maintainer approves the pull request that carries it)
+- **Status**: Accepted (takes effect when the pull request that carries it is merged; an agent wrote it, so the maintainer's review of that pull request is what accepts it)
 - **Date**: 2026-12-10
 - Issue: brokspace/brok#86 (epic brokspace/brok#101). Builds on [0009](0009-federated-distribution-and-distribution-provider.md), [0010](0010-trust-model-and-attestations.md) and [0012](0012-shard-manifest-and-lockfile-compatibility.md).
 

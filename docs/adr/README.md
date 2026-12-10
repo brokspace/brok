@@ -37,4 +37,4 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0030](0030-landlock-for-shard-permissions.md) | Landlock enforces shard file system permissions on Linux, opt-in, with an honest status | Accepted |
 | [0031](0031-review-gate-accepted-findings-baseline.md) | Review gate: an accepted findings baseline, read from the base revision | Accepted |
 | [0032](0032-index-synchronization-protocol.md) | Index synchronization: immutable objects, a manifest per generation, a conditional head | Accepted |
-| [0033](0033-shard-hub-client-and-lock-version-2.md) | The Shard Hub client verifies everything locally and records it in `shards.lock` version 2, only when needed | Proposed |
+| [0033](0033-shard-hub-client-and-lock-version-2.md) | The Shard Hub client verifies everything locally and records it in `shards.lock` version 2, only when needed | Accepted |
