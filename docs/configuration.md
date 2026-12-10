@@ -468,6 +468,10 @@ What a limit leaves out is counted in the report, and the context is then `parti
 The provider is `--provider`, else `llm.roles.reviewer`, else `llm.default`; one that does not run on this
 machine is used only when named by `--provider` or `llm.roles.reviewer`.
 
+There is no `brok.yml` key for the accepted findings baseline: it is a file of its own,
+`.brokspace/review-baseline.json` (committed, next to `brok.yml`), kept with `brok review baseline` and read by a
+review from its base revision. See [Accept known findings](pr-intelligence/README.md#accept-known-findings-the-baseline).
+
 ## `llm`
 
 OpenAI-compatible chat completion endpoints used by `brok-agent`.

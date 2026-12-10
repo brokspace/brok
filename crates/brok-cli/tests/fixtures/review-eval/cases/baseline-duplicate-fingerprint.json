@@ -1,0 +1,44 @@
+{
+ "id": "baseline-duplicate-fingerprint",
+ "description": "Two entries with one fingerprint are a validation error: nothing is accepted.",
+ "languages": [
+  "typescript"
+ ],
+ "tags": [
+  "secrets",
+  "baseline",
+  "guard",
+  "fail-closed"
+ ],
+ "refs": [
+  "#497"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "docs/setup.md": [
+   "# Setup"
+  ],
+  ".brokspace/review-baseline.json": "{\n  \"version\": 1,\n  \"salt\": \"00112233445566778899aabbccddeeff\",\n  \"findings\": [\n    {\n      \"fingerprint\": \"sha256:abababababababababababababababababababababababababababababababab\",\n      \"rule\": \"secrets/secret-value\",\n      \"path\": \"tests/auth.test.ts\"\n    },\n    {\n      \"fingerprint\": \"sha256:abababababababababababababababababababababababababababababababab\",\n      \"rule\": \"secrets/secret-value\",\n      \"path\": \"tests/other.test.ts\"\n    }\n  ]\n}\n"
+ },
+ "head": {
+  "tests/auth.test.ts": [
+   "import { login } from './auth';",
+   "// the helpers",
+   "const token = \"{{fake:github-token}}\";",
+   "login(token);"
+  ]
+ },
+ "expect": {
+  "findings": [
+   {
+    "rule_id": "secrets/secret-value",
+    "path": "tests/auth.test.ts",
+    "line": 3,
+    "severity": "error",
+    "confidence": "low"
+   }
+  ],
+  "baseline_analyzer": "failed",
+  "exit_code": 1
+ }
+}

@@ -180,6 +180,25 @@ class Publishing(unittest.TestCase):
             self.assertEqual(fake.checks[0]["conclusion"], conclusion)
 
 
+    def test_accepted_findings_are_noted_but_never_fail_the_check(self):
+        report = a_report(findings=0)
+        quiet = dict(a_report()["findings"][0], suppression={"source": "baseline", "reason": "made-up value"})
+        report["findings"] = [quiet]
+        fake = FakeGitHub(report=report, meta=a_metadata(exit_code=0))
+        self.assertEqual(publish(fake, gate="true")[0], 0)
+        self.assertEqual(fake.checks[0]["conclusion"], "success")
+        self.assertEqual(fake.checks[0]["output"]["annotations"], [])
+        for text in (fake.checks[0]["output"]["summary"], fake.comments[0]["body"]):
+            self.assertIn("1 accepted finding (suppressed", text)
+            self.assertIn("No findings.", text)
+        # A new finding next to an accepted one still fails the gate.
+        report = a_report(findings=1)
+        report["findings"].append(quiet)
+        fake = FakeGitHub(report=report)
+        publish(fake, gate="true")
+        self.assertEqual(fake.checks[0]["conclusion"], "failure")
+        self.assertEqual(len(fake.checks[0]["output"]["annotations"]), 1)
+
     def test_two_pull_requests_with_one_head_keep_their_own_check(self):
         fake = FakeGitHub()
         publish(fake)

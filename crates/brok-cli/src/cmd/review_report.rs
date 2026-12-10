@@ -58,9 +58,32 @@ impl From<FailOn> for Severity {
 /// Exit code of a usage error, as clap's.
 const USAGE: u8 = 2;
 
-fn usage(message: &str) -> Result<ExitCode> {
+pub(super) fn usage(message: &str) -> Result<ExitCode> {
     ui::error(message);
     Ok(ExitCode::from(USAGE))
+}
+
+/// The arguments of the `git diff` that reads `range` (one or two revisions),
+/// with every setting of the user's that could change its format overridden,
+/// ending with `--` for the caller's pathspecs.
+pub(super) fn diff_args(range: &[String]) -> Vec<String> {
+    let mut command: Vec<String> = [
+        "-c",
+        "core.quotePath=true",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-relative",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "-M",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    command.extend(range.iter().cloned());
+    command.push("--".to_owned());
+    command
 }
 
 /// What is reviewed: the `git diff` arguments, the report's target and where
@@ -92,20 +115,7 @@ pub async fn run(cwd: &Path, args: ReviewArgs) -> Result<ExitCode> {
         return usage(&format!("no provider `{}` in llm.providers (there is: {known})", visible(name)));
     }
 
-    let mut command = vec![
-        "-c".to_owned(),
-        "core.quotePath=true".to_owned(),
-        "diff".to_owned(),
-        "--no-color".to_owned(),
-        "--no-ext-diff".to_owned(),
-        "--no-textconv".to_owned(),
-        "--no-relative".to_owned(),
-        "--src-prefix=a/".to_owned(),
-        "--dst-prefix=b/".to_owned(),
-        "-M".to_owned(),
-    ];
-    command.extend(plan.diff.iter().cloned());
-    command.push("--".to_owned());
+    let command = diff_args(&plan.diff);
     let text = git(&top, &command.iter().map(String::as_str).collect::<Vec<_>>())?;
     let diff = Diff::parse(&text).context("git printed a diff brok cannot read")?;
 
@@ -118,6 +128,8 @@ pub async fn run(cwd: &Path, args: ReviewArgs) -> Result<ExitCode> {
     };
 
     let mut report = review::analyze(&diff, &plan.source, plan.target.clone(), Options { checks });
+    // The baseline comes from the base revision's git objects: never the head, never the working tree.
+    review::apply_trusted(&mut report, &diff, &top, plan.target.base.as_deref());
     report.context = Some(context(cwd, &top, &plan, &report).await);
     if args.with_model {
         super::review_model::run(cwd, args.provider.as_deref(), &text, &diff, &mut report).await;
@@ -187,7 +199,7 @@ fn plan(top: &Path, args: &ReviewArgs) -> Result<Plan, String> {
 }
 
 /// The full id of the commit `rev` names, or why it names none.
-fn commit(top: &Path, rev: &str) -> Result<String, String> {
+pub(super) fn commit(top: &Path, rev: &str) -> Result<String, String> {
     if rev.is_empty() || rev.starts_with('-') || rev.chars().any(char::is_control) {
         return Err(format!("not a revision: {:?}", visible(rev)));
     }
@@ -416,6 +428,10 @@ fn summarize(report: &Report, written: Option<&Path>) {
         "Review {status}: {} error(s), {} warning(s), {} note(s){place}",
         counts.error, counts.warning, counts.note
     ));
+    let accepted = report.findings.iter().filter(|f| f.suppression.is_some()).count();
+    if accepted > 0 {
+        ui::note(&format!("{accepted} finding(s) accepted by the baseline: kept in the report, not counted"));
+    }
     if let Some(context) = &report.context {
         let status = match context.status {
             ContextStatus::Complete => "complete",
@@ -448,7 +464,7 @@ fn summarize(report: &Report, written: Option<&Path>) {
 }
 
 /// `git -C <dir> <args>`, stdout as text.
-fn git(dir: &Path, args: &[&str]) -> Result<String> {
+pub(super) fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let output = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().context("cannot run git")?;
     if !output.status.success() {
         bail!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&output.stderr).trim());

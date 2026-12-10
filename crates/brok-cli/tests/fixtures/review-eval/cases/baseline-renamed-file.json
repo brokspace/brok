@@ -1,0 +1,58 @@
+{
+ "id": "baseline-renamed-file",
+ "description": "An accepted token moves inside a file that is renamed: the old path still identifies it.",
+ "languages": [
+  "typescript"
+ ],
+ "tags": [
+  "secrets",
+  "baseline",
+  "positive"
+ ],
+ "refs": [
+  "#497"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "docs/setup.md": [
+   "# Setup"
+  ],
+  "tests/auth.test.ts": [
+   "import { login } from './auth';",
+   "// the helpers",
+   "const token = \"{{fake:github-token}}\";",
+   "login(token);"
+  ]
+ },
+ "head": {
+  "tests/auth.test.ts": null,
+  "tests/login.test.ts": [
+   "const token = \"{{fake:github-token}}\";",
+   "import { login } from './auth';",
+   "// the helpers",
+   "login(token);"
+  ]
+ },
+ "expect": {
+  "suppressed": [
+   {
+    "rule_id": "secrets/secret-value",
+    "path": "tests/login.test.ts",
+    "line": 1,
+    "severity": "error",
+    "confidence": "low"
+   }
+  ],
+  "baseline_analyzer": "ran",
+  "exit_code": 0
+ },
+ "baseline": {
+  "accept": [
+   {
+    "path": "tests/auth.test.ts",
+    "line": 3
+   }
+  ],
+  "reason": "made-up token of the auth tests"
+ }
+}

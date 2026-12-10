@@ -22,7 +22,9 @@ const MAX_STAT_CHARS: usize = 2_000;
 
 /// Arguments of `brok review`.
 #[derive(Debug, clap::Args)]
-#[command(after_help = "\
+#[command(
+    args_conflicts_with_subcommands = true,
+    after_help = "\
 With --report alone, brok reviews deterministically: no model, no network, no credentials, nothing leaves the machine. \
 Exit codes: 0 nothing reaches --fail-on, 1 a finding does (or a required check failed, or an error), 2 usage \
 error, 3 a required analyzer could not run. In a brok workspace with an index, the report also has the code \
@@ -38,8 +40,15 @@ binary, generated or large files), numbered, with secret-looking values masked, 
 context, at most 14,000 characters in all, to one provider through brok-agent: --provider, else \
 llm.roles.reviewer, else llm.default. A provider on this machine (localhost) keeps it on the machine; any other \
 receives it, and must be named with --provider or llm.roles.reviewer. Model findings are hypotheses: they never \
-fail the run unless --fail-on-hypotheses.")]
+fail the run unless --fail-on-hypotheses.
+
+`brok review baseline` keeps the list of accepted findings (made-up credentials in tests) that a review reads from \
+the base revision: see `brok review baseline --help`."
+)]
 pub struct ReviewArgs {
+    /// Manage the baseline of accepted findings (`.brokspace/review-baseline.json`).
+    #[command(subcommand)]
+    pub(crate) command: Option<super::review_baseline::ReviewCommand>,
     /// Review only staged changes.
     #[arg(long)]
     pub(crate) staged: bool,
@@ -83,6 +92,12 @@ impl ReviewArgs {
     pub fn writes_report(&self) -> bool {
         self.report.is_some()
     }
+
+    /// Whether this run leaves brok's own state alone: a report writes only the
+    /// report, and `baseline` writes only the baseline file.
+    pub fn is_read_only(&self) -> bool {
+        self.writes_report() || self.command.is_some()
+    }
 }
 
 /// Arguments of `brok commit`.
@@ -99,7 +114,10 @@ pub struct CommitArgs {
     provider: Option<String>,
 }
 
-pub async fn review(cwd: &Path, args: ReviewArgs) -> Result<ExitCode> {
+pub async fn review(cwd: &Path, mut args: ReviewArgs) -> Result<ExitCode> {
+    if let Some(command) = args.command.take() {
+        return super::review_baseline::run(cwd, command);
+    }
     if args.writes_report() {
         return super::review_report::run(cwd, args).await;
     }

@@ -206,9 +206,9 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(dir) => dir,
         None => std::env::current_dir()?,
     };
-    // A review report writes nothing but the report: no state moved, no
-    // .gitignore repaired, no metrics.
-    let read_only = matches!(&cli.command, Command::Review(args) if args.writes_report());
+    // A review report writes nothing but the report, and `review baseline` nothing but the
+    // baseline: no state moved, no .gitignore repaired, no metrics.
+    let read_only = matches!(&cli.command, Command::Review(args) if args.is_read_only());
     // A workspace of an older brok moves its state out of the project before anything uses it.
     if !read_only && !matches!(cli.command, Command::Migrate(_) | Command::Completions { .. }) {
         cmd::migrate::auto(&cwd);

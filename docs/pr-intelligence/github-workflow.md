@@ -39,6 +39,27 @@ about another head). Set the repository variable `BROK_REVIEW_GATE` to `true` to
 finding reaches `--fail-on` (default `error`, exit code 1). brok's own repository leaves it off: its tests
 hold fake secrets on purpose, and the `secrets` patterns flag them.
 
+### Turning the gate on with a baseline
+
+A repository with made-up credentials in tests can gate once those findings are accepted in a
+[baseline](README.md#accept-known-findings-the-baseline). In order:
+
+1. Make sure the workflow's `BROK_VERSION` is a release that has `brok review baseline` (the release workflow's
+   pin bump pull request moves it; `brok review baseline --help` on that binary tells).
+2. On a clean checkout of the base branch, `brok review baseline init` shows the findings, and `--accept <id>
+   --reason ... --yes` accepts the ones you checked. Merge `.brokspace/review-baseline.json` through a pull
+   request, with `CODEOWNERS` on it.
+3. Open a throwaway pull request that adds a new made-up value and read the `brok review` comment: it must be
+   active, and the accepted ones must be listed as accepted in the report and not counted.
+4. Set the repository variable `BROK_REVIEW_GATE` to `true`.
+
+The analysis job reads the baseline from the base commit it already checks out (`git ls-tree` and `git cat-file` on
+the base SHA), so nothing in the workflow changes: no new permission, no secret, no `pull_request_target`, no
+artifact read back. The publisher still sees only the validated report, leaves suppressed findings out of the
+table, the annotations and the counts, and says how many there are. Only active findings can fail the Check Run.
+A baseline that cannot be read accepts nothing and makes the run `incomplete`; the gate then fails only for the
+findings it does not hide.
+
 ### No `--verify`
 
 `--verify` runs the commands of a validation profile on the files on disk. Here the head is not on disk, so
@@ -77,6 +98,7 @@ messages, and any `brok.yml`, build script, git attribute or hook it adds.
 | Threat | Mitigation |
 |---|---|
 | PR code runs in the job (build scripts, tests, hooks, a changed workflow step) | The head is never checked out or built; brok reads it with `git show`. The workflow runs on `pull_request`, so a PR that edits this file runs its own copy, but with the same read-only token and no secrets: it can only hurt its own run. |
+| A PR adds a finding and a baseline entry for it, or edits the baseline, to hide it | The baseline is read from the base commit's git objects, never from the head or the artifact, so the pull request's own `review-baseline.json` is only a changed file in its diff. It takes effect once merged into the base branch. |
 | A PR changes the reviewer (brok itself, or its config) to hide findings | brok is a release binary checked against a hash in the workflow, never built from the checkout. `brok.yml` is read from the base. A PR that edits the workflow can change what its own run does; that is why the job is advisory and why #175 checks the report against the API rather than trusting the run. |
 | Secret theft from fork PRs | No secrets are referenced. `pull_request` from a fork gets a read-only token. No `pull_request_target`. |
 | Write access abused | `contents: read` only. The job never comments, approves, merges, pushes or changes the source. |

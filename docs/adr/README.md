@@ -35,3 +35,4 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0028](0028-resource-profiles.md) | Resource profiles bound indexing memory by batches, and the embedding model can leave memory when idle | Accepted |
 | [0029](0029-ann-vector-index-for-the-built-in-store.md) | An approximate vector index for the built-in store: one HNSW graph per big segment | Accepted |
 | [0030](0030-landlock-for-shard-permissions.md) | Landlock enforces shard file system permissions on Linux, opt-in, with an honest status | Accepted |
+| [0031](0031-review-gate-accepted-findings-baseline.md) | Review gate: an accepted findings baseline, read from the base revision | Accepted |

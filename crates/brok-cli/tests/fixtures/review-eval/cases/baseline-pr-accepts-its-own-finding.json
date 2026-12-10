@@ -1,0 +1,64 @@
+{
+ "id": "baseline-pr-accepts-its-own-finding",
+ "description": "A change adds a token and a baseline that accepts it: the review reads the base's baseline, so the new token is still a finding.",
+ "languages": [
+  "typescript"
+ ],
+ "tags": [
+  "secrets",
+  "baseline",
+  "positive",
+  "regression"
+ ],
+ "refs": [
+  "#497"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "base": {
+  "docs/setup.md": [
+   "# Setup"
+  ],
+  "tests/auth.test.ts": [
+   "import { login } from './auth';",
+   "// the helpers",
+   "const token = \"{{fake:github-token}}\";",
+   "login(token);"
+  ]
+ },
+ "head": {
+  "tests/new.test.ts": [
+   "const token = \"{{fake:github-token-other}}\";"
+  ]
+ },
+ "expect": {
+  "findings": [
+   {
+    "rule_id": "secrets/secret-value",
+    "path": "tests/new.test.ts",
+    "line": 1,
+    "severity": "error",
+    "confidence": "low"
+   }
+  ],
+  "baseline_analyzer": "ran",
+  "exit_code": 1
+ },
+ "baseline": {
+  "accept": [
+   {
+    "path": "tests/auth.test.ts",
+    "line": 3
+   }
+  ],
+  "reason": "made-up token of the auth tests"
+ },
+ "head_baseline": {
+  "accept": [
+   {
+    "path": "tests/new.test.ts",
+    "line": 1
+   }
+  ],
+  "reason": "trust me"
+ }
+}
