@@ -1,8 +1,16 @@
 # Shards in Python, TypeScript and Java
 
 A shard is a program that talks to the local event bus, so it can be written in any language. Rust has
-an SDK ([`brok-sdk`](https://github.com/brokspace/brok-sdk)). Other languages do not have one yet:
-they speak the protocol below, which takes about forty lines.
+an SDK ([`brok-sdk`](https://github.com/brokspace/brok-sdk)). Thin SDKs for the other languages are in the
+[same repository](https://github.com/brokspace/brok-sdk/blob/main/sdks/README.md):
+
+| Language | Package | State |
+|---|---|---|
+| TypeScript, JavaScript | `@brokspace/sdk` | On npm: `npm install @brokspace/sdk` |
+| Python | `brok-sdk` | Not yet on PyPI: install from the repository |
+| Java | `org.brokspace:brok-sdk` | Not yet on Maven Central: install from the repository |
+
+You can also speak the protocol yourself, as the examples below do, which takes about forty lines.
 
 Three complete shards, with no third party dependencies, are in
 [`examples/shards`](https://github.com/brokspace/brok/tree/staging/examples/shards):

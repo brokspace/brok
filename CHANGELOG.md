@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The guide to shards in other languages names the thin SDKs: the TypeScript SDK `@brokspace/sdk` is on npm, and the Python and Java ones are not yet on PyPI and Maven Central (install them from the `brok-sdk` repository).
+
 ## [0.26.0] - 2026-12-10
 
 ### Added
