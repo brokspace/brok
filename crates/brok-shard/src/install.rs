@@ -341,6 +341,10 @@ pub(crate) async fn install_from(
             .map_err(|e| anyhow::anyhow!("hashing the installed files: {e}"))?
             .to_string();
         record.declared_permissions = manifest.capability_report();
+        record.runtime = Some(crate::registry::RuntimeRecord {
+            requires: manifest.brok.as_ref().map(ToString::to_string),
+            brok: BROK_VERSION.to_owned(),
+        });
         record.sandbox = crate::hub_install::sandbox_record(&manifest, hub.sandbox);
         entry.hub = Some(record);
     }

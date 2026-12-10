@@ -95,8 +95,22 @@ scripts, and it does not run the `build` command of a package that has no progra
 and its `shard.json` must be named like the package.
 
 **What a verdict is.** It says which published rules the recorded evidence meets. It is not a claim that the package is
-safe, and the checker's `passed` means its rules found nothing. Signatures and provenance are shown as "not verified"
-until the Hub verifies them.
+safe, and the checker's `passed` means its rules found nothing. brok applies the public `hub-policy` ruleset to the Hub's
+evidence itself: a verdict it would deny that the Hub allowed is refused. Signatures and provenance are shown as "not
+verified" unless you ask brok to verify them (below): what the Hub says about signatures is never taken as verified.
+
+**Verifying the signature and provenance (opt-in).** `--attestation FILE` verifies a Sigstore bundle you hold against the
+artifact, `--verify-attestation` reads the artifact's attestations from GitHub's public API first (a network read; nothing
+is fetched otherwise) and `--require-attestation` refuses the install unless one verified. Verification is offline, with
+the Sigstore public-good trust root compiled into brok (`--trusted-root FILE` pins another): the certificate chain, the
+transparency log entry, the signature, the artifact digest, the repository (`--attestation-repository owner/repo` for an
+npm package) and, when the Hub has one, the commit. A signature says who signed it and provenance where it was built,
+not that it is safe. See [ADR 0034](adr/0034-local-verification-of-hub-attestations.md).
+
+```sh
+brok shard install acme/license-check --verify-attestation --require-attestation
+brok shard install acme/license-check --attestation ./artifact.sigstore.json
+```
 
 **Updates and permissions.** `brok shard update` asks the Hub the package came from. A version that asks for more than the
 one you approved (a new path, network, a program, a topic) is listed with a warning, and `--yes` does not approve it:
@@ -104,7 +118,9 @@ run the update in a terminal, or pass `--accept-permission-changes`.
 
 **`shards.lock`.** A Hub install adds a record to the entry: Hub, artifact digest, tree hash of the download and of the
 installed folder, the permissions you read, what the system enforced (`enforced`, `not_enforced`, `unsupported`, or
-`declared` when it limits only part of it) and the verdict. The lock is `version: 2` only while it holds such a record;
+`declared` when it limits only part of it), the verdict, the source commit, the checker version and result, the `brok`
+range the shard asks for and the version that installed it, the signature and provenance result of your local
+verification (`not checked` when you did not ask) and the verdict brok reproduced. The lock is `version: 2` only while it holds such a record;
 older versions of brok refuse it instead of dropping the records ([ADR 0033](adr/0033-shard-hub-client-and-lock-version-2.md)).
 
 **Publishing** sends the Hub where your artifact is (`github:owner/repo` release or `npm:package`) and your manifest;

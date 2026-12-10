@@ -62,6 +62,8 @@ pub enum Command {
         /// Hub only: with `--yes`, also approve a version that asks for more permissions than the one approved.
         #[arg(long)]
         accept_permission_changes: bool,
+        #[command(flatten)]
+        attest: shard_hub::AttestFlags,
     },
     /// Search the Shard Hub.
     Search {
@@ -103,6 +105,8 @@ pub enum Command {
         /// With `--yes`, also approve a version that asks for more permissions than the one approved.
         #[arg(long)]
         accept_permission_changes: bool,
+        #[command(flatten)]
+        attest: shard_hub::AttestFlags,
     },
     /// What shards used while `brok run` supervised them (from the local metrics; nothing leaves the machine).
     Metrics {
@@ -230,10 +234,21 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
     let registry = Registry::new(workspace.paths());
     let activity = ActivityLog::new(workspace.paths(), workspace.config());
     match command {
-        Command::Install { source, tag, yes, force, hub, allow_unverified, allow_build, accept_permission_changes } => {
+        Command::Install {
+            source,
+            tag,
+            yes,
+            force,
+            hub,
+            allow_unverified,
+            allow_build,
+            accept_permission_changes,
+            attest,
+        } => {
             if brok_shard::hub::Coordinate::looks_like(&source) && !Path::new(&source).is_dir() {
                 ensure!(tag.is_none(), "--tag is for git sources; for the Hub write namespace/name@version");
-                let flags = shard_hub::Flags { yes, force, allow_unverified, allow_build, accept_permission_changes };
+                let flags =
+                    shard_hub::Flags { yes, force, allow_unverified, allow_build, accept_permission_changes, attest };
                 return shard_hub::install(&workspace, &registry, &activity, &hub, &source, flags).await;
             }
             for (flag, given) in [
@@ -244,6 +259,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 ensure!(!given, "{flag} is for packages of the Shard Hub (namespace/name)");
             }
             let _ = hub;
+            attest.refuse_for_other_sources()?;
             let consent: &dyn Consent = if yes {
                 &AutoApprove
             } else if ui::interactive() {
@@ -259,9 +275,15 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                     .inspect_err(|e| activity.record("install_failed", "", json!({ "error": format!("{e:#}") })))?;
             finish_install(&workspace, &activity, &outcome, approval, json!({}))?;
         }
-        Command::Update { name, check, yes, hub, allow_unverified, allow_build, accept_permission_changes } => {
-            let flags =
-                shard_hub::Flags { yes, force: false, allow_unverified, allow_build, accept_permission_changes };
+        Command::Update { name, check, yes, hub, allow_unverified, allow_build, accept_permission_changes, attest } => {
+            let flags = shard_hub::Flags {
+                yes,
+                force: false,
+                allow_unverified,
+                allow_build,
+                accept_permission_changes,
+                attest,
+            };
             shard_hub::update(&workspace, &registry, &activity, &hub, name.as_deref(), check, flags).await?;
         }
         Command::Verify { name, online, json, hub } => {

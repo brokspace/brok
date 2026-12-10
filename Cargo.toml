@@ -50,6 +50,11 @@ uuid = { version = "1.18", features = ["serde", "v4"] }
 semver = { version = "1.0", features = ["serde"] }
 sha2 = "0.11"
 hex = "0.4"
+# Offline verification of Sigstore bundles (crates/brok-shard/src/attest, ADR 0034): pure Rust, no C toolchain.
+base64 = "0.22"
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+x509-cert = { version = "0.3", default-features = false, features = ["std"] }
 # Reading the .tar.gz artifacts of the Shard Hub (never unpacked by the crate: brok validates every entry itself).
 tar = { version = "0.4", default-features = false }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }

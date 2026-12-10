@@ -1,0 +1,893 @@
+{
+ "description": "Test vectors of the hub-policy ruleset 1.0.0: an input (the shape of the Hub's install answer) and the decision, tier and reason codes (in order) every implementation must give. Append-only for a ruleset version.",
+ "ruleset": {
+  "id": "hub-policy",
+  "version": "1.0.0"
+ },
+ "policyPassed": [
+  {
+   "name": "passing report about this digest",
+   "report": {
+    "verdict": "passed",
+    "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "checkerVersion": "0.1.0",
+    "rulesetVersion": "1.0.0"
+   },
+   "versionDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect": true
+  },
+  {
+   "name": "failed report",
+   "report": {
+    "verdict": "failed",
+    "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "checkerVersion": "0.1.0",
+    "rulesetVersion": "1.0.0"
+   },
+   "versionDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect": false
+  },
+  {
+   "name": "not_run report",
+   "report": {
+    "verdict": "not_run",
+    "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "checkerVersion": "0.1.0",
+    "rulesetVersion": "1.0.0"
+   },
+   "versionDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect": false
+  },
+  {
+   "name": "another digest",
+   "report": {
+    "verdict": "passed",
+    "analyzedDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "checkerVersion": "0.1.0",
+    "rulesetVersion": "1.0.0"
+   },
+   "versionDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect": false
+  },
+  {
+   "name": "stale checker",
+   "report": {
+    "verdict": "passed",
+    "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "checkerVersion": "0.0.1",
+    "rulesetVersion": "1.0.0"
+   },
+   "versionDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect": false
+  },
+  {
+   "name": "checker not SemVer",
+   "report": {
+    "verdict": "passed",
+    "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "checkerVersion": "v1",
+    "rulesetVersion": "1.0.0"
+   },
+   "versionDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect": false
+  },
+  {
+   "name": "other ruleset version",
+   "report": {
+    "verdict": "passed",
+    "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "checkerVersion": "0.1.0",
+    "rulesetVersion": "1.1.0"
+   },
+   "versionDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect": false
+  }
+ ],
+ "cases": [
+  {
+   "name": "community, analysis passed on this digest",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "allow",
+    "tier": "community",
+    "reasons": []
+   }
+  },
+  {
+   "name": "no analysis recorded",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "not_run",
+     "analyzedDigest": null,
+     "checkerVersion": null,
+     "rulesetVersion": null,
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": false
+    }
+   },
+   "expect": {
+    "decision": "warn",
+    "tier": "community",
+    "reasons": [
+     "no_analysis"
+    ]
+   }
+  },
+  {
+   "name": "analysis failed",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "failed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "warn",
+    "tier": "community",
+    "reasons": [
+     "analysis_failed"
+    ]
+   }
+  },
+  {
+   "name": "analysis errored",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "error",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "warn",
+    "tier": "community",
+    "reasons": [
+     "analysis_error"
+    ]
+   }
+  },
+  {
+   "name": "analysis is about another digest",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "warn",
+    "tier": "community",
+    "reasons": [
+     "analysis_digest_mismatch"
+    ]
+   }
+  },
+  {
+   "name": "stale checker",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.0.9",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "warn",
+    "tier": "community",
+    "reasons": [
+     "checker_stale"
+    ]
+   }
+  },
+  {
+   "name": "checker version missing",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": null,
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "warn",
+    "tier": "community",
+    "reasons": [
+     "checker_stale"
+    ]
+   }
+  },
+  {
+   "name": "checker version not SemVer",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "latest",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "warn",
+    "tier": "community",
+    "reasons": [
+     "checker_stale"
+    ]
+   }
+  },
+  {
+   "name": "newer checker is fine",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "2.3.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "allow",
+    "tier": "community",
+    "reasons": []
+   }
+  },
+  {
+   "name": "other ruleset version",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "0.9.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "warn",
+    "tier": "community",
+    "reasons": [
+     "ruleset_unknown"
+    ]
+   }
+  },
+  {
+   "name": "several warnings keep their order",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "failed",
+     "analyzedDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "checkerVersion": "0.0.1",
+     "rulesetVersion": "2.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "warn",
+    "tier": "community",
+    "reasons": [
+     "analysis_failed",
+     "analysis_digest_mismatch",
+     "checker_stale",
+     "ruleset_unknown"
+    ]
+   }
+  },
+  {
+   "name": "blocked version",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "blocked",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "deny",
+    "tier": "community",
+    "reasons": [
+     "blocked"
+    ]
+   }
+  },
+  {
+   "name": "quarantined version",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "quarantined",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "deny",
+    "tier": "community",
+    "reasons": [
+     "quarantined"
+    ]
+   }
+  },
+  {
+   "name": "quarantined package",
+   "input": {
+    "official": false,
+    "packageModeration": "quarantined",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "deny",
+    "tier": "community",
+    "reasons": [
+     "quarantined"
+    ]
+   }
+  },
+  {
+   "name": "quarantined package and version give one reason",
+   "input": {
+    "official": false,
+    "packageModeration": "quarantined",
+    "versionModeration": "quarantined",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "deny",
+    "tier": "community",
+    "reasons": [
+     "quarantined"
+    ]
+   }
+  },
+  {
+   "name": "suspended package",
+   "input": {
+    "official": false,
+    "packageModeration": "suspended",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "deny",
+    "tier": "community",
+    "reasons": [
+     "suspended"
+    ]
+   }
+  },
+  {
+   "name": "delisted package",
+   "input": {
+    "official": false,
+    "packageModeration": "delisted",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "deny",
+    "tier": "community",
+    "reasons": [
+     "delisted"
+    ]
+   }
+  },
+  {
+   "name": "digest swapped under the same version",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    },
+    "observedDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+   },
+   "expect": {
+    "decision": "deny",
+    "tier": "community",
+    "reasons": [
+     "digest_changed"
+    ]
+   }
+  },
+  {
+   "name": "observed digest equal is fine",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    },
+    "observedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "expect": {
+    "decision": "allow",
+    "tier": "community",
+    "reasons": []
+   }
+  },
+  {
+   "name": "no sources",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "deny",
+    "tier": "community",
+    "reasons": [
+     "no_sources"
+    ]
+   }
+  },
+  {
+   "name": "deny wins over warn",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "blocked",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "not_run",
+     "analyzedDigest": null,
+     "checkerVersion": null,
+     "rulesetVersion": null,
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "deny",
+    "tier": "community",
+    "reasons": [
+     "blocked",
+     "no_analysis"
+    ]
+   }
+  },
+  {
+   "name": "official with every signal",
+   "input": {
+    "official": true,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": true,
+     "provenanceVerified": true,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "allow",
+    "tier": "official",
+    "reasons": []
+   }
+  },
+  {
+   "name": "official without signature",
+   "input": {
+    "official": true,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": true,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "deny",
+    "tier": "official",
+    "reasons": [
+     "missing_signature"
+    ]
+   }
+  },
+  {
+   "name": "official without provenance",
+   "input": {
+    "official": true,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": true,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "deny",
+    "tier": "official",
+    "reasons": [
+     "missing_provenance"
+    ]
+   }
+  },
+  {
+   "name": "official without policy passed",
+   "input": {
+    "official": true,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": true,
+     "provenanceVerified": true,
+     "policyPassed": false
+    }
+   },
+   "expect": {
+    "decision": "deny",
+    "tier": "official",
+    "reasons": [
+     "policy_not_passed"
+    ]
+   }
+  },
+  {
+   "name": "official with nothing",
+   "input": {
+    "official": true,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "not_run",
+     "analyzedDigest": null,
+     "checkerVersion": null,
+     "rulesetVersion": null,
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": false
+    }
+   },
+   "expect": {
+    "decision": "deny",
+    "tier": "official",
+    "reasons": [
+     "no_analysis",
+     "missing_signature",
+     "missing_provenance",
+     "policy_not_passed"
+    ]
+   }
+  },
+  {
+   "name": "community does not need a signature",
+   "input": {
+    "official": false,
+    "packageModeration": "active",
+    "versionModeration": "active",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sources": [
+     {
+      "provider": "github_releases"
+     }
+    ],
+    "evidence": {
+     "verdict": "passed",
+     "analyzedDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "checkerVersion": "0.1.0",
+     "rulesetVersion": "1.0.0",
+     "signatureVerified": false,
+     "provenanceVerified": false,
+     "policyPassed": true
+    }
+   },
+   "expect": {
+    "decision": "allow",
+    "tier": "community",
+    "reasons": []
+   }
+  }
+ ]
+}

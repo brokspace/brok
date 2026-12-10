@@ -250,6 +250,8 @@ pub struct Evidence {
     pub signature_verified: bool,
     /// Whether provenance was verified.
     pub provenance_verified: bool,
+    /// Whether the Hub recorded `Hub Policy Passed`.
+    pub policy_passed: bool,
 }
 
 /// A reason in a policy verdict.
@@ -300,6 +302,8 @@ pub struct InstallInfo {
     pub version: String,
     /// Version digest.
     pub digest: String,
+    /// The commit the version was built from, when the Hub resolved one.
+    pub commit_sha: Option<String>,
     /// Whether it is an official package.
     pub official: bool,
     /// `active`, `suspended`, `quarantined` or `delisted`.
