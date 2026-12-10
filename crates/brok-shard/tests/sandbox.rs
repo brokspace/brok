@@ -375,8 +375,9 @@ fn supervised_run(mode: ShardSandbox, support: Support) -> (String, Fixture) {
         tokio::time::timeout(Duration::from_secs(60), supervise(spec, CancellationToken::new())).await
     });
     assert!(done.is_ok(), "the shard was not given up on");
-    // The output is forwarded by a task that may still be writing.
-    std::thread::sleep(Duration::from_millis(300));
+    // The output is forwarded by tasks of the runtime, which only run while it
+    // is driven: let them finish.
+    runtime.block_on(async { tokio::time::sleep(Duration::from_millis(500)).await });
     (std::fs::read_to_string(log_dir.join("demo-shard.log")).unwrap_or_default(), f)
 }
 
