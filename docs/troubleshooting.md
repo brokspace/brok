@@ -82,7 +82,7 @@ answer from an agent CLI, or from a provider that reports none, counts as an ans
 tokens, so `brok usage` says "tokens not reported" for it instead of a zero. brok knows no prices
 and shows no cost.
 
-Queries, answers and file contents are never recorded. Turn metrics off with
+Queries, answers and file contents are never recorded. `brok run` adds a `shard-run` event per run of a shard (name, outcome, run time, and on Linux peak memory and CPU), shown by `brok shard metrics` ([shards.md](shards.md#what-a-shard-uses-brok-shard-metrics)). Turn metrics off with
 `brok config set metrics.enabled false`; months older than
 `metrics.retention_days` (90) are deleted when brok starts.
 

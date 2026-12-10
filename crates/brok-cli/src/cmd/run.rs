@@ -153,7 +153,8 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
                 ui::warn(&notice);
                 said_sandbox = true;
             }
-            let spec = LaunchSpec { shard, env, cwd, log_dir: paths.logs.clone(), activity, sandbox };
+            let metrics = brok_core::metrics::Recorder::new(&paths, &workspace.config().metrics);
+            let spec = LaunchSpec { shard, env, cwd, log_dir: paths.logs.clone(), activity, sandbox, metrics };
             shards.spawn(supervise(spec, shard_shutdown.clone()));
             started.push(name);
         }
