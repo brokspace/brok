@@ -32,6 +32,10 @@ pub struct Args {
     /// Custom endpoint (R2: https://<account>.r2.cloudflarestorage.com, MinIO: http://host:9000).
     #[arg(long)]
     endpoint: Option<String>,
+    /// Name of this workspace in the bucket (default: the id of this clone). Everyone who shares an
+    /// index uses the same name, so it is saved in `brok.yml`.
+    #[arg(long)]
+    workspace_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -111,6 +115,12 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
                 Some(default) => Some(ask("Endpoint", args.endpoint, Some(default))?),
                 None => args.endpoint,
             };
+            let workspace_name = match args.workspace_name {
+                Some(name) if RemoteStore::is_workspace_name(&name) => name,
+                Some(_) => bail!("--workspace-name must be 3 to 64 lowercase letters, digits, `-` or `_`"),
+                None => brok_core::state::read_id(&workspace.paths().brokspace)
+                    .context("this workspace has no id yet: pass --workspace-name")?,
+            };
             config.sync.remote = Some(RemoteStore {
                 bucket,
                 prefix,
@@ -118,6 +128,8 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
                 endpoint,
                 access_key_env: "AWS_ACCESS_KEY_ID".into(),
                 secret_key_env: "AWS_SECRET_ACCESS_KEY".into(),
+                session_token_env: None,
+                workspace: Some(workspace_name),
             });
         }
     }
@@ -125,8 +137,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     workspace.save_config(config)?;
     ui::success(&format!("Saved sync settings to {}", workspace.paths().config_file.display()));
     if matches!(backend, Backend::S3 | Backend::R2 | Backend::Minio) {
-        ui::hint("Credentials are read from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY at sync time.");
-        ui::hint("Note: the sync engine itself (`brok sync`) is on the roadmap; this records the target.");
+        ui::hint("Credentials are read from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY at sync time (never saved).");
+        ui::hint("Commit brok.yml so everyone who shares this index uses the same workspace name.");
+        ui::hint("Then: `brok sync push` to upload the index, `brok sync pull` on another machine.");
     }
     Ok(())
 }

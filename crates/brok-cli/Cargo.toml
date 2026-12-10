@@ -46,6 +46,7 @@ brok-index.workspace = true
 brok-sdk.workspace = true
 brok-shard.workspace = true
 brok-skills.workspace = true
+brok-sync.workspace = true
 
 anyhow.workspace = true
 clap.workspace = true
