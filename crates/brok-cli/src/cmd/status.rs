@@ -60,6 +60,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             "disabled (BM25 only)".into()
         }
     );
+    println!("  resources:   {}", config.resources().summary());
     if config.llm.fallback.is_empty() {
         println!("  llm:         {}", ui::printable(&config.llm.default));
     } else {
@@ -252,6 +253,7 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
             "model": config.embeddings.model,
             "dimensions": config.embeddings.dimensions,
         },
+        "runtime": { "resource_profile": config.runtime.resource_profile.name() },
         "llm": {
             "provider": config.llm.default,
             "model": llm.map(|p| p.model.as_str()),

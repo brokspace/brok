@@ -268,6 +268,8 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
         );
     }
 
+    report.line(Status::Ok, "profile", &config.resources().summary(), None);
+
     let index_status = match Index::open(workspace, None, Access::ReadOnly).await {
         Ok(index) => index.status().await,
         Err(e) => Err(e),
@@ -520,11 +522,11 @@ async fn check_storage(workspace: &Workspace, report: &mut Report) {
 
 fn costly_batch(embeddings: &EmbeddingsConfig, gpu_build: bool) -> Option<(String, &'static str)> {
     let on_cpu = embeddings.device == Device::Cpu || (embeddings.device == Device::Auto && !gpu_build);
-    (embeddings.enabled && on_cpu && embeddings.batch_size > CPU_BATCH_LIMIT).then(|| {
+    (embeddings.enabled && on_cpu && embeddings.batch_size.unwrap_or(1) > CPU_BATCH_LIMIT).then(|| {
         (
             format!(
                 "batch_size {} can take gigabytes while indexing on a CPU, without being faster",
-                embeddings.batch_size
+                embeddings.batch_size.unwrap_or(1)
             ),
             "brok config set embeddings.batch_size 1   (then `brok restart`)",
         )
@@ -610,7 +612,11 @@ mod tests {
 
     #[test]
     fn warns_about_large_batches_on_a_cpu_only() {
-        let with = |batch_size, device| EmbeddingsConfig { batch_size, device, ..EmbeddingsConfig::default() };
+        let with = |batch_size, device| EmbeddingsConfig {
+            batch_size: Some(batch_size),
+            device,
+            ..EmbeddingsConfig::default()
+        };
         let (detail, fix) = costly_batch(&with(16, Device::Auto), false).unwrap();
         assert!(detail.contains("batch_size 16"), "{detail}");
         assert!(fix.starts_with("brok config set embeddings.batch_size 1"));

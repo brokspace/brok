@@ -1,0 +1,359 @@
+//! Resource profiles: how much of the machine indexing may use
+//! (brokspace/brok#72).
+//!
+//! `runtime.resource_profile` picks one of three sets of defaults. A key set
+//! in `brok.yml` always wins over the profile, so a profile only fills in what
+//! the file leaves out. [`ResourceProfile::Balanced`] is the default and holds
+//! exactly the values brok used before profiles existed: a workspace that does
+//! not mention them indexes as it always did.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::{BrokConfig, Device, EmbeddingsConfig, IndexConfig};
+
+/// How much of the machine indexing may use.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ResourceProfile {
+    /// Least memory and CPU, for laptops that share the machine with an IDE,
+    /// containers or a local LLM. Indexing takes longer.
+    Low,
+    /// What brok did before profiles: every core, files in batches of 512.
+    #[default]
+    Balanced,
+    /// Larger batches. Uses more memory for a shorter wait.
+    Fast,
+}
+
+impl ResourceProfile {
+    /// The name used in `brok.yml`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Balanced => "balanced",
+            Self::Fast => "fast",
+        }
+    }
+}
+
+/// `runtime:` section.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct RuntimeConfig {
+    /// `low`, `balanced` (default, the behaviour before profiles) or `fast`.
+    /// Keys set in `index:` and `embeddings:` win over what the profile says.
+    pub resource_profile: ResourceProfile,
+}
+
+impl RuntimeConfig {
+    /// Whether this is what an absent section means (it is then left out of
+    /// the file, so a brok without profiles still reads it).
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// A number of workers, or `auto`: as many as the machine has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum Workers {
+    /// `auto`.
+    Auto(AutoKeyword),
+    /// At least one.
+    Count(usize),
+}
+
+/// The word `auto`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AutoKeyword {
+    /// Whatever the machine has.
+    Auto,
+}
+
+impl Workers {
+    /// `None` for `auto`.
+    pub const fn count(self) -> Option<usize> {
+        match self {
+            Self::Auto(_) => None,
+            Self::Count(n) => Some(n),
+        }
+    }
+}
+
+/// Files read, hashed and chunked per batch before balanced was named.
+const BALANCED_FILE_BATCH: usize = 512;
+/// Chunks embedded and appended per group.
+const BALANCED_CHUNK_BATCH: usize = 256;
+/// Most chunks one vector pass embeds between two saves.
+const BALANCED_VECTOR_JOB: usize = 4096;
+
+/// What indexing may use, once the profile and the keys of `brok.yml` are
+/// combined ([`BrokConfig::resources`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Resources {
+    /// The profile these values start from.
+    pub profile: ResourceProfile,
+    /// Files chunked at the same time. `None`: every core.
+    pub parallel_files: Option<usize>,
+    /// File bytes read and chunked before the result is written, a batch
+    /// ending when the next file would pass it. `None`: only the file count
+    /// limits a batch.
+    pub inflight_bytes: Option<u64>,
+    /// Most files in one batch.
+    pub file_batch: usize,
+    /// Chunks embedded and appended per group.
+    pub chunk_batch: usize,
+    /// Most chunks one vector pass embeds between two saves.
+    pub vector_job_chunks: usize,
+    /// Texts per inference batch.
+    pub embed_batch_size: usize,
+    /// Threads of the embedding model. `None`: the machine's, at most 8.
+    pub embed_threads: Option<usize>,
+    /// Load the embedding model when the first text needs it, not at start.
+    pub lazy_model: bool,
+    /// Free the embedding model after this long without use. `None`: never.
+    pub unload_after: Option<Duration>,
+    /// Write what was indexed to disk after this many file bytes, so the
+    /// store does not hold the whole run in memory. `None`: once, at the end.
+    pub commit_after_bytes: Option<u64>,
+    /// Hand freed memory back to the system after every batch, rather than
+    /// once after the text pass.
+    pub trim_each_batch: bool,
+}
+
+impl Resources {
+    /// The values of `profile` alone, as if `brok.yml` set no key.
+    pub fn of(profile: ResourceProfile) -> Self {
+        match profile {
+            ResourceProfile::Low => Self {
+                profile,
+                parallel_files: Some(2),
+                inflight_bytes: Some(8 * 1024 * 1024),
+                file_batch: 64,
+                chunk_batch: 64,
+                vector_job_chunks: 512,
+                embed_batch_size: 1,
+                embed_threads: Some(2),
+                lazy_model: true,
+                unload_after: Some(Duration::from_secs(300)),
+                commit_after_bytes: Some(16 * 1024 * 1024),
+                trim_each_batch: true,
+            },
+            ResourceProfile::Balanced => Self {
+                profile,
+                parallel_files: None,
+                inflight_bytes: None,
+                file_batch: BALANCED_FILE_BATCH,
+                chunk_batch: BALANCED_CHUNK_BATCH,
+                vector_job_chunks: BALANCED_VECTOR_JOB,
+                embed_batch_size: 1,
+                embed_threads: None,
+                lazy_model: false,
+                unload_after: None,
+                commit_after_bytes: None,
+                trim_each_batch: false,
+            },
+            ResourceProfile::Fast => {
+                Self { profile, file_batch: 1024, chunk_batch: 512, ..Self::of(ResourceProfile::Balanced) }
+            }
+        }
+    }
+
+    /// The profile's values, with every key `brok.yml` sets on top.
+    pub fn resolve(profile: ResourceProfile, index: &IndexConfig, embeddings: &EmbeddingsConfig) -> Self {
+        let mut resources = Self::of(profile);
+        if let Some(workers) = index.max_parallel_files {
+            resources.parallel_files = workers.count();
+        }
+        if let Some(bytes) = index.max_inflight_bytes {
+            // 0 turns the budget off.
+            resources.inflight_bytes = (bytes > 0).then_some(bytes);
+        }
+        // A GPU gains from larger batches, a CPU only pays memory for them
+        // (docs/benchmarks.md): `fast` asks for 4 only where it helps.
+        if profile == ResourceProfile::Fast
+            && matches!(embeddings.device, Device::Cuda | Device::Coreml | Device::Directml)
+        {
+            resources.embed_batch_size = 4;
+        }
+        if let Some(size) = embeddings.batch_size {
+            resources.embed_batch_size = size.max(1);
+        }
+        if let Some(workers) = embeddings.threads {
+            resources.embed_threads = workers.count();
+        }
+        if let Some(secs) = embeddings.unload_after_secs {
+            // 0 keeps the model once loaded.
+            resources.unload_after = (secs > 0).then(|| Duration::from_secs(secs));
+        }
+        resources
+    }
+
+    /// One line for `brok status` and `brok doctor`: the profile and what
+    /// limits it sets, so a key that overrides it shows.
+    pub fn summary(&self) -> String {
+        let mut limits = Vec::new();
+        if let Some(files) = self.parallel_files {
+            limits.push(format!("{files} files at a time"));
+        }
+        if let Some(bytes) = self.inflight_bytes {
+            limits.push(format!("{} MiB in flight", bytes.div_ceil(1024 * 1024)));
+        }
+        if let Some(threads) = self.embed_threads {
+            limits.push(format!("{threads} model threads"));
+        }
+        if self.embed_batch_size > 1 {
+            limits.push(format!("{} texts per batch", self.embed_batch_size));
+        }
+        match (self.lazy_model, self.unload_after) {
+            (_, Some(idle)) => limits.push(format!("model loaded when needed, freed after {}s idle", idle.as_secs())),
+            (true, None) => limits.push("model loaded when needed".to_owned()),
+            (false, None) => {}
+        }
+        if limits.is_empty() {
+            self.profile.name().to_owned()
+        } else {
+            format!("{} ({})", self.profile.name(), limits.join(", "))
+        }
+    }
+
+    /// Whether the embedding model is loaded on first use rather than at
+    /// start: asked for by the profile, or implied by a time to unload it.
+    pub fn loads_on_demand(&self) -> bool {
+        self.lazy_model || self.unload_after.is_some()
+    }
+}
+
+impl BrokConfig {
+    /// What indexing may use: the profile of `runtime.resource_profile` with
+    /// the keys of `index:` and `embeddings:` applied on top.
+    pub fn resources(&self) -> Resources {
+        Resources::resolve(self.runtime.resource_profile, &self.index, &self.embeddings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The values brok 0.26 used before profiles existed. If this fails the
+    /// default behaviour of existing workspaces changed.
+    #[test]
+    fn the_default_is_what_brok_did_before_profiles() {
+        let r = BrokConfig::default().resources();
+        assert_eq!(r.profile, ResourceProfile::Balanced);
+        assert_eq!(r.parallel_files, None, "every core (rayon's default)");
+        assert_eq!(r.inflight_bytes, None, "bounded by 512 files only");
+        assert_eq!(r.file_batch, 512, "FILE_BATCH");
+        assert_eq!(r.chunk_batch, 256, "CHUNK_BATCH");
+        assert_eq!(r.vector_job_chunks, 4096, "MAX_JOB");
+        assert_eq!(r.embed_batch_size, 1, "embeddings.batch_size");
+        assert_eq!(r.embed_threads, None, "min(cores, 8)");
+        assert!(!r.lazy_model, "the model was loaded at start");
+        assert_eq!(r.unload_after, None, "the model was never unloaded");
+        assert_eq!(r.commit_after_bytes, None, "one commit at the end of a partition");
+        assert!(!r.trim_each_batch, "memory was handed back once, after the text pass");
+        assert!(!r.loads_on_demand());
+    }
+
+    #[test]
+    fn the_template_and_an_old_config_resolve_to_the_default() {
+        let template = BrokConfig::from_yaml(crate::config::DEFAULT_TEMPLATE).unwrap();
+        assert_eq!(template.resources(), Resources::of(ResourceProfile::Balanced));
+        // A file written by brok 0.9, with the old batch size.
+        let old = BrokConfig::from_yaml("embeddings:\n  batch_size: 16\n").unwrap();
+        assert_eq!(old.resources().embed_batch_size, 16);
+        assert_eq!(old.resources().file_batch, 512);
+    }
+
+    #[test]
+    fn explicit_keys_win_over_every_profile() {
+        let yaml = |profile: &str| {
+            format!(
+                "runtime:\n  resource_profile: {profile}\nindex:\n  max_parallel_files: 3\n  max_inflight_bytes: 1000\n\
+                 embeddings:\n  batch_size: 2\n  threads: 5\n  unload_after_secs: 9\n"
+            )
+        };
+        for profile in ["low", "balanced", "fast"] {
+            let r = BrokConfig::from_yaml(&yaml(profile)).unwrap().resources();
+            assert_eq!(r.parallel_files, Some(3), "{profile}");
+            assert_eq!(r.inflight_bytes, Some(1000), "{profile}");
+            assert_eq!(r.embed_batch_size, 2, "{profile}");
+            assert_eq!(r.embed_threads, Some(5), "{profile}");
+            assert_eq!(r.unload_after, Some(Duration::from_secs(9)), "{profile}");
+        }
+    }
+
+    #[test]
+    fn auto_and_zero_turn_a_profile_limit_off() {
+        let config = BrokConfig::from_yaml(
+            "runtime:\n  resource_profile: low\nindex:\n  max_parallel_files: auto\n  max_inflight_bytes: 0\n\
+             embeddings:\n  threads: auto\n  unload_after_secs: 0\n",
+        )
+        .unwrap();
+        let r = config.resources();
+        assert_eq!((r.parallel_files, r.inflight_bytes, r.embed_threads, r.unload_after), (None, None, None, None));
+        assert!(r.lazy_model, "the profile still loads on demand");
+        // The other profile values stay.
+        assert_eq!(r.file_batch, 64);
+    }
+
+    #[test]
+    fn the_profiles_are_ordered_by_what_they_may_use() {
+        let (low, balanced, fast) = (
+            Resources::of(ResourceProfile::Low),
+            Resources::of(ResourceProfile::Balanced),
+            Resources::of(ResourceProfile::Fast),
+        );
+        assert!(low.file_batch < balanced.file_batch && balanced.file_batch < fast.file_batch);
+        assert!(low.chunk_batch < balanced.chunk_batch && balanced.chunk_batch < fast.chunk_batch);
+        assert!(low.vector_job_chunks < balanced.vector_job_chunks);
+        assert!(low.inflight_bytes.is_some() && balanced.inflight_bytes.is_none());
+        assert!(low.loads_on_demand() && !fast.loads_on_demand());
+        assert_eq!(fast.embed_batch_size, 1, "a CPU gains nothing from a larger batch");
+    }
+
+    #[test]
+    fn fast_batches_texts_on_a_gpu_only() {
+        let gpu = BrokConfig::from_yaml("runtime:\n  resource_profile: fast\nembeddings:\n  device: cuda\n").unwrap();
+        assert_eq!(gpu.resources().embed_batch_size, 4);
+        let cpu = BrokConfig::from_yaml("runtime:\n  resource_profile: fast\nembeddings:\n  device: cpu\n").unwrap();
+        assert_eq!(cpu.resources().embed_batch_size, 1);
+    }
+
+    #[test]
+    fn a_default_runtime_section_is_not_written_and_a_chosen_one_is() {
+        let mut config = BrokConfig::default();
+        assert!(!serde_yaml_ng::to_string(&config).unwrap().contains("runtime"));
+        config.runtime.resource_profile = ResourceProfile::Low;
+        let text = serde_yaml_ng::to_string(&config).unwrap();
+        assert!(text.contains("runtime:") && text.contains("resource_profile: low"), "{text}");
+        assert_eq!(BrokConfig::from_yaml(&text).unwrap(), config);
+    }
+
+    #[test]
+    fn the_summary_names_the_profile_and_what_overrides_it() {
+        assert_eq!(BrokConfig::default().resources().summary(), "balanced");
+        let low =
+            BrokConfig::from_yaml("runtime:\n  resource_profile: low\nindex:\n  max_parallel_files: auto\n").unwrap();
+        let text = low.resources().summary();
+        assert!(text.starts_with("low (") && text.contains("8 MiB in flight"), "{text}");
+        assert!(!text.contains("files at a time"), "auto lifts the profile's limit: {text}");
+    }
+
+    #[test]
+    fn bad_values_are_refused() {
+        for yaml in [
+            "runtime:\n  resource_profile: turbo\n",
+            "index:\n  max_parallel_files: 0\n",
+            "index:\n  max_parallel_files: many\n",
+            "embeddings:\n  threads: 0\n",
+            "embeddings:\n  batch_size: 0\n",
+        ] {
+            assert!(BrokConfig::from_yaml(yaml).is_err(), "{yaml}");
+        }
+    }
+}

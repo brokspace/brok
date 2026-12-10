@@ -81,6 +81,38 @@ to these files out of what the model sees, and say so. After upgrading from brok
 | `max_chunk_lines` | `120` | A syntactic unit longer than this is split: containers into members, other nodes at line boundaries. |
 | `store` | `auto` | `auto` (a new index uses the built-in store, `arrow`; an index made with LanceDB keeps it while this build has it), `lancedb` (needs a build with LanceDB: `cargo install brok-cli --features lancedb`) or `arrow` (memory-mapped Arrow IPC, exact vector search, up to about 100 000 chunks). |
 | `low_priority` | `true` | Background indexing (reading, chunking, embedding) runs on its own threads at low OS priority: nice 10 and best-effort I/O level 7 on Linux, background QoS on macOS, below normal on Windows. Searches keep normal priority. `false` turns it off. |
+| `max_parallel_files` | by [profile](#runtime) | Files read and chunked at the same time: a number of at least 1, or `auto` (every core). |
+| `max_inflight_bytes` | by [profile](#runtime) | Bytes of files read and chunked before they are written. A batch of files ends before the file that would pass it, and the next one is read only after the batch is written, so memory stays bounded; a file larger than the whole budget is indexed alone, never skipped and never blocking. Memory is about 3 to 4 times this, as the text exists as bytes, a string and chunks. `0` turns the budget off. |
+
+## `runtime`
+
+| Key | Default | Description |
+|---|---|---|
+| `resource_profile` | `balanced` | How much of the machine indexing may use: `low`, `balanced` or `fast`. |
+
+A profile only fills in what `index:` and `embeddings:` leave out: **a key you set always wins**, and a
+file without `runtime` indexes as brok always did. Results do not depend on the profile: the same files give
+the same chunks, ids and search results (the profile changes memory and time, never what is indexed). The one exception is the order of chunks that
+score exactly the same, which follows how the store was written and could already differ between runs.
+
+| | `low` | `balanced` (default) | `fast` |
+|---|---|---|---|
+| Files chunked at once (`index.max_parallel_files`) | 2 | every core | every core |
+| Bytes in flight (`index.max_inflight_bytes`) | 8 MiB | no byte limit | no byte limit |
+| Files per batch | 64 | 512 | 1024 |
+| Written to disk during a run, after | 16 MiB of files | once, at the end | once, at the end |
+| Chunks embedded and appended per group | 64 | 256 | 512 |
+| Chunks embedded between two saves, at most | 512 | 4096 | 4096 |
+| Texts per inference batch (`embeddings.batch_size`) | 1 | 1 | 1, or 4 on a GPU (`cuda`, `coreml`, `directml`) |
+| Threads of the embedding model (`embeddings.threads`) | 2 | the machine's, at most 8 | the machine's, at most 8 |
+| Model loaded | when a text needs it | at start | at start |
+| Model freed after (`embeddings.unload_after_secs`) | 300 s without use | never | never |
+
+`balanced` is the behaviour before profiles existed, and a test keeps it so. `low` is for a laptop that
+shares its memory with an IDE, containers or a local model: indexing takes longer. Measurements are in
+[benchmarks](benchmarks.md#resource-profiles). `brok status` and `brok doctor` show the profile in use.
+The background `brok run` reads it at start (`brok restart` after changing it). An older brok does not know
+the `runtime` section and refuses a file that has one.
 
 ## `embeddings`
 
@@ -91,7 +123,9 @@ to these files out of what the model sees, and say so. After upgrading from brok
 | `variant` | `quantized` | `quantized` (~140 MB, int8) or `full` (~550 MB, fp32). |
 | `dimensions` | `768` | Matryoshka truncation: `64`, `128`, `256`, `512` or `768`. |
 | `device` | `auto` | `auto`, `cpu`, `cuda`, `coreml`, `directml` (GPU devices need the matching build feature). |
-| `batch_size` | `1` | Texts per inference batch. Memory grows steeply with it and a CPU gains no speed ([measurements](benchmarks.md#embedding-batch-size)); GPU builds may want more. |
+| `batch_size` | `1` (by [profile](#runtime)) | Texts per inference batch. Memory grows steeply with it and a CPU gains no speed ([measurements](benchmarks.md#embedding-batch-size)); GPU builds may want more. |
+| `threads` | by [profile](#runtime) | Threads the model uses: a number of at least 1, or `auto` (the machine's, at most 8). |
+| `unload_after_secs` | by [profile](#runtime) | Frees the model after this many seconds without a text to embed, and loads it again with the next one (a few seconds). The model is then also loaded when first needed instead of at start, so opening the index or finding nothing changed does not load it. `0` keeps the model once loaded. Off with `balanced`. |
 
 Model files are downloaded once per user and shared by every workspace:
 `~/.cache/brokspace/models` (Linux), `~/Library/Caches/brokspace/models`

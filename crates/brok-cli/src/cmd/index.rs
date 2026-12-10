@@ -50,7 +50,7 @@ fn summary(report: &IndexReport) -> String {
 /// progress bar when `progress` is set. Returns the report and whether
 /// embeddings were computed.
 pub async fn index_workspace(workspace: &Workspace, rebuild: bool, progress: bool) -> Result<(IndexReport, bool)> {
-    let embedder = brok_index::load_embedder(&workspace.config().embeddings, &workspace.paths().models)
+    let embedder = brok_index::load_embedder_for(workspace.config(), &workspace.paths().models)
         .context("cannot index with embeddings enabled")?;
     let access = if rebuild { Access::Rebuild } else { Access::ReadWrite };
     let mut index = Index::open(workspace, embedder, access).await?;

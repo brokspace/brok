@@ -305,7 +305,7 @@ async fn start_index_service(
     shutdown: &CancellationToken,
     tasks: &mut JoinSet<()>,
 ) -> bool {
-    let embedder = match brok_index::load_embedder(&workspace.config().embeddings, &workspace.paths().models) {
+    let embedder = match brok_index::load_embedder_for(workspace.config(), &workspace.paths().models) {
         Ok(embedder) => embedder,
         Err(e) => {
             ui::warn(&format!("{e:#}"));
