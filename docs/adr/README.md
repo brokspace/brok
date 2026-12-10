@@ -8,7 +8,7 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0001](0001-polyrepo-with-brok-sdk-as-contract.md) | Polyrepo with brok-sdk as the shared contract | Accepted |
 | [0002](0002-native-backends-behind-cargo-features.md) | Native backends behind default-on cargo features | Accepted |
 | [0003](0003-local-event-bus-with-capability-acls.md) | Local event bus with token auth and topic ACLs | Accepted |
-| [0004](0004-advisory-filesystem-and-network-sandbox.md) | File system and network permissions are advisory for now | Accepted |
+| [0004](0004-advisory-filesystem-and-network-sandbox.md) | File system and network permissions are advisory for now | Accepted (opt-in Landlock on Linux: 0030) |
 | [0005](0005-agent-skills-format-for-skills.md) | Agent Skills (SKILL.md) as the skill format | Accepted |
 | [0006](0006-mcp-stdio-server-for-coding-agents.md) | MCP stdio server for coding agents | Accepted |
 | [0007](0007-lancedb-remote-feature-workaround.md) | LanceDB `remote` feature workaround | Accepted (temporary) |
@@ -34,3 +34,4 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0027](0027-engineering-knowledge-model.md) | Engineering knowledge: prefixed front matter on memory files, and a file can only lower its own standing | Accepted |
 | [0028](0028-resource-profiles.md) | Resource profiles bound indexing memory by batches, and the embedding model can leave memory when idle | Accepted |
 | [0029](0029-ann-vector-index-for-the-built-in-store.md) | An approximate vector index for the built-in store: one HNSW graph per big segment | Accepted |
+| [0030](0030-landlock-for-shard-permissions.md) | Landlock enforces shard file system permissions on Linux, opt-in, with an honest status | Accepted |

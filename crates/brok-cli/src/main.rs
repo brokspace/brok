@@ -170,8 +170,11 @@ fn main() -> ExitCode {
     // A confined step of `brok verify` is brok started again. Before anything
     // else: it must not touch the workspace, and it limits this thread.
     let mut raw = std::env::args_os().skip(1);
-    if raw.next().is_some_and(|arg| arg == brok_shard::confine::STEP_COMMAND) {
-        return brok_shard::confine::step_main(raw.collect());
+    match raw.next() {
+        Some(arg) if arg == brok_shard::confine::STEP_COMMAND => return brok_shard::confine::step_main(raw.collect()),
+        // Likewise a shard started in its sandbox (ADR 0030).
+        Some(arg) if arg == brok_shard::os_sandbox::COMMAND => return brok_shard::os_sandbox::main(raw.collect()),
+        _ => {}
     }
     quiet_on_closed_pipe();
     // Before parsing: `brok --version` exits inside `parse`.

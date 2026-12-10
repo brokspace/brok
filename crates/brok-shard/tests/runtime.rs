@@ -214,8 +214,14 @@ async fn run_shard(runtime: &str, path: OsString) -> (tempfile::TempDir, Install
     let env = SandboxEnv::from_vars(manifest, ws.path(), &Endpoint::new("unused"), "token", source);
     let log_dir = ws.path().join("logs");
     std::fs::create_dir_all(&log_dir).unwrap();
-    let spec =
-        LaunchSpec { shard: shard.clone(), env, cwd: ws.path().to_path_buf(), log_dir, activity: ActivityLog::off() };
+    let spec = LaunchSpec {
+        shard: shard.clone(),
+        env,
+        cwd: ws.path().to_path_buf(),
+        log_dir,
+        activity: ActivityLog::off(),
+        sandbox: None,
+    };
     let done = tokio::time::timeout(Duration::from_secs(60), supervise(spec, CancellationToken::new())).await;
     assert!(done.is_ok(), "the shard was not given up on");
     (ws, shard)

@@ -91,6 +91,7 @@ to these files out of what the model sees, and say so. After upgrading from brok
 | Key | Default | Description |
 |---|---|---|
 | `resource_profile` | `balanced` | How much of the machine indexing may use: `low`, `balanced` or `fast`. |
+| `shard_sandbox` | `off` | Whether the OS enforces the file system and network permissions of shards: `off`, `auto` (Landlock on Linux 5.13+, one warning where it cannot) or `strict` (no shard starts that cannot be enforced). `shards.<name>.sandbox` overrides it for one shard. What is and is not limited: [shards.md](shards.md#os-sandbox-linux). A brok older than this key refuses it. |
 
 A profile only fills in what `index:` and `embeddings:` leave out: **a key you set always wins**, and a
 file without `runtime` indexes as brok always did. Results do not depend on the profile: the same files give

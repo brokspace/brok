@@ -38,6 +38,34 @@ impl ResourceProfile {
     }
 }
 
+/// Whether the file system and network permissions of a shard are enforced by
+/// the operating system ([ADR 0030](https://github.com/brokspace/brok/blob/staging/docs/adr/0030-landlock-for-shard-permissions.md)).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ShardSandbox {
+    /// Permissions are declared and shown, not enforced: what shards had
+    /// before. The default.
+    #[default]
+    Off,
+    /// Enforce what the system can (Landlock on Linux 5.13 or newer) and start
+    /// the shard anyway where it cannot, with one warning.
+    Auto,
+    /// Enforce every declared file system and network permission, or do not
+    /// start the shard.
+    Strict,
+}
+
+impl ShardSandbox {
+    /// The name used in `brok.yml`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Auto => "auto",
+            Self::Strict => "strict",
+        }
+    }
+}
+
 /// `runtime:` section.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -45,6 +73,10 @@ pub struct RuntimeConfig {
     /// `low`, `balanced` (default, the behaviour before profiles) or `fast`.
     /// Keys set in `index:` and `embeddings:` win over what the profile says.
     pub resource_profile: ResourceProfile,
+    /// `off` (default), `auto` or `strict`: whether the operating system
+    /// enforces the file system and network permissions of shards (Landlock
+    /// on Linux). `shards.<name>.sandbox` overrides it for one shard.
+    pub shard_sandbox: ShardSandbox,
 }
 
 impl RuntimeConfig {

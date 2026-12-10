@@ -7,6 +7,7 @@
 //! - [`launch`]: how a shard is started, as a program or through a `runtime`;
 //! - [`manifest`]: `shard.json` with the secrets and the `runtime` a shard declares;
 //! - [`sandbox`]: the scrubbed environment shards run in;
+//! - [`os_sandbox`]: what the operating system enforces of a shard's permissions (Landlock);
 //! - [`supervisor`]: process lifecycle for `brok run`.
 
 #![warn(missing_docs)]
@@ -15,6 +16,7 @@ pub mod confine;
 pub mod install;
 pub mod launch;
 pub mod manifest;
+pub mod os_sandbox;
 pub mod registry;
 pub mod sandbox;
 pub mod supervisor;

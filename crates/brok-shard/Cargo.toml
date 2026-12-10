@@ -47,5 +47,12 @@ tempfile.workspace = true
 name = "runtime"
 harness = false
 
+# The sandbox is tested with real processes: this test program is the shard
+# (`--try`) and the runtime that runs it (`--as-runtime`), so that no other
+# program is needed, and it skips with a message where the kernel has no Landlock.
+[[test]]
+name = "sandbox"
+harness = false
+
 [lints]
 workspace = true
