@@ -1,8 +1,12 @@
 # 0032. Index synchronization: immutable objects, a manifest per generation, a conditional head
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-10
 - Issue: brokspace/brok#5
+
+**Accepted** by the maintainer's approval on 2026-12-10 of the pull request that carries it; it takes effect when that
+pull request is merged. Nothing here changes the behavior of an existing workspace: `brok sync` runs only when it is
+asked to, and only with a `sync.remote` in `brok.yml`.
 
 ## Context
 
