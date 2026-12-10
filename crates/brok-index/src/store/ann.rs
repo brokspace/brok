@@ -153,9 +153,9 @@ impl PartialOrd for Scored {
 
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     let mut sums = [0f32; 8];
-    let (a8, b8) = (a.chunks_exact(8), b.chunks_exact(8));
-    let tail: f32 = a8.remainder().iter().zip(b8.remainder()).map(|(a, b)| a * b).sum();
-    for (a, b) in a8.zip(b8) {
+    let ((a8, a_tail), (b8, b_tail)) = (a.as_chunks::<8>(), b.as_chunks::<8>());
+    let tail: f32 = a_tail.iter().zip(b_tail).map(|(a, b)| a * b).sum();
+    for (a, b) in a8.iter().zip(b8) {
         for i in 0..8 {
             sums[i] += a[i] * b[i];
         }
@@ -193,12 +193,12 @@ fn splitmix(mut x: u64) -> u64 {
 
 fn checksum(bytes: &[u8]) -> u64 {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
-    let mut words = bytes.chunks_exact(8);
-    for word in &mut words {
-        hash = (hash ^ u64::from_le_bytes(word.try_into().expect("8 bytes"))).wrapping_mul(0x0100_0000_01B3);
+    let (words, rest) = bytes.as_chunks::<8>();
+    for word in words {
+        hash = (hash ^ u64::from_le_bytes(*word)).wrapping_mul(0x0100_0000_01B3);
         hash ^= hash >> 29;
     }
-    for &byte in words.remainder() {
+    for &byte in rest {
         hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3);
     }
     hash
@@ -614,7 +614,7 @@ impl Graph {
         if links.len() != slots * 4 {
             bail!("links cut short or too long");
         }
-        let all: Vec<u32> = links.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().expect("4 bytes"))).collect();
+        let all: Vec<u32> = links.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
         ensure!(all.iter().all(|&l| l == EMPTY || (l as usize) < rows), "link out of range");
         let (bottom, upper) = all.split_at(rows * m * 2);
         Ok(Self {
