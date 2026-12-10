@@ -708,8 +708,10 @@ mod tests {
         assert!(Hub::with_token("https://hub.example/api/v1", None).is_ok());
         assert!(Hub::with_token("http://127.0.0.1:8080/api/v1", None).is_ok());
         assert!(Hub::with_token("http://localhost/api", None).is_ok());
-        // A user and a password are written in pieces: this is a test of refusing them, not a credential.
-        let with_user = format!("https://{}:{}@hub.example/", "someone", "x");
+        // A URL that holds a user name, built with the URL API: the point is that it is refused.
+        let mut with_user = Url::parse("https://hub.example/").unwrap();
+        with_user.set_username("someone").unwrap();
+        let with_user = with_user.to_string();
         for bad in ["http://hub.example/api", "ftp://x", &with_user, "https://hub.example/?a=1", "nope"] {
             assert!(Hub::with_token(bad, None).is_err(), "{bad}");
         }
