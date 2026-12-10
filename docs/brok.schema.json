@@ -729,6 +729,20 @@
           "default": "AWS_SECRET_ACCESS_KEY",
           "description": "Variable holding the secret access key.",
           "type": "string"
+        },
+        "session_token_env": {
+          "description": "Variable holding a session token, for temporary credentials (STS, CI\nidentity federation). Optional: unset means long-lived keys.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspace": {
+          "description": "Name of this workspace in the bucket (`workspaces/<name>/`). Everyone\nwho shares an index uses the same name: it is committed in `brok.yml`.\nUnset means the id of this clone, which only this machine knows.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
