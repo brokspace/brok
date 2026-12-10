@@ -23,6 +23,7 @@ pub mod model;
 pub mod outside;
 pub mod pack;
 pub mod recommend;
+pub mod review_baseline;
 pub mod review_model;
 pub mod review_report;
 pub mod run;
