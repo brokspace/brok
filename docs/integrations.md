@@ -15,7 +15,7 @@ Native vendor clients and reading other tools' credential files are
 | Local LLMs (Ollama, LM Studio) | OpenAI-compatible API | `brok setup llm` |
 | Hosted LLMs (Anthropic, DeepSeek, any OpenAI-compatible) | `llm.providers` in `brok.yml` | export the API key |
 | Git and submodules | change tracking, hot/cold partitions | automatic |
-| Team storage (S3, R2, MinIO, Git LFS) | index mirroring | `brok setup sync` |
+| Team storage (S3, R2, MinIO, Git LFS) | index mirroring | `brok setup sync`, then `brok sync push` / `pull` (object storage) |
 | Obsidian (memory and second brain, local or cloud-synced vault) | `memory.obsidian` in `brok.yml`; see [obsidian.md](obsidian.md) | `brok config set memory.obsidian.vault <path>` |
 | Obsidian vault on another machine (remote, read only) | the [brok-obsidian](https://github.com/brokspace/brok-obsidian) shard mirrors it; see [obsidian.md](obsidian.md#a-remote-vault) | `brok shard install https://github.com/brokspace/brok-obsidian` |
 | Searching Brokspace from inside Obsidian | the plugin in [brok-obsidian](https://github.com/brokspace/brok-obsidian/tree/staging/plugin) (desktop, not released yet) | see [obsidian.md](obsidian.md#search-from-inside-obsidian) |
@@ -106,6 +106,76 @@ Code) and `.agents/skills/` (Codex, Cursor, Copilot and others), so `/ask-brok`,
 
 Commit the generated files to give your whole team the same setup. `brok`
 must be on `PATH` for agents to start `brok mcp`; `brok doctor` checks it.
+
+## Sharing the index: `brok sync`
+
+`brok sync` shares the index through object storage you control: AWS S3, Cloudflare R2, MinIO or another S3
+compatible server. A team lets CI build the index and developers pull it; one person keeps two machines in step. It is
+manual: nothing syncs unless you run a command, and the index keeps working without the bucket.
+
+```sh
+brok setup sync --backend minio --bucket brok --endpoint http://localhost:9000   # once; commit brok.yml
+export AWS_ACCESS_KEY_ID=...  AWS_SECRET_ACCESS_KEY=...                            # never stored by brok
+brok index
+brok sync push            # machine A (CI): upload the index as the next generation
+brok sync pull            # machine B: download it, verify it, then switch to it
+```
+
+| Command | What it does |
+|---|---|
+| `brok sync push [--dry-run] [--force]` | Uploads the objects the bucket lacks, then publishes a new generation. Refuses when the remote has content this machine does not. |
+| `brok sync pull [--dry-run] [--force]` | Downloads what is missing into a staging folder, verifies every file, then replaces the local index. Refuses when it would overwrite local changes. |
+| `brok sync status` | How the local index and the remote head relate: `in-sync`, `local-ahead`, `remote-ahead`, `diverged`, `unrelated`, `local-empty`, `remote-empty`. |
+| `brok sync plan` | The status, and the objects and bytes a push and a pull would each move, and whether they would be refused. |
+| `brok sync history [--limit N]` | The published generations, newest first. |
+| `brok sync restore <generation> [--publish] [--dry-run] [--force]` | Makes an earlier generation the local index; `--publish` also makes it the new remote head, as a new generation. |
+
+All of them accept `--json`. Exit status is non-zero when a command fails or is refused; with `--json` the failure is
+also printed as `{"ok": false, "error": {"kind": "...", "message": "..."}}` on stdout, where `kind` is one of `config`,
+`credentials`, `conflict`, `concurrent-update`, `incompatible`, `integrity`, `busy`, `remote` or `nothing-to-do`.
+Progress goes to stderr. `history --json` prints `{"ok": true, "entries": [...]}`.
+
+```json
+{ "ok": true, "outcome": "published", "generation": 3, "parent": 2,
+  "transfer": { "files": 14, "bytes": 48211033, "objects_transferred": 4, "bytes_transferred": 1203311,
+                "objects_reused": 10, "bytes_reused": 47007722, "seconds": 2.4 }, "warnings": [] }
+```
+
+**What is synchronized.** Only the index (`databases/cold` and `databases/hot/*`), file by file, so a change moves the
+new segments and a few small files, not the whole index. Nothing else: not `brok.yml`, memories, shards, trust or
+approval records, secrets, tokens, logs or runtime state. Synced data is never permission to run anything.
+
+**Safety.**
+
+- A push or pull needs the index write lock for a moment (the copy, the swap). With `brok run` active, `brok stop`
+  first; `brok sync status` works either way.
+- A snapshot is only published after all its objects are uploaded, and the head moves with a conditional write, so two
+  machines pushing at once cannot overwrite each other: the second one gets a `concurrent-update` error.
+- A pull verifies size and SHA-256 of every file in a staging folder, reads each partition the way the index does, and only
+  then swaps it in; the previous index stays in place until the swap is complete, and an interrupted swap is undone (or
+  finished) by the next command. An interrupted push or pull is simply run again: finished files are not transferred twice.
+- Conflicts are reported, never merged. `pull --force` replaces local changes (the old index is kept under
+  `cache/sync/backup-*`); `push --force` publishes over the remote head. Two machines that index the same sources do not
+  produce identical files, so a CI job should `brok sync pull`, `brok index`, then `brok sync push`.
+- A snapshot made with another embedding model or dimensions, a newer index format, or a store this build cannot read
+  is refused before anything local is touched, with what to change.
+- Whoever can write to the bucket can put content into what search returns to everyone who pulls: give developers read-only keys (list and read) for `pull`, and keep write keys for CI. brok checks that what it downloads is what the manifest says, not what it means.
+- Use `https://` endpoints. `http://` is accepted for a local MinIO and prints a warning.
+
+**Running the MinIO test.** The unit and engine tests use an in-memory object store and run in the normal test suite.
+One more test (`against_a_real_minio`) talks to a real server and is skipped unless you ask for it:
+
+```sh
+docker run -d --name brok-minio -p 9000:9000 -e MINIO_ROOT_USER=brok -e MINIO_ROOT_PASSWORD=brok-secret-123 quay.io/minio/minio server /data
+docker run --rm --network host --entrypoint sh quay.io/minio/mc -c \
+  'mc alias set l http://localhost:9000 brok brok-secret-123 && mc mb --ignore-existing l/brok-test'
+BROK_SYNC_TEST_ENDPOINT=http://localhost:9000 BROK_SYNC_TEST_BUCKET=brok-test \
+BROK_SYNC_TEST_ACCESS_KEY=brok BROK_SYNC_TEST_SECRET_KEY=brok-secret-123 \
+  cargo test -p brok-sync --test sync -- --ignored against_a_real_minio
+```
+
+See [ADR 0030](adr/0030-index-synchronization-protocol.md) for the protocol and its limits (no automatic sync, no
+deletion of old generations yet, no client-side encryption yet).
 
 ## Local and hosted LLMs
 

@@ -40,6 +40,10 @@ same characters are `\uXXXX` escapes inside the JSON strings: a program reads th
 | `... is not started`, `not used`, `withheld` or `not read: you have not approved` | The workspace asks for something you have not agreed to on this machine. Since brok 0.20.1 and 0.20.2 this includes setups you made yourself | [`brok trust`](configuration.md#where-your-keys-questions-and-files-may-go) lists it and asks; then `brok restart` |
 | `brok chat` seems to forget the start of a long conversation | Only the latest 12 turns are sent; the agent is told how many earlier turns were left out | `/clear` and restate what matters, or save it with `brok memory add` |
 | "another brok process is writing the index" | `brok run` is indexing | Wait, or `brok stop` before `brok index --rebuild` |
+| `brok sync`: "the environment variable ... is not set" | The credentials are read from the variables named in `sync.remote`, never from `brok.yml` | Export them (in CI, from a secret); see [configuration.md](configuration.md#sync) |
+| `brok sync`: "a brok process is writing the index" | `brok run` or `brok index` holds the index while a push or pull needs a still copy | `brok stop`, then run the command again; `brok sync status` works meanwhile |
+| `brok sync push` or `pull` says "conflict" | The remote and this machine both changed, or this machine never synced with that bucket | `brok sync plan` shows both sides; `pull --force` keeps the remote (the old index goes to `cache/sync/backup-*`), `push --force` keeps this one |
+| `brok sync pull`: "was embedded with ..." or "newer brok" | The snapshot does not match `embeddings` or `index.store` in `brok.yml`, or this brok is older | Align the setting named in the message, or `brok upgrade`; nothing local was changed |
 
 ## Metrics
 
