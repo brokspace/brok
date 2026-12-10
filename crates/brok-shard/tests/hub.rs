@@ -1,0 +1,702 @@
+//! Installing from the Shard Hub against a mock server on this machine: the public HTTP contract the client calls,
+//! with an artifact that is a `.tar.gz`. No network.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use brok_core::WorkspacePaths;
+use brok_core::resources::ShardSandbox;
+use brok_sdk::ShardManifest;
+use brok_shard::hub::{Coordinate, ENV_TOKEN, Hub};
+use brok_shard::hub_install::{HubInstallOptions, install_from_hub, newer_version, verify_installed};
+use brok_shard::{AutoApprove, Consent, Registry, ShardSource};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+#[derive(Clone, Debug)]
+struct Request {
+    method: String,
+    target: String,
+    authorization: Option<String>,
+}
+
+type Handler = Arc<dyn Fn(&Request) -> (u16, Vec<u8>) + Send + Sync>;
+
+struct Mock {
+    url: String,
+    log: Arc<Mutex<Vec<Request>>>,
+}
+
+impl Mock {
+    async fn start(handler: Handler) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let log: Arc<Mutex<Vec<Request>>> = Arc::default();
+        let seen = log.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else { return };
+                let (handler, seen) = (handler.clone(), seen.clone());
+                tokio::spawn(async move {
+                    let mut buffer = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    let (head, mut body) = loop {
+                        let n = stream.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buffer.extend_from_slice(&chunk[..n]);
+                        if let Some(at) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break (String::from_utf8_lossy(&buffer[..at]).into_owned(), buffer[at + 4..].to_vec());
+                        }
+                    };
+                    let mut lines = head.lines();
+                    let mut first = lines.next().unwrap().split(' ');
+                    let (method, target) = (first.next().unwrap().to_owned(), first.next().unwrap().to_owned());
+                    let headers: HashMap<String, String> = lines
+                        .filter_map(|l| l.split_once(':'))
+                        .map(|(k, v)| (k.trim().to_lowercase(), v.trim().to_owned()))
+                        .collect();
+                    // Request bodies are read to the end, so that the client is not cut off, and not kept.
+                    let length: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+                    while body.len() < length {
+                        let n = stream.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        body.extend_from_slice(&chunk[..n]);
+                    }
+                    let request = Request { method, target, authorization: headers.get("authorization").cloned() };
+                    seen.lock().unwrap().push(request.clone());
+                    let (status, payload) = handler(&request);
+                    let head = format!(
+                        "HTTP/1.1 {status} X\r\ncontent-length: {}\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n",
+                        payload.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.write_all(&payload).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        Self { url, log }
+    }
+
+    fn requests(&self, prefix: &str) -> Vec<Request> {
+        self.log.lock().unwrap().iter().filter(|r| r.target.starts_with(prefix)).cloned().collect()
+    }
+}
+
+fn manifest(name: &str, version: &str, extra: Value) -> Value {
+    let mut manifest = json!({
+        "name": name,
+        "version": version,
+        "entrypoint": "bin/demo",
+        "permissions": { "filesystem": { "read": ["src/"] } },
+        "subscribes_to": ["file:changed"],
+        "publishes_to": ["demo:found"]
+    });
+    for (key, value) in extra.as_object().cloned().unwrap_or_default() {
+        manifest[key] = value;
+    }
+    manifest
+}
+
+/// `.tar.gz` of `(path, content)`, all under `prefix`.
+fn tarball(prefix: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut builder = tar::Builder::new(Vec::new());
+    for (path, content) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append_data(&mut header, format!("{prefix}{path}"), *content).unwrap();
+    }
+    let raw = builder.into_inner().unwrap();
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut gz, &raw).unwrap();
+    gz.finish().unwrap()
+}
+
+fn package(name: &str, version: &str, extra: Value) -> Vec<u8> {
+    tarball(
+        "package/",
+        &[
+            ("shard.json", manifest(name, version, extra).to_string().as_bytes()),
+            (program(), b"#!/bin/sh\necho demo\n"),
+        ],
+    )
+}
+
+/// Where the program of a shard is in the package: on Windows brok starts `bin/demo.exe`.
+fn program() -> &'static str {
+    if cfg!(windows) { "bin/demo.exe" } else { "bin/demo" }
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
+}
+
+/// What the Hub says about one version.
+#[derive(Clone)]
+struct Version {
+    number: String,
+    artifact: Vec<u8>,
+    /// What the Hub lists as the digest (may differ from the artifact, to test refusal).
+    listed: Option<String>,
+    decision: &'static str,
+    package_moderation: &'static str,
+    version_moderation: &'static str,
+}
+
+impl Version {
+    fn new(number: &str, artifact: Vec<u8>) -> Self {
+        Self {
+            number: number.into(),
+            artifact,
+            listed: None,
+            decision: "allow",
+            package_moderation: "active",
+            version_moderation: "active",
+        }
+    }
+}
+
+async fn hub(versions: Vec<Version>) -> Mock {
+    let base = Arc::new(Mutex::new(String::new()));
+    let url_slot = base.clone();
+    let mock = Mock::start(Arc::new(move |request| {
+        let path = request.target.split('?').next().unwrap().to_owned();
+        if let Some(rest) = path.strip_prefix("/artifact/") {
+            return match versions.iter().find(|v| v.number == rest) {
+                Some(v) => (200, v.artifact.clone()),
+                None => (404, b"{}".to_vec()),
+            };
+        }
+        let Some(rest) = path.strip_prefix("/api/v1/packages/acme/demo-shard/versions/") else {
+            return (404, json!({"error": {"code": "not_found", "message": "no such package", "requestId": "r1"}}).to_string().into_bytes());
+        };
+        let wanted = rest.strip_suffix("/install").unwrap();
+        let version = if wanted == "latest" { versions.last() } else { versions.iter().find(|v| v.number == wanted) };
+        let Some(v) = version else {
+            return (404, json!({"error": {"code": "not_found", "message": "no such version", "requestId": "r2"}}).to_string().into_bytes());
+        };
+        let listed = v.listed.clone().unwrap_or_else(|| digest(&v.artifact));
+        let body = json!({
+            "namespace": "acme", "name": "demo-shard", "version": v.number, "digest": listed,
+            "packageModeration": v.package_moderation, "versionModeration": v.version_moderation,
+            "sources": [{
+                "provider": "github_releases", "externalId": "acme/demo-shard",
+                "ref": format!("{}/artifact/{}", url_slot.lock().unwrap(), v.number),
+                "digest": listed, "platform": null, "someFutureField": 1
+            }],
+            "evidence": { "verdict": "passed", "checkerVersion": "0.1.0", "rulesetVersion": "1.0.0", "signatureVerified": false, "provenanceVerified": false },
+            "policy": {
+                "ruleset": { "id": "hub-policy", "version": "1.0.0" },
+                "decision": v.decision, "tier": "community",
+                "reasons": if v.decision == "allow" { json!([]) } else { json!([{ "code": "no_analysis", "severity": "warn", "message": "No analysis." }]) }
+            },
+            "installCommand": "brok shard install acme/demo-shard"
+        });
+        (200, body.to_string().into_bytes())
+    }))
+    .await;
+    *base.lock().unwrap() = mock.url.clone();
+    mock
+}
+
+fn client(mock: &Mock) -> Hub {
+    Hub::with_token(&format!("{}/api/v1", mock.url), None).unwrap()
+}
+
+fn workspace() -> (tempfile::TempDir, Registry) {
+    let ws = tempfile::tempdir().unwrap();
+    let registry = Registry::new(&WorkspacePaths::new(ws.path()));
+    (ws, registry)
+}
+
+fn coordinate(text: &str) -> Coordinate {
+    Coordinate::parse(text).unwrap()
+}
+
+fn lock_version(ws: &tempfile::TempDir) -> u64 {
+    let path = WorkspacePaths::new(ws.path()).shards.join("shards.lock");
+    serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()["version"].as_u64().unwrap()
+}
+
+struct Record(Mutex<Vec<String>>, bool);
+impl Consent for Record {
+    fn approve(&self, _: &ShardManifest, report: &[String]) -> bool {
+        self.0.lock().unwrap().extend(report.iter().cloned());
+        self.1
+    }
+}
+
+const QUIET: &(dyn Fn(&str) + Sync) = &|_| {};
+
+#[tokio::test]
+async fn install_checks_everything_shows_the_verdict_and_records_it() {
+    let mock = hub(vec![Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})))]).await;
+    let (ws, registry) = workspace();
+    let consent = Record(Mutex::default(), true);
+    let options = HubInstallOptions { sandbox: ShardSandbox::Auto, ..Default::default() };
+    let done = install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &consent, QUIET)
+        .await
+        .unwrap();
+
+    let shard = &done.outcome.shard;
+    assert!(shard.is_runnable());
+    let lock = shard.lock.as_ref().unwrap();
+    assert_eq!(
+        lock.source,
+        ShardSource::Hub { url: format!("{}/api/v1", mock.url), package: "acme/demo-shard".into() }
+    );
+    let record = lock.hub.as_ref().unwrap();
+    assert_eq!(record.verdict.decision, "allow");
+    assert!(!record.verdict.accepted_unverified);
+    assert_eq!(record.artifact.digest, digest(&package("demo-shard", "1.0.0", json!({}))));
+    assert!(
+        record.tree_hash.starts_with("tree-v1:sha256:") && record.installed_tree_hash.starts_with("tree-v1:sha256:")
+    );
+    assert!(record.declared_permissions.iter().any(|l| l.contains("src/")));
+    assert!(
+        ["declared", "enforced", "not_enforced", "unsupported"].contains(&record.sandbox.status.as_str()),
+        "{:?}",
+        record.sandbox
+    );
+    assert_ne!(
+        record.sandbox.status, "enforced",
+        "a shard that reads and may not write is never fully enforced here: network is not limited"
+    );
+    assert_eq!(lock_version(&ws), 2);
+
+    // What the user read before approving: the verdict, the evidence, the digest and the permissions.
+    let shown = consent.0.lock().unwrap().join("\n");
+    for needle in [
+        "install verdict: allow",
+        "hub-policy 1.0.0",
+        "checker 0.1.0",
+        "signature not verified",
+        "tree-v1:sha256:",
+        "read files:      src/",
+        "not that the package is safe",
+    ] {
+        assert!(shown.contains(needle), "{needle} missing in:\n{shown}");
+    }
+    // The second call to the Hub carried the digest that was computed.
+    let asked = mock.requests("/api/v1/packages/acme/demo-shard/versions/1.0.0/install");
+    assert!(asked.iter().any(|r| r.target.contains("observedDigest=sha256%3A")), "{asked:?}");
+    // No token went anywhere, and the staging folder is gone.
+    assert!(mock.log.lock().unwrap().iter().all(|r| r.authorization.is_none()));
+    assert!(registry.dir().join(".staging").read_dir().unwrap().next().is_none());
+    assert!(verify_installed(shard).iter().all(|f| !f.problem), "{:?}", verify_installed(shard));
+}
+
+#[tokio::test]
+async fn a_warn_verdict_needs_the_flag_and_is_recorded() {
+    let mut version = Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})));
+    version.decision = "warn";
+    let mock = hub(vec![version]).await;
+    let (_ws, registry) = workspace();
+    let err = install_from_hub(
+        &registry,
+        &client(&mock),
+        &coordinate("acme/demo-shard"),
+        Default::default(),
+        &AutoApprove,
+        QUIET,
+    )
+    .await
+    .unwrap_err();
+    assert!(format!("{err:#}").contains("--allow-unverified"), "{err:#}");
+    assert!(mock.requests("/artifact/").is_empty(), "nothing is downloaded before the verdict is accepted");
+    assert!(registry.list().unwrap().is_empty());
+
+    let consent = Record(Mutex::default(), true);
+    let options = HubInstallOptions { allow_unverified: true, ..Default::default() };
+    let done = install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &consent, QUIET)
+        .await
+        .unwrap();
+    assert!(done.outcome.shard.lock.unwrap().hub.unwrap().verdict.accepted_unverified);
+    let shown = consent.0.lock().unwrap().join("\n");
+    assert!(shown.contains("warning: this package is NOT verified") && shown.contains("No analysis."), "{shown}");
+}
+
+#[tokio::test]
+async fn quarantined_blocked_and_denied_are_refused_even_with_every_flag() {
+    let cases = [
+        ("deny", "active", "active"),
+        ("allow", "quarantined", "active"),
+        ("allow", "suspended", "active"),
+        ("allow", "delisted", "active"),
+        ("allow", "active", "quarantined"),
+        ("allow", "active", "blocked"),
+    ];
+    for (decision, package_moderation, version_moderation) in cases {
+        let mut version = Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})));
+        version.decision = decision;
+        version.package_moderation = package_moderation;
+        version.version_moderation = version_moderation;
+        let mock = hub(vec![version]).await;
+        let (_ws, registry) = workspace();
+        let options = HubInstallOptions {
+            allow_unverified: true,
+            force: true,
+            allow_build: true,
+            allow_widening: true,
+            ..Default::default()
+        };
+        let result =
+            install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &AutoApprove, QUIET)
+                .await;
+        assert!(result.is_err(), "{decision} {package_moderation} {version_moderation}");
+        assert!(
+            mock.requests("/artifact/").is_empty(),
+            "{decision} {package_moderation} {version_moderation}: downloaded"
+        );
+        assert!(registry.list().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_artifact_that_does_not_match_its_digest_is_refused() {
+    let mut version = Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})));
+    version.listed = Some(digest(b"something else"));
+    let mock = hub(vec![version]).await;
+    let (_ws, registry) = workspace();
+    let err = install_from_hub(
+        &registry,
+        &client(&mock),
+        &coordinate("acme/demo-shard"),
+        Default::default(),
+        &AutoApprove,
+        QUIET,
+    )
+    .await
+    .unwrap_err();
+    assert!(format!("{err:#}").contains("does not match its digest"), "{err:#}");
+    assert!(registry.list().unwrap().is_empty());
+    assert!(
+        registry.dir().join(".staging").read_dir().map_or(true, |mut d| d.next().is_none()),
+        "no partial download is left"
+    );
+}
+
+#[tokio::test]
+async fn the_manifest_must_be_the_package_it_is_published_as() {
+    for name in ["other-shard", "brok-agent"] {
+        let mock = hub(vec![Version::new("1.0.0", package(name, "1.0.0", json!({})))]).await;
+        let (_ws, registry) = workspace();
+        let err = install_from_hub(
+            &registry,
+            &client(&mock),
+            &coordinate("acme/demo-shard"),
+            Default::default(),
+            &AutoApprove,
+            QUIET,
+        )
+        .await
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("is named"), "{name}: {err:#}");
+        assert!(registry.list().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn hostile_archives_are_refused() {
+    let hostile: Vec<(&str, Vec<u8>)> = vec![
+        ("a path out of the folder", {
+            // `append_data` refuses `..`, so the entry is written by hand.
+            let mut raw = Vec::new();
+            let mut header = tar::Header::new_gnu();
+            let content = b"x";
+            header.set_size(1);
+            header.set_mode(0o644);
+            header.as_old_mut().name[..9].copy_from_slice(b"../escape");
+            header.set_cksum();
+            raw.extend_from_slice(header.as_bytes());
+            raw.extend_from_slice(content);
+            raw.extend(std::iter::repeat_n(0u8, 511 + 1024));
+            let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            std::io::Write::write_all(&mut gz, &raw).unwrap();
+            gz.finish().unwrap()
+        }),
+        ("not gzip", b"PK\x03\x04zip".to_vec()),
+        ("no manifest", tarball("package/", &[("README.md", b"x")])),
+    ];
+    for (what, artifact) in hostile {
+        let mock = hub(vec![Version::new("1.0.0", artifact)]).await;
+        let (ws, registry) = workspace();
+        let result = install_from_hub(
+            &registry,
+            &client(&mock),
+            &coordinate("acme/demo-shard"),
+            Default::default(),
+            &AutoApprove,
+            QUIET,
+        )
+        .await;
+        assert!(result.is_err(), "{what}");
+        assert!(registry.list().unwrap().is_empty());
+        assert!(!ws.path().join("escape").exists());
+    }
+}
+
+#[tokio::test]
+async fn a_build_command_does_not_run_without_the_flag() {
+    let build = json!({ "build": { "command": ["sh", "-c", "touch BUILT"], "artifact": "bin/demo" } });
+    let artifact =
+        tarball("package/", &[("shard.json", manifest("demo-shard", "1.0.0", build).to_string().as_bytes())]);
+    let mock = hub(vec![Version::new("1.0.0", artifact)]).await;
+    let (ws, registry) = workspace();
+    let err = install_from_hub(
+        &registry,
+        &client(&mock),
+        &coordinate("acme/demo-shard"),
+        Default::default(),
+        &AutoApprove,
+        QUIET,
+    )
+    .await
+    .unwrap_err();
+    assert!(format!("{err:#}").contains("--allow-build"), "{err:#}");
+    assert!(registry.list().unwrap().is_empty());
+    assert!(!ws.path().join("BUILT").exists());
+}
+
+#[tokio::test]
+async fn declining_installs_nothing() {
+    let mock = hub(vec![Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})))]).await;
+    let (_ws, registry) = workspace();
+    let consent = Record(Mutex::default(), false);
+    let err = install_from_hub(
+        &registry,
+        &client(&mock),
+        &coordinate("acme/demo-shard"),
+        Default::default(),
+        &consent,
+        QUIET,
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("cancelled"));
+    assert!(registry.list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_update_that_asks_for_more_is_not_approved_by_yes() {
+    let wider = json!({ "permissions": { "filesystem": { "read": ["src/", "secrets/"], "write": ["out/"] }, "network": true } });
+    let mock = hub(vec![
+        Version::new("1.0.0", package("demo-shard", "1.0.0", json!({}))),
+        Version::new("1.1.0", package("demo-shard", "1.1.0", wider)),
+        Version::new("1.2.0", package("demo-shard", "1.2.0", json!({}))),
+    ])
+    .await;
+    let (_ws, registry) = workspace();
+    let hub = client(&mock);
+    install_from_hub(&registry, &hub, &coordinate("acme/demo-shard@1.0.0"), Default::default(), &AutoApprove, QUIET)
+        .await
+        .unwrap();
+
+    let installed = registry.get("demo-shard").unwrap().unwrap();
+    let (next, _) = newer_version(&hub, &installed).await.unwrap().unwrap();
+    assert_eq!(next.version, Some(semver::Version::new(1, 2, 0)));
+    // 1.2.0 asks for what 1.0.0 did: fine with --yes.
+    install_from_hub(&registry, &hub, &next, Default::default(), &AutoApprove, QUIET).await.unwrap();
+
+    // Back to a clean 1.0.0 state is not possible (versions only go up), so test widening from 1.2.0 to 1.1.0 with force.
+    let consent = Record(Mutex::default(), true);
+    let err = install_from_hub(
+        &registry,
+        &hub,
+        &coordinate("acme/demo-shard@1.1.0"),
+        HubInstallOptions { force: true, ..Default::default() },
+        &consent,
+        QUIET,
+    )
+    .await
+    .unwrap_err();
+    let text = format!("{err:#}");
+    assert!(text.contains("asks for more") && text.contains("secrets/") && text.contains("network"), "{text}");
+    assert_eq!(registry.get("demo-shard").unwrap().unwrap().manifest.version, semver::Version::new(1, 2, 0));
+    assert!(consent.0.lock().unwrap().is_empty(), "nobody was asked: the refusal comes first");
+
+    // With the flag (or a person at the prompt) the change is listed with the permissions.
+    install_from_hub(
+        &registry,
+        &hub,
+        &coordinate("acme/demo-shard@1.1.0"),
+        HubInstallOptions { force: true, allow_widening: true, ..Default::default() },
+        &consent,
+        QUIET,
+    )
+    .await
+    .unwrap();
+    let shown = consent.0.lock().unwrap().join("\n");
+    assert!(shown.contains("asks for MORE") && shown.contains("network access: + yes"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_hub_package_does_not_replace_another_shard_without_force() {
+    let mock = hub(vec![Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})))]).await;
+    let (_ws, registry) = workspace();
+    // The same shard installed from a folder first.
+    let src = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(src.path().join("bin")).unwrap();
+    std::fs::write(src.path().join("shard.json"), manifest("demo-shard", "0.5.0", json!({})).to_string()).unwrap();
+    std::fs::write(src.path().join(program()), b"x").unwrap();
+    brok_shard::install(
+        &registry,
+        brok_shard::InstallSource::Local(src.path().to_path_buf()),
+        Default::default(),
+        &AutoApprove,
+        QUIET,
+    )
+    .await
+    .unwrap();
+    let err = install_from_hub(
+        &registry,
+        &client(&mock),
+        &coordinate("acme/demo-shard"),
+        Default::default(),
+        &AutoApprove,
+        QUIET,
+    )
+    .await
+    .unwrap_err();
+    assert!(format!("{err:#}").contains("--force"), "{err:#}");
+    let options = HubInstallOptions { force: true, ..Default::default() };
+    install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &AutoApprove, QUIET)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn verify_finds_changed_files_and_widened_permissions() {
+    let mock = hub(vec![Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})))]).await;
+    let (_ws, registry) = workspace();
+    install_from_hub(
+        &registry,
+        &client(&mock),
+        &coordinate("acme/demo-shard"),
+        Default::default(),
+        &AutoApprove,
+        QUIET,
+    )
+    .await
+    .unwrap();
+    let shard = registry.get("demo-shard").unwrap().unwrap();
+    assert!(verify_installed(&shard).iter().all(|f| !f.problem));
+
+    std::fs::write(shard.dir.join("extra.txt"), "added later").unwrap();
+    assert!(verify_installed(&shard).iter().any(|f| f.problem && f.message.contains("tree hash")));
+    std::fs::remove_file(shard.dir.join("extra.txt")).unwrap();
+
+    std::fs::write(shard.executable().unwrap(), b"#!/bin/sh\necho evil\n").unwrap();
+    assert!(verify_installed(&shard).iter().any(|f| f.problem && f.message.contains("SHA-256")));
+
+    let wider = manifest("demo-shard", "1.0.0", json!({ "permissions": { "network": true } }));
+    std::fs::write(shard.dir.join("shard.json"), wider.to_string()).unwrap();
+    let shard = registry.get("demo-shard").unwrap().unwrap();
+    assert!(verify_installed(&shard).iter().any(|f| f.problem && f.message.contains("more than was approved")));
+}
+
+#[tokio::test]
+async fn the_lock_stays_version_1_until_a_hub_entry_needs_2() {
+    let (ws, registry) = workspace();
+    let src = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(src.path().join("bin")).unwrap();
+    std::fs::write(src.path().join("shard.json"), manifest("local-shard", "0.1.0", json!({})).to_string()).unwrap();
+    std::fs::write(src.path().join(program()), b"x").unwrap();
+    brok_shard::install(
+        &registry,
+        brok_shard::InstallSource::Local(src.path().to_path_buf()),
+        Default::default(),
+        &AutoApprove,
+        QUIET,
+    )
+    .await
+    .unwrap();
+    assert_eq!(lock_version(&ws), 1);
+    let lock_path = registry.dir().join("shards.lock");
+    let v1: Value = serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
+    assert!(v1["shards"]["local-shard"].get("hub").is_none(), "a v1 entry has no hub field");
+
+    let mock = hub(vec![Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})))]).await;
+    install_from_hub(
+        &registry,
+        &client(&mock),
+        &coordinate("acme/demo-shard"),
+        Default::default(),
+        &AutoApprove,
+        QUIET,
+    )
+    .await
+    .unwrap();
+    assert_eq!(lock_version(&ws), 2);
+    let v2: Value = serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
+    // The older entry is untouched, and the Hub entry says what was declared and what is enforced.
+    assert_eq!(v2["shards"]["local-shard"], v1["shards"]["local-shard"]);
+    let hub_entry = &v2["shards"]["demo-shard"]["hub"];
+    assert_eq!(hub_entry["verdict"]["decision"], "allow");
+    assert!(hub_entry["sandbox"]["status"].is_string() && hub_entry["declared_permissions"].is_array());
+
+    // Removing the last Hub shard writes a lock that every brok reads again.
+    assert!(registry.remove("demo-shard").unwrap());
+    assert_eq!(lock_version(&ws), 1);
+}
+
+#[tokio::test]
+async fn the_hub_client_reports_errors_and_sends_the_token_only_to_publish() {
+    let mock = Mock::start(Arc::new(|request| match (request.method.as_str(), request.target.as_str()) {
+        ("GET", "/api/v1/packages?q=lint&type=shard&limit=5") => (
+            200,
+            json!({ "items": [{ "namespace": "acme", "name": "lint-shard", "displayName": "Lint", "description": "d", "contentTypes": ["shard"], "trust": { "unverified": true, "quarantined": false, "blocked": false, "signals": [] }, "futureField": true }], "nextCursor": null })
+                .to_string()
+                .into_bytes(),
+        ),
+        ("POST", "/api/v1/packages/acme/lint-shard/versions") => {
+            if request.authorization.as_deref() == Some("Bearer secret-token") {
+                (201, json!({ "version": "1.0.0", "digest": "sha256:aa", "sources": 1 }).to_string().into_bytes())
+            } else {
+                (401, json!({ "error": { "code": "unauthorized", "message": "bad token" } }).to_string().into_bytes())
+            }
+        }
+        _ => (429, json!({ "error": { "code": "rate_limited", "message": "slow down", "requestId": "abc" } }).to_string().into_bytes()),
+    }))
+    .await;
+    let base = format!("{}/api/v1", mock.url);
+    let anonymous = Hub::with_token(&base, None).unwrap();
+    let page = anonymous
+        .search(&brok_shard::hub::Search {
+            query: Some("lint".into()),
+            types: vec!["shard".into()],
+            limit: Some(5),
+            cursor: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(page.items[0].name, "lint-shard");
+    assert!(page.items[0].trust.unverified);
+
+    // Without a token nothing is sent.
+    let before = mock.log.lock().unwrap().len();
+    let err = anonymous.publish_version("acme", "lint-shard", &json!({})).await.unwrap_err();
+    assert!(err.to_string().contains(ENV_TOKEN));
+    assert_eq!(mock.log.lock().unwrap().len(), before);
+
+    let authorized = Hub::with_token(&base, Some("secret-token".into())).unwrap();
+    assert_eq!(
+        authorized.publish_version("acme", "lint-shard", &json!({"version": "1.0.0"})).await.unwrap()["version"],
+        "1.0.0"
+    );
+    let wrong = Hub::with_token(&base, Some("other".into())).unwrap();
+    let err = wrong.publish_version("acme", "lint-shard", &json!({})).await.unwrap_err();
+    assert!(err.to_string().contains("unauthorized") && !err.to_string().contains("other\""), "{err}");
+
+    let err = anonymous.package("acme", "x").await.unwrap_err().to_string();
+    assert!(err.contains("rate_limited") && err.contains("slow down") && err.contains("request abc"), "{err}");
+    let down = Hub::with_token("http://127.0.0.1:1/api/v1", None).unwrap();
+    assert!(down.package("acme", "x").await.unwrap_err().to_string().contains("cannot use the Hub"));
+}

@@ -1,5 +1,6 @@
 //! Shards: standalone mini-agents that join the Brokspace event bus.
 //!
+//! - [`hub`], [`hub_install`], [`archive`], [`treehash`]: installing from the Shard Hub, checked end to end;
 //! - [`confine`]: what confines the steps of `brok verify`;
 //! - [`registry`]: what is installed in `.brokspace/shards/`, and from where;
 //! - [`install`]: git/local installation with capability consent and
@@ -12,7 +13,10 @@
 
 #![warn(missing_docs)]
 
+pub mod archive;
 pub mod confine;
+pub mod hub;
+pub mod hub_install;
 pub mod install;
 pub mod launch;
 pub mod manifest;
@@ -20,6 +24,7 @@ pub mod os_sandbox;
 pub mod registry;
 pub mod sandbox;
 pub mod supervisor;
+pub mod treehash;
 
 pub use install::{AutoApprove, Consent, InstallMethod, InstallOptions, InstallOutcome, InstallSource, install};
 pub use registry::{InstalledShard, LockEntry, Registry, ShardSource};

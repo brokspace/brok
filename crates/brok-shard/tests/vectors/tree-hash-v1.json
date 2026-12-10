@@ -1,0 +1,752 @@
+{
+  "format": "tree-v1",
+  "specification": "docs/tree-hash.md",
+  "description": "Cross-implementation test vectors for the canonical tree hash. An implementation passes when, for each vector, it computes `expect.digest`, or fails with the code `expect_error`. `entries` are in no particular order. Optional `limits` override the default limits of the caller. `on_disk: false` marks a vector that cannot be written to every file system.",
+  "entry_fields": {
+    "path": "relative path with `/` separators, as UTF-8 text",
+    "path_hex": "instead of `path`: the path as hex bytes (for paths that are not UTF-8)",
+    "kind": "`file` (default), `dir`, `symlink` or `other`",
+    "content": "text content of a file, UTF-8",
+    "content_hex": "instead of `content`: the bytes as hex",
+    "content_repeat": "instead of `content`: `{byte_hex, count}`, that many copies of one byte"
+  },
+  "vectors": [
+    {
+      "name": "empty_tree",
+      "description": "A tree with no files is valid.",
+      "entries": [],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:3a64e4dde69b468e0e12d45bbb3325086a1491513794ab3089bc5af4c2d54363"
+      }
+    },
+    {
+      "name": "single_file",
+      "description": "One file with text content.",
+      "entries": [
+        {
+          "path": "a.txt",
+          "content": "hello\n"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:111b2eb49abbaa32e7a771f9e4a6d8087a25b97851ee20b4a1c102e4b35f61ed"
+      }
+    },
+    {
+      "name": "empty_file",
+      "description": "An empty file is a file: it has a path and a size of zero.",
+      "entries": [
+        {
+          "path": "empty",
+          "content": ""
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:63f21497cba72082395c7ad0c053e4642e9665c66e0b44c6200df384f146a45a"
+      }
+    },
+    {
+      "name": "nested_sorted",
+      "description": "Files are sorted by the bytes of the whole relative path: `.` (0x2e) sorts before `/` (0x2f), so `a.txt` comes before `a/b`.",
+      "entries": [
+        {
+          "path": "b.txt",
+          "content": "B"
+        },
+        {
+          "path": "a/z",
+          "content": "Z"
+        },
+        {
+          "path": "a/b",
+          "content": "AB"
+        },
+        {
+          "path": "a.txt",
+          "content": "A"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:8ce7c56e098ba1c099613276dcf360958089cfa4669771e5a4929738f495381c"
+      }
+    },
+    {
+      "name": "nested_sorted_reversed",
+      "description": "The same files given in the opposite order have the same digest.",
+      "entries": [
+        {
+          "path": "a.txt",
+          "content": "A"
+        },
+        {
+          "path": "a/b",
+          "content": "AB"
+        },
+        {
+          "path": "a/z",
+          "content": "Z"
+        },
+        {
+          "path": "b.txt",
+          "content": "B"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:8ce7c56e098ba1c099613276dcf360958089cfa4669771e5a4929738f495381c"
+      }
+    },
+    {
+      "name": "boundary_path_content_1",
+      "description": "`ab` holding `c`: path and content are length-prefixed, so they cannot be shifted into each other.",
+      "entries": [
+        {
+          "path": "ab",
+          "content": "c"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:6505cd68b339d8b09ffafa40f368391abd03bee096aae48f6d55085d8a67470b"
+      }
+    },
+    {
+      "name": "boundary_path_content_2",
+      "description": "`a` holding `bc`: a different tree from the previous vector.",
+      "entries": [
+        {
+          "path": "a",
+          "content": "bc"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:821b3ebbdae6614b48ee53df1a883989adca51d607c06b6ffc645066242a4bc9"
+      }
+    },
+    {
+      "name": "boundary_two_files_1",
+      "description": "Two files whose concatenated paths and contents read the same as in the next vector.",
+      "entries": [
+        {
+          "path": "a",
+          "content": "bc"
+        },
+        {
+          "path": "d",
+          "content": "e"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:7eff8a58239cf6cb92c524c1f4aebbea1d0193dc43205abce0dc8762d360ef5b"
+      }
+    },
+    {
+      "name": "boundary_two_files_2",
+      "description": "See the previous vector.",
+      "entries": [
+        {
+          "path": "a",
+          "content": "b"
+        },
+        {
+          "path": "cd",
+          "content": "e"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:84a5059f4ca0464f332d5fecc3312ff11ea57ae9c134bf84986975fea9bc5b1b"
+      }
+    },
+    {
+      "name": "line_endings_lf",
+      "description": "Line endings are content: no normalization is applied.",
+      "entries": [
+        {
+          "path": "text",
+          "content": "one\ntwo\n"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:4a482042cd8a3c8c66c6194224702994867cea2c550391c15344556f0c4e1d1b"
+      }
+    },
+    {
+      "name": "line_endings_crlf",
+      "description": "The same text with CRLF has a different digest.",
+      "entries": [
+        {
+          "path": "text",
+          "content": "one\r\ntwo\r\n"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:a0ffedd727fe90f591ef89510702dedbd2fdc859f40c7085ed38c5fbf11da94f"
+      }
+    },
+    {
+      "name": "binary_content",
+      "description": "Bytes that are not text, including NUL and 0xff.",
+      "entries": [
+        {
+          "path": "blob.bin",
+          "content_hex": "00ff10800a0d00"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:73681f6978e31759edfa8528ad7892d842df1f1bf887502eaaca25ac46a67c84"
+      }
+    },
+    {
+      "name": "large_content",
+      "description": "A file larger than any read buffer: 200000 bytes of `a`.",
+      "entries": [
+        {
+          "path": "big",
+          "content_repeat": {
+            "byte_hex": "61",
+            "count": 200000
+          }
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:839224bb44c4f525cd1650c8b9a4a1997685e7f30380287ed6a8d36a5fa04f8f"
+      }
+    },
+    {
+      "name": "root_git_excluded_dir",
+      "description": "A `.git` directory at the root is not part of the tree: this equals `single_file`.",
+      "entries": [
+        {
+          "path": "a.txt",
+          "content": "hello\n"
+        },
+        {
+          "path": ".git/HEAD",
+          "content": "ref: refs/heads/main\n"
+        },
+        {
+          "path": ".git/objects/aa/bb",
+          "content": "x"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:111b2eb49abbaa32e7a771f9e4a6d8087a25b97851ee20b4a1c102e4b35f61ed"
+      }
+    },
+    {
+      "name": "root_git_excluded_file",
+      "description": "A `.git` file at the root (a worktree or submodule pointer) is excluded too.",
+      "entries": [
+        {
+          "path": "a.txt",
+          "content": "hello\n"
+        },
+        {
+          "path": ".git",
+          "content": "gitdir: ../elsewhere\n"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:111b2eb49abbaa32e7a771f9e4a6d8087a25b97851ee20b4a1c102e4b35f61ed"
+      }
+    },
+    {
+      "name": "root_git_link_excluded",
+      "description": "A `.git` link at the root is excluded before its kind is looked at, so it is not an error.",
+      "entries": [
+        {
+          "path": "a.txt",
+          "content": "hello\n"
+        },
+        {
+          "path": ".git",
+          "kind": "symlink"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "digest": "tree-v1:sha256:111b2eb49abbaa32e7a771f9e4a6d8087a25b97851ee20b4a1c102e4b35f61ed"
+      }
+    },
+    {
+      "name": "nested_git_included",
+      "description": "Only the root `.git` is excluded: `sub/.git/config` is a file of the tree.",
+      "entries": [
+        {
+          "path": "a.txt",
+          "content": "hello\n"
+        },
+        {
+          "path": "sub/.git/config",
+          "content": "x"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:0395d657d0f199ab8ff7b9309869959d1fdc2c1e52c4a6b7096ce6f2dc080c0a"
+      }
+    },
+    {
+      "name": "dotfiles_included",
+      "description": "Other dot files are files of the tree: nothing else is excluded.",
+      "entries": [
+        {
+          "path": ".gitignore",
+          "content": "target\n"
+        },
+        {
+          "path": ".hidden/x",
+          "content": "1"
+        },
+        {
+          "path": "node_modules/m.js",
+          "content": "2"
+        },
+        {
+          "path": "target/t",
+          "content": "3"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:b29b2c61112761b493be271a4f7c48ff247b1a464fd640874683345efcd7c526"
+      }
+    },
+    {
+      "name": "empty_directory_ignored",
+      "description": "A directory without files is not part of the tree: this equals `single_file`.",
+      "entries": [
+        {
+          "path": "a.txt",
+          "content": "hello\n"
+        },
+        {
+          "path": "empty",
+          "kind": "dir"
+        },
+        {
+          "path": "also/empty",
+          "kind": "dir"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:111b2eb49abbaa32e7a771f9e4a6d8087a25b97851ee20b4a1c102e4b35f61ed"
+      }
+    },
+    {
+      "name": "spaces_in_names",
+      "description": "Spaces are ordinary characters of a name.",
+      "entries": [
+        {
+          "path": "a b/c d.txt",
+          "content": "x"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:2d9a69df040758491ff8703dbb487af64bf2177e6d2da01410ae26bcc93d849c"
+      }
+    },
+    {
+      "name": "unicode_nfc",
+      "description": "Paths are UTF-8 bytes, not normalized: `é` as one code point (NFC).",
+      "entries": [
+        {
+          "path": "café.txt",
+          "content": "x"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "digest": "tree-v1:sha256:c9e6cf53b80364be2de4c5698e415d9e642f538035b163e92b3703c76ab58d47"
+      }
+    },
+    {
+      "name": "unicode_nfd",
+      "description": "`e` followed by a combining accent (NFD) is another path, with another digest.",
+      "entries": [
+        {
+          "path": "café.txt",
+          "content": "x"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "digest": "tree-v1:sha256:3479f8c475088e9d1b873c23a4d3ef8264f6c5a0eab85b2155658bb81b655ae4"
+      }
+    },
+    {
+      "name": "unicode_script",
+      "description": "Non-Latin names and an emoji.",
+      "entries": [
+        {
+          "path": "dir/файл.txt",
+          "content": "1"
+        },
+        {
+          "path": "🚀.md",
+          "content": "2"
+        }
+      ],
+      "on_disk": true,
+      "expect": {
+        "digest": "tree-v1:sha256:3b2523fbd6e3505daeb6455cb5967c1dd7bb1a3f499a3c01583720f4cfe9b45f"
+      }
+    },
+    {
+      "name": "case_is_significant",
+      "description": "`A` and `a` are two files. (A file system that ignores case cannot hold both, so this vector is not run on disk.)",
+      "entries": [
+        {
+          "path": "A",
+          "content": "1"
+        },
+        {
+          "path": "a",
+          "content": "2"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "digest": "tree-v1:sha256:00d4b78a7525df0336164d140dcbad34042118bdade0e64da58c0ae240d4ae4a"
+      }
+    },
+    {
+      "name": "error_symlink",
+      "description": "A symbolic link has no digest: it is refused, never followed.",
+      "entries": [
+        {
+          "path": "a",
+          "content": "1"
+        },
+        {
+          "path": "link",
+          "kind": "symlink"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "error": "unsupported_entry"
+      }
+    },
+    {
+      "name": "error_other_entry",
+      "description": "A device, socket or FIFO is refused.",
+      "entries": [
+        {
+          "path": "a",
+          "content": "1"
+        },
+        {
+          "path": "dev",
+          "kind": "other"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "error": "unsupported_entry"
+      }
+    },
+    {
+      "name": "error_symlink_in_subdirectory",
+      "description": "A link below another directory is refused like any other.",
+      "entries": [
+        {
+          "path": "sub/link",
+          "kind": "symlink"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "error": "unsupported_entry"
+      }
+    },
+    {
+      "name": "error_absolute_path",
+      "description": "An absolute path.",
+      "entries": [
+        {
+          "path": "/etc/passwd",
+          "content": "x"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "error": "invalid_path"
+      }
+    },
+    {
+      "name": "error_parent_component",
+      "description": "A `..` component.",
+      "entries": [
+        {
+          "path": "a/../b",
+          "content": "x"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "error": "invalid_path"
+      }
+    },
+    {
+      "name": "error_dot_component",
+      "description": "A `.` component.",
+      "entries": [
+        {
+          "path": "./a",
+          "content": "x"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "error": "invalid_path"
+      }
+    },
+    {
+      "name": "error_empty_component",
+      "description": "Two slashes in a row.",
+      "entries": [
+        {
+          "path": "a//b",
+          "content": "x"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "error": "invalid_path"
+      }
+    },
+    {
+      "name": "error_trailing_slash",
+      "description": "A file path ending in a slash.",
+      "entries": [
+        {
+          "path": "a/",
+          "content": "x"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "error": "invalid_path"
+      }
+    },
+    {
+      "name": "error_empty_path",
+      "description": "An empty path.",
+      "entries": [
+        {
+          "path": "",
+          "content": "x"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "error": "invalid_path"
+      }
+    },
+    {
+      "name": "error_backslash",
+      "description": "A backslash is never a separator: it is refused, so a Windows path cannot pass for a different Unix one.",
+      "entries": [
+        {
+          "path": "a\\b",
+          "content": "x"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "error": "invalid_path"
+      }
+    },
+    {
+      "name": "error_control_character",
+      "description": "A control character in a name.",
+      "entries": [
+        {
+          "path": "a\tb",
+          "content": "x"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "error": "invalid_path"
+      }
+    },
+    {
+      "name": "error_not_utf8",
+      "description": "A path that is not valid UTF-8 (the bytes `ff 66`).",
+      "entries": [
+        {
+          "path_hex": "ff66",
+          "content": "x"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "error": "invalid_path"
+      }
+    },
+    {
+      "name": "error_duplicate_path",
+      "description": "The same path twice.",
+      "entries": [
+        {
+          "path": "a",
+          "content": "1"
+        },
+        {
+          "path": "a",
+          "content": "2"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "error": "duplicate_path"
+      }
+    },
+    {
+      "name": "error_file_and_directory",
+      "description": "`a` is a file and `a/b` needs it to be a directory.",
+      "entries": [
+        {
+          "path": "a",
+          "content": "1"
+        },
+        {
+          "path": "a/b",
+          "content": "2"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "error": "path_conflict"
+      }
+    },
+    {
+      "name": "error_directory_and_file",
+      "description": "`a` is declared a directory and a file.",
+      "entries": [
+        {
+          "path": "a",
+          "kind": "dir"
+        },
+        {
+          "path": "a",
+          "content": "1"
+        }
+      ],
+      "on_disk": false,
+      "expect": {
+        "error": "path_conflict"
+      }
+    },
+    {
+      "name": "error_too_many_files",
+      "description": "More files than `max_files` (a limit of the caller, not part of the format).",
+      "entries": [
+        {
+          "path": "a",
+          "content": "1"
+        },
+        {
+          "path": "b",
+          "content": "2"
+        }
+      ],
+      "limits": {
+        "max_files": 1
+      },
+      "on_disk": false,
+      "expect": {
+        "error": "limit_exceeded"
+      }
+    },
+    {
+      "name": "error_file_too_large",
+      "description": "A file larger than `max_file_bytes`.",
+      "entries": [
+        {
+          "path": "a",
+          "content": "abc"
+        }
+      ],
+      "limits": {
+        "max_file_bytes": 2
+      },
+      "on_disk": false,
+      "expect": {
+        "error": "limit_exceeded"
+      }
+    },
+    {
+      "name": "error_total_too_large",
+      "description": "Files larger than `max_total_bytes` together.",
+      "entries": [
+        {
+          "path": "a",
+          "content": "ab"
+        },
+        {
+          "path": "b",
+          "content": "cd"
+        }
+      ],
+      "limits": {
+        "max_total_bytes": 3
+      },
+      "on_disk": false,
+      "expect": {
+        "error": "limit_exceeded"
+      }
+    },
+    {
+      "name": "error_too_deep",
+      "description": "A path deeper than `max_depth` components.",
+      "entries": [
+        {
+          "path": "a/b/c",
+          "content": "x"
+        }
+      ],
+      "limits": {
+        "max_depth": 2
+      },
+      "on_disk": false,
+      "expect": {
+        "error": "limit_exceeded"
+      }
+    },
+    {
+      "name": "error_path_too_long",
+      "description": "A path longer than `max_path_bytes`.",
+      "entries": [
+        {
+          "path": "abcdef",
+          "content": "x"
+        }
+      ],
+      "limits": {
+        "max_path_bytes": 5
+      },
+      "on_disk": false,
+      "expect": {
+        "error": "limit_exceeded"
+      }
+    }
+  ]
+}

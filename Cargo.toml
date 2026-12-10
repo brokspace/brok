@@ -50,6 +50,9 @@ uuid = { version = "1.18", features = ["serde", "v4"] }
 semver = { version = "1.0", features = ["serde"] }
 sha2 = "0.11"
 hex = "0.4"
+# Reading the .tar.gz artifacts of the Shard Hub (never unpacked by the crate: brok validates every entry itself).
+tar = { version = "0.4", default-features = false }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 getrandom = "0.4"
 globset = "0.4"
 process-wrap = { version = "11", default-features = false, features = ["std", "process-group", "job-object"] }
