@@ -1,6 +1,6 @@
 # 0004. Shard file system and network permissions are advisory for now
 
-- **Status**: Accepted
+- **Status**: Accepted (opt-in Landlock enforcement on Linux added by [0030](0030-landlock-for-shard-permissions.md))
 - **Date**: 2026-10-24
 
 ## Context
@@ -19,4 +19,4 @@ For the first releases:
 
 - Users must only install shards they trust; the docs and `SECURITY.md` say so plainly.
 - OS-level enforcement can be added per platform later without changing the manifest format, which is why the fields exist now.
-- This ADR is superseded once OS sandboxes land.
+- Where the user turns it on, on Linux, [0030](0030-landlock-for-shard-permissions.md) enforces file system and network permissions with Landlock. This decision still holds by default, on macOS and on Windows.

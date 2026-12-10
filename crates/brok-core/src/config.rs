@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{CoreError, Result};
-use crate::resources::{RuntimeConfig, Workers};
+use crate::resources::{RuntimeConfig, ShardSandbox, Workers};
 use crate::validation::ValidationConfig;
 
 /// Where the JSON Schema of `brok.yml` is published (the repository's
@@ -967,11 +967,14 @@ pub struct ShardEntry {
     /// Free-form settings handed to the shard on connect.
     #[serde(skip_serializing_if = "Value::is_null")]
     pub settings: Value,
+    /// Overrides `runtime.shard_sandbox` for this shard.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<ShardSandbox>,
 }
 
 impl Default for ShardEntry {
     fn default() -> Self {
-        Self { enabled: true, settings: Value::Null }
+        Self { enabled: true, settings: Value::Null, sandbox: None }
     }
 }
 
@@ -1135,6 +1138,13 @@ impl BrokConfig {
     /// Whether a shard is enabled (shards absent from the file are enabled).
     pub fn shard_enabled(&self, name: &str) -> bool {
         self.shards.get(name).is_none_or(|entry| entry.enabled)
+    }
+
+    /// Whether the operating system enforces the file system and network
+    /// permissions of the shard `name`: its own `sandbox`, else
+    /// `runtime.shard_sandbox`.
+    pub fn shard_sandbox(&self, name: &str) -> ShardSandbox {
+        self.shards.get(name).and_then(|entry| entry.sandbox).unwrap_or(self.runtime.shard_sandbox)
     }
 
     /// Settings of a shard (`null` when absent).
@@ -1708,6 +1718,19 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("        temperature: 0.25"), "{text}");
         assert_eq!(BrokConfig::load(&path).unwrap(), config);
+    }
+
+    #[test]
+    fn shard_sandbox_is_off_unless_asked_and_a_shard_can_differ() {
+        assert_eq!(BrokConfig::default().shard_sandbox("any"), ShardSandbox::Off);
+        let yaml = "version: 1\nruntime:\n  shard_sandbox: auto\nshards:\n  loose:\n    sandbox: off\n  tight:\n    sandbox: strict\n";
+        let config = BrokConfig::from_yaml(yaml).unwrap();
+        assert_eq!(config.shard_sandbox("other"), ShardSandbox::Auto);
+        assert_eq!(config.shard_sandbox("loose"), ShardSandbox::Off);
+        assert_eq!(config.shard_sandbox("tight"), ShardSandbox::Strict);
+        assert!(BrokConfig::from_yaml("version: 1\nruntime:\n  shard_sandbox: maybe\n").is_err());
+        // A file that does not mention it is written back without it.
+        assert!(!serde_yaml_ng::to_string(&BrokConfig::default()).unwrap().contains("sandbox"));
     }
 
     #[test]

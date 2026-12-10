@@ -407,6 +407,8 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
         ),
     }
 
+    check_shard_sandbox(workspace, report);
+
     if daemon::is_running(workspace).await {
         report.line(Status::Ok, "daemon", "running", None);
     } else {
@@ -544,6 +546,25 @@ const CPU_BATCH_LIMIT: usize = 4;
 const ANN_CHECK_QUERIES: usize = 8;
 /// Percent of the exact top 10 below which the check warns.
 const ANN_MIN_RECALL: u8 = 95;
+/// What the system enforces of the permissions of each shard, for the shards
+/// the sandbox is on for: nothing is said while it is off.
+fn check_shard_sandbox(workspace: &Workspace, report: &mut Report) {
+    use brok_shard::os_sandbox::Level;
+    let Ok(shards) = Registry::new(workspace.paths()).list() else { return };
+    for shard in shards {
+        let Some(status) = super::status::sandbox_status(workspace, &shard) else { continue };
+        let detail = format!("{}: {}", shard.manifest.name, status.headline());
+        match status.overall() {
+            Level::Enforced => report.line(Status::Ok, "shard sandbox", &detail, None),
+            _ => report.line(
+                Status::Warn,
+                "shard sandbox",
+                &detail,
+                Some("`brok shard info <name>` says what is and is not limited; the permissions that are not are declared only"),
+            ),
+        }
+    }
+}
 
 async fn check_storage(workspace: &Workspace, report: &mut Report) {
     let limits = workspace.config().storage.clone();

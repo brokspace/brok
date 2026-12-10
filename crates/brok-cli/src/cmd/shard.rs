@@ -5,7 +5,9 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use brok_core::activity::ActivityLog;
 use brok_core::config::{LlmConfig, shard_role};
+use brok_core::resources::ShardSandbox;
 use brok_sdk::{ShardManifest, Topic};
+use brok_shard::os_sandbox::{self as sandbox, Support};
 use brok_shard::{AutoApprove, Consent, InstallMethod, InstallOptions, InstallSource, Registry, SYSTEM_AGENT};
 use brok_skills::check;
 use console::style;
@@ -62,12 +64,15 @@ pub enum Command {
     },
 }
 
-/// Interactive consent prompt.
-struct Prompt;
+/// Interactive consent prompt, with what the system would enforce of the
+/// permissions under `mode`.
+struct Prompt {
+    mode: ShardSandbox,
+}
 
 impl Consent for Prompt {
     fn approve(&self, manifest: &ShardManifest, report: &[String]) -> bool {
-        for line in consent_lines(manifest, report) {
+        for line in consent_lines(manifest, report).into_iter().chain(sandbox_lines(manifest, self.mode)) {
             println!("{line}");
         }
         dialoguer::Confirm::new()
@@ -94,6 +99,16 @@ fn consent_lines(manifest: &ShardManifest, report: &[String]) -> Vec<String> {
     lines
 }
 
+/// What the system would enforce of the permissions just shown: said before
+/// the user decides, so that "declared" is never read as "enforced".
+fn sandbox_lines(manifest: &ShardManifest, mode: ShardSandbox) -> Vec<String> {
+    if !manifest.has_process() {
+        return Vec::new();
+    }
+    let status = sandbox::assess(manifest, mode, &Support::detect());
+    status.lines().into_iter().map(|line| format!("  {line}")).collect()
+}
+
 pub async fn run(cwd: &Path, command: Command) -> Result<()> {
     if let Command::New { name, skills_only, dir, description, json } = command {
         let target = dir.unwrap_or_else(|| cwd.join(&name));
@@ -107,7 +122,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             let consent: &dyn Consent = if yes {
                 &AutoApprove
             } else if ui::interactive() {
-                &Prompt
+                &Prompt { mode: workspace.config().runtime.shard_sandbox }
             } else {
                 bail!("not a terminal: pass --yes to approve the shard's capabilities");
             };
@@ -191,6 +206,10 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 None => println!("binary:  none (skill-only shard)"),
             }
             if shard.executable().is_some() {
+                let mode = workspace.config().shard_sandbox(&name);
+                for line in sandbox::assess(&shard.manifest, mode, &Support::detect()).lines() {
+                    println!("{}", ui::printable(&line));
+                }
                 let agent = registry.get(SYSTEM_AGENT)?;
                 let approved = super::trust::approved_llm(&workspace);
                 let given = agent.as_ref().map(|agent| super::trust::llm_for(agent, &approved));

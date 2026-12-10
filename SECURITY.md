@@ -29,7 +29,10 @@ Particularly interesting:
   `brok shard install` beyond what the user approved.
 
 Known, documented limitations: shard file system and network permissions are
-not yet enforced by the operating system (see `docs/shards.md#security`), and
+enforced by the operating system only on Linux with Landlock and only when
+`runtime.shard_sandbox` is turned on, and then not for UDP, local sockets or
+`process` (see `docs/shards.md#os-sandbox-linux`; a path a shard can reach that
+its manifest does not declare, with the sandbox enforced, is a vulnerability), and
 `brok verify --confine` limits only what native commands write, only on Linux
 (see `docs/configuration.md#confinement`). A `.wasm` verify step that reaches
 beyond the folders listed there is a vulnerability.

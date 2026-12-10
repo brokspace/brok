@@ -260,9 +260,11 @@ searches favour the code you are working in. Details in
 The bus is local-only and token-authenticated; every shard is limited to the
 event topics its manifest declares, starts with a scrubbed environment, and
 its requested permissions are shown before install. File system and network
-permissions are declared but not yet enforced by the OS (planned, see
-[ADR 0004](docs/adr/0004-advisory-filesystem-and-network-sandbox.md)), so
-install shards you trust.
+permissions are declared and shown for consent; on Linux you can have the OS
+enforce them with Landlock (`runtime.shard_sandbox: auto`, off by default, see
+[shards](docs/shards.md#os-sandbox-linux) and
+[ADR 0030](docs/adr/0030-landlock-for-shard-permissions.md)), and brok says what is
+and is not enforced. Install shards you trust.
 
 A cloned repository brings its own `.brokspace/`. Its shards do not run, its servers get no key or question,
 and folders outside it are not read until you approve them with

@@ -854,6 +854,11 @@
           "$ref": "#/$defs/ResourceProfile",
           "default": "balanced",
           "description": "`low`, `balanced` (default, the behaviour before profiles) or `fast`.\nKeys set in `index:` and `embeddings:` win over what the profile says."
+        },
+        "shard_sandbox": {
+          "$ref": "#/$defs/ShardSandbox",
+          "default": "off",
+          "description": "`off` (default), `auto` or `strict`: whether the operating system\nenforces the file system and network permissions of shards (Landlock\non Linux). `shards.<name>.sandbox` overrides it for one shard."
         }
       },
       "type": "object"
@@ -893,11 +898,42 @@
           "description": "Whether `brok run` starts the shard.",
           "type": "boolean"
         },
+        "sandbox": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShardSandbox"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Overrides `runtime.shard_sandbox` for this shard."
+        },
         "settings": {
           "description": "Free-form settings handed to the shard on connect."
         }
       },
       "type": "object"
+    },
+    "ShardSandbox": {
+      "description": "Whether the file system and network permissions of a shard are enforced by\nthe operating system ([ADR 0030](https://github.com/brokspace/brok/blob/staging/docs/adr/0030-landlock-for-shard-permissions.md)).",
+      "oneOf": [
+        {
+          "const": "off",
+          "description": "Permissions are declared and shown, not enforced: what shards had\nbefore. The default.",
+          "type": "string"
+        },
+        {
+          "const": "auto",
+          "description": "Enforce what the system can (Landlock on Linux 5.13 or newer) and start\nthe shard anyway where it cannot, with one warning.",
+          "type": "string"
+        },
+        {
+          "const": "strict",
+          "description": "Enforce every declared file system and network permission, or do not\nstart the shard.",
+          "type": "string"
+        }
+      ]
     },
     "SkillsConfig": {
       "additionalProperties": false,

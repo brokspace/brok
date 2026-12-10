@@ -326,7 +326,8 @@ the environment variables passed, the topics it may use, whether it declared net
 leaves your machine. The file rotates at 1 MB, three earlier ones are kept, and Git ignores the folder.
 
 It does **not** record which files a shard read or what it connected to: brok does not enforce those
-permissions ([ADR 0004](adr/0004-advisory-filesystem-and-network-sandbox.md)), so it cannot know. It is a
+permissions unless the [OS sandbox](#os-sandbox-linux) is on, and even then it logs what the system stopped nowhere
+(the kernel does not tell brok), so it cannot know. It is a
 debugging aid, not tamper-evident proof: anything running as you can change it.
 
 ## Secrets
@@ -365,9 +366,9 @@ Every secret handed over is recorded in `audit/shards.jsonl` as a `secret_read` 
 program, the secret's name and its scope, even with `debug.shard_log` off. Never the value.
 
 **A grant is consent, not protection.** brok hands a value only to the programs you granted it to, but
-shards are not confined by the OS yet ([ADR 0004](adr/0004-advisory-filesystem-and-network-sandbox.md),
-brok#6): a shard that can read files as you could read the store itself. Grant secrets only to shards
-you trust.
+shards are not confined by the OS unless you turned on the [OS sandbox](#os-sandbox-linux) (off by default,
+Linux only, [ADR 0030](adr/0030-landlock-for-shard-permissions.md)): a shard that can read files as you could
+read the store itself. Grant secrets only to shards you trust.
 
 `brok-sdk` does not know `permissions.secrets` yet: brok reads it before handing the rest of the
 manifest to the SDK, so older brok versions, and tools that check a manifest with the SDK, may reject one that uses it.
@@ -392,8 +393,72 @@ settings with `brok trust`, and a change of any `review` setting asks again.
 What the runtime **enforces**: topic ACLs, `source` stamping, reply routing,
 the scrubbed environment, the working directory.
 
-What is **declared but not yet enforced by the OS**: file system and network
-access. Consent at install time is the safeguard until OS sandboxes (Landlock,
-Seatbelt, AppContainer) land. `build.command` runs arbitrary code from the
+What is **declared, and enforced by the OS only where you turn it on and the system can**: file system and
+network access, see [OS sandbox](#os-sandbox-linux). By default, and on macOS and Windows always, they are
+declared and shown for consent, not enforced: consent at install time is the safeguard. `build.command` runs arbitrary code from the
 shard repository (e.g. `build.rs`); the consent prompt shows it before it
 runs. Prefer shards that publish checksum-pinned `releases`.
+
+### OS sandbox (Linux)
+
+`runtime.shard_sandbox` in `brok.yml` (or `shards.<name>.sandbox` for one shard) is `off` (the default: nothing
+changes), `auto` or `strict`. With `auto`, brok starts each shard with a [Landlock](https://landlock.io) ruleset that
+the shard and every program it starts keep until they exit and cannot lift; `strict` does not start a shard whose
+declared permissions the system cannot enforce. `brok restart` applies a change.
+
+```yaml
+runtime:
+  shard_sandbox: auto
+shards:
+  brok-agent:
+    sandbox: off        # for one shard that needs more than it declares
+```
+
+**What it limits** (Linux 5.13 or newer with Landlock enabled; the kernel's ABI decides how much):
+
+| Permission | What the system does | Needs |
+|---|---|---|
+| `filesystem.read` | The shard reads only these paths (workspace relative, links resolved, never outside the workspace), its own installed folder, system libraries and a short list of system files, and a temporary folder of its own (`TMPDIR`). | Linux 5.13 (ABI 1) |
+| `filesystem.write` | It creates, changes, truncates, renames and removes files only below these paths, which are also readable, and its own temporary folder. A write path that does not exist is created. | Linux 6.2 (ABI 3) for all of it; with ABI 1 or 2 it is `partially enforced` (the kernel cannot stop `truncate`) |
+| `network: false` | TCP `connect` and `bind` fail with "permission denied". | Linux 6.7 (ABI 4) |
+
+What the shard can read besides what it declares: `/usr`, `/lib*`, `/bin`, `/sbin`, `/nix/store`; of `/etc`, only
+the files for certificates, name resolution, the dynamic loader, time zones, users and groups (not the folder);
+`/dev/null`, `/dev/urandom` and a few more devices; `/proc/<its own pid>`, `/proc/cpuinfo`, `/proc/meminfo` and the
+CPU and cgroup folders of `/sys`; the program that runs it (its `runtime`) with its folder, and the installation it
+belongs to, but never a folder at or just under your home such as `~/.cargo`; the programs named in `process`; and the
+files your `SSL_CERT_FILE` and `SSL_CERT_DIR` name. Your home, `/etc`, `/var`, `/opt`, the other shards and your
+workspace state (tokens, other workspaces) are not readable unless the manifest declares a path there. A file a shard
+may only read or write is never run: it can run its own folder and the system.
+
+**What it does not limit**, and `brok shard info` says so:
+
+- `process`: Landlock cannot limit programs by name, so what a shard lists is declared only. What it starts has the
+  same limits as the shard, which is why agent CLIs a shard starts (`claude`, `codex`) may fail under `auto`: they
+  need files the manifest does not declare. Use `sandbox: off` for that shard.
+- Network is never reported as `enforced`: only TCP can be limited. UDP (including DNS to a remote server), raw
+  sockets, and connections to local Unix sockets (the D-Bus session, the Docker socket, an SSH agent) are not.
+  A shard with `network: true` is not limited at all.
+- The kernel features of newer ABIs: ioctl on devices, abstract Unix sockets and signals.
+- Reading what another process of yours has open, and anything you hand the shard (its token, secrets, the bus).
+- Changes of permission bits, owners, extended attributes and timestamps of files it may reach.
+- A hard link inside a writable path is the same file as its target.
+- The bus: topics and the scrubbed environment are enforced by brok as before, with or without the sandbox.
+- Programs that need to gain privileges (`sudo`, setuid) fail, as Landlock sets `no_new_privs`.
+- Resources: memory, CPU and disk space.
+
+**Honest status.** `brok shard info <name>`, the approval text of `brok shard install` and `brok trust`, and (when the
+sandbox is on) `brok status` and `brok doctor` say, per shard, one of:
+
+| Says | Means |
+|---|---|
+| `enforced` | Files are limited by the system and the manifest grants network. |
+| `partially enforced` | Files are limited with gaps (older kernel), or `network: false` is limited for TCP only. |
+| `not enforced (<why>)` | The sandbox is `off`, or the kernel is older than 5.13 or has Landlock disabled. The permissions are declared and shown, nothing more. |
+| `unsupported (<system>)` | macOS and Windows: brok has no sandbox there yet. |
+
+`auto` warns once at `brok start` when the system cannot enforce everything and starts the shard as it would be
+without the sandbox. `strict` writes why the shard was not started to the log (`brok logs`). Tests prove each claim:
+`crates/brok-shard/tests/sandbox.rs` runs a shard under the sandbox and shows reads, writes and TCP connections
+outside the grant failing, and they are skipped, with a message, on a kernel without Landlock. The design is in
+[ADR 0030](adr/0030-landlock-for-shard-permissions.md).

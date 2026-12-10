@@ -9,11 +9,10 @@
 //! - working directory: the workspace root.
 //!
 //! What is **declared** and exported to the shard (`BROK_FS_READ`,
-//! `BROK_FS_WRITE`, `BROK_NETWORK`) but not yet enforced by the OS:
-//! file system and network access. OS-level enforcement (Landlock on Linux,
-//! Seatbelt on macOS, AppContainer on Windows) is on the roadmap; until then
-//! consent at install time is the guard, which is why `brok shard install`
-//! always shows the requested capabilities.
+//! `BROK_FS_WRITE`, `BROK_NETWORK`) is enforced by the OS only where the user
+//! turned it on and the system can: Landlock on Linux, see [`crate::os_sandbox`].
+//! Otherwise consent at install time is the guard, which is why
+//! `brok shard install` always shows the requested capabilities.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -107,6 +106,17 @@ impl SandboxEnv {
             .map(|(k, v)| (OsString::from(k), OsString::from(v))),
         );
         Self { vars }
+    }
+
+    /// The value of a variable the shard gets.
+    pub fn get(&self, name: &str) -> Option<&OsString> {
+        self.vars.iter().find(|(k, _)| k == name).map(|(_, v)| v)
+    }
+
+    /// Sets a variable, replacing one of that name.
+    pub fn set(&mut self, name: &str, value: impl Into<OsString>) {
+        self.vars.retain(|(k, _)| k != name);
+        self.vars.push((OsString::from(name), value.into()));
     }
 
     /// Removes variables the shard asked for and must not get.

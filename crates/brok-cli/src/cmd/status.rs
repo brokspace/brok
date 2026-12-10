@@ -193,6 +193,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         let source = shard.lock.as_ref().map(|l| l.source.to_string()).unwrap_or_default();
         let source = style(ui::printable(&source)).dim();
         println!("  {:<24} {:<10} {:<16} {source}", ui::printable(&shard.manifest.name), shard.manifest.version, state);
+        // Only where the user turned it on, so the output of everyone else is unchanged.
+        if let Some(status) = sandbox_status(&workspace, &shard) {
+            println!("    os sandbox: {}", style(status.headline()).dim());
+        }
     }
     Ok(())
 }
@@ -222,13 +226,17 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
         .list()?
         .iter()
         .map(|shard| {
-            json!({
+            let mut entry = json!({
                 "name": shard.manifest.name,
                 "version": shard.manifest.version.to_string(),
                 "description": shard.manifest.description,
                 "state": shard_state(workspace, shard),
                 "source": shard.lock.as_ref().map(|l| l.source.to_string()),
-            })
+            });
+            if let Some(status) = sandbox_status(workspace, shard) {
+                entry["sandbox"] = json!(status);
+            }
+            entry
         })
         .collect();
     let memories = memory_counts(workspace);
@@ -369,6 +377,15 @@ fn tier(p: &PartitionStatus) -> String {
 
 fn display_path(p: &PartitionStatus) -> &str {
     if p.path.is_empty() { "." } else { p.path.as_str() }
+}
+
+/// What the system enforces of a shard's permissions, when the sandbox is on
+/// for it and the shard has a process.
+pub(crate) fn sandbox_status(workspace: &Workspace, shard: &InstalledShard) -> Option<brok_shard::os_sandbox::Status> {
+    use brok_core::resources::ShardSandbox;
+    let mode = workspace.config().shard_sandbox(&shard.manifest.name);
+    (mode != ShardSandbox::Off && shard.manifest.has_process())
+        .then(|| brok_shard::os_sandbox::assess(&shard.manifest, mode, &brok_shard::os_sandbox::Support::detect()))
 }
 
 /// `enabled`, `disabled`, `skills` (a skill-only shard) or `missing-binary`.

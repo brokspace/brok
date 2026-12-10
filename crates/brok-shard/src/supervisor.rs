@@ -17,6 +17,10 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
+use brok_core::resources::ShardSandbox;
+
+use crate::launch::Launch;
+use crate::os_sandbox::{self, Setup, Status};
 use crate::registry::InstalledShard;
 use crate::sandbox::SandboxEnv;
 
@@ -38,10 +42,13 @@ pub struct LaunchSpec {
     pub log_dir: PathBuf,
     /// The shard activity log (off unless `debug.shard_log`).
     pub activity: ActivityLog,
+    /// Enforce the shard's permissions with the operating system. `None`: not
+    /// at all, as before.
+    pub sandbox: Option<Setup>,
 }
 
 /// What a started shard was given: names only, never values.
-fn started(spec: &LaunchSpec, pid: Option<u32>) -> Value {
+fn started(spec: &LaunchSpec, pid: Option<u32>, sandbox: &Status) -> Value {
     let manifest = &spec.shard.manifest;
     json!({
         "pid": pid,
@@ -51,11 +58,18 @@ fn started(spec: &LaunchSpec, pid: Option<u32>) -> Value {
         "subscribes_to": manifest.subscribes_to.iter().map(|t| t.as_str()).collect::<Vec<_>>(),
         "publishes_to": manifest.publishes_to.iter().map(|t| t.as_str()).collect::<Vec<_>>(),
         "network_declared": manifest.permissions.network,
+        "sandbox": sandbox,
     })
 }
 
+/// What the shard is started with when its permissions are enforced.
+struct Confined {
+    /// Where the helper says why it could not start the shard.
+    report: PathBuf,
+}
+
 /// Supervises one shard until `shutdown` is cancelled.
-pub async fn supervise(spec: LaunchSpec, shutdown: CancellationToken) {
+pub async fn supervise(mut spec: LaunchSpec, shutdown: CancellationToken) {
     let name = spec.shard.manifest.name.clone();
     let shard = &spec.shard;
     let launch = match crate::launch::launch(&shard.manifest, &shard.runtime, &shard.dir, spec.env.path()) {
@@ -67,6 +81,14 @@ pub async fn supervise(spec: LaunchSpec, shutdown: CancellationToken) {
         Err(e) => {
             tracing::error!(shard = %name, error = format!("{e:#}"), "cannot start shard");
             spec.activity.record("start_failed", &name, json!({ "error": format!("{e:#}") }));
+            return;
+        }
+    };
+    let (launch, confined, sandbox_status) = match confine(&mut spec, launch) {
+        Ok(confinement) => confinement,
+        Err(reason) => {
+            tracing::error!(shard = %name, error = %reason, "cannot start shard");
+            spec.activity.record("start_failed", &name, json!({ "error": reason }));
             return;
         }
     };
@@ -82,6 +104,9 @@ pub async fn supervise(spec: LaunchSpec, shutdown: CancellationToken) {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         spec.env.apply(&mut command);
+        if let Some(confined) = &confined {
+            command.env(os_sandbox::GUARD, &confined.report);
+        }
 
         let mut child = match command.spawn() {
             Ok(child) => child,
@@ -92,7 +117,7 @@ pub async fn supervise(spec: LaunchSpec, shutdown: CancellationToken) {
             }
         };
         tracing::info!(shard = %name, pid = child.id().unwrap_or_default(), "shard started");
-        spec.activity.record("started", &name, started(&spec, child.id()));
+        spec.activity.record("started", &name, started(&spec, child.id(), &sandbox_status));
 
         let log_path = spec.log_dir.join(format!("{name}.log"));
         if let Some(stdout) = child.stdout.take() {
@@ -124,6 +149,18 @@ pub async fn supervise(spec: LaunchSpec, shutdown: CancellationToken) {
             spec.activity.record("exited", &name, json!({ "code": status.code(), "success": status.success() }));
         }
 
+        // The sandbox helper exits with 126 and says why in its report: the
+        // shard never ran, and starting it again would fail the same way.
+        if let (Some(confined), Ok(code)) = (&confined, &status) {
+            let reason = std::fs::read_to_string(&confined.report).unwrap_or_default();
+            if code.code() == Some(126) && !reason.trim().is_empty() {
+                let reason = format!("the sandbox did not start it: {}", reason.trim());
+                tracing::error!(shard = %name, error = %reason, "cannot start shard");
+                spec.activity.record("start_failed", &name, json!({ "error": reason }));
+                return;
+            }
+        }
+
         match status {
             Ok(status) if status.success() => {
                 tracing::info!(shard = %name, "shard exited");
@@ -150,6 +187,54 @@ pub async fn supervise(spec: LaunchSpec, shutdown: CancellationToken) {
             () = shutdown.cancelled() => return,
         }
     }
+}
+
+/// Decides how the shard starts: wrapped in its sandbox, as it is, or not at
+/// all. Gives its environment a temporary folder of its own when it is
+/// confined.
+fn confine(spec: &mut LaunchSpec, launch: Launch) -> Result<(Launch, Option<Confined>, Status), String> {
+    let manifest = &spec.shard.manifest;
+    let Some(setup) = spec.sandbox.clone() else {
+        let status =
+            os_sandbox::assess(manifest, ShardSandbox::Off, &os_sandbox::Support::Missing { reason: String::new() });
+        return Ok((launch, None, status));
+    };
+    let status = os_sandbox::assess(manifest, setup.mode, &setup.support);
+    os_sandbox::may_start(setup.mode, &status)?;
+    if setup.mode == ShardSandbox::Off || status.mechanism.is_none() {
+        tracing::debug!(shard = %manifest.name, status = %status.headline(), "shard permissions are not enforced by the system");
+        return Ok((launch, None, status));
+    }
+
+    let name = &manifest.name;
+    let scratch = setup.scratch_root.join(name);
+    let runtime = (!spec.shard.runtime.is_empty()).then_some(launch.program.as_path());
+    let extra_read: Vec<PathBuf> = ["SSL_CERT_FILE", "SSL_CERT_DIR"]
+        .into_iter()
+        .filter_map(|variable| spec.env.get(variable))
+        .map(PathBuf::from)
+        .collect();
+    let plan = os_sandbox::build_policy(&os_sandbox::Inputs {
+        manifest,
+        shard_dir: &spec.shard.dir,
+        workspace_root: &spec.cwd,
+        endpoint: &setup.endpoint,
+        scratch: &scratch,
+        runtime,
+        path: spec.env.path(),
+        extra_read,
+        home: dirs::home_dir(),
+    });
+    for note in &plan.notes {
+        tracing::warn!(shard = %name, "sandbox: {note}");
+    }
+    // Temporary files go where the shard may write them.
+    spec.env.set("TMPDIR", scratch.as_os_str());
+    std::fs::create_dir_all(&spec.log_dir).map_err(|e| format!("cannot create {}: {e}", spec.log_dir.display()))?;
+    let report = spec.log_dir.join(format!("{name}.sandbox"));
+    let wrapped = os_sandbox::wrap(&launch, &setup.helper, &report, &plan.policy);
+    tracing::info!(shard = %name, sandbox = %status.headline(), "shard permissions enforced by the system");
+    Ok((wrapped, Some(Confined { report }), status))
 }
 
 async fn forward(shard: String, stream: impl AsyncRead + Unpin, log_path: PathBuf) {
