@@ -880,6 +880,7 @@ dependencies = [
  "brok-sdk",
  "brok-shard",
  "brok-skills",
+ "brok-sync",
  "clap",
  "clap_complete",
  "console",
@@ -1033,6 +1034,28 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "brok-sync"
+version = "0.26.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "brok-core",
+ "brok-index",
+ "bytes",
+ "futures",
+ "hex",
+ "object_store 0.14.2",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
  "tracing",
 ]
 
@@ -1695,6 +1718,16 @@ name = "cranelift-srcgen"
 version = "0.123.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d82174c32fdb27e536426baa3d2cfd62fb0f7295ce07da3309988e80afcce1db"
+
+[[package]]
+name = "crc-fast"
+version = "1.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e75b2483e97a5a7da73ac68a05b629f9c53cff58d8ed1c77866079e18b00dba5"
+dependencies = [
+ "digest 0.10.7",
+ "spin 0.10.1",
+]
 
 [[package]]
 name = "crc32fast"
@@ -3344,7 +3377,7 @@ dependencies = [
  "hash32",
  "rustc_version",
  "serde",
- "spin",
+ "spin 0.9.9",
  "stable_deref_trait",
 ]
 
@@ -5643,17 +5676,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1796bc93603f78c5760a69f2d58badc9618d22adade0a95385bb2adbae4eb94"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "bytes",
  "chrono",
+ "crc-fast",
+ "form_urlencoded",
  "futures-channel",
  "futures-core",
  "futures-util",
  "http",
+ "http-body-util",
  "humantime",
+ "hyper",
  "itertools 0.15.0",
+ "md-5",
  "nix 0.31.3",
  "parking_lot",
  "percent-encoding",
+ "quick-xml",
+ "rand 0.10.3",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -6156,6 +6201,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
+dependencies = [
+ "memchr",
+ "serde",
 ]
 
 [[package]]
@@ -7266,6 +7321,12 @@ checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 dependencies = [
  "lock_api",
 ]
+
+[[package]]
+name = "spin"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "023a211cb3138dbc438680b32560ad89f699977624c9f8dbb95a47d5b4c07dd3"
 
 [[package]]
 name = "spm_precompiled"

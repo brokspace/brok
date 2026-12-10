@@ -796,8 +796,16 @@ impl Pace {
 pub(crate) const LOCK_FILE: &str = ".lock";
 
 fn acquire_write_lock(paths: &WorkspacePaths) -> Result<File> {
-    std::fs::create_dir_all(&paths.databases)?;
-    let path = paths.databases.join(LOCK_FILE);
+    lock_databases(&paths.databases)
+}
+
+/// Takes the write lock of the index in `databases`, the one every writer
+/// holds while it lives. Whoever moves or copies a whole index (`brok sync`)
+/// holds it too, so no writer changes the files meanwhile. Fails at once when
+/// another process holds it.
+pub fn lock_databases(databases: &Path) -> Result<File> {
+    std::fs::create_dir_all(databases)?;
+    let path = databases.join(LOCK_FILE);
     brok_core::fsutil::not_a_link(&path).with_context(|| format!("locking {}", path.display()))?;
     let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
     match file.try_lock() {

@@ -37,6 +37,7 @@ pub mod skill;
 pub mod stats;
 pub mod status;
 pub mod storage;
+pub mod sync;
 pub mod timeline;
 pub mod trust;
 pub mod upgrade;

@@ -946,6 +946,32 @@ pub struct RemoteStore {
     /// Variable holding the secret access key.
     #[serde(default = "default_secret_key_env")]
     pub secret_key_env: String,
+    /// Variable holding a session token, for temporary credentials (STS, CI
+    /// identity federation). Optional: unset means long-lived keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_token_env: Option<String>,
+    /// Name of this workspace in the bucket (`workspaces/<name>/`). Everyone
+    /// who shares an index uses the same name: it is committed in `brok.yml`.
+    /// Unset means the id of this clone, which only this machine knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+}
+
+impl RemoteStore {
+    /// Whether `name` can name a workspace in the bucket: lowercase letters,
+    /// digits, `-` and `_`, 3 to 64 characters, starting with a letter or digit.
+    pub fn is_workspace_name(name: &str) -> bool {
+        (3..=64).contains(&name.len())
+            && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'))
+    }
+
+    /// Whether `name` can name an environment variable.
+    pub fn is_env_name(name: &str) -> bool {
+        !name.is_empty()
+            && !name.starts_with(|c: char| c.is_ascii_digit())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    }
 }
 
 fn default_prefix() -> String {
@@ -1131,6 +1157,34 @@ impl BrokConfig {
         }
         if self.sync.backend.is_object_store() && self.sync.remote.is_none() {
             errors.push("sync.remote is required for object storage backends (run `brok setup`)".into());
+        }
+        if let Some(remote) = &self.sync.remote {
+            // Credentials are only ever named here, never held: a value that is not
+            // a variable name is most likely a key pasted by mistake, so it is
+            // refused without being echoed.
+            for (key, value) in [
+                ("access_key_env", Some(&remote.access_key_env)),
+                ("secret_key_env", Some(&remote.secret_key_env)),
+                ("session_token_env", remote.session_token_env.as_ref()),
+            ] {
+                if value.is_some_and(|name| !RemoteStore::is_env_name(name)) {
+                    errors.push(format!(
+                        "sync.remote.{key} must be the NAME of an environment variable, not a credential"
+                    ));
+                }
+            }
+            if remote.workspace.as_deref().is_some_and(|name| !RemoteStore::is_workspace_name(name)) {
+                errors.push("sync.remote.workspace must be 3 to 64 lowercase letters, digits, `-` or `_`".into());
+            }
+            if remote.bucket.trim().is_empty() {
+                errors.push("sync.remote.bucket is empty".into());
+            }
+            if remote.prefix.split('/').any(|part| part == "..") || remote.prefix.contains('\\') {
+                errors.push("sync.remote.prefix must not contain `..` or backslashes".into());
+            }
+            if remote.endpoint.as_deref().is_some_and(|endpoint| endpoint.contains('@')) {
+                errors.push("sync.remote.endpoint must not contain credentials (user@host)".into());
+            }
         }
         if errors.is_empty() { Ok(()) } else { Err(CoreError::Config(errors.join("; "))) }
     }
@@ -1546,6 +1600,8 @@ mod tests {
             endpoint: None,
             access_key_env: "AWS_ACCESS_KEY_ID".into(),
             secret_key_env: "AWS_SECRET_ACCESS_KEY".into(),
+            session_token_env: None,
+            workspace: None,
         });
         config.save(&path).unwrap();
 
@@ -1769,6 +1825,38 @@ mod tests {
         assert!(err.contains("llm.default"), "{err}");
         let err = BrokConfig::from_yaml("sync:\n  backend: s3\n").unwrap_err().to_string();
         assert!(err.contains("sync.remote"), "{err}");
+    }
+
+    #[test]
+    fn the_sync_remote_names_credentials_and_never_holds_them() {
+        let yaml = |remote: &str| format!("sync:\n  backend: minio\n  remote:\n    bucket: b\n{remote}");
+        let ok = BrokConfig::from_yaml(&yaml(
+            "    workspace: team-index\n    session_token_env: AWS_SESSION_TOKEN\n    endpoint: http://localhost:9000\n",
+        ))
+        .unwrap();
+        let remote = ok.sync.remote.unwrap();
+        assert_eq!(remote.workspace.as_deref(), Some("team-index"));
+        assert_eq!(
+            (remote.access_key_env.as_str(), remote.session_token_env.as_deref()),
+            ("AWS_ACCESS_KEY_ID", Some("AWS_SESSION_TOKEN"))
+        );
+
+        for (line, expect) in [
+            ("    secret_key_env: wJalrXUtnFEMI/K7MDENG/bPxRfiCY\n", "NAME of an environment variable"),
+            ("    access_key_env: AKIAIOSFODNN7EXAMPLE=\n", "NAME of an environment variable"),
+            ("    session_token_env: has space\n", "NAME of an environment variable"),
+            ("    workspace: Team Index\n", "sync.remote.workspace"),
+            ("    workspace: ../escape\n", "sync.remote.workspace"),
+            ("    prefix: a/../b\n", "sync.remote.prefix"),
+            ("    endpoint: https://key:secret@host\n", "must not contain credentials"),
+        ] {
+            let error = BrokConfig::from_yaml(&yaml(line)).unwrap_err().to_string();
+            assert!(error.contains(expect), "{line}: {error}");
+            assert!(
+                !error.contains("wJalr") && !error.contains("AKIAIOSFODNN7") && !error.contains("secret@"),
+                "echoed: {error}"
+            );
+        }
     }
 
     #[test]

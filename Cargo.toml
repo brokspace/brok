@@ -21,6 +21,7 @@ brok-bus = { version = "0.26.0", path = "crates/brok-bus" }
 brok-index = { version = "0.26.0", path = "crates/brok-index", default-features = false }
 brok-shard = { version = "0.26.0", path = "crates/brok-shard" }
 brok-skills = { version = "0.26.0", path = "crates/brok-skills" }
+brok-sync = { version = "0.26.0", path = "crates/brok-sync" }
 
 # Async runtime & plumbing
 tokio = { version = "1.47", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
@@ -89,6 +90,11 @@ half = "2.7"
 # outside its feature gate (src/job.rs); drop it once fixed upstream.
 # See docs/adr/0007-lancedb-remote-feature-workaround.md.
 lancedb = { version = "0.42", features = ["remote"] }
+# `brok sync` (ADR 0032). Only the S3 client: no TLS or crypto of its own. TLS
+# comes from the `reqwest` above (native-tls, as everywhere else in brok) and
+# request signing from a small RustCrypto provider in brok-sync, so the lean
+# build needs no C toolchain (the bundled `aws-lc-rs` would).
+object_store = { version = "0.14", default-features = false, features = ["aws-base", "reqwest"] }
 
 # ML / parsing (optional native backends)
 ort = "=2.0.0-rc.15"

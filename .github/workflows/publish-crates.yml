@@ -67,7 +67,7 @@ jobs:
         shell: bash
         run: |
           missing=()
-          for crate in brok-core brok-bus brok-index brok-shard brok-skills brok-cli; do
+          for crate in brok-core brok-bus brok-index brok-sync brok-shard brok-skills brok-cli; do
             version="$(cargo metadata --no-deps --format-version 1 | jq -r --arg c "$crate" '.packages[] | select(.name == $c) | .version')"
             if curl -fsS -A "brokspace-release (github.com/brokspace/brok)" "https://crates.io/api/v1/crates/$crate/$version" >/dev/null 2>&1; then
               echo "$crate $version is already published"

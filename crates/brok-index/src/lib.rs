@@ -40,7 +40,9 @@ pub use context::{ChangedFile, ContextRequest, review_context, unavailable as un
 pub use decisions::{Decision, DecisionQuery, DecisionScope, Decisions, Sharing, decision, decisions, parse_status};
 pub use embed::{EmbedKind, Embedder, LazyEmbedder, Loader, ModelFiles, load_embedder, load_embedder_for};
 pub use evidence::prepare_evidence;
-pub use index::{Access, EXACT_SEARCH_CHUNKS, Index, IndexReport, PartitionStatus, Progress, VectorBatch, VectorJob};
+pub use index::{
+    Access, EXACT_SEARCH_CHUNKS, Index, IndexReport, PartitionStatus, Progress, VectorBatch, VectorJob, lock_databases,
+};
 pub use insights::{
     Conversion, DEFAULT_INSIGHTS_PER_KIND, INSIGHT_KINDS, INSIGHTS_SCHEMA, Insight, InsightRequest, Insights,
     insight_draft, insights,
@@ -51,7 +53,9 @@ pub use pack::{
     ContextPack, DEFAULT_PACK_TOKENS, IndexStatus, Left, Omitted, PACK_BYTES, PACK_SCHEMA, PACK_TOKENS, PackIndex,
     PackItem, PackLimits, PackRequest, Reason, Section, context_pack, estimate_tokens,
 };
-pub use partition_index::needs_conversion;
+pub use partition_index::{
+    StoredPartition, check_partition, lancedb_supported, needs_conversion, stored_partition, supports_format,
+};
 pub use search::SearchQuery;
 pub use signals::{
     Findings, ReviewItem, ReviewList, after_confirm, before_confirm, check_memories, dismiss_signals, needing_review,

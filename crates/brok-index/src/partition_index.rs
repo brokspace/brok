@@ -247,6 +247,74 @@ pub(crate) fn indexed(dir: &Path) -> Option<(BTreeMap<String, FileRecord>, Bm25I
     Some((manifest.files, Bm25Index::load(&dir.join(BM25_FILE))))
 }
 
+/// What the files of a partition directory say about the index in it: what
+/// `brok sync` compares before it moves an index between machines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredPartition {
+    /// Version of the partition manifest (`files.json`), which says how the store is laid out.
+    pub version: u32,
+    /// `arrow` or `lancedb`.
+    pub backend: String,
+    /// Embedding model and dimensions the vectors were made with.
+    pub embedding: Option<EmbeddingInfo>,
+}
+
+/// Whether this build reads a partition manifest of `version`.
+pub fn supports_format(version: u32) -> bool {
+    matches!(version, MANIFEST_VERSION | HALF_VECTORS_VERSION | PENDING_VECTORS_VERSION | SEGMENTS_VERSION)
+}
+
+/// Whether this build can read and write LanceDB indexes.
+pub const fn lancedb_supported() -> bool {
+    cfg!(feature = "lancedb")
+}
+
+/// Reads `files.json` of the partition kept in `dir`, and says why an index
+/// this build cannot use is refused: a manifest version it does not know (made
+/// by a newer brok), or a LanceDB index in a build without LanceDB.
+pub fn stored_partition(dir: &Path) -> Result<StoredPartition> {
+    let path = dir.join(MANIFEST_FILE);
+    let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let manifest: Manifest = serde_json::from_slice(&bytes)
+        .with_context(|| format!("{} is not a valid partition manifest", path.display()))?;
+    if !supports_format(manifest.version) {
+        anyhow::bail!(
+            "index format version {} is not one this brok reads (it reads {MANIFEST_VERSION} to {SEGMENTS_VERSION}); \
+             it was made by a newer brok: update brok",
+            manifest.version
+        );
+    }
+    if !matches!(manifest.backend.as_str(), "arrow" | "lancedb") {
+        anyhow::bail!("unknown index store `{}`", manifest.backend);
+    }
+    if manifest.backend == "lancedb" && !cfg!(feature = "lancedb") {
+        anyhow::bail!(
+            "this index was made with LanceDB, which this brok was built without \
+             (`cargo install brok-cli --features lancedb`, or rebuild the index with the built-in store)"
+        );
+    }
+    Ok(StoredPartition { version: manifest.version, backend: manifest.backend, embedding: manifest.embedding })
+}
+
+/// Checks that the store of the partition in `dir` is complete: for the
+/// built-in store, that the live generation and every segment it names exist
+/// (an approximate index graph that is missing does not count: search is exact without it).
+pub fn check_partition(dir: &Path) -> Result<()> {
+    let stored = stored_partition(dir)?;
+    if stored.backend == "arrow"
+        && let Some(files) = crate::store::arrow::live_files(dir)
+    {
+        // A graph file (`.ann`) is optional: search is exact without it (ADR 0029).
+        let mut missing: Vec<&String> =
+            files.iter().filter(|file| !file.ends_with(".ann") && !dir.join(file).is_file()).collect();
+        missing.sort();
+        if let Some(file) = missing.first() {
+            anyhow::bail!("{} is missing {file} of its live generation", dir.display());
+        }
+    }
+    Ok(())
+}
+
 /// The store of a partition: what the settings ask for, and with `auto` what
 /// the index was made with, so an index made with LanceDB keeps working
 /// (ADR 0021). A build without LanceDB does not touch such an index when it
@@ -366,6 +434,43 @@ mod tests {
         index.reset(StoreBackend::Auto).await.unwrap();
         assert!(index.ann_status().is_some_and(|status| !status.enabled && !status.active));
         index.build_ann().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_stored_partition_says_what_it_is_and_whether_it_is_complete() {
+        let (_dir, workspace, partition) = workspace_with_partition();
+        let embedding = Some(EmbeddingInfo { model: "test".into(), dims: 2 });
+        let mut index =
+            PartitionIndex::open(workspace.paths(), partition.clone(), StoreBackend::Arrow, embedding.clone(), true)
+                .await
+                .unwrap();
+        index.store.append(&[sample("a1", "a.rs")], Some(&[vec![1.0, 0.0]])).await.unwrap();
+        index.record("a.rs".into(), FileRecord { hash: "h".into(), size: 1, modified: 1, chunks: 1, pending: false });
+        index.save().await.unwrap();
+        drop(index);
+        let dir = partition.database_dir(workspace.paths());
+
+        let stored = stored_partition(&dir).unwrap();
+        assert_eq!((stored.version, stored.backend.as_str(), stored.embedding), (4, "arrow", embedding));
+        check_partition(&dir).unwrap();
+
+        // A segment of the live generation that is not there.
+        let segment = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|path| path.file_name().unwrap().to_string_lossy().starts_with("seg-"))
+            .unwrap();
+        let kept = std::fs::read(&segment).unwrap();
+        std::fs::remove_file(&segment).unwrap();
+        assert!(format!("{:#}", check_partition(&dir).unwrap_err()).contains("seg-"));
+        std::fs::write(&segment, kept).unwrap();
+
+        // A format from the future, and a manifest that is not one.
+        let manifest = std::fs::read_to_string(dir.join(MANIFEST_FILE)).unwrap();
+        std::fs::write(dir.join(MANIFEST_FILE), manifest.replace("\"version\": 4", "\"version\": 99")).unwrap();
+        assert!(format!("{:#}", stored_partition(&dir).unwrap_err()).contains("newer brok"));
+        std::fs::write(dir.join(MANIFEST_FILE), "nope").unwrap();
+        assert!(stored_partition(&dir).is_err());
     }
 
     #[tokio::test]

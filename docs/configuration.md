@@ -585,17 +585,42 @@ llm:
 
 ## `sync`
 
-Where the index is mirrored, configured with `brok setup sync`.
+Where the index is mirrored, configured with `brok setup sync` and used by [`brok sync`](integrations.md#sharing-the-index-brok-sync).
+
+```yaml
+sync:
+  backend: r2            # none | s3 | r2 | minio | git-lfs
+  remote:
+    bucket: team-brok
+    prefix: brokspace            # key prefix inside the bucket
+    region: auto                 # S3 region; `auto` for R2
+    endpoint: https://<account-id>.r2.cloudflarestorage.com
+    workspace: acme-platform     # name of this workspace in the bucket
+    access_key_env: R2_ACCESS_KEY_ID
+    secret_key_env: R2_SECRET_ACCESS_KEY
+```
 
 | Key | Description |
 |---|---|
 | `backend` | `none`, `s3`, `r2`, `minio` or `git-lfs`. |
-| `remote.bucket` / `prefix` / `region` / `endpoint` | Object storage coordinates. |
+| `remote.bucket` / `prefix` / `region` / `endpoint` | Object storage coordinates. `endpoint` is required for R2 and MinIO (`https://<account-id>.r2.cloudflarestorage.com`, `http://host:9000`) and unset for AWS S3. Everything is stored under `<prefix>/workspaces/<workspace>/`. |
+| `remote.workspace` | The name of this workspace in the bucket: 3 to 64 lowercase letters, digits, `-` or `_`. Everyone who shares an index uses the same name, so `brok setup sync` writes it to `brok.yml` (default: the id of the clone that ran it) and you commit the file. Unset: the id of this clone, which only this machine knows. |
 | `remote.access_key_env` / `secret_key_env` | Names of the variables holding the credentials (default `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`). |
+| `remote.session_token_env` | Optional name of a variable holding a session token, for temporary credentials (STS, a CI identity). |
+
+**Credentials are never stored.** `brok.yml` only names the environment variables, and a value that is not a variable
+name (a key pasted by mistake) is refused when the file is read, without being echoed. brok reads the variables when a
+`brok sync` command runs, never writes them anywhere and never prints them; a missing one is reported by name. brok does
+not read `~/.aws`, instance metadata or any other tool's credential store.
 
 `git-lfs` tracks `.brokspace/databases/**` with Git LFS and stops ignoring it,
-so the index travels with the repository (it stays in `.brokspace/databases/` of the project, the one folder of state that does). The object storage sync engine
-(`brok sync`) is on the roadmap: today `brok setup sync` records the target.
+so the index travels with the repository (it stays in `.brokspace/databases/` of the project, the one folder of state that does).
+`brok sync` does not apply to it.
+
+The object storage backends are driven by `brok sync push | pull | status | plan | history | restore`: see
+[integrations.md](integrations.md#sharing-the-index-brok-sync) for the commands, and
+[ADR 0032](adr/0032-index-synchronization-protocol.md) for the protocol. The index can only be pulled into a workspace
+whose `embeddings` and `index.store` settings match the ones it was built with.
 
 ## `debug`
 

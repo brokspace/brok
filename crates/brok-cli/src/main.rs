@@ -108,6 +108,9 @@ enum Command {
     Usage(cmd::usage::Args),
     /// Move this workspace's machine-local state (index, memory, logs, ...) out of the project into ~/.brokspace.
     Migrate(cmd::migrate::Args),
+    /// Share the index through S3, Cloudflare R2 or MinIO: push, pull, status, plan, history, restore (manual).
+    #[command(subcommand)]
+    Sync(cmd::sync::Command),
     /// Disk used by this workspace, per kind of data, and what is left over (read only).
     Storage(cmd::storage::Args),
     /// Remove what brok can make again and nothing uses: old index files, temporary files, unfinished downloads,
@@ -253,6 +256,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Stats(args) => cmd::stats::run(&cwd, args).await,
         Command::Usage(args) => cmd::usage::run(&cwd, args).await,
         Command::Migrate(args) => cmd::migrate::run(&cwd, args).await,
+        Command::Sync(command) => cmd::sync::run(&cwd, command).await,
         Command::Storage(args) => cmd::storage::run(&cwd, args).await,
         Command::Gc(args) => cmd::storage::gc(&cwd, args).await,
         Command::Bug(args) => cmd::bug::run(&cwd, args).await,
@@ -310,6 +314,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Stats(_) => "stats",
         Command::Usage(_) => "usage",
         Command::Migrate(_) => "migrate",
+        Command::Sync(_) => "sync",
         Command::Storage(_) => "storage",
         Command::Gc(_) => "gc",
         Command::Bug(_) => "bug",
