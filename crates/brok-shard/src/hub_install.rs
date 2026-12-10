@@ -14,20 +14,26 @@
 //!    capabilities shown with the verdict for approval. A `build` command is not run unless `--allow-build`;
 //!    `postinstall` and package scripts are never run (npm tarballs are only read, never installed with npm).
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use brok_core::resources::ShardSandbox;
 use brok_sdk::ShardManifest;
 use sha2::{Digest, Sha256};
 
 use crate::archive::{ArchiveLimits, extract_tar_gz, package_root};
 use crate::hub::{self, Coordinate, Gate, Hub, InstallInfo};
+use crate::hub_policy::{
+    self, AnalysisVerdict, Decision, HubRuleset, PackageModeration, PolicyInput, VersionModeration,
+};
 use crate::install::{Folder, HubContext, InstallOptions, InstallOutcome, Staging, install_from, staging_id};
 use crate::os_sandbox::{self, Level, Support};
-use crate::registry::{ArtifactRecord, HubRecord, InstalledShard, Registry, SandboxRecord, ShardSource, VerdictRecord};
+use crate::registry::{
+    ArtifactRecord, CheckerRecord, HubRecord, InstalledShard, LocalVerdictRecord, Registry, SandboxRecord, ShardSource,
+    VerdictRecord,
+};
 use crate::treehash::{self, Limits};
 
 /// What to do when installing from the Hub.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct HubInstallOptions {
     /// Reinstall the same version, or replace a shard that came from somewhere else.
     pub force: bool,
@@ -41,6 +47,8 @@ pub struct HubInstallOptions {
     pub sandbox: ShardSandbox,
     /// Limits of the artifact.
     pub limits: ArchiveLimits,
+    /// Local verification of the signature and provenance (off unless asked for; ADR 0034).
+    pub attest: crate::attestation::AttestOptions,
 }
 
 impl Default for HubInstallOptions {
@@ -52,6 +60,7 @@ impl Default for HubInstallOptions {
             allow_widening: false,
             sandbox: ShardSandbox::Off,
             limits: ArchiveLimits::default(),
+            attest: crate::attestation::AttestOptions::default(),
         }
     }
 }
@@ -165,7 +174,56 @@ pub async fn install_from_hub(
         "the Hub's description of {coordinate} changed while it was being installed: nothing was installed"
     );
     let gated = hub::gate(&last, options.allow_unverified)?;
-    let accepted = matches!(gated, Gate::AcceptedUnverified(_)) || matches!(first, Gate::AcceptedUnverified(_));
+    let mut accepted = matches!(gated, Gate::AcceptedUnverified(_)) || matches!(first, Gate::AcceptedUnverified(_));
+
+    // The signature and provenance, verified here when asked for; then the Hub's verdict reproduced from the public
+    // ruleset. The stricter of the two wins: a local `deny` the Hub did not give refuses the install.
+    let attested = crate::attestation::check(&options.attest, &last, &source, &actual, &tree_hash).await?;
+    let local = local_verdict(&last, attested.as_ref());
+    let mut local_record = None;
+    let mut local_lines = Vec::new();
+    match &local {
+        Some(verdict) => {
+            let hub_decision = last.policy.decision.as_str();
+            let same = verdict.decision.as_str() == hub_decision;
+            local_record = Some(LocalVerdictRecord {
+                decision: verdict.decision.as_str().to_owned(),
+                ruleset_version: verdict.ruleset.version.clone(),
+                matches_hub: same,
+            });
+            let codes = || verdict.reasons.iter().map(|r| r.code.as_str()).collect::<Vec<_>>().join(", ");
+            match (verdict.decision, hub_decision) {
+                (Decision::Deny, "allow" | "warn") => bail!(
+                    "the Hub says `{hub_decision}` but the public ruleset {} {} applied to the same evidence says `deny` ({}): \
+                     refused, nothing was installed",
+                    verdict.ruleset.id,
+                    verdict.ruleset.version,
+                    codes()
+                ),
+                (Decision::Warn, "allow") if !options.allow_unverified => bail!(
+                    "the Hub says `allow` but the public ruleset {} {} applied to the same evidence says `warn` ({}): \
+                     install with --allow-unverified to accept that, nothing was installed",
+                    verdict.ruleset.id,
+                    verdict.ruleset.version,
+                    codes()
+                ),
+                (Decision::Warn, "allow") => accepted = true,
+                _ => {}
+            }
+            if !same {
+                local_lines.push(format!(
+                    "warning: this brok reproduced the verdict `{}` from the public ruleset, the Hub said `{hub_decision}`",
+                    verdict.decision.as_str()
+                ));
+            }
+        }
+        None => local_lines.push(format!(
+            "note: the Hub judged with ruleset {} {}, this brok knows hub-policy {}: the verdict was not reproduced locally",
+            last.policy.ruleset.id,
+            last.policy.ruleset.version,
+            HubRuleset::bundled().version
+        )),
+    }
 
     let mut report = vec![
         format!("hub package:     {}/{} {}", last.namespace, last.name, last.version),
@@ -184,6 +242,10 @@ pub async fn install_from_hub(
         );
         report.extend(reasons.iter().map(|r| format!("warning:   {} ({})", r.message, r.code)));
     }
+    if let Some(attested) = &attested {
+        report.extend(attested.lines.clone());
+    }
+    report.extend(local_lines);
     report.push("note: a verdict says which published rules the evidence meets, not that the package is safe".into());
 
     let previous = registry.get(&last.name)?.and_then(|shard| shard.lock?.hub.map(|h| h.declared_permissions));
@@ -210,6 +272,11 @@ pub async fn install_from_hub(
             detail: String::new(),
         },
         verdict: verdict_record(&last, accepted),
+        source_commit: last.commit_sha.clone().filter(|c| !c.is_empty()),
+        checker: attested.as_ref().and_then(|a| a.checker.clone()).or_else(|| hub_checker(&last)),
+        runtime: None,
+        attestation: attested.as_ref().map(|a| a.record.clone()),
+        local_verdict: local_record,
     };
     let context = HubContext {
         expect_name: last.name.clone(),
@@ -229,6 +296,68 @@ pub async fn install_from_hub(
         install_from(registry, &staging, folder, InstallOptions { force: options.force }, consent, log, Some(context))
             .await?;
     Ok(HubOutcome { outcome, info: last })
+}
+
+/// What the Hub's evidence says about the checker, as the Hub's word (not `verified`).
+fn hub_checker(info: &InstallInfo) -> Option<CheckerRecord> {
+    let e = &info.evidence;
+    (e.verdict.as_deref().is_some_and(|v| v != "not_run") || e.checker_version.is_some()).then(|| CheckerRecord {
+        version: e.checker_version.clone(),
+        ruleset_version: e.ruleset_version.clone(),
+        verdict: e.verdict.clone(),
+        verified: false,
+    })
+}
+
+/// The verdict of the public `hub-policy` ruleset for what the Hub recorded and brok observed, or `None` when the Hub
+/// judged with a ruleset this brok does not have. With a local verification of the attestation, the signature and
+/// provenance are the local results; without one they are the Hub's claims, as before.
+fn local_verdict(info: &InstallInfo, attested: Option<&crate::attestation::Checked>) -> Option<hub_policy::Verdict> {
+    let ruleset = HubRuleset::bundled();
+    if info.policy.ruleset.id != ruleset.id || info.policy.ruleset.version != ruleset.version {
+        return None;
+    }
+    let e = &info.evidence;
+    let (signature, provenance) = match attested {
+        Some(a) => (a.signature_verified, a.provenance_verified),
+        None => (e.signature_verified, e.provenance_verified),
+    };
+    let input = PolicyInput {
+        official: info.official,
+        // A word this brok does not know is treated as the most restrictive one.
+        package_moderation: match info.package_moderation.as_str() {
+            "active" | "" => PackageModeration::Active,
+            "suspended" => PackageModeration::Suspended,
+            "delisted" => PackageModeration::Delisted,
+            _ => PackageModeration::Quarantined,
+        },
+        version_moderation: match info.version_moderation.as_str() {
+            "active" | "" => VersionModeration::Active,
+            "blocked" => VersionModeration::Blocked,
+            _ => VersionModeration::Quarantined,
+        },
+        digest: info.digest.clone(),
+        observed_digest: None,
+        source_count: info.sources.len(),
+        evidence: hub_policy::Evidence {
+            verdict: match e.verdict.as_deref() {
+                Some("passed") => AnalysisVerdict::Passed,
+                Some("failed") => AnalysisVerdict::Failed,
+                Some("error") => AnalysisVerdict::Error,
+                _ => AnalysisVerdict::NotRun,
+            },
+            analyzed_digest: e.analyzed_digest.clone(),
+            checker_version: e.checker_version.clone(),
+            ruleset_version: e.ruleset_version.clone(),
+            signature_verified: signature,
+            provenance_verified: provenance,
+            policy_passed: e.policy_passed,
+        },
+    };
+    // The artifact digest is checked against the Hub's list separately (it is the SHA-256 of the file brok holds), so
+    // `digest_changed` is not asked here: it would compare it with the *version* digest, which differs for versions
+    // with one artifact per platform.
+    Some(hub_policy::evaluate(&input, &ruleset))
 }
 
 fn check_answer(info: &InstallInfo, asked: &Coordinate) -> Result<()> {
@@ -306,6 +435,23 @@ pub fn verify_installed(shard: &InstalledShard) -> Vec<Finding> {
     }
     if hub.verdict.accepted_unverified {
         add(false, "it was installed with --allow-unverified: the Hub's policy had said `warn`".into());
+    }
+    match &hub.attestation {
+        Some(a) if a.status == "verified" => add(
+            false,
+            format!(
+                "the signature was verified locally when it was installed (signed by {})",
+                a.signer.as_deref().unwrap_or("?")
+            ),
+        ),
+        Some(a) => add(
+            false,
+            format!(
+                "the signature was not verified when it was installed: {}",
+                a.reason.as_deref().unwrap_or("not checked")
+            ),
+        ),
+        None => add(false, "the signature and provenance were not checked locally when it was installed".into()),
     }
     findings
 }

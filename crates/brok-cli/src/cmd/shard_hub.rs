@@ -25,9 +25,50 @@ pub struct HubFlags {
     pub hub: Option<String>,
 }
 
+/// Local verification of the signature and provenance of a Hub artifact (off unless one of these is given).
+#[derive(Debug, Clone, Default, clap::Args)]
+pub struct AttestFlags {
+    /// Hub only: verify this Sigstore bundle (or a `.intoto.jsonl` with several) against the artifact, offline, with a
+    /// pinned trust root.
+    #[arg(long, value_name = "FILE")]
+    pub attestation: Option<std::path::PathBuf>,
+    /// Hub only: read the artifact's attestations from GitHub's public API (a network read) and verify them.
+    #[arg(long)]
+    pub verify_attestation: bool,
+    /// Hub only: refuse the install unless an attestation of the artifact verified.
+    #[arg(long)]
+    pub require_attestation: bool,
+    /// Hub only: pin this Sigstore `trusted_root.json` instead of the public-good root compiled into brok.
+    #[arg(long, value_name = "FILE")]
+    pub trusted_root: Option<std::path::PathBuf>,
+    /// Hub only: the `owner/repo` that must have signed (for an npm package; GitHub releases use their own repository).
+    #[arg(long, value_name = "OWNER/REPO")]
+    pub attestation_repository: Option<String>,
+}
+
+impl AttestFlags {
+    fn given(&self) -> bool {
+        self.attestation.is_some()
+            || self.verify_attestation
+            || self.require_attestation
+            || self.trusted_root.is_some()
+            || self.attestation_repository.is_some()
+    }
+
+    /// For the flags of `brok shard install` on a source that is not a Hub package.
+    pub fn refuse_for_other_sources(&self) -> Result<()> {
+        ensure!(
+            !self.given(),
+            "--attestation, --verify-attestation, --require-attestation, --trusted-root and --attestation-repository are for packages of the Shard Hub (namespace/name)"
+        );
+        Ok(())
+    }
+}
+
 /// The switches of an install or update.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Flags {
+    pub attest: AttestFlags,
     pub yes: bool,
     pub force: bool,
     pub allow_unverified: bool,
@@ -179,7 +220,7 @@ pub async fn info(name: &str, flags: &HubFlags) -> Result<()> {
     Ok(())
 }
 
-fn options(workspace: &Workspace, flags: Flags, interactive: bool) -> HubInstallOptions {
+fn options(workspace: &Workspace, flags: &Flags, interactive: bool) -> HubInstallOptions {
     HubInstallOptions {
         force: flags.force,
         allow_unverified: flags.allow_unverified,
@@ -187,6 +228,14 @@ fn options(workspace: &Workspace, flags: Flags, interactive: bool) -> HubInstall
         // A person at the prompt reads the change; `--yes` does not approve it.
         allow_widening: flags.accept_permission_changes || (!flags.yes && interactive),
         sandbox: workspace.config().runtime.shard_sandbox,
+        attest: brok_shard::attestation::AttestOptions {
+            bundle: flags.attest.attestation.clone(),
+            fetch_github: flags.attest.verify_attestation,
+            require: flags.attest.require_attestation,
+            trusted_root: flags.attest.trusted_root.clone(),
+            repository: flags.attest.attestation_repository.clone(),
+            github_api: None,
+        },
         ..HubInstallOptions::default()
     }
 }
@@ -209,7 +258,7 @@ pub async fn install(
     } else {
         bail!("not a terminal: pass --yes to approve the package's capabilities");
     };
-    let options = options(workspace, switches, ui::interactive());
+    let options = options(workspace, &switches, ui::interactive());
     install_one(
         workspace,
         registry,
@@ -348,7 +397,7 @@ pub async fn update(
             activity,
             &hub,
             &coordinate,
-            options(workspace, switches, ui::interactive()),
+            options(workspace, &switches, ui::interactive()),
             consent,
             approval,
         )
@@ -437,6 +486,43 @@ pub fn print_record(hub: &HubRecord) {
         ui::printable(&hub.verdict.ruleset_version),
         if hub.verdict.accepted_unverified { ", installed with --allow-unverified" } else { "" }
     );
+    match &hub.attestation {
+        Some(a) if a.status == "verified" => println!(
+            "signed:  verified when installed: {} (commit {}){}",
+            ui::printable(a.signer.as_deref().unwrap_or("?")),
+            ui::printable(a.commit.as_deref().unwrap_or("not stated")),
+            if a.provenance_verified { ", build provenance verified" } else { ", no build provenance" }
+        ),
+        Some(a) => println!("signed:  NOT verified ({})", ui::printable(a.reason.as_deref().unwrap_or("not checked"))),
+        None => println!("signed:  not checked locally (use --verify-attestation when installing)"),
+    }
+    if let Some(checker) = &hub.checker {
+        println!(
+            "checker: {} (ruleset {}): {}{}",
+            ui::printable(checker.version.as_deref().unwrap_or("?")),
+            ui::printable(checker.ruleset_version.as_deref().unwrap_or("?")),
+            ui::printable(checker.verdict.as_deref().unwrap_or("?")),
+            if checker.verified { ", from a signed statement" } else { ", as the Hub reported it" }
+        );
+    }
+    if let Some(commit) = &hub.source_commit {
+        println!("commit:  {}", ui::printable(commit));
+    }
+    if let Some(runtime) = &hub.runtime {
+        println!(
+            "brok:    {} installed it; the shard asks for {}",
+            ui::printable(&runtime.brok),
+            ui::printable(runtime.requires.as_deref().unwrap_or("any version"))
+        );
+    }
+    if let Some(local) = &hub.local_verdict {
+        println!(
+            "policy:  reproduced locally as `{}` (hub-policy {}){}",
+            ui::printable(&local.decision),
+            ui::printable(&local.ruleset_version),
+            if local.matches_hub { "" } else { ", NOT the Hub's decision" }
+        );
+    }
     println!(
         "sandbox: {} when installed (files {}, network {}, programs {}); {}",
         ui::printable(&hub.sandbox.status),

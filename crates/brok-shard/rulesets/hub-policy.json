@@ -1,0 +1,15 @@
+{
+  "id": "hub-policy",
+  "version": "1.0.0",
+  "description": "The installation policy of the Shard Hub as a public, versioned ruleset: a pure function of recorded evidence. The same evidence gives the same verdict in the Hub, in the CLI and on a laptop. A verdict says which published rules the evidence meets; it is not a claim that a package is safe.",
+  "minCheckerVersion": "0.1.0",
+  "tiers": {
+    "official": ["signed_artifact", "provenance_verified", "policy_passed"],
+    "community": ["valid_manifest", "immutable_digest", "analysis_passed", "analysis_matches_digest", "checker_current"]
+  },
+  "decisions": {
+    "allow": "The evidence meets every rule of the package tier.",
+    "warn": "Installable only with an explicit warning and a local policy that allows it: required evidence is missing.",
+    "deny": "Refused: the package or version is quarantined, suspended, delisted or blocked, or the evidence contradicts itself."
+  }
+}

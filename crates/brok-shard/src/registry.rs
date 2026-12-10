@@ -141,6 +141,82 @@ pub struct VerdictRecord {
     pub accepted_unverified: bool,
 }
 
+/// What was checked about the signature and provenance of the artifact, locally (ADR 0034). `status` is `verified`
+/// only when brok itself verified a Sigstore bundle against its pinned trust root; what the Hub says about signatures is
+/// never recorded as verified here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttestationRecord {
+    /// `verified`, `failed` (a bundle was given or found and did not verify; `reason` says why) or `not_checked`.
+    pub status: String,
+    /// Why it failed or was not checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The signer's identity (the workflow URL of the certificate).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer: Option<String>,
+    /// The OIDC issuer of the certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer: Option<String>,
+    /// `owner/repo` the certificate names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+    /// The commit the certificate names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    /// The predicate types that verified (SLSA provenance, the checker's predicate, an SBOM).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub predicate_types: Vec<String>,
+    /// Whether SLSA provenance verified and agreed with the certificate.
+    #[serde(default)]
+    pub provenance_verified: bool,
+    /// When the transparency log recorded the signature (Unix seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at: Option<i64>,
+    /// Which trust root it was verified against: `sigstore-public-good 2026-12-10`, or `file sha256:...`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub trusted_root: String,
+}
+
+/// What the checker said about the package, as far as brok knows it (from the Hub's evidence, or from a verified
+/// attestation of the checker's predicate, which is what `verified` says).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckerRecord {
+    /// Checker version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The ruleset version the report was judged against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ruleset_version: Option<String>,
+    /// `passed`, `failed`, `error` or `not_run`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<String>,
+    /// Whether this came from a signed predicate that brok verified (and whose tree digest equals the artifact's),
+    /// not only from the Hub's word.
+    #[serde(default)]
+    pub verified: bool,
+}
+
+/// What brok it was installed for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeRecord {
+    /// The `brok` range of the manifest, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires: Option<String>,
+    /// The version of brok that installed it (and found the range satisfied).
+    pub brok: String,
+}
+
+/// The install verdict as this brok reproduced it from the public ruleset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalVerdictRecord {
+    /// `allow`, `warn` or `deny`.
+    pub decision: String,
+    /// The ruleset version it was evaluated against.
+    pub ruleset_version: String,
+    /// Whether the Hub's decision was the same. A local `deny` the Hub did not give refuses the install.
+    pub matches_hub: bool,
+}
+
 /// What `shards.lock` records of a Hub install (lock version 2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HubRecord {
@@ -164,6 +240,21 @@ pub struct HubRecord {
     pub sandbox: SandboxRecord,
     /// The verdict that allowed the install.
     pub verdict: VerdictRecord,
+    /// The commit the version was built from, as the Hub resolved it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_commit: Option<String>,
+    /// What the checker said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checker: Option<CheckerRecord>,
+    /// What brok it needs and what brok installed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<RuntimeRecord>,
+    /// The local verification of the signature and provenance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attestation: Option<AttestationRecord>,
+    /// The verdict reproduced locally.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_verdict: Option<LocalVerdictRecord>,
 }
 
 impl LockEntry {

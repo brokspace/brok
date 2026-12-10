@@ -148,6 +148,9 @@ struct Version {
     decision: &'static str,
     package_moderation: &'static str,
     version_moderation: &'static str,
+    /// The checker verdict the Hub recorded.
+    evidence: &'static str,
+    official: bool,
 }
 
 impl Version {
@@ -159,6 +162,8 @@ impl Version {
             decision: "allow",
             package_moderation: "active",
             version_moderation: "active",
+            evidence: "passed",
+            official: false,
         }
     }
 }
@@ -185,13 +190,13 @@ async fn hub(versions: Vec<Version>) -> Mock {
         let listed = v.listed.clone().unwrap_or_else(|| digest(&v.artifact));
         let body = json!({
             "namespace": "acme", "name": "demo-shard", "version": v.number, "digest": listed,
-            "packageModeration": v.package_moderation, "versionModeration": v.version_moderation,
+            "commitSha": "0123456789abcdef0123456789abcdef01234567", "official": v.official, "packageModeration": v.package_moderation, "versionModeration": v.version_moderation,
             "sources": [{
                 "provider": "github_releases", "externalId": "acme/demo-shard",
                 "ref": format!("{}/artifact/{}", url_slot.lock().unwrap(), v.number),
                 "digest": listed, "platform": null, "someFutureField": 1
             }],
-            "evidence": { "verdict": "passed", "checkerVersion": "0.1.0", "rulesetVersion": "1.0.0", "signatureVerified": false, "provenanceVerified": false },
+            "evidence": { "verdict": v.evidence, "analyzedDigest": listed, "checkerVersion": "0.1.0", "rulesetVersion": "1.0.0", "signatureVerified": false, "provenanceVerified": false, "policyPassed": true },
             "policy": {
                 "ruleset": { "id": "hub-policy", "version": "1.0.0" },
                 "decision": v.decision, "tier": "community",
@@ -699,4 +704,100 @@ async fn the_hub_client_reports_errors_and_sends_the_token_only_to_publish() {
     assert!(err.contains("rate_limited") && err.contains("slow down") && err.contains("request abc"), "{err}");
     let down = Hub::with_token("http://127.0.0.1:1/api/v1", None).unwrap();
     assert!(down.package("acme", "x").await.unwrap_err().to_string().contains("cannot use the Hub"));
+}
+
+#[tokio::test]
+async fn the_lock_records_commit_runtime_and_the_verdict_reproduced_locally() {
+    let mock = hub(vec![Version::new("1.0.0", package("demo-shard", "1.0.0", json!({ "brok": ">=0.1.0" })))]).await;
+    let (_ws, registry) = workspace();
+    let done = install_from_hub(
+        &registry,
+        &client(&mock),
+        &coordinate("acme/demo-shard"),
+        HubInstallOptions::default(),
+        &AutoApprove,
+        QUIET,
+    )
+    .await
+    .unwrap();
+    let record = done.outcome.shard.lock.as_ref().unwrap().hub.as_ref().unwrap();
+    assert_eq!(record.source_commit.as_deref(), Some("0123456789abcdef0123456789abcdef01234567"));
+    let runtime = record.runtime.as_ref().unwrap();
+    assert_eq!(runtime.requires.as_deref(), Some(">=0.1.0"));
+    assert_eq!(runtime.brok, env!("CARGO_PKG_VERSION"));
+    let local = record.local_verdict.as_ref().unwrap();
+    assert_eq!((local.decision.as_str(), local.matches_hub), ("allow", true));
+    // The Hub's word about the checker is recorded as the Hub's word, and nothing was verified locally unasked.
+    assert!(!record.checker.as_ref().unwrap().verified);
+    assert!(record.attestation.is_none());
+    assert!(mock.requests("/").iter().all(|r| !r.target.contains("attestations")));
+}
+
+#[tokio::test]
+async fn a_verdict_the_public_ruleset_denies_is_refused_although_the_hub_says_allow() {
+    // An official package needs a verified signature; this Hub says `allow` without one.
+    let mut version = Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})));
+    version.official = true;
+    let mock = hub(vec![version]).await;
+    let (ws, registry) = workspace();
+    let err = install_from_hub(
+        &registry,
+        &client(&mock),
+        &coordinate("acme/demo-shard"),
+        HubInstallOptions { allow_unverified: true, ..Default::default() },
+        &AutoApprove,
+        QUIET,
+    )
+    .await
+    .unwrap_err();
+    let text = format!("{err:#}");
+    assert!(text.contains("says `deny`") && text.contains("missing_signature"), "{text}");
+    assert!(registry.list().unwrap().is_empty());
+    assert!(!WorkspacePaths::new(ws.path()).shards.join("demo-shard").exists());
+}
+
+#[tokio::test]
+async fn a_required_attestation_that_does_not_verify_installs_nothing() {
+    let mock = hub(vec![Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})))]).await;
+    let (_ws, registry) = workspace();
+    let bundle = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/brok-v0.26.0-linux-x86_64.sigstore.json");
+    let options = HubInstallOptions {
+        attest: brok_shard::attestation::AttestOptions {
+            bundle: Some(bundle),
+            require: true,
+            repository: Some("brokspace/brok".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let err = install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &AutoApprove, QUIET)
+        .await
+        .unwrap_err();
+    assert!(format!("{err:#}").contains("nothing was installed"), "{err:#}");
+    assert!(registry.list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_attestation_that_is_not_required_is_recorded_as_not_verified() {
+    let mock = hub(vec![Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})))]).await;
+    let (_ws, registry) = workspace();
+    let bundle = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/brok-v0.26.0-linux-x86_64.sigstore.json");
+    let options = HubInstallOptions {
+        attest: brok_shard::attestation::AttestOptions {
+            bundle: Some(bundle),
+            repository: Some("brokspace/brok".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let done =
+        install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &AutoApprove, QUIET)
+            .await
+            .unwrap();
+    let a = done.outcome.shard.lock.as_ref().unwrap().hub.as_ref().unwrap().attestation.as_ref().unwrap();
+    assert_eq!(a.status, "failed");
+    assert!(a.reason.as_deref().unwrap().contains("not about this artifact"), "{a:?}");
+    assert!(a.signer.is_none());
 }

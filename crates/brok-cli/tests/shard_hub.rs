@@ -110,7 +110,7 @@ fn hub(decision: &'static str, version_moderation: &'static str) -> Hub {
                         "namespace": "acme", "name": "demo-shard", "version": "1.0.0", "digest": digest,
                         "packageModeration": "active", "versionModeration": version_moderation,
                         "sources": [{ "provider": "github_releases", "externalId": "acme/demo-shard", "ref": format!("{base}/artifact"), "digest": digest }],
-                        "evidence": { "verdict": "passed", "checkerVersion": "0.1.0", "rulesetVersion": "1.0.0", "signatureVerified": false, "provenanceVerified": false },
+                        "evidence": { "verdict": "passed", "analyzedDigest": digest, "policyPassed": true, "checkerVersion": "0.1.0", "rulesetVersion": "1.0.0", "signatureVerified": false, "provenanceVerified": false },
                         "policy": { "ruleset": { "id": "hub-policy", "version": "1.0.0" }, "decision": decision, "tier": "community",
                             "reasons": if decision == "allow" { json!([]) } else { json!([{ "code": "no_analysis", "severity": "warn", "message": "No analysis." }]) } },
                         "installCommand": "brok shard install acme/demo-shard"
@@ -257,6 +257,10 @@ fn hub_flags_do_not_apply_to_other_sources() {
     let dir = workspace();
     std::fs::create_dir_all(dir.path().join("local")).unwrap();
     let out = brok(dir.path()).args(["shard", "install", "./local", "--allow-build", "--yes"]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).1.contains("packages of the Shard Hub"), "{:?}", text(&out));
+    let out =
+        brok(dir.path()).args(["shard", "install", "./local", "--require-attestation", "--yes"]).output().unwrap();
     assert!(!out.status.success());
     assert!(text(&out).1.contains("packages of the Shard Hub"), "{:?}", text(&out));
 }
