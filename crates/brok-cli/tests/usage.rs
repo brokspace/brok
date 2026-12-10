@@ -103,3 +103,29 @@ fn the_text_output_and_bad_arguments() {
     assert!(!setup.brok(&["usage", "--since", "yesterday"]).status.success());
     assert!(!setup.brok(&["usage", "--utc-offset", "99999"]).status.success());
 }
+
+#[test]
+fn shard_metrics_reads_the_runs_the_supervisor_recorded_and_says_when_there_are_none() {
+    let setup = Setup::new();
+    let out = setup.brok(&["shard", "metrics"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("No shard runs recorded"));
+
+    setup.record(&[
+        r#"{"at":"NOW","kind":"shard-run","ms":3000,"shard":"demo","version":"1.0.0","outcome":"crashed","exit_code":1,"restart":0,"peak_rss_kb":2048,"cpu_ms":250,"peak_threads":2,"samples":1}"#,
+        r#"{"at":"NOW","kind":"shard-run","ms":50,"shard":"quick","version":"1.0.0","outcome":"exited","exit_code":0,"restart":0}"#,
+    ]);
+    let out = setup.brok(&["shard", "metrics", "--json"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let parsed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(parsed["schema"], 1);
+    let shards = parsed["shards"].as_array().unwrap();
+    let demo = shards.iter().find(|s| s["shard"] == "demo").unwrap();
+    assert_eq!((demo["crashed"].as_u64(), demo["peak_rss_kb"].as_u64()), (Some(1), Some(2048)));
+    // Never measured is null, not zero.
+    let quick = shards.iter().find(|s| s["shard"] == "quick").unwrap();
+    assert!(quick["peak_rss_kb"].is_null() && quick["cpu_ms"].is_null());
+    let text = setup.brok(&["shard", "metrics"]);
+    let text = String::from_utf8_lossy(&text.stdout);
+    assert!(text.contains("1 crashed") && text.contains("not measured"), "{text}");
+}

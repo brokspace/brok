@@ -104,6 +104,15 @@ pub enum Command {
         #[arg(long)]
         accept_permission_changes: bool,
     },
+    /// What shards used while `brok run` supervised them (from the local metrics; nothing leaves the machine).
+    Metrics {
+        /// How many days back.
+        #[arg(long, default_value_t = 7)]
+        days: u32,
+        /// Print the numbers as JSON (schema 1).
+        #[arg(long)]
+        json: bool,
+    },
     /// Check installed shards against `shards.lock`: files, permissions and, with `--online`, the Hub's current verdict.
     Verify {
         /// Shard name (default: every installed shard).
@@ -258,6 +267,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         Command::Verify { name, online, json, hub } => {
             shard_hub::verify(&registry, &hub, name.as_deref(), online, json).await?;
         }
+        Command::Metrics { days, json } => super::shard_metrics::run(&workspace, days, json)?,
         Command::Search { .. } | Command::Publish { .. } => unreachable!("handled above"),
         Command::List => {
             let shards = registry.list()?;

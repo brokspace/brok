@@ -23,6 +23,7 @@ use crate::launch::Launch;
 use crate::os_sandbox::{self, Setup, Status};
 use crate::registry::InstalledShard;
 use crate::sandbox::SandboxEnv;
+use crate::usage;
 
 const MAX_CRASHES: usize = 5;
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
@@ -45,6 +46,8 @@ pub struct LaunchSpec {
     /// Enforce the shard's permissions with the operating system. `None`: not
     /// at all, as before.
     pub sandbox: Option<Setup>,
+    /// Where the `shard-run` events go (`Recorder::off()`: nowhere).
+    pub metrics: brok_core::metrics::Recorder,
 }
 
 /// What a started shard was given: names only, never values.
@@ -93,6 +96,7 @@ pub async fn supervise(mut spec: LaunchSpec, shutdown: CancellationToken) {
         }
     };
     let mut crashes: VecDeque<Instant> = VecDeque::new();
+    let mut restart = 0u32;
 
     loop {
         let mut command = Command::new(&launch.program);
@@ -127,23 +131,43 @@ pub async fn supervise(mut spec: LaunchSpec, shutdown: CancellationToken) {
             tokio::spawn(forward(name.clone(), stderr, log_path));
         }
 
-        let status: std::io::Result<ExitStatus> = tokio::select! {
-            status = child.wait() => status,
-            () = shutdown.cancelled() => {
-                match tokio::time::timeout(GRACE_PERIOD, child.wait()).await {
-                    Ok(_) => {
-                        tracing::info!(shard = %name, "shard stopped");
-                        spec.activity.record("stopped", &name, json!({}));
-                    }
-                    Err(_) => {
-                        tracing::warn!(shard = %name, "shard did not exit in time; killing it");
-                        spec.activity.record("killed", &name, json!({ "reason": "did not stop in time" }));
-                        let _ = child.kill().await;
+        let began = Instant::now();
+        let mut peaks = usage::Peaks::default();
+        let pid = child.id();
+        let mut ticker = tokio::time::interval(usage::INTERVAL);
+        let status: std::io::Result<ExitStatus> = loop {
+            tokio::select! {
+                status = child.wait() => break status,
+                _ = ticker.tick(), if spec.metrics.is_on() => {
+                    if let Some(sample) = pid.and_then(usage::sample) {
+                        peaks.add(sample);
                     }
                 }
-                return;
+                () = shutdown.cancelled() => {
+                    let outcome = match tokio::time::timeout(GRACE_PERIOD, child.wait()).await {
+                        Ok(_) => {
+                            tracing::info!(shard = %name, "shard stopped");
+                            spec.activity.record("stopped", &name, json!({}));
+                            usage::Outcome::Stopped
+                        }
+                        Err(_) => {
+                            tracing::warn!(shard = %name, "shard did not exit in time; killing it");
+                            spec.activity.record("killed", &name, json!({ "reason": "did not stop in time" }));
+                            let _ = child.kill().await;
+                            usage::Outcome::Killed
+                        }
+                    };
+                    record_run(&spec, outcome, None, restart, began, &peaks);
+                    return;
+                }
             }
         };
+        let outcome = match &status {
+            Ok(s) if s.success() => usage::Outcome::Exited,
+            _ => usage::Outcome::Crashed,
+        };
+        record_run(&spec, outcome, status.as_ref().ok().and_then(ExitStatus::code), restart, began, &peaks);
+        restart += 1;
 
         if let Ok(status) = &status {
             spec.activity.record("exited", &name, json!({ "code": status.code(), "success": status.success() }));
@@ -187,6 +211,23 @@ pub async fn supervise(mut spec: LaunchSpec, shutdown: CancellationToken) {
             () = shutdown.cancelled() => return,
         }
     }
+}
+
+/// One `shard-run` metrics event: names and numbers, never output (see [`usage`]).
+fn record_run(
+    spec: &LaunchSpec,
+    outcome: usage::Outcome,
+    code: Option<i32>,
+    restart: u32,
+    began: Instant,
+    peaks: &usage::Peaks,
+) {
+    let manifest = &spec.shard.manifest;
+    spec.metrics.record(
+        "shard-run",
+        Some(began.elapsed()),
+        usage::event(&manifest.name, &manifest.version.to_string(), outcome, code, restart, peaks),
+    );
 }
 
 /// Decides how the shard starts: wrapped in its sandbox, as it is, or not at

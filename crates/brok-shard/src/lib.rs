@@ -9,7 +9,8 @@
 //! - [`manifest`]: `shard.json` with the secrets and the `runtime` a shard declares;
 //! - [`sandbox`]: the scrubbed environment shards run in;
 //! - [`os_sandbox`]: what the operating system enforces of a shard's permissions (Landlock);
-//! - [`supervisor`]: process lifecycle for `brok run`.
+//! - [`supervisor`]: process lifecycle for `brok run`;
+//! - [`usage`]: what a shard process uses, recorded locally as `shard-run` metrics events.
 
 #![warn(missing_docs)]
 
@@ -25,6 +26,7 @@ pub mod registry;
 pub mod sandbox;
 pub mod supervisor;
 pub mod treehash;
+pub mod usage;
 
 pub use install::{AutoApprove, Consent, InstallMethod, InstallOptions, InstallOutcome, InstallSource, install};
 pub use registry::{InstalledShard, LockEntry, Registry, ShardSource};

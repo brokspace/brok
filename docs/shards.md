@@ -374,6 +374,25 @@ permissions unless the [OS sandbox](#os-sandbox-linux) is on, and even then it l
 (the kernel does not tell brok), so it cannot know. It is a
 debugging aid, not tamper-evident proof: anything running as you can change it.
 
+## What a shard uses (`brok shard metrics`)
+
+While `brok run` supervises a shard it records one `shard-run` event per run in the local [metrics](troubleshooting.md):
+the shard's name and version, how the run ended (`exited`, `crashed`, `stopped`, `killed`), the exit code, which restart it
+was, the run time and, **on Linux**, its peak resident memory, CPU time and threads, read from `/proc` every 5 seconds (so
+they are a lower bound). On macOS and Windows those numbers are absent, shown as `not measured`, never as zero. An event
+holds names and numbers only: never what the shard printed, a message, a file, a path, a prompt or a variable. Nothing
+leaves the machine, `metrics.enabled: false` records nothing, and `brok stats` is unchanged.
+
+```sh
+brok shard metrics              # the last 7 days, per shard
+brok shard metrics --days 30 --json
+```
+
+Already in the supervisor: graceful shutdown with a 3 second grace period before a kill, restart with exponential backoff
+(at most 5 crashes a minute, then it gives up), the shard's output captured to `logs/<name>.log`, and the
+[activity log](#activity-log-debugging). Not done yet: heartbeat checks, event-bus counters, trace context, resource
+limits and OpenTelemetry/OTLP export ([ADR 0035](adr/0035-local-first-shard-run-metrics.md)).
+
 ## Secrets
 
 A shard asks for secrets of the local store by name:

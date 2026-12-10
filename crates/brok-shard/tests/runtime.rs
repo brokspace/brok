@@ -221,6 +221,10 @@ async fn run_shard(runtime: &str, path: OsString) -> (tempfile::TempDir, Install
         log_dir,
         activity: ActivityLog::off(),
         sandbox: None,
+        metrics: brok_core::metrics::Recorder::new(
+            &brok_core::WorkspacePaths::new(ws.path()),
+            &brok_core::config::MetricsConfig::default(),
+        ),
     };
     let done = tokio::time::timeout(Duration::from_secs(60), supervise(spec, CancellationToken::new())).await;
     assert!(done.is_ok(), "the shard was not given up on");
@@ -237,6 +241,22 @@ async fn runs_through_the_runtime() {
     let cwd: PathBuf = lines[3].strip_prefix("cwd:").unwrap().into();
     assert_eq!(cwd.canonicalize().unwrap(), ws.path().canonicalize().unwrap(), "{ran}");
     assert_eq!(lines[4], "shard:demo-shard", "{ran}");
+
+    // One `shard-run` event was recorded locally: names and numbers, nothing the shard printed or was given.
+    let events = brok_core::metrics::load(&brok_core::WorkspacePaths::new(ws.path()), 1);
+    let runs: Vec<_> = events.iter().filter(|e| e.kind == "shard-run").collect();
+    assert_eq!(runs.len(), 1, "{events:?}");
+    let run = runs[0];
+    assert_eq!(
+        (run.text("shard"), run.text("outcome"), run.number("restart")),
+        (Some("demo-shard"), Some("exited"), Some(0.0))
+    );
+    assert_eq!(run.number("exit_code"), Some(0.0));
+    assert!(run.ms.is_some());
+    for key in run.data.keys() {
+        assert!(brok_shard::usage::EVENT_FIELDS.contains(&key.as_str()), "{key} is not a listed field");
+    }
+    assert!(!serde_json::to_string(run).unwrap().contains("a script"));
 }
 
 async fn a_missing_runtime_is_reported() {
