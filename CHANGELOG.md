@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The pull request template asks for `Closes #<issue-number>` and for an approved issue (`ready-for-agent`, `ready-for-human`, `help wanted` or `good first issue`) within [SCOPE.md](https://github.com/brokspace/brok/blob/main/SCOPE.md); see [Pull requests start with an issue](https://github.com/brokspace/.github/blob/main/CONTRIBUTING.md#pull-requests-start-with-an-issue).
 - The Obsidian guide describes what exists for a vault on another machine (the brok-obsidian shard mirrors it, read only, and why brok has no live remote source: [ADR 0016](docs/adr/0016-remote-obsidian-vaults-by-mirroring.md)) and for searching from inside Obsidian (a desktop plugin that runs `brok search --json`, not released yet), and no longer lists them as not supported ([#104](https://github.com/brokspace/brok/issues/104), [#105](https://github.com/brokspace/brok/issues/105)).
 - The template written by `brok init` no longer writes `embeddings.batch_size: 1` (it is the default, and an explicit value now overrides the profile); existing files keep theirs. A brok older than this version refuses a `brok.yml` that has a `runtime` section or the new keys, `runtime.shard_sandbox` and `shards.<name>.sandbox` included.
 - The guide to shards in other languages names the thin SDKs: the TypeScript SDK `@brokspace/sdk` is on npm, and the Python and Java ones are not yet on PyPI and Maven Central (install them from the `brok-sdk` repository).
