@@ -150,6 +150,7 @@ struct Version {
     version_moderation: &'static str,
     /// The checker verdict the Hub recorded.
     evidence: &'static str,
+    official: bool,
 }
 
 impl Version {
@@ -162,6 +163,7 @@ impl Version {
             package_moderation: "active",
             version_moderation: "active",
             evidence: "passed",
+            official: false,
         }
     }
 }
@@ -188,7 +190,7 @@ async fn hub(versions: Vec<Version>) -> Mock {
         let listed = v.listed.clone().unwrap_or_else(|| digest(&v.artifact));
         let body = json!({
             "namespace": "acme", "name": "demo-shard", "version": v.number, "digest": listed,
-            "commitSha": "0123456789abcdef0123456789abcdef01234567", "packageModeration": v.package_moderation, "versionModeration": v.version_moderation,
+            "commitSha": "0123456789abcdef0123456789abcdef01234567", "official": v.official, "packageModeration": v.package_moderation, "versionModeration": v.version_moderation,
             "sources": [{
                 "provider": "github_releases", "externalId": "acme/demo-shard",
                 "ref": format!("{}/artifact/{}", url_slot.lock().unwrap(), v.number),
@@ -733,8 +735,9 @@ async fn the_lock_records_commit_runtime_and_the_verdict_reproduced_locally() {
 
 #[tokio::test]
 async fn a_verdict_the_public_ruleset_denies_is_refused_although_the_hub_says_allow() {
+    // An official package needs a verified signature; this Hub says `allow` without one.
     let mut version = Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})));
-    version.evidence = "failed";
+    version.official = true;
     let mock = hub(vec![version]).await;
     let (ws, registry) = workspace();
     let err = install_from_hub(
@@ -748,7 +751,7 @@ async fn a_verdict_the_public_ruleset_denies_is_refused_although_the_hub_says_al
     .await
     .unwrap_err();
     let text = format!("{err:#}");
-    assert!(text.contains("says `deny`") && text.contains("analysis_failed"), "{text}");
+    assert!(text.contains("says `deny`") && text.contains("missing_signature"), "{text}");
     assert!(registry.list().unwrap().is_empty());
     assert!(!WorkspacePaths::new(ws.path()).shards.join("demo-shard").exists());
 }
@@ -795,6 +798,6 @@ async fn an_attestation_that_is_not_required_is_recorded_as_not_verified() {
             .unwrap();
     let a = done.outcome.shard.lock.as_ref().unwrap().hub.as_ref().unwrap().attestation.as_ref().unwrap();
     assert_eq!(a.status, "failed");
-    assert!(a.reason.as_deref().unwrap().contains("digest"), "{a:?}");
+    assert!(a.reason.as_deref().unwrap().contains("not about this artifact"), "{a:?}");
     assert!(a.signer.is_none());
 }
