@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-11
+
 ### Added
 
 - When brok-agent found context and had to leave all of it out because the prompt window was full (long system prompt, skill, question or history with `context.max_input_tokens` set), brok now says so: `brok ask` prints a line on stderr, the `done` event of `--json` has `context_dropped` (numbers only), the `answer` metrics event records it, `brok usage` counts the answers without context and the tokens left out (`totals.context_dropped`, only present when it happened), and `brok status` shows it for the last 7 days (also `context_dropped` in `--json`, only when it applies). Nothing changes for an agent that does not send it. See [troubleshooting](docs/troubleshooting.md#metrics) ([#548](https://github.com/brokspace/brok/issues/548), brokspace/brok-agent#165).
@@ -39,6 +41,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 - `brok setup sync` no longer says the sync engine is on the roadmap.
 - The guide to shards in other languages names the thin SDKs: the TypeScript SDK `@brokspace/sdk` is on npm, and the Python and Java ones are not yet on PyPI and Maven Central (install them from the `brok-sdk` repository).
 - CI: the `Issue first` check (`issue / check`, not required) and its report. A pull request from a fork without a linked, approved issue fails the check, gets the `needs-issue` label and one comment; bots, release automation and maintainers are not checked ([brokspace/.github#41](https://github.com/brokspace/.github/issues/41)).
+
 ## [0.26.0] - 2026-12-10
 
 ### Added
