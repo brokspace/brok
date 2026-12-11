@@ -89,7 +89,7 @@ In short:
    repository). Credential files are never sent (as today). Masking secrets in the diff before it is sent
    is new work for #172.
 9. **Platforms, licence and releases are brok's**: Linux, macOS (Intel included: review needs no
-   embeddings) and Windows; `MIT OR Apache-2.0`; released with brok through Promote, no separate package.
+   embeddings) and Windows; `MIT`; released with brok through Promote, no separate package.
 
 ## Sequence
 

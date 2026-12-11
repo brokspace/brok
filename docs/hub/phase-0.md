@@ -34,6 +34,8 @@ Smallest set first ([0013](../adr/0013-open-core-and-repository-boundaries.md)):
 
 Rust and publishing manifests all say `MIT OR Apache-2.0`, with `LICENSE-MIT` and `LICENSE-APACHE` present. Mismatches found; published terms are not changed here.
 
+> Update 2026-12-11: `brok`, `brok-agent`, `brok-api-watch`, `brok-shard-check`, `brok-sdk` and `website` are now `MIT` only, with a single `LICENSE`. The audit below is the state of 2026-11-22.
+
 | Repository | Declared | Files | GitHub detects | Note |
 |---|---|---|---|---|
 | `brok`, `brok-sdk`, `brok-agent`, `brok-shard-template`, `website` | `MIT OR Apache-2.0` (website: no manifest field) | both license files | `apache-2.0` | GitHub shows one license for a dual-licensed repository; expected. `website` lacks a declared license field |

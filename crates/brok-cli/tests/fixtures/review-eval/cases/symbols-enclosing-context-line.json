@@ -11,7 +11,7 @@
  "refs": [
   "#170"
  ],
- "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "provenance": "synthetic: written for this corpus, MIT like the repository",
  "base": {
   "crates/geo/src/lib.rs": [
    "pub fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {",

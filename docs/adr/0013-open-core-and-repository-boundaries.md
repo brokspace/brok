@@ -15,7 +15,7 @@ Enterprise modules consume **stable public contracts** (the SDK, the provider co
 
 Repositories are created when ownership, cadence or lifecycle demands it, smallest set first: start `shard-hub` and `brok-shard-check` as public repositories (different release cadences, own CI and secrets); keep the GitHub Action as a directory of `brok-shard-check` until it needs its own versioned releases; create the private repositories only when the first enterprise or operations code exists.
 
-Licensing stays `MIT OR Apache-2.0` for Rust code and for the new public repositories unless a maintainer and legal review decide otherwise. The Brokspace name and logo are governed by a separate policy, so a fork may use the code but not impersonate an official publisher.
+Licensing stays `MIT OR Apache-2.0` for Rust code and for the new public repositories unless a maintainer and legal review decide otherwise. Update 2026-12-11: the maintainer decided on `MIT` only for `brok`, `brok-agent`, `brok-api-watch`, `brok-shard-check`, `brok-sdk` and `website` (releases up to v0.26.0 of `brok` remain available under `MIT OR Apache-2.0`). The Brokspace name and logo are governed by a separate policy, so a fork may use the code but not impersonate an official publisher.
 
 This is technical guidance, not legal advice.
 

@@ -55,7 +55,7 @@ fn manifest() -> String {
         "name": "brok-agent",
         "version": "0.0.1",
         "description": "A stub agent for brok's tests",
-        "license": "MIT OR Apache-2.0",
+        "license": "MIT",
         "entrypoint": "bin/brok-agent",
         "runtime": "native",
         "args": ["--stub-agent"],

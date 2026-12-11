@@ -127,7 +127,7 @@ that is removed from the corpus is hidden, not fixed.
  "languages": ["python"],
  "tags": ["secrets", "positive"],
  "refs": [],
- "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "provenance": "synthetic: written for this corpus, MIT like the repository",
  "base": {"app/settings.py": ["DEBUG = False", "REGION = \"eu-west-1\""]},
  "head": {"app/settings.py": ["DEBUG = False", "REGION = \"eu-west-1\"", "AWS_ACCESS_KEY_ID = \"{{fake:aws-access-key-id}}\""]},
  "expect": {
@@ -176,7 +176,7 @@ value except the key's header and footer must never appear in the report. Plain 
 
 ### Licensing and provenance
 
-Every case is synthetic, written for this corpus, and under the repository's licence (`MIT OR Apache-2.0`);
+Every case is synthetic, written for this corpus, and under the repository's licence (`MIT`);
 each says so in `provenance`. No code is copied from other projects; a case that adapts one must name it and its
 licence in `provenance`, and only permissive licences compatible with the repository's are accepted.
 
