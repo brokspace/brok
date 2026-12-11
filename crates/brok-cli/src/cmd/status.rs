@@ -71,6 +71,16 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         );
     }
     println!("  sync:        {:?}", config.sync.backend);
+    let (lost, tokens) = super::usage::context_dropped(&brok_core::metrics::load(workspace.paths(), 7));
+    if lost > 0 {
+        println!(
+            "  context:     {}",
+            style(format!(
+                "{lost} answer(s) in the last 7 days had no workspace context ({tokens} tokens left out): the prompt window was full (`brok usage`)"
+            ))
+            .yellow()
+        );
+    }
 
     println!();
     ui::header("Index");
@@ -288,6 +298,11 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
     }
     if config.debug.shard_log {
         status["shard_log"] = json!(true);
+    }
+    // Present only when it happened, so the output of every other workspace is unchanged.
+    let (lost, tokens) = super::usage::context_dropped(&brok_core::metrics::load(workspace.paths(), 7));
+    if lost > 0 {
+        status["context_dropped"] = json!({ "days": 7, "answers": lost, "tokens": tokens });
     }
     if let Some(first) = config.llm.fallback.first() {
         status["llm"]["fallback"] = json!(first);

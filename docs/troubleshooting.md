@@ -82,6 +82,13 @@ answer from an agent CLI, or from a provider that reports none, counts as an ans
 tokens, so `brok usage` says "tokens not reported" for it instead of a zero. brok knows no prices
 and shows no cost.
 
+An answer can lose its workspace context: with `context.max_input_tokens` set, a long system prompt, skill, question or history can
+leave no room for the code the index found, and the agent sends none. That used to be silent. Now `brok ask` prints a line on
+stderr, the `done` event of `--json` has `context_dropped`, the answer is recorded with the tokens left out, `brok usage` shows how
+many answers had no context, and `brok status` says so for the last 7 days. The agent logs the same as a `context_dropped` warning
+(`brok logs`). Counts only. The cure is a larger `context.max_input_tokens`, a shorter skill or history, or fewer reserved
+output tokens.
+
 Queries, answers and file contents are never recorded. `brok run` adds a `shard-run` event per run of a shard (name, outcome, run time, and on Linux peak memory and CPU), shown by `brok shard metrics` ([shards.md](shards.md#what-a-shard-uses-brok-shard-metrics)). Turn metrics off with
 `brok config set metrics.enabled false`; months older than
 `metrics.retention_days` (90) are deleted when brok starts.
