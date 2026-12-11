@@ -42,3 +42,4 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0035](0035-local-first-shard-run-metrics.md) | Local first metrics of shard runs (memory, CPU, outcome), before any export | Accepted |
 | [0036](0036-enterprise-boundary-contracts-and-deprecation.md) | Enterprise boundary: a list of public contracts, a deprecation policy and a sample consumer | Accepted |
 | [0037](0037-macos-and-windows-stay-unsupported-for-now.md) | macOS and Windows: no shard sandbox yet, and what a future one must prove | Accepted |
+| [0039](0039-opt-in-otlp-export-without-the-opentelemetry-sdk.md) | Opt-in OTLP export of the supervisor, written on `reqwest`, without the OpenTelemetry SDK | Accepted |

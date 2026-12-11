@@ -614,6 +614,60 @@
       ],
       "description": "`llm.fallback` as written: one provider name, or the names in order."
     },
+    "OtlpConfig": {
+      "additionalProperties": false,
+      "description": "`runtime.telemetry.otlp:`. Needs `enabled: true` and an `endpoint`; with either missing nothing is exported.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Export to `endpoint` while `brok run` is running. Default off.",
+          "type": "boolean"
+        },
+        "endpoint": {
+          "default": "",
+          "description": "Base URL of an OTLP/HTTP collector, such as `http://localhost:4318` (`/v1/metrics` and `/v1/traces` are added).\n`https` is required unless the host is this machine. No user name, password, query or fragment.",
+          "type": "string"
+        },
+        "headers_env": {
+          "default": "",
+          "description": "Name of an environment variable that holds request headers as `name=value,name2=value2` (as\n`OTEL_EXPORTER_OTLP_HEADERS` does), for a token. The values are never written to `brok.yml`, logs or reports.",
+          "type": "string"
+        },
+        "interval_seconds": {
+          "default": 60,
+          "description": "Seconds between exports, 10 to 3600.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "signals": {
+          "default": [
+            "metrics"
+          ],
+          "description": "What is exported: `metrics`, `traces` or both. Anything not listed is not sent.",
+          "items": {
+            "$ref": "#/$defs/OtlpSignal"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "OtlpSignal": {
+      "description": "What may be exported over OTLP.",
+      "oneOf": [
+        {
+          "const": "metrics",
+          "description": "Counters and gauges: heartbeat, event bus counters, shard runs, memory and CPU.",
+          "type": "string"
+        },
+        {
+          "const": "traces",
+          "description": "One span per shard run, whose trace context the shard is given in `TRACEPARENT`.",
+          "type": "string"
+        }
+      ]
+    },
     "ProviderKind": {
       "description": "How brok reaches a provider's model.",
       "oneOf": [
@@ -873,6 +927,10 @@
           "$ref": "#/$defs/ShardSandbox",
           "default": "off",
           "description": "`off` (default), `auto` or `strict`: whether the operating system\nenforces the file system and network permissions of shards (Landlock\non Linux). `shards.<name>.sandbox` overrides it for one shard."
+        },
+        "telemetry": {
+          "$ref": "#/$defs/TelemetryConfig",
+          "description": "Opt-in export of what the supervisor measures (brokspace/brok#96). Nothing is sent unless it is switched on."
         }
       },
       "type": "object"
@@ -1054,6 +1112,26 @@
             }
           ],
           "description": "Object storage settings (S3, R2, MinIO)."
+        }
+      },
+      "type": "object"
+    },
+    "TelemetryConfig": {
+      "additionalProperties": false,
+      "description": "`runtime.telemetry:` section.",
+      "properties": {
+        "otlp": {
+          "$ref": "#/$defs/OtlpConfig",
+          "default": {
+            "enabled": false,
+            "endpoint": "",
+            "headers_env": "",
+            "interval_seconds": 60,
+            "signals": [
+              "metrics"
+            ]
+          },
+          "description": "OpenTelemetry (OTLP over HTTP with JSON) export. Off by default."
         }
       },
       "type": "object"

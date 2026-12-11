@@ -407,8 +407,50 @@ brok shard metrics --days 30 --json
 
 Already in the supervisor: graceful shutdown with a 3 second grace period before a kill, restart with exponential backoff
 (at most 5 crashes a minute, then it gives up), the shard's output captured to `logs/<name>.log`, and the
-[activity log](#activity-log-debugging). Not done yet: heartbeat checks, event-bus counters, trace context, resource
-limits and OpenTelemetry/OTLP export ([ADR 0035](adr/0035-local-first-shard-run-metrics.md)).
+[activity log](#activity-log-debugging). Not done yet: resource limits ([ADR 0035](adr/0035-local-first-shard-run-metrics.md)).
+
+### Sending it to an OpenTelemetry collector (opt-in)
+
+Off by default, and nothing is sent until you switch it on in `brok.yml`:
+
+```yaml
+runtime:
+  telemetry:
+    otlp:
+      enabled: true
+      endpoint: http://localhost:4318      # a collector speaking OTLP over HTTP (JSON)
+      signals: [metrics, traces]           # default: [metrics]. What is not listed is not sent
+      interval_seconds: 60                 # 10 to 3600
+      headers_env: OTLP_HEADERS            # optional: a variable holding `authorization=Bearer ...`
+```
+
+While `brok run` is running, brok posts to `<endpoint>/v1/metrics` (and `/v1/traces`) every interval and once more when it
+stops. The endpoint must be `https`, unless it is this machine (`localhost`, `127.0.0.1`, `::1`); it may hold no user name,
+password or query, and redirects are not followed. A token goes in a variable named by `headers_env` (as
+`OTEL_EXPORTER_OTLP_HEADERS` does), never in `brok.yml`; its value is not logged or shown. A wrong setting, or a variable
+that is not set, is said at start and nothing is sent. A collector that is down costs a warning (once) and no more: brok
+tries again at the next interval and nothing is queued beyond 256 spans.
+
+What can leave, as a closed list (a test checks every word of the documents):
+
+| Metric | What it is |
+|---|---|
+| `brok.heartbeat`, `brok.uptime` | `1` every interval while brok is up (a gap is an outage), seconds since start |
+| `brok.shards.running` | shards running now |
+| `brok.bus.connections`, `brok.bus.published`, `brok.bus.delivered`, `brok.bus.dropped`, `brok.bus.denied` | the event bus counters since start: how many, never which event or what it said |
+| `brok.shard.runs` (`brok.shard`, `brok.shard.outcome`), `brok.shard.run_time` | runs by how they ended, and their time |
+| `brok.shard.cpu_time`, `brok.shard.peak_memory` | CPU and peak memory of the last run, **only where measured** (Linux) |
+| `brok.telemetry.spans_dropped` | spans lost because the collector was away |
+
+With `traces`, each run of a shard is one span `shard.run` (shard name and version, outcome, exit code, restart, and the
+numbers above). The resource is `service.name=brok` and the brok version: no machine name, user, path or workspace name.
+**Never exported**: what a shard prints, messages and events of the bus, prompts, files, paths, environment values and
+secrets. The shard's name and version are sent, so leave the export off if those are private.
+
+Trace context: while the export is on, each run of a shard is started with a W3C `TRACEPARENT` (`00-<trace>-<span>-01`)
+so that a shard that reads it can log it or make its own spans children of the run, and brok's own log lines and the
+`started` record of the activity log carry `trace_id`. With the export off the shard gets no such variable and the log
+lines are as before. Decision and reasons: [ADR 0039](adr/0039-opt-in-otlp-export-without-the-opentelemetry-sdk.md).
 
 ## Secrets
 

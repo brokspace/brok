@@ -23,6 +23,7 @@ use crate::launch::Launch;
 use crate::os_sandbox::{self, Setup, Status};
 use crate::registry::InstalledShard;
 use crate::sandbox::SandboxEnv;
+use crate::telemetry::Telemetry;
 use crate::usage;
 
 const MAX_CRASHES: usize = 5;
@@ -48,6 +49,9 @@ pub struct LaunchSpec {
     pub sandbox: Option<Setup>,
     /// Where the `shard-run` events go (`Recorder::off()`: nowhere).
     pub metrics: brok_core::metrics::Recorder,
+    /// The opt-in OTLP export (`runtime.telemetry.otlp`). `None`: nothing is collected, and the shard is given no
+    /// trace context.
+    pub telemetry: Option<Telemetry>,
 }
 
 /// What a started shard was given: names only, never values.
@@ -107,6 +111,12 @@ pub async fn supervise(mut spec: LaunchSpec, shutdown: CancellationToken) {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        // Only while the export is on: the shard gets a trace context, and the log lines carry its trace id.
+        let trace = spec.telemetry.as_ref().map(|t| t.run_started(&name));
+        if let Some(trace) = &trace {
+            spec.env.set("TRACEPARENT", trace.context().traceparent());
+        }
+        let trace_id = trace.as_ref().map(|t| t.context().trace_id().to_owned());
         spec.env.apply(&mut command);
         if let Some(confined) = &confined {
             command.env(os_sandbox::GUARD, &confined.report);
@@ -120,8 +130,12 @@ pub async fn supervise(mut spec: LaunchSpec, shutdown: CancellationToken) {
                 return;
             }
         };
-        tracing::info!(shard = %name, pid = child.id().unwrap_or_default(), "shard started");
-        spec.activity.record("started", &name, started(&spec, child.id(), &sandbox_status));
+        tracing::info!(shard = %name, pid = child.id().unwrap_or_default(), trace_id = trace_id.as_deref(), "shard started");
+        let mut start = started(&spec, child.id(), &sandbox_status);
+        if let Some(id) = &trace_id {
+            start["trace_id"] = json!(id);
+        }
+        spec.activity.record("started", &name, start);
 
         let log_path = spec.log_dir.join(format!("{name}.log"));
         if let Some(stdout) = child.stdout.take() {
@@ -138,7 +152,7 @@ pub async fn supervise(mut spec: LaunchSpec, shutdown: CancellationToken) {
         let status: std::io::Result<ExitStatus> = loop {
             tokio::select! {
                 status = child.wait() => break status,
-                _ = ticker.tick(), if spec.metrics.is_on() => {
+                _ = ticker.tick(), if spec.metrics.is_on() || spec.telemetry.is_some() => {
                     if let Some(sample) = pid.and_then(usage::sample) {
                         peaks.add(sample);
                     }
@@ -146,18 +160,18 @@ pub async fn supervise(mut spec: LaunchSpec, shutdown: CancellationToken) {
                 () = shutdown.cancelled() => {
                     let outcome = match tokio::time::timeout(GRACE_PERIOD, child.wait()).await {
                         Ok(_) => {
-                            tracing::info!(shard = %name, "shard stopped");
+                            tracing::info!(shard = %name, trace_id = trace_id.as_deref(), "shard stopped");
                             spec.activity.record("stopped", &name, json!({}));
                             usage::Outcome::Stopped
                         }
                         Err(_) => {
-                            tracing::warn!(shard = %name, "shard did not exit in time; killing it");
+                            tracing::warn!(shard = %name, trace_id = trace_id.as_deref(), "shard did not exit in time; killing it");
                             spec.activity.record("killed", &name, json!({ "reason": "did not stop in time" }));
                             let _ = child.kill().await;
                             usage::Outcome::Killed
                         }
                     };
-                    record_run(&spec, outcome, None, restart, began, &peaks);
+                    record_run(&spec, outcome, None, restart, began, &peaks, trace.as_ref());
                     return;
                 }
             }
@@ -166,7 +180,15 @@ pub async fn supervise(mut spec: LaunchSpec, shutdown: CancellationToken) {
             Ok(s) if s.success() => usage::Outcome::Exited,
             _ => usage::Outcome::Crashed,
         };
-        record_run(&spec, outcome, status.as_ref().ok().and_then(ExitStatus::code), restart, began, &peaks);
+        record_run(
+            &spec,
+            outcome,
+            status.as_ref().ok().and_then(ExitStatus::code),
+            restart,
+            began,
+            &peaks,
+            trace.as_ref(),
+        );
         restart += 1;
 
         if let Ok(status) = &status {
@@ -187,11 +209,11 @@ pub async fn supervise(mut spec: LaunchSpec, shutdown: CancellationToken) {
 
         match status {
             Ok(status) if status.success() => {
-                tracing::info!(shard = %name, "shard exited");
+                tracing::info!(shard = %name, trace_id = trace_id.as_deref(), "shard exited");
                 return;
             }
-            Ok(status) => tracing::warn!(shard = %name, %status, "shard crashed"),
-            Err(e) => tracing::warn!(shard = %name, error = %e, "lost track of shard"),
+            Ok(status) => tracing::warn!(shard = %name, trace_id = trace_id.as_deref(), %status, "shard crashed"),
+            Err(e) => tracing::warn!(shard = %name, trace_id = trace_id.as_deref(), error = %e, "lost track of shard"),
         }
 
         let now = Instant::now();
@@ -205,7 +227,7 @@ pub async fn supervise(mut spec: LaunchSpec, shutdown: CancellationToken) {
             return;
         }
         let backoff = Duration::from_secs(1 << (crashes.len() - 1)).min(MAX_BACKOFF);
-        tracing::info!(shard = %name, seconds = backoff.as_secs(), "restarting shard");
+        tracing::info!(shard = %name, trace_id = trace_id.as_deref(), seconds = backoff.as_secs(), "restarting shard");
         tokio::select! {
             () = tokio::time::sleep(backoff) => {}
             () = shutdown.cancelled() => return,
@@ -221,13 +243,14 @@ fn record_run(
     restart: u32,
     began: Instant,
     peaks: &usage::Peaks,
+    trace: Option<&crate::telemetry::RunTrace>,
 ) {
     let manifest = &spec.shard.manifest;
-    spec.metrics.record(
-        "shard-run",
-        Some(began.elapsed()),
-        usage::event(&manifest.name, &manifest.version.to_string(), outcome, code, restart, peaks),
-    );
+    let event = usage::event(&manifest.name, &manifest.version.to_string(), outcome, code, restart, peaks);
+    if let (Some(telemetry), Some(trace)) = (&spec.telemetry, trace) {
+        telemetry.run_ended(&manifest.name, trace, outcome, &event, began.elapsed());
+    }
+    spec.metrics.record("shard-run", Some(began.elapsed()), event);
 }
 
 /// Decides how the shard starts: wrapped in its sandbox, as it is, or not at

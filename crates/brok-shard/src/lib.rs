@@ -30,6 +30,7 @@ pub mod os_sandbox;
 pub mod registry;
 pub mod sandbox;
 pub mod supervisor;
+pub mod telemetry;
 pub mod treehash;
 pub mod usage;
 
