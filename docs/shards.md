@@ -69,7 +69,7 @@ shards:
 
 ## The Shard Hub
 
-`brok shard search`, `info`, `install`, `update`, `verify` and `publish` talk to the Shard Hub, an index of shards with
+`brok shard search`, `info`, `install`, `update`, `verify` and `publish` (and `brok hub`, below) talk to the Shard Hub, an index of shards with
 the evidence the Hub has about them. **The Hub service is not live yet**: the default address
 (`https://hub.brokspace.org/api/v1`) does not answer until it is, and `--hub <url>` or `BROK_HUB_URL` points brok at
 another one. Everything below is about the client; installing from a git repository or a folder works as before.
@@ -141,9 +141,42 @@ range the shard asks for and the version that installed it, the signature and pr
 verification (`not checked` when you did not ask) and the verdict brok reproduced. The lock is `version: 2` only while it holds such a record;
 older versions of brok refuse it instead of dropping the records ([ADR 0033](adr/0033-shard-hub-client-and-lock-version-2.md)).
 
-**Publishing** sends the Hub where your artifact is (`github:owner/repo` release, `npm:package`, `crates:name`, `pypi:name`, `maven:group:artifact` or `go:module`) and your manifest;
-the Hub resolves and checks the artifact itself. It needs an access token in `BROK_HUB_TOKEN` (read from the
-environment, never stored). `--dry-run` prints what would be sent and needs no token.
+**Publishing** needs you signed in ([below](#signing-in-brok-hub)). It sends the Hub where your artifact is (`github:owner/repo` release, `npm:package`, `crates:name`, `pypi:name`, `maven:group:artifact` or `go:module`) and your manifest;
+the Hub resolves and checks the artifact itself. The token needs the `publish` scope. `--dry-run` prints what would be
+sent and needs no token.
+
+### Signing in: `brok hub`
+
+An access token is how brok acts as you on the Hub. Create one on the Hub's **Access tokens** page (signed in with your
+browser: `<hub site>/dashboard/tokens`; `brok hub status` prints the address). A token has the scope `read` (see who you
+are) or `publish` (create packages and publish versions for the publishers you belong to, and read), and it always
+expires (30, 90 or 365 days). The Hub shows it once. You can revoke it on the same page and it stops working at once.
+
+```sh
+brok hub login                      # hidden prompt, then the Hub checks the token before anything is stored
+brok hub login --with-token < file  # one line from standard input, for scripts
+brok hub login --token-env MY_VAR   # from the environment variable MY_VAR
+brok hub whoami                     # account, publishers, token name, scopes, expiry
+brok hub status                     # which Hub, does it answer, versions, are you signed in
+brok hub logout                     # forget the stored token (revoke it on the Hub to end it)
+```
+
+- **The token is never an argument** (it would sit in your shell history and the process list): `brok hub login <token>`
+  is refused. It is never printed, logged or written to `brok.yml`.
+- **Where it is kept**: the OS keyring, or the encrypted file `brok secret` falls back to, in your user account (global,
+  not per workspace), one entry per Hub (`hub-token.<host>`). `brok secret list` shows the entry's name, never the value.
+- **Scripts and CI**: set `BROK_HUB_TOKEN`; it wins over a stored token. Use a token with only the scopes the job needs.
+- **Which Hub**: `--hub`, else `BROK_HUB_URL`, else `hub.url` in `brok.yml`, else the default. A Hub that comes from
+  `brok.yml` never receives `BROK_HUB_TOKEN`, so a repository cannot point your credential elsewhere; add `--hub <url>`
+  to mean it. A stored token goes only to the Hub it was stored for.
+- **Requests that carry a token follow no redirect**, and the Hub URL must be https (http only for this machine).
+- **`--json`** is on every command (`schema: 1`), and never contains the token.
+- **Exit codes**: `0` it worked; `1` it did not: not signed in, a token the Hub refuses (invalid, expired, revoked),
+  the Hub cannot be reached, or `brok hub status` found either of the last two. A usage error is `2`. Errors say what
+  happened and what to do ("create a new token on ... and run `brok hub login`"); without a network nothing changes and
+  installed shards keep working.
+
+Decision record: [ADR 0040](adr/0040-hub-access-tokens-in-the-keyring.md).
 
 ## `shard.json`
 

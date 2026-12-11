@@ -981,3 +981,78 @@ async fn github_release_assets_are_not_subject_to_the_publisher_rule() {
     .unwrap();
     assert!(done.outcome.shard.lock.unwrap().hub.unwrap().publisher.is_none());
 }
+
+/// A listener that counts connections and answers `answer(request)`.
+fn raw_server(answer: impl Fn(&str) -> String + Send + Sync + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut buffer = [0u8; 8192];
+            let n = stream.read(&mut buffer).unwrap_or(0);
+            let head = String::from_utf8_lossy(&buffer[..n]).into_owned();
+            log.lock().unwrap().push(head.clone());
+            let _ = stream.write_all(answer(&head).as_bytes());
+        }
+    });
+    (origin, seen)
+}
+
+#[tokio::test]
+async fn a_request_that_carries_the_token_follows_no_redirect() {
+    let (elsewhere, elsewhere_seen) = raw_server(|_| {
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}".into()
+    });
+    let target = format!("{elsewhere}/stolen");
+    let (hub_url, hub_seen) = raw_server(move |_| {
+        format!("HTTP/1.1 302 Found\r\nlocation: {target}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+    });
+    let hub = Hub::with_token(&format!("{hub_url}/api/v1"), Some("bhub_secretsecretsecretsecret".into())).unwrap();
+    for outcome in [hub.me().await.map(|_| ()), hub.publish_version("acme", "x", &json!({})).await.map(|_| ())] {
+        let err = outcome.unwrap_err();
+        assert!(err.to_string().contains("redirect") && err.to_string().contains("302"), "{err}");
+        assert!(!err.to_string().contains("secretsecret"), "{err}");
+    }
+    assert_eq!(hub_seen.lock().unwrap().len(), 2);
+    assert!(hub_seen.lock().unwrap()[0].to_ascii_lowercase().contains("authorization: bearer bhub_"));
+    assert!(elsewhere_seen.lock().unwrap().is_empty(), "the redirect target was contacted");
+
+    // Reading the catalog holds no token and still follows a redirect that stays on this machine.
+    let anonymous = Hub::with_token(&format!("{hub_url}/api/v1"), None).unwrap();
+    assert!(anonymous.package("acme", "x").await.is_ok());
+    assert!(!elsewhere_seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn whoami_and_the_versions_the_hub_reports_are_read_with_the_token() {
+    let mock = Mock::start(Arc::new(|request| match request.target.as_str() {
+        "/api/v1/me" if request.authorization.as_deref() == Some("Bearer bhub_good") => (
+            200,
+            json!({ "githubLogin": "alice", "displayName": "Alice", "publishers": [{ "namespace": "alice", "role": "owner" }],
+                    "token": { "name": "laptop", "prefix": "bhub_good", "scopes": ["read"], "expiresAt": "2027-03-01T10:00:00Z" }, "extra": 1 })
+            .to_string()
+            .into_bytes(),
+        ),
+        "/api/v1/me" => (401, json!({ "error": { "code": "unauthorized", "message": "Invalid, expired or revoked access token" } }).to_string().into_bytes()),
+        "/api/v1/openapi.json" => (200, json!({ "openapi": "3.1.0", "info": { "version": "1.2.3" } }).to_string().into_bytes()),
+        "/api/health" => (200, json!({ "status": "ok", "version": "0.4.0" }).to_string().into_bytes()),
+        _ => (404, b"{}".to_vec()),
+    }))
+    .await;
+    let base = format!("{}/api/v1", mock.url);
+    let me = Hub::with_token(&base, Some("bhub_good".into())).unwrap().me().await.unwrap();
+    assert_eq!(me.github_login.as_deref(), Some("alice"));
+    assert_eq!(me.publishers[0].role, "owner");
+    assert_eq!(me.token.unwrap().scopes, ["read"]);
+    let err = Hub::with_token(&base, Some("bhub_bad".into())).unwrap().me().await.unwrap_err().to_string();
+    assert!(err.contains("unauthorized") && !err.contains("bhub_bad"), "{err}");
+    let anonymous = Hub::with_token(&base, None).unwrap();
+    assert!(anonymous.me().await.unwrap_err().to_string().contains("brok hub login"));
+    assert_eq!(anonymous.contract_version().await.unwrap().as_deref(), Some("1.2.3"));
+    assert_eq!(anonymous.server_version().await.unwrap().as_deref(), Some("0.4.0"));
+    assert_eq!(anonymous.site_url(), mock.url);
+}

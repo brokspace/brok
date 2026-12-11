@@ -634,6 +634,7 @@ whose `embeddings` and `index.store` settings match the ones it was built with.
 
 | Key | Description |
 |---|---|
+| `url` | Default unset (the built-in Hub address). The Shard Hub API brok talks to, for example `https://hub.example.com/api/v1`; https only, or http for this machine. `--hub` and `BROK_HUB_URL` win over it. A Hub named here is used to read the catalog and install, and **never receives `BROK_HUB_TOKEN`**: a file in a repository must not be able to send your credentials elsewhere (pass `--hub <url>` to say you mean it). A token stored by `brok hub login` is kept per Hub and goes only to that Hub. Never put a token here. See [the Shard Hub](shards.md#signing-in-brok-hub) and [ADR 0040](adr/0040-hub-access-tokens-in-the-keyring.md). A brok older than this key stops on it. |
 | `allow_unverified_publishers` | Default `[]`. Publisher namespaces whose packages may be installed from a registry other than GitHub Releases (npm, crates.io, PyPI, Maven Central, Go) although the Hub does not list them as verified and trusted. There is no wildcard and no flag for it. A package that comes through it is shown with a warning before you approve it and is recorded in `shards.lock`. See [the Shard Hub](shards.md#the-shard-hub) and [ADR 0038](adr/0038-third-party-registries-need-verified-and-trusted-publishers.md). A brok older than this key stops on it. |
 
 ## `shards`

@@ -9,6 +9,7 @@ pub mod decisions;
 pub mod doctor;
 pub mod export;
 pub mod git_assist;
+pub mod hub;
 pub mod index;
 pub mod init;
 pub mod insights;

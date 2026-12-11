@@ -138,6 +138,9 @@ enum Command {
     /// Manage shards.
     #[command(subcommand)]
     Shard(cmd::shard::Command),
+    /// Your account on the Shard Hub: sign in with an access token, who you are, whether the Hub answers.
+    #[command(subcommand)]
+    Hub(cmd::hub::Command),
     /// Manage the local embedding model.
     #[command(subcommand)]
     Model(cmd::model::Command),
@@ -277,6 +280,8 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Ok(())
         }
         Command::Shard(command) => cmd::shard::run(&cwd, command).await,
+        // Its exit code says whether you are signed in and the Hub answers.
+        Command::Hub(command) => return cmd::hub::run(command).await,
         Command::Model(command) => cmd::model::run(&cwd, command).await,
         Command::Llm(command) => cmd::llm::run(&cwd, command).await,
         Command::Bus(command) => cmd::bus::run(&cwd, command).await,
@@ -329,6 +334,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Mcp(_) => "mcp",
         Command::Completions { .. } => "completions",
         Command::Shard(_) => "shard",
+        Command::Hub(_) => "hub",
         Command::Model(_) => "model",
         Command::Llm(_) => "llm",
         Command::Bus(_) => "bus",

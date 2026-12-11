@@ -44,3 +44,4 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0037](0037-macos-and-windows-stay-unsupported-for-now.md) | macOS and Windows: no shard sandbox yet, and what a future one must prove | Accepted |
 | [0038](0038-third-party-registries-need-verified-and-trusted-publishers.md) | Third party registries: only from publishers the Hub lists as verified and trusted | Accepted |
 | [0039](0039-opt-in-otlp-export-without-the-opentelemetry-sdk.md) | Opt-in OTLP export of the supervisor, written on `reqwest`, without the OpenTelemetry SDK | Accepted |
+| [0040](0040-hub-access-tokens-in-the-keyring.md) | Hub access tokens: keyring storage per Hub, never an argument, never sent where a repository points | Accepted |
