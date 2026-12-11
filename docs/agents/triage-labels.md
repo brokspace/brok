@@ -33,7 +33,7 @@ These never replace a role; they help people find work.
 | `help wanted`      | Maintainers would welcome a contribution        |
 | `documentation`    | Docs only                                       |
 | `dependencies`     | Dependency updates (Dependabot)                 |
-| `needs-issue`      | Pull request without a linked, approved issue (set by a maintainer) |
+| `needs-issue`      | Pull request without a linked, approved issue (set by the Issue first check) |
 | `blocked`          | Waiting on something outside the issue; not closed automatically |
 | `area:*`           | Component: `cli`, `index`, `bus`, `shards`, `skills`, `integrations` |
 
