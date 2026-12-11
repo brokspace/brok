@@ -30,7 +30,7 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0023](0023-workspace-state-in-the-user-home.md) | Machine-local workspace state lives in the user home, not in the project | Accepted |
 | [0024](0024-pr-intelligence-boundaries.md) | PR Intelligence: a deterministic review in `brok review`, published by a separate trusted job | Accepted |
 | [0025](0025-optional-confinement-for-verify.md) | Confining `brok verify`: a WebAssembly sandbox everywhere, a Landlock write limit on Linux | Accepted |
-| [0026](0026-optional-qdrant-backend.md) | Optional Qdrant backend: a search replica of the local index, connected per machine | Accepted (not built) |
+| [0026](0026-optional-qdrant-backend.md) | Optional Qdrant backend: a search replica of the local index, connected per machine | Accepted (built in steps) |
 | [0027](0027-engineering-knowledge-model.md) | Engineering knowledge: prefixed front matter on memory files, and a file can only lower its own standing | Accepted |
 | [0028](0028-resource-profiles.md) | Resource profiles bound indexing memory by batches, and the embedding model can leave memory when idle | Accepted |
 | [0029](0029-ann-vector-index-for-the-built-in-store.md) | An approximate vector index for the built-in store: one HNSW graph per big segment | Accepted |

@@ -222,6 +222,8 @@ async fn check_model(llm: &LlmConfig, root: &Path, name: &str, label: &str, repo
 async fn check_workspace(workspace: &Workspace, report: &mut Report) {
     let config = workspace.config();
     report.line(Status::Ok, "workspace", &workspace.root().display().to_string(), None);
+    // Empty unless `index.store: qdrant` or a vector server is connected (ADR 0026).
+    report.checks.extend(super::store::checks(workspace).await);
 
     let paths = workspace.paths();
     if paths.state_in_project() {
@@ -338,6 +340,16 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
                 } else {
                     report.line(Status::Ok, "vector index", &detail, None);
                 }
+            }
+            if config.index.store == brok_core::config::StoreBackend::Qdrant
+                && parts.iter().any(|p| p.backend == "lancedb")
+            {
+                report.line(
+                    Status::Warn,
+                    "vector server",
+                    "the index was made with LanceDB, which is not copied to a vector server; nothing was changed",
+                    Some("brok index --rebuild   converts it to the built-in store and embeds again"),
+                );
             }
             if parts.iter().any(|p| p.backend == "lancedb") {
                 report.line(

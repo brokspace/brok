@@ -101,7 +101,7 @@ impl LinkedIndex {
         }
         // Read only and without an embedder: the query vector comes from
         // the parent, and is used only where the model matches.
-        match Index::open(&workspace, None, Access::ReadOnly).await {
+        match Index::open_local(&workspace, Access::ReadOnly).await {
             Ok(index) => {
                 self.index = Some(index);
                 self.stamp = Some(stamp);

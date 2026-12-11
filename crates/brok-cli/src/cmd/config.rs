@@ -106,6 +106,14 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             let config = edit(workspace.config(), &args.key, Some(value))?;
             workspace.save_config(config)?;
             ui::success(&format!("{} updated", args.key));
+            if args.key == "index.store" && super::store::connection_of(&workspace).is_none() {
+                // Only said for `qdrant`: the one value that asks for a server.
+                if workspace.config().index.store == brok_core::config::StoreBackend::Qdrant {
+                    ui::hint(
+                        "no vector server is connected, so nothing is sent: `brok store connect <url> --api-key-env NAME`",
+                    );
+                }
+            }
             hint_restart(&workspace).await;
             Ok(())
         }

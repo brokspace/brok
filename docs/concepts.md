@@ -31,7 +31,7 @@ A member has a stable lowercase kebab-case **id**, a location (a local `path`, o
 - Files that hold credentials are never indexed ([configuration](configuration.md#index)).
 - Git URL members live under the coordinating workspace's state (`members/<id>/`), never in your own checkouts.
 - Configuration is not merged across repositories: each workspace reads only its own `brok.yml`.
-- Nothing leaves your machine unless you configured an LLM or remote embeddings that do. `brok.yml` holds no secrets; providers use credential references (an environment variable name) only.
+- Nothing leaves your machine unless you configured an LLM, remote embeddings or a [vector server](vector-server.md) that do. `brok.yml` holds no secrets; providers use credential references (an environment variable name) only.
 - Shards run under brok's permission model and event bus ([architecture](architecture.md#event-bus)); file system and network permissions are declared, and enforced by the OS only where you turn on the [Linux sandbox](shards.md#os-sandbox-linux).
 
 ## Levels

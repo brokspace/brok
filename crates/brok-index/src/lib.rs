@@ -27,6 +27,7 @@ mod os;
 mod pack;
 pub mod partition_index;
 mod priority;
+pub mod qdrant;
 pub mod schema;
 mod search;
 pub mod service;

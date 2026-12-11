@@ -1075,6 +1075,11 @@
           "const": "arrow",
           "description": "Memory-mapped Arrow IPC files with exact (flat) vector search.",
           "type": "string"
+        },
+        {
+          "const": "qdrant",
+          "description": "The built-in store, plus a search replica of its vectors on a Qdrant\nserver the user connected with `brok store connect` (ADR 0026). Without\na connection it behaves as `arrow`; nothing leaves the machine.",
+          "type": "string"
         }
       ]
     },

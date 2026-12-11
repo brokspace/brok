@@ -111,6 +111,9 @@ enum Command {
     /// Share the index through S3, Cloudflare R2 or MinIO: push, pull, status, plan, history, restore (manual).
     #[command(subcommand)]
     Sync(cmd::sync::Command),
+    /// The optional vector server that holds a search copy of the index: connect, test, sync, purge (opt-in).
+    #[command(subcommand)]
+    Store(cmd::store::Command),
     /// Disk used by this workspace, per kind of data, and what is left over (read only).
     Storage(cmd::storage::Args),
     /// Remove what brok can make again and nothing uses: old index files, temporary files, unfinished downloads,
@@ -257,6 +260,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Usage(args) => cmd::usage::run(&cwd, args).await,
         Command::Migrate(args) => cmd::migrate::run(&cwd, args).await,
         Command::Sync(command) => cmd::sync::run(&cwd, command).await,
+        Command::Store(command) => cmd::store::run(&cwd, command).await,
         Command::Storage(args) => cmd::storage::run(&cwd, args).await,
         Command::Gc(args) => cmd::storage::gc(&cwd, args).await,
         Command::Bug(args) => cmd::bug::run(&cwd, args).await,
@@ -315,6 +319,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Usage(_) => "usage",
         Command::Migrate(_) => "migrate",
         Command::Sync(_) => "sync",
+        Command::Store(_) => "store",
         Command::Storage(_) => "storage",
         Command::Gc(_) => "gc",
         Command::Bug(_) => "bug",

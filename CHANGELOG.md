@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Optional vector server (Qdrant) for very large workspaces, off by default: `index.store: qdrant` plus `brok store connect <url> [--api-key-env NAME]` keeps a search copy of the vectors on a server you run, while the built-in store stays complete and is searched whenever the server cannot answer. Nothing is sent unless **both** are set. The server and the name of the key variable are kept in your user configuration per workspace, never in `brok.yml`, so a repository cannot choose where vectors go; the key is only ever the name of an environment variable, HTTPS is required except on this machine, redirects are never followed. Only vectors, opaque ids and a partition tag leave the machine, never text, paths, symbols or chunk ids (not anonymous: see the docs). `brok store status|test|sync|purge|disconnect`, a `vector server` check in `brok doctor`, and a `store` object in `brok status --json` (setting, server, points acknowledged, large-index warning; it never contacts the server, `brok store status --json` adds its health). Switching stores rebuilds and deletes nothing. See [vector-server.md](docs/vector-server.md) and [ADR 0026](docs/adr/0026-optional-qdrant-backend.md) ([#368](https://github.com/brokspace/brok/issues/368)).
+
 ## [0.27.0] - 2026-12-11
 
 ### Added

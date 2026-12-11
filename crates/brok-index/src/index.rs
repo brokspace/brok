@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use brok_core::config::IndexConfig;
+use brok_core::config::{IndexConfig, StoreBackend};
 use brok_core::resources::Resources;
 use brok_core::{BrokConfig, PartitionMap, Tier, Workspace, WorkspacePaths};
 use brok_sdk::payload::IndexUpdated;
@@ -252,6 +252,22 @@ impl Index {
     /// embeddings are enabled, so that a missing model can never silently
     /// produce an index without vectors.
     pub async fn open(workspace: &Workspace, embedder: Option<Arc<dyn Embedder>>, access: Access) -> Result<Self> {
+        Self::open_with(workspace, embedder, access, true).await
+    }
+
+    /// Opens the index of a linked workspace: always searched with its local
+    /// vectors, so a question asked in one project never reaches a vector server
+    /// that project does not use (ADR 0026).
+    pub(crate) async fn open_local(workspace: &Workspace, access: Access) -> Result<Self> {
+        Self::open_with(workspace, None, access, false).await
+    }
+
+    async fn open_with(
+        workspace: &Workspace,
+        embedder: Option<Arc<dyn Embedder>>,
+        access: Access,
+        replicas: bool,
+    ) -> Result<Self> {
         let config = workspace.config().clone();
         let paths = workspace.paths();
         let writable = access != Access::ReadOnly;
@@ -262,6 +278,14 @@ impl Index {
 
         let embedding = embedder.as_ref().map(|e| EmbeddingInfo { model: e.model_id().to_owned(), dims: e.dims() });
         let partitions = PartitionMap::discover(workspace.root(), config.workspace.submodules);
+        // Only `index.store: qdrant` and a connection the user made on this machine reach a server.
+        let connection = (replicas && config.index.store == StoreBackend::Qdrant)
+            .then(|| {
+                brok_core::vector_server::VectorServers::user()?
+                    .get(workspace.root(), brok_core::state::read_id(&paths.brokspace).as_deref())
+            })
+            .flatten();
+        let replica_dir = paths.state.join("replica");
         let mut parts = Vec::with_capacity(partitions.len());
         for partition in partitions.iter() {
             if !writable && !partition.database_dir(paths).exists() {
@@ -270,9 +294,13 @@ impl Index {
             if access == Access::Rebuild {
                 PartitionIndex::discard(paths, partition, config.index.store)?;
             }
-            let part = PartitionIndex::open(paths, partition.clone(), config.index.store, embedding.clone(), writable)
-                .await?
-                .with_ann(ann::Settings::from_config(&config.index));
+            let mut part =
+                PartitionIndex::open(paths, partition.clone(), config.index.store, embedding.clone(), writable)
+                    .await?
+                    .with_ann(ann::Settings::from_config(&config.index));
+            if let Some(connection) = &connection {
+                part.attach_replica(&replica_dir, connection);
+            }
             parts.push(part);
         }
 
@@ -307,6 +335,10 @@ impl Index {
         // without vector graphs, gets them here even when nothing changed.
         for part in &mut self.parts {
             part.build_ann().await?;
+            // Brings a vector server up to date when nothing else changed (a first connection).
+            if let Err(e) = part.sync_replica().await {
+                tracing::warn!(partition = %part.partition.id, "the vector server was not brought up to date: {e:#}");
+            }
         }
         report.duration = started.elapsed();
         Ok(report)
@@ -594,6 +626,39 @@ impl Index {
                 "chunks": report.chunks,
             }),
         );
+    }
+
+    /// Brings the vector server's copy of every partition to the saved state
+    /// (`index.store: qdrant` and a connection). Says how many vectors were
+    /// uploaded and how many points deleted. A failure leaves searches local.
+    pub async fn sync_replicas(&mut self, reset: bool) -> Result<crate::qdrant::SyncReport> {
+        let mut total = crate::qdrant::SyncReport::default();
+        for part in &mut self.parts {
+            if reset {
+                part.reset_replica().await?;
+            }
+            if let Some(report) = part.sync_replica().await? {
+                total.uploaded += report.uploaded;
+                total.deleted += report.deleted;
+            }
+        }
+        Ok(total)
+    }
+
+    /// For each partition with a vector server: points held and whether the server holds the saved state.
+    pub fn replica_status(&self) -> Vec<(String, usize, bool)> {
+        self.parts
+            .iter()
+            .filter_map(|p| p.replica_state().map(|(held, current)| (p.partition.id.clone(), held, current)))
+            .collect()
+    }
+
+    /// Why a search did not use the vector server, if it did not.
+    pub fn replica_notices(&self) -> Vec<String> {
+        let mut notices: Vec<String> = self.parts.iter().filter_map(|p| p.replica()?.notice()).collect();
+        notices.sort();
+        notices.dedup();
+        notices
     }
 
     /// Per-partition statistics.

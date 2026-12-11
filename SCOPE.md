@@ -7,7 +7,7 @@ This file applies to every repository in the [brokspace](https://github.com/brok
 ## The philosophy
 
 1. **Simple and zero-config.** The default path works without editing a file. Every new option must earn its place; a good default beats a knob.
-2. **Local-first.** The index, the embedding model and the bus run on the user's machine. Nothing leaves it unless the user configured a provider or a sync target.
+2. **Local-first.** The index, the embedding model and the bus run on the user's machine. Nothing leaves it unless the user configured a provider, a sync target or a vector server.
 3. **Shards and integrations over core features.** The core is a small, sharp runtime: index, bus, shard lifecycle, skills, integrations. Domain-specific behaviour (a security scanner, a Jira bot, a team's review policy, a new language server) is a **shard** or a **skill**, not a core feature.
 4. **Open standards.** OpenAI-compatible LLM APIs, Agent Skills (`SKILL.md`), the Model Context Protocol, git. We integrate with what developers already use.
 5. **Safe by default.** Shards get only what their manifest declares and the user approved.

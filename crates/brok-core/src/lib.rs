@@ -29,6 +29,7 @@ pub mod state;
 pub mod trust;
 pub mod user;
 pub mod validation;
+pub mod vector_server;
 pub mod verify;
 pub mod workspace;
 
