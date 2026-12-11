@@ -17,6 +17,7 @@ use brok_core::{Partition, WorkspacePaths};
 use serde::{Deserialize, Serialize};
 
 use crate::bm25::Bm25Index;
+use crate::qdrant::{Replica, SyncReport};
 use crate::schema::Precision;
 use crate::store::{ChunkStore, ann, resolve_backend};
 
@@ -81,6 +82,8 @@ pub struct PartitionIndex {
     pub(crate) bm25: Bm25Index,
     manifest: Manifest,
     ann: ann::Settings,
+    /// The vector server holding a search copy of this partition's vectors (`index.store: qdrant`).
+    replica: Option<Replica>,
 }
 
 impl PartitionIndex {
@@ -132,10 +135,11 @@ impl PartitionIndex {
                 tracing::info!(partition = %partition.id, "index settings changed; rebuilding the partition");
                 wipe(&dir)?;
                 // A new index: with `auto`, the built-in store.
-                if requested == StoreBackend::Auto {
+                let follows = matches!(requested, StoreBackend::Auto | StoreBackend::Qdrant);
+                if follows {
                     backend = StoreBackend::Auto;
                 }
-                Manifest::empty(if requested == StoreBackend::Auto { "arrow" } else { backend_name }, embedding.clone())
+                Manifest::empty(if follows { "arrow" } else { backend_name }, embedding.clone())
             }
             // Read-only: keep whatever is there and search what is compatible.
             Some(m) => m,
@@ -144,7 +148,7 @@ impl PartitionIndex {
 
         let store = ChunkStore::open(&dir, backend, embedding.as_ref().map(|e| e.dims)).await?;
         let bm25 = Bm25Index::load(&dir.join(BM25_FILE));
-        Ok(Self { partition, dir, store, bm25, manifest, ann: ann::Settings::default() })
+        Ok(Self { partition, dir, store, bm25, manifest, ann: ann::Settings::default(), replica: None })
     }
 
     /// Sets when the store builds and uses approximate vector graphs (`index.ann`).
@@ -153,6 +157,76 @@ impl PartitionIndex {
         self.ann = settings;
         self.store.set_ann(settings);
         self
+    }
+
+    /// Keeps a search copy of the vectors on the server of `connection`, when this
+    /// partition has vectors in the built-in store. Nothing is sent until the next save.
+    pub fn attach_replica(&mut self, state_dir: &Path, connection: &brok_core::vector_server::Connection) {
+        if self.store.backend_name() == "arrow" && self.store.dims().is_some() {
+            self.replica = Some(Replica::open(state_dir, &self.partition.id, connection));
+        }
+    }
+
+    /// What the files recorded in the manifest say about the local state: the
+    /// server is searched only when it holds exactly this.
+    fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        if let Some(e) = &self.manifest.embedding {
+            hasher.update(format!("{} {}\n", e.model, e.dims));
+        }
+        for (path, file) in &self.manifest.files {
+            hasher.update(format!("{path}\0{}\0{}\0{}\n", file.hash, file.chunks, file.pending));
+        }
+        hex::encode(hasher.finalize())
+    }
+
+    /// Brings the server's copy of the vectors to the saved state. `None` when
+    /// this partition has no replica. An error leaves searches local.
+    pub async fn sync_replica(&mut self) -> Result<Option<SyncReport>> {
+        let fingerprint = self.fingerprint();
+        let (Some(replica), Some(dims), Some(ids)) =
+            (self.replica.as_mut(), self.store.dims(), self.store.vector_ids())
+        else {
+            return Ok(None);
+        };
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        let store = &self.store;
+        let report = replica.sync(&fingerprint, dims, &ids, &|wanted| store.vectors_of(wanted)).await?;
+        Ok(Some(report))
+    }
+
+    /// What the server holds of this partition and whether it is the saved state.
+    pub fn replica_state(&self) -> Option<(usize, bool)> {
+        let replica = self.replica.as_ref()?;
+        Some((replica.held(), replica.current(&self.fingerprint())))
+    }
+
+    /// Deletes this partition's points from the server and forgets them, so the
+    /// next sync sends the vectors again.
+    pub async fn reset_replica(&mut self) -> Result<()> {
+        if let Some(replica) = self.replica.as_mut() {
+            replica.reset_server().await?;
+        }
+        Ok(())
+    }
+
+    /// The server's copy of the vectors, if the partition has one.
+    pub fn replica(&self) -> Option<&Replica> {
+        self.replica.as_ref()
+    }
+
+    /// Nearest chunks to `query`, from the server when it holds this exact state
+    /// and answers, otherwise from the local store.
+    pub(crate) async fn vector_search(&self, query: &[f32], k: usize) -> Result<Vec<(String, f32)>> {
+        if let Some(replica) = &self.replica
+            && let Some(hits) = replica.search(&self.fingerprint(), query, k).await
+        {
+            return Ok(hits);
+        }
+        self.store.vector_search(query, k).await
     }
 
     /// Builds the vector graphs the store lacks (when it is big enough and
@@ -224,6 +298,10 @@ impl PartitionIndex {
         self.bm25.save(&self.dir.join(BM25_FILE))?;
         let json = serde_json::to_vec_pretty(&self.manifest)?;
         brok_core::fsutil::write_atomic(&self.dir.join(MANIFEST_FILE), &json)?;
+        // The local index is complete and saved; the server never blocks or fails a save.
+        if let Err(e) = self.sync_replica().await {
+            tracing::warn!(partition = %self.partition.id, "the vector server was not brought up to date: {e:#}");
+        }
         Ok(())
     }
 
@@ -320,7 +398,9 @@ pub fn check_partition(dir: &Path) -> Result<()> {
 /// (ADR 0021). A build without LanceDB does not touch such an index when it
 /// would write to it; `brok index --rebuild` converts it.
 fn backend_for(requested: StoreBackend, stored: Option<&Manifest>, writable: bool) -> Result<StoreBackend> {
-    if requested != StoreBackend::Auto || stored.is_none_or(|m| m.backend != "lancedb") {
+    // `qdrant` follows the built-in store, so it keeps an index made with LanceDB too (it is not replicated).
+    if !matches!(requested, StoreBackend::Auto | StoreBackend::Qdrant) || stored.is_none_or(|m| m.backend != "lancedb")
+    {
         return Ok(requested);
     }
     if cfg!(feature = "lancedb") {
@@ -551,5 +631,68 @@ mod tests {
         assert_eq!(index.store.backend_name(), "lancedb");
         index.reset(StoreBackend::Auto).await.unwrap();
         assert_eq!(index.store.backend_name(), "arrow");
+    }
+
+    #[tokio::test]
+    async fn saving_sends_the_vectors_and_searches_use_the_server_until_it_fails() {
+        use crate::qdrant::tests::serve;
+        let (url, fake) = serve(None).await;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".brokspace")).unwrap();
+        std::fs::write(dir.path().join(".brokspace/brok.yml"), "version: 1\n").unwrap();
+        let workspace = Workspace::open(dir.path()).unwrap();
+        let partition = PartitionMap::discover(dir.path(), false).root().clone();
+        let embedding = Some(EmbeddingInfo { model: "test".into(), dims: 2 });
+        let connection = brok_core::vector_server::Connection {
+            url,
+            api_key_env: None,
+            collection: "brok_test".into(),
+            point_key: "k".repeat(64),
+            workspace_id: None,
+        };
+        let state = dir.path().join("replica");
+
+        let mut index =
+            PartitionIndex::open(workspace.paths(), partition.clone(), StoreBackend::Qdrant, embedding.clone(), true)
+                .await
+                .unwrap();
+        index.attach_replica(&state, &connection);
+        index
+            .store
+            .append(&[sample("a1", "a.rs"), sample("b1", "b.rs")], Some(&[vec![1.0, 0.0], vec![0.0, 1.0]]))
+            .await
+            .unwrap();
+        index.record("a.rs".into(), FileRecord { hash: "h".into(), size: 1, modified: 1, chunks: 1, pending: false });
+        index.record("b.rs".into(), FileRecord { hash: "h2".into(), size: 1, modified: 1, chunks: 1, pending: false });
+        index.save().await.unwrap();
+
+        assert_eq!(index.store.backend_name(), "arrow", "the local index stays complete");
+        assert_eq!(fake.lock().unwrap().collections["brok_test"].points.len(), 2);
+        assert_eq!(index.replica_state(), Some((2, true)));
+        let asked = fake.lock().unwrap().seen.len();
+        let hits = index.vector_search(&[0.0, 1.0], 1).await.unwrap();
+        assert_eq!(hits[0].0, "b1");
+        assert!(fake.lock().unwrap().seen.len() > asked, "the server answered");
+
+        // The server fails: the local store answers, with the same result.
+        fake.lock().unwrap().fail_with = Some(500);
+        let hits = index.vector_search(&[0.0, 1.0], 1).await.unwrap();
+        assert_eq!(hits[0].0, "b1");
+        assert!(index.replica().unwrap().notice().unwrap().contains("searching locally"));
+
+        // A file removed locally is removed from the server at the next save.
+        fake.lock().unwrap().fail_with = None;
+        index.store.delete_paths(&["b.rs".to_owned()]).await.unwrap();
+        index.forget("b.rs");
+        index.save().await.unwrap();
+        assert_eq!(fake.lock().unwrap().collections["brok_test"].points.len(), 1);
+
+        // Without the replica nothing is sent: the same index, opened as `arrow`.
+        let before = fake.lock().unwrap().seen.len();
+        let mut plain =
+            PartitionIndex::open(workspace.paths(), partition, StoreBackend::Arrow, embedding, true).await.unwrap();
+        plain.save().await.unwrap();
+        plain.vector_search(&[1.0, 0.0], 1).await.unwrap();
+        assert_eq!(fake.lock().unwrap().seen.len(), before);
     }
 }

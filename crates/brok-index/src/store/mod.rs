@@ -37,7 +37,8 @@ pub enum ChunkStore {
 /// `PartitionIndex::open`.
 pub fn resolve_backend(requested: StoreBackend) -> Result<StoreBackend> {
     match requested {
-        StoreBackend::Auto | StoreBackend::Arrow => Ok(StoreBackend::Arrow),
+        // `qdrant` keeps the whole index in the built-in store: the server is a replica (ADR 0026).
+        StoreBackend::Auto | StoreBackend::Arrow | StoreBackend::Qdrant => Ok(StoreBackend::Arrow),
         StoreBackend::Lancedb if cfg!(feature = "lancedb") => Ok(StoreBackend::Lancedb),
         StoreBackend::Lancedb => {
             bail!("index.store is `lancedb` but brok was built without the `lancedb` feature; use `auto` or `arrow`")
@@ -182,6 +183,24 @@ impl ChunkStore {
             Self::Arrow(store) => Ok(store.vector_search(query, k)),
             #[cfg(feature = "lancedb")]
             Self::Lance(store) => store.vector_search(query, k).await,
+        }
+    }
+
+    /// Ids of the chunks that have a vector, for the stores a replica can follow.
+    pub(crate) fn vector_ids(&self) -> Option<Vec<String>> {
+        match self {
+            Self::Arrow(store) => Some(store.vector_ids()),
+            #[cfg(feature = "lancedb")]
+            Self::Lance(_) => None,
+        }
+    }
+
+    /// The vectors of the chunks `ids` (those that have one).
+    pub(crate) fn vectors_of(&self, ids: &[String]) -> Vec<(String, Vec<f32>)> {
+        match self {
+            Self::Arrow(store) => store.vectors_of(ids),
+            #[cfg(feature = "lancedb")]
+            Self::Lance(_) => Vec::new(),
         }
     }
 

@@ -96,6 +96,12 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     } else if partitions.iter().any(|p| p.backend == "lancedb") {
         println!("  {}", CONVERT_HINT);
     }
+    if config.index.store == brok_core::config::StoreBackend::Qdrant {
+        match super::store::connection_of(&workspace) {
+            Some(connection) => println!("  vector server: {} (`brok store status`)", ui::printable(&connection.url)),
+            None => println!("  vector server: none connected, searches are local (`brok store connect`)"),
+        }
+    }
     for p in partitions {
         println!(
             "  {:<5} {:<28} {:>6} files {:>7} chunks  {} {}",
@@ -220,6 +226,9 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
         tracing::warn!("cannot read the index: {e:#}");
     }
     let readiness = readiness::assess(workspace, read.as_deref().ok()).await;
+    let large_index = read.as_deref().is_ok_and(|parts| {
+        parts.iter().any(|p| p.backend == "arrow" && p.chunks > brok_index::EXACT_SEARCH_CHUNKS && !ann_active(p))
+    });
     let index: Vec<Value> = read
         .unwrap_or_default()
         .iter()
@@ -282,6 +291,7 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
             "base_url": llm.map(|p| p.base_url.as_str()),
         },
         "index": index,
+        "store": store_json(workspace, large_index).await,
         "readiness": readiness,
         "shards": shards,
         "links": super::link::statuses(workspace).await?,
@@ -315,6 +325,16 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
         status["isolated"] = json!(true);
     }
     Ok(status)
+}
+
+/// The chunk store and its vector server (`index.store: qdrant`, ADR 0026), and
+/// the warning for a built-in store above what exact search is meant for.
+async fn store_json(workspace: &Workspace, large_index: bool) -> Value {
+    // Offline: `brok status` is polled by editors. The server's health is `brok store status` and `brok store test`.
+    let mut store = super::store::describe(workspace, false).await;
+    store["large_index"] = json!(large_index);
+    store["warning"] = if large_index { json!(LARGE_HINT) } else { Value::Null };
+    store
 }
 
 /// Private, shared and global memories.

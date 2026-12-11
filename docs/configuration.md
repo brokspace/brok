@@ -14,7 +14,8 @@ same validation.
 Changing `embeddings.model`, `embeddings.dimensions` or setting `index.store` to a store other than the
 index has triggers a rebuild of the affected partitions on the next `brok index`. With `auto`, an index made
 with LanceDB is left alone: `brok status` and `brok doctor` say so, and `brok index --rebuild` converts it to
-the built-in store (embedding everything again).
+the built-in store (embedding everything again). Switching between `auto` or `arrow` and `qdrant` rebuilds
+nothing, embeds nothing and deletes nothing, on this machine or on the server.
 
 ## Editor validation
 
@@ -79,7 +80,7 @@ to these files out of what the model sees, and say so. After upgrading from brok
 | `exclude` | `.git`, `.brokspace`, `target`, `node_modules`, `dist`, `build`, lock files (`*.lock`, `pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`, `go.sum`), `*.min.js` | Globs to skip. `.gitignore` files are always honored on top of this, also when one changed file is indexed. |
 | `max_file_kb` | `512` | Larger files are skipped. Binary files (NUL bytes) and non UTF-8 files are always skipped, and symbolic links are never followed. |
 | `max_chunk_lines` | `120` | A syntactic unit longer than this is split: containers into members, other nodes at line boundaries. |
-| `store` | `auto` | `auto` (a new index uses the built-in store, `arrow`; an index made with LanceDB keeps it while this build has it), `lancedb` (needs a build with LanceDB: `cargo install brok-cli --features lancedb`) or `arrow` (memory-mapped Arrow IPC, exact vector search below `ann_threshold` chunks, an approximate index above it, see `ann`). |
+| `store` | `auto` | `auto` (a new index uses the built-in store, `arrow`; an index made with LanceDB keeps it while this build has it), `lancedb` (needs a build with LanceDB: `cargo install brok-cli --features lancedb`) or `arrow` (memory-mapped Arrow IPC, exact vector search below `ann_threshold` chunks, an approximate index above it, see `ann`). `qdrant`: the built-in store plus a search copy of the vectors on a Qdrant server **you connect on this machine** with `brok store connect`; without that connection it behaves as `arrow` and nothing leaves the machine. See [the vector server](vector-server.md). |
 | `ann` | `auto` | Approximate vector index of the built-in store ([ADR 0029](adr/0029-ann-vector-index-for-the-built-in-store.md)). `auto`: a partition with at least `ann_threshold` chunks gets an HNSW graph file next to each big segment (`seg-*.ann`) and searches through them; smaller partitions search exactly, as before. `off`: always exact (graph files already written are left unused). A missing or damaged graph file never breaks a search: that segment is searched exactly. `brok status` and `brok doctor` show whether it is in use and its measured recall. Not used by LanceDB, which has its own index. |
 | `ann_threshold` | `100000` | Live chunks of a partition from which `ann: auto` builds and uses graphs. Graphs are built by the next write or `brok index` after the partition passes it (about 0.4 ms per vector on four cores: some minutes for 400 000 chunks, once). |
 | `low_priority` | `true` | Background indexing (reading, chunking, embedding) runs on its own threads at low OS priority: nice 10 and best-effort I/O level 7 on Linux, background QoS on macOS, below normal on Windows. Searches keep normal priority. `false` turns it off. |

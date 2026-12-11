@@ -204,7 +204,7 @@ impl Index {
             };
             if let Some((v, _)) = vector.filter(|(v, model)| compatible(v, model)) {
                 *semantic = true;
-                for (id, similarity) in part.store.vector_search(v, limit * OVERFETCH).await? {
+                for (id, similarity) in part.vector_search(v, limit * OVERFETCH).await? {
                     lists.vectors.push((source(i), id, similarity * weight));
                 }
             }

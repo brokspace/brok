@@ -535,6 +535,10 @@ pub enum StoreBackend {
     Lancedb,
     /// Memory-mapped Arrow IPC files with exact (flat) vector search.
     Arrow,
+    /// The built-in store, plus a search replica of its vectors on a Qdrant
+    /// server the user connected with `brok store connect` (ADR 0026). Without
+    /// a connection it behaves as `arrow`; nothing leaves the machine.
+    Qdrant,
 }
 
 /// Approximate vector index of the built-in store (ADR 0029).

@@ -49,7 +49,12 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         client.call::<SearchRequest, SearchResults>(&request, Duration::from_secs(60)).await?
     } else {
         let index = Index::open(&workspace, super::embedder_for_search(&workspace), Access::ReadOnly).await?;
-        index.search(&SearchQuery { text: query.clone(), limit, focus }).await?
+        let found = index.search(&SearchQuery { text: query.clone(), limit, focus }).await?;
+        // One line on stderr when the vector server was not used; the results are the same.
+        for notice in index.replica_notices() {
+            ui::warn(&notice);
+        }
+        found
     };
 
     let mut notes = Vec::new();
