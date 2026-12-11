@@ -30,7 +30,8 @@ one path, whether a human or a coding agent does the work:
    works, and a risk call (one-way or two-way door, blast radius). A pull
    request from a fork needs a linked, approved issue (`ready-for-agent`,
    `ready-for-human`, `help wanted` or `good first issue`, and not
-   `needs-triage`); see [Pull requests start with an issue](https://github.com/brokspace/.github/blob/main/CONTRIBUTING.md#pull-requests-start-with-an-issue).
+   `needs-triage`); the `Issue first` check (`issue / check`) looks for it and adds
+   `needs-issue`. See [Pull requests start with an issue](https://github.com/brokspace/.github/blob/main/CONTRIBUTING.md#pull-requests-start-with-an-issue).
    The title follows Conventional Commits. CI must be green on Linux, macOS and Windows, for both
    the default and the lean build.
 7. **Release.** Merged changes ship in the next release; user-visible changes

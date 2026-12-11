@@ -33,7 +33,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 - The template written by `brok init` no longer writes `embeddings.batch_size: 1` (it is the default, and an explicit value now overrides the profile); existing files keep theirs. A brok older than this version refuses a `brok.yml` that has a `runtime` section or the new keys, `runtime.shard_sandbox` and `shards.<name>.sandbox` included.
 - `brok setup sync` no longer says the sync engine is on the roadmap.
 - The guide to shards in other languages names the thin SDKs: the TypeScript SDK `@brokspace/sdk` is on npm, and the Python and Java ones are not yet on PyPI and Maven Central (install them from the `brok-sdk` repository).
-
+- CI: the `Issue first` check (`issue / check`, not required) and its report. A pull request from a fork without a linked, approved issue fails the check, gets the `needs-issue` label and one comment; bots, release automation and maintainers are not checked ([brokspace/.github#41](https://github.com/brokspace/.github/issues/41)).
 ## [0.26.0] - 2026-12-10
 
 ### Added
