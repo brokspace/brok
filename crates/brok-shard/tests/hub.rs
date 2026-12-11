@@ -849,7 +849,13 @@ async fn a_zip_artifact_installs_under_the_same_checks_as_a_tarball() {
     writer.start_file("package/shard.json", options).unwrap();
     std::io::Write::write_all(&mut writer, manifest("demo-shard", "1.0.0", json!({})).to_string().as_bytes()).unwrap();
     writer.add_symlink("package/evil", "/etc/passwd", options).unwrap();
-    let evil = writer.finish().unwrap().into_inner();
+    let mut evil = writer.finish().unwrap().into_inner();
+    // Made on Unix, where the mode of an entry says it is a link (the writer says DOS on Windows).
+    for at in 0..evil.len() - 10 {
+        if evil[at..at + 4] == *b"PK\x01\x02" {
+            evil[at + 5] = 3;
+        }
+    }
     let mock = hub(vec![Version::new("1.0.0", evil)]).await;
     let (_ws, registry) = workspace();
     let err = install_from_hub(

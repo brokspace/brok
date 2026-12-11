@@ -459,6 +459,16 @@ mod tests {
         format!("{:#}", result.unwrap_err())
     }
 
+    /// Says in every central directory entry that the archive was made on Unix, where the mode in the external
+    /// attributes means something (the writer says DOS on Windows, and a DOS entry has no link or device).
+    fn made_on_unix(bytes: &mut [u8]) {
+        for at in 0..bytes.len().saturating_sub(10) {
+            if bytes[at..at + 4] == [b'P', b'K', 1, 2] {
+                bytes[at + 5] = 3;
+            }
+        }
+    }
+
     /// Sets bit 0 of the general purpose flag (encrypted) in the local and central headers.
     fn mark_encrypted(bytes: &mut [u8]) {
         for at in 0..bytes.len().saturating_sub(10) {
@@ -515,7 +525,8 @@ mod tests {
         writer.start_file("shard.json", options(CompressionMethod::Stored)).unwrap();
         writer.write_all(b"{}").unwrap();
         writer.add_symlink("evil", "/etc/passwd", options(CompressionMethod::Stored)).unwrap();
-        let bytes = writer.finish().unwrap().into_inner();
+        let mut bytes = writer.finish().unwrap().into_inner();
+        made_on_unix(&mut bytes);
         let (tmp, result) = extract_zip_bytes(&bytes, &Default::default());
         assert!(message(result).contains("link"));
         assert!(!tmp.path().join("out/evil").exists());
@@ -525,6 +536,7 @@ mod tests {
             let at = (0..bytes.len() - 4).find(|&i| bytes[i..i + 4] == [b'P', b'K', 1, 2]).unwrap();
             // The external attributes of the central directory entry hold the Unix mode in their upper half.
             bytes[at + 38..at + 42].copy_from_slice(&(mode << 16).to_le_bytes());
+            made_on_unix(&mut bytes);
             let (_t, result) = extract_zip_bytes(&bytes, &Default::default());
             assert!(message(result).contains("not a regular file"), "{mode:o}");
         }
