@@ -24,6 +24,14 @@ The **Partition** of the root repository, stored under `databases/cold/`. Search
 **Hot partition**:
 The **Partition** of one git submodule, stored under `databases/hot/<id>/`. Edits inside a submodule only rewrite its hot partition.
 
+**Snapshot**:
+The state of the **Index** at one moment, as `brok sync` publishes it: a manifest naming every file of every **Partition** by SHA-256. Published snapshots never change.
+_Avoid_: dump, export
+
+**Generation**:
+The number of a **Snapshot** in the history of a workspace in the bucket, from 1. The remote head is the one `manifest.json` names.
+_Avoid_: version (that word is for formats and releases), revision
+
 **Chunk**:
 The retrieval unit of the **Index**: one function, method, class, impl block, Markdown section or text block, with its path, line range, symbol, parent and signature.
 _Avoid_: snippet, fragment, document

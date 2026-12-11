@@ -5,8 +5,11 @@
 //! into `.brokspace/cache/models/` (or `$BROK_MODELS_DIR` to share them
 //! between workspaces).
 
+mod lazy;
 #[cfg(feature = "onnx")]
 mod nomic;
+
+pub use lazy::{LazyEmbedder, Loader};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,7 +17,9 @@ use std::sync::Arc;
 use std::sync::{Mutex, PoisonError};
 
 use anyhow::{Context, Result, bail};
-use brok_core::config::{EmbeddingsConfig, ModelVariant};
+use brok_core::BrokConfig;
+use brok_core::config::{EmbeddingsConfig, IndexConfig, ModelVariant};
+use brok_core::resources::{ResourceProfile, Resources};
 use futures::StreamExt;
 use tokio::io::AsyncWriteExt;
 
@@ -121,12 +126,30 @@ impl ModelFiles {
     }
 }
 
-/// Loads the configured embedder. Returns `Ok(None)` when embeddings are
-/// disabled, and an error when they are enabled but cannot be loaded.
+/// Loads the configured embedder with the behaviour of brok before resource
+/// profiles: the model is read at once and kept. Returns `Ok(None)` when
+/// embeddings are disabled, and an error when they are enabled but cannot be
+/// loaded.
 ///
 /// A model is loaded once per process: workspaces that use the same files and
 /// settings share it.
 pub fn load_embedder(config: &EmbeddingsConfig, workspace_models_dir: &Path) -> Result<Option<Arc<dyn Embedder>>> {
+    let resources = Resources::resolve(ResourceProfile::Balanced, &IndexConfig::default(), config);
+    load_with(config, workspace_models_dir, &resources)
+}
+
+/// [`load_embedder`] as the resource profile and keys of `config` ask: with
+/// `low`, or with `embeddings.unload_after_secs`, the model is loaded when a
+/// text first needs it and freed after a time without use.
+pub fn load_embedder_for(config: &BrokConfig, workspace_models_dir: &Path) -> Result<Option<Arc<dyn Embedder>>> {
+    load_with(&config.embeddings, workspace_models_dir, &config.resources())
+}
+
+fn load_with(
+    config: &EmbeddingsConfig,
+    workspace_models_dir: &Path,
+    resources: &Resources,
+) -> Result<Option<Arc<dyn Embedder>>> {
     if !config.enabled {
         return Ok(None);
     }
@@ -139,26 +162,64 @@ pub fn load_embedder(config: &EmbeddingsConfig, workspace_models_dir: &Path) -> 
     }
     #[cfg(feature = "onnx")]
     {
-        Ok(Some(loaded(&files, config)?))
+        let tuning = Tuning { batch_size: resources.embed_batch_size, threads: resources.embed_threads };
+        if resources.loads_on_demand() {
+            let (dims, config) = (config.dimensions, config.clone());
+            let load: Loader = Box::new(move || shared(&files, &config, tuning));
+            let lazy: Arc<dyn Embedder> = LazyEmbedder::new(dims, NOMIC_ID, resources.unload_after, load);
+            return Ok(Some(lazy));
+        }
+        Ok(Some(loaded(&files, config, tuning)?))
     }
     #[cfg(not(feature = "onnx"))]
     {
+        let _ = resources;
         bail!("this brok build has no ONNX support (feature `onnx`); set embeddings.enabled: false")
     }
 }
 
-/// The embedder for `files` and `config`, loading it on first use.
+/// What the profile and the keys of `brok.yml` ask of the model.
 #[cfg(feature = "onnx")]
-fn loaded(files: &ModelFiles, config: &EmbeddingsConfig) -> Result<Arc<dyn Embedder>> {
-    type Key = (PathBuf, usize, usize, brok_core::config::Device);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Tuning {
+    /// Texts per inference batch.
+    pub(crate) batch_size: usize,
+    /// Threads of the model; `None`: the machine's, at most 8.
+    pub(crate) threads: Option<usize>,
+}
+
+#[cfg(feature = "onnx")]
+type Key = (PathBuf, usize, Tuning, brok_core::config::Device);
+
+/// The embedder for `files` and `config`, loading it on first use and keeping
+/// it for the life of the process.
+#[cfg(feature = "onnx")]
+fn loaded(files: &ModelFiles, config: &EmbeddingsConfig, tuning: Tuning) -> Result<Arc<dyn Embedder>> {
     static LOADED: Mutex<Vec<(Key, Arc<dyn Embedder>)>> = Mutex::new(Vec::new());
-    let key: Key = (files.model.clone(), config.dimensions, config.batch_size, config.device);
+    let key: Key = (files.model.clone(), config.dimensions, tuning, config.device);
     let mut models = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((_, embedder)) = models.iter().find(|(k, _)| *k == key) {
         return Ok(Arc::clone(embedder));
     }
-    let embedder: Arc<dyn Embedder> = Arc::new(nomic::NomicEmbedder::load(files, config)?);
+    let embedder: Arc<dyn Embedder> = Arc::new(nomic::NomicEmbedder::load(files, config, tuning)?);
     models.push((key, Arc::clone(&embedder)));
+    Ok(embedder)
+}
+
+/// Like [`loaded`], but the process does not keep the model: workspaces that
+/// are using it share it, and it goes when the last of them lets it go.
+#[cfg(feature = "onnx")]
+fn shared(files: &ModelFiles, config: &EmbeddingsConfig, tuning: Tuning) -> Result<Arc<dyn Embedder>> {
+    use std::sync::Weak;
+    static SHARED: Mutex<Vec<(Key, Weak<dyn Embedder>)>> = Mutex::new(Vec::new());
+    let key: Key = (files.model.clone(), config.dimensions, tuning, config.device);
+    let mut models = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    models.retain(|(_, model)| model.strong_count() > 0);
+    if let Some(model) = models.iter().find(|(k, _)| *k == key).and_then(|(_, model)| model.upgrade()) {
+        return Ok(model);
+    }
+    let embedder: Arc<dyn Embedder> = Arc::new(nomic::NomicEmbedder::load(files, config, tuning)?);
+    models.push((key, Arc::downgrade(&embedder)));
     Ok(embedder)
 }
 

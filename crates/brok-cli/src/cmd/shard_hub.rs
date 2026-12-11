@@ -1,0 +1,659 @@
+//! `brok shard search | info | install | update | verify | publish` for the Shard Hub.
+//!
+//! The Hub is an index and a source of trust evidence. Nothing it says is taken as proof: brok downloads the artifact
+//! from the place the Hub lists, checks its digest, reads it as an archive of plain files, shows the permissions with
+//! the Hub's verdict and asks, and records all of it in `shards.lock`. See `docs/shards.md` and ADR 0033.
+
+use anyhow::{Context, Result, bail, ensure};
+use brok_core::Workspace;
+use brok_core::activity::ActivityLog;
+use brok_shard::hub::{Coordinate, Hub, InstallInfo, PackageSummary, Search, Trust};
+use brok_shard::hub_install::{self, HubInstallOptions};
+use brok_shard::registry::HubRecord;
+use brok_shard::{AutoApprove, Consent, InstalledShard, Registry};
+use console::style;
+use serde_json::{Value, json};
+
+use super::shard::{Command, Prompt};
+use crate::ui;
+
+/// Which Hub to ask.
+#[derive(Debug, Clone, Default, clap::Args)]
+pub struct HubFlags {
+    /// The Shard Hub API (default: `BROK_HUB_URL`, else https://hub.brokspace.org/api/v1, which is not live yet).
+    #[arg(long, value_name = "URL")]
+    pub hub: Option<String>,
+}
+
+/// Local verification of the signature and provenance of a Hub artifact (off unless one of these is given).
+#[derive(Debug, Clone, Default, clap::Args)]
+pub struct AttestFlags {
+    /// Hub only: verify this Sigstore bundle (or a `.intoto.jsonl` with several) against the artifact, offline, with a
+    /// pinned trust root.
+    #[arg(long, value_name = "FILE")]
+    pub attestation: Option<std::path::PathBuf>,
+    /// Hub only: read the artifact's attestations from GitHub's public API (a network read) and verify them.
+    #[arg(long)]
+    pub verify_attestation: bool,
+    /// Hub only: refuse the install unless an attestation of the artifact verified.
+    #[arg(long)]
+    pub require_attestation: bool,
+    /// Hub only: pin this Sigstore `trusted_root.json` instead of the public-good root compiled into brok.
+    #[arg(long, value_name = "FILE")]
+    pub trusted_root: Option<std::path::PathBuf>,
+    /// Hub only: the `owner/repo` that must have signed (for an npm package; GitHub releases use their own repository).
+    #[arg(long, value_name = "OWNER/REPO")]
+    pub attestation_repository: Option<String>,
+}
+
+impl AttestFlags {
+    fn given(&self) -> bool {
+        self.attestation.is_some()
+            || self.verify_attestation
+            || self.require_attestation
+            || self.trusted_root.is_some()
+            || self.attestation_repository.is_some()
+    }
+
+    /// For the flags of `brok shard install` on a source that is not a Hub package.
+    pub fn refuse_for_other_sources(&self) -> Result<()> {
+        ensure!(
+            !self.given(),
+            "--attestation, --verify-attestation, --require-attestation, --trusted-root and --attestation-repository are for packages of the Shard Hub (namespace/name)"
+        );
+        Ok(())
+    }
+}
+
+/// The switches of an install or update.
+#[derive(Debug, Clone)]
+pub struct Flags {
+    pub attest: AttestFlags,
+    pub yes: bool,
+    pub force: bool,
+    pub allow_unverified: bool,
+    pub allow_build: bool,
+    pub accept_permission_changes: bool,
+}
+
+fn client(flags: &HubFlags) -> Result<Hub> {
+    Hub::new(flags.hub.as_deref())
+}
+
+/// `trust` as a few words: what the Hub has evidence for, never "safe".
+fn trust_words(trust: &Trust) -> String {
+    if trust.blocked {
+        return "BLOCKED".to_owned();
+    }
+    if trust.quarantined {
+        return "QUARANTINED".to_owned();
+    }
+    let present: Vec<&str> = trust.signals.iter().filter(|s| s.present).map(|s| s.key.as_str()).collect();
+    match (trust.unverified, present.is_empty()) {
+        (true, _) | (_, true) => "unverified".to_owned(),
+        _ => present.join(", "),
+    }
+}
+
+fn summary_line(p: &PackageSummary) -> String {
+    format!(
+        "{}  {}  [{}]  {}",
+        style(format!("{}/{}", ui::printable(&p.namespace), ui::printable(&p.name))).cyan().bold(),
+        ui::printable(p.latest_version.as_deref().unwrap_or("-")),
+        ui::printable(&p.content_types.join(",")),
+        ui::printable(&trust_words(&p.trust)),
+    )
+}
+
+pub async fn search(command: Command) -> Result<()> {
+    let Command::Search { query, types, limit, cursor, json, hub } = command else { unreachable!() };
+    ensure!((1..=50).contains(&limit), "--limit is between 1 and 50");
+    let hub = client(&hub)?;
+    let page = hub
+        .search(&Search { query: Some(query.join(" ")), types, limit: Some(limit), cursor })
+        .await
+        .with_context(|| format!("searching {}", hub.base_url()))?;
+    if json {
+        println!("{}", ui::printable_json(&serde_json::to_string_pretty(&page)?));
+        return Ok(());
+    }
+    if page.items.is_empty() {
+        println!("No packages found.");
+    }
+    for package in &page.items {
+        println!("{}", summary_line(package));
+        if !package.description.is_empty() {
+            println!("    {}", style(ui::printable(&package.description)).dim());
+        }
+    }
+    if !page.items.is_empty() {
+        ui::hint(
+            "`brok shard info namespace/name` shows the verdict and what was checked; the trust words are signals the Hub has evidence for, not a promise that a package is safe.",
+        );
+    }
+    if let Some(next) = &page.next_cursor {
+        ui::hint(&format!("more results: add --cursor {}", ui::printable(next)));
+    }
+    Ok(())
+}
+
+fn print_verdict(info: &InstallInfo) {
+    let policy = &info.policy;
+    println!(
+        "verdict:     {} ({}, {} {})",
+        ui::printable(&policy.decision),
+        ui::printable(&policy.tier),
+        ui::printable(&policy.ruleset.id),
+        ui::printable(&policy.ruleset.version)
+    );
+    for reason in &policy.reasons {
+        println!(
+            "             {} ({}): {}",
+            ui::printable(&reason.severity),
+            ui::printable(&reason.code),
+            ui::printable(&reason.message)
+        );
+    }
+    let e = &info.evidence;
+    println!(
+        "evidence:    checker {} ruleset {}: {}; signature {}; provenance {}",
+        ui::printable(e.checker_version.as_deref().unwrap_or("-")),
+        ui::printable(e.ruleset_version.as_deref().unwrap_or("-")),
+        ui::printable(e.verdict.as_deref().unwrap_or("not run")),
+        if e.signature_verified { "verified" } else { "not verified" },
+        if e.provenance_verified { "verified" } else { "not verified" },
+    );
+    println!(
+        "moderation:  package {}, version {}",
+        ui::printable(&info.package_moderation),
+        ui::printable(&info.version_moderation)
+    );
+}
+
+pub async fn info(name: &str, flags: &HubFlags) -> Result<()> {
+    let coordinate = Coordinate::parse(name)?;
+    let hub = client(flags)?;
+    let package = hub.package(&coordinate.namespace, &coordinate.name).await?;
+    println!("{}", summary_line(&package.summary));
+    if !package.summary.description.is_empty() {
+        println!("{}", ui::printable(&package.summary.description));
+    }
+    for (label, value) in [
+        ("license", package.summary.license.as_deref()),
+        ("homepage", package.homepage.as_deref()),
+        ("repository", package.repository_url.as_deref()),
+    ] {
+        if let Some(value) = value {
+            println!("{label:<12} {}", ui::printable(value));
+        }
+    }
+    let versions: Vec<_> = package.versions.iter().take(10).map(|v| v.version.as_str()).collect();
+    println!("versions:    {}", ui::printable(&versions.join(", ")));
+    println!();
+    match hub.install_info(&coordinate, None).await {
+        Ok(install) => {
+            println!(
+                "{}",
+                style(format!("{} {}", ui::printable(&install.name), ui::printable(&install.version))).bold()
+            );
+            print_verdict(&install);
+            for source in &install.sources {
+                println!(
+                    "artifact:    {} {} {}{}",
+                    ui::printable(&source.provider),
+                    ui::printable(&source.reference),
+                    ui::printable(&source.digest),
+                    source.platform.as_deref().map(|p| format!(" ({})", ui::printable(p))).unwrap_or_default()
+                );
+            }
+            println!();
+            ui::hint(&format!(
+                "install: brok shard install {}/{}@{}",
+                install.namespace, install.name, install.version
+            ));
+            ui::hint(
+                "The permissions are shown, from the downloaded files, when you install. A verdict says which published rules the evidence meets; it is not a claim that the package is safe.",
+            );
+        }
+        Err(e) => println!("No installable version: {}", ui::printable(&format!("{e:#}"))),
+    }
+    Ok(())
+}
+
+fn options(workspace: &Workspace, flags: &Flags, interactive: bool) -> HubInstallOptions {
+    HubInstallOptions {
+        force: flags.force,
+        allow_unverified: flags.allow_unverified,
+        allow_build: flags.allow_build,
+        // A person at the prompt reads the change; `--yes` does not approve it.
+        allow_widening: flags.accept_permission_changes || (!flags.yes && interactive),
+        sandbox: workspace.config().runtime.shard_sandbox,
+        attest: brok_shard::attestation::AttestOptions {
+            bundle: flags.attest.attestation.clone(),
+            fetch_github: flags.attest.verify_attestation,
+            require: flags.attest.require_attestation,
+            trusted_root: flags.attest.trusted_root.clone(),
+            repository: flags.attest.attestation_repository.clone(),
+            github_api: None,
+        },
+        ..HubInstallOptions::default()
+    }
+}
+
+pub async fn install(
+    workspace: &Workspace,
+    registry: &Registry,
+    activity: &ActivityLog,
+    flags: &HubFlags,
+    source: &str,
+    switches: Flags,
+) -> Result<()> {
+    let coordinate = Coordinate::parse(source)?;
+    let hub = client(flags)?;
+    let prompt = Prompt { mode: workspace.config().runtime.shard_sandbox };
+    let consent: &dyn Consent = if switches.yes {
+        &AutoApprove
+    } else if ui::interactive() {
+        &prompt
+    } else {
+        bail!("not a terminal: pass --yes to approve the package's capabilities");
+    };
+    let options = options(workspace, &switches, ui::interactive());
+    install_one(
+        workspace,
+        registry,
+        activity,
+        &hub,
+        &coordinate,
+        options,
+        consent,
+        if switches.yes { "--yes" } else { "asked" },
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn install_one(
+    workspace: &Workspace,
+    registry: &Registry,
+    activity: &ActivityLog,
+    hub: &Hub,
+    coordinate: &Coordinate,
+    options: HubInstallOptions,
+    consent: &dyn Consent,
+    approval: &str,
+) -> Result<()> {
+    let done = hub_install::install_from_hub(registry, hub, coordinate, options, consent, &|line| ui::step(line))
+        .await
+        .inspect_err(|e| {
+            activity.record(
+                "install_failed",
+                &coordinate.name,
+                json!({ "hub": hub.base_url(), "error": format!("{e:#}") }),
+            )
+        })?;
+    let record = done.outcome.shard.lock.as_ref().and_then(|l| l.hub.as_ref());
+    let extra = json!({ "hub": record.map(|r| json!({
+        "url": r.url,
+        "package": format!("{}/{}", r.namespace, r.package),
+        "artifact": r.artifact.digest,
+        "tree_hash": r.tree_hash,
+        "decision": r.verdict.decision,
+        "accepted_unverified": r.verdict.accepted_unverified,
+        "sandbox": r.sandbox.status,
+    })) });
+    super::shard::finish_install(workspace, activity, &done.outcome, approval, extra)?;
+    if let Some(record) = record {
+        ui::hint(&format!(
+            "verdict {} ({}); artifact {}; permissions {}",
+            ui::printable(&record.verdict.decision),
+            ui::printable(&record.verdict.tier),
+            ui::printable(&record.artifact.digest),
+            ui::printable(&record.sandbox.detail)
+        ));
+    }
+    Ok(())
+}
+
+/// The Hub records of the installed shards, for `update` and `verify`.
+fn hub_shards(registry: &Registry, name: Option<&str>) -> Result<Vec<InstalledShard>> {
+    let shards = registry.list()?;
+    if let Some(name) = name {
+        let Some(shard) = shards.into_iter().find(|s| s.manifest.name == name) else {
+            bail!("shard `{name}` is not installed");
+        };
+        return Ok(vec![shard]);
+    }
+    Ok(shards)
+}
+
+fn hub_record(shard: &InstalledShard) -> Option<&HubRecord> {
+    shard.lock.as_ref()?.hub.as_ref()
+}
+
+pub async fn update(
+    workspace: &Workspace,
+    registry: &Registry,
+    activity: &ActivityLog,
+    flags: &HubFlags,
+    name: Option<&str>,
+    check: bool,
+    switches: Flags,
+) -> Result<()> {
+    let mut targets = hub_shards(registry, name)?;
+    if name.is_some() {
+        ensure!(
+            targets.iter().all(|s| hub_record(s).is_some()),
+            "`{}` was not installed from the Shard Hub: update it the way it was installed",
+            name.unwrap_or_default()
+        );
+    } else {
+        targets.retain(|s| hub_record(s).is_some());
+    }
+    if targets.is_empty() {
+        println!("No shards installed from the Shard Hub.");
+        return Ok(());
+    }
+    let prompt = Prompt { mode: workspace.config().runtime.shard_sandbox };
+    let mut failures = 0;
+    for shard in targets {
+        let record = hub_record(&shard).expect("filtered above");
+        // The Hub it came from, unless one is named.
+        let hub = Hub::new(Some(flags.hub.as_deref().unwrap_or(&record.url)))?;
+        let label = ui::printable(&shard.manifest.name);
+        let newer = match hub_install::newer_version(&hub, &shard).await {
+            Ok(newer) => newer,
+            Err(e) => {
+                ui::warn(&format!("{label}: cannot ask the Hub: {e:#}"));
+                failures += 1;
+                continue;
+            }
+        };
+        let Some((coordinate, info)) = newer else {
+            println!("{label} {} is up to date", shard.manifest.version);
+            continue;
+        };
+        if check {
+            println!(
+                "{label} {} -> {} (verdict {}, {})",
+                shard.manifest.version,
+                ui::printable(&info.version),
+                ui::printable(&info.policy.decision),
+                ui::printable(&info.policy.tier)
+            );
+            continue;
+        }
+        let consent: &dyn Consent = if switches.yes {
+            &AutoApprove
+        } else if ui::interactive() {
+            &prompt
+        } else {
+            bail!("not a terminal: pass --yes to approve updates");
+        };
+        let approval = if switches.yes { "--yes" } else { "asked" };
+        let result = install_one(
+            workspace,
+            registry,
+            activity,
+            &hub,
+            &coordinate,
+            options(workspace, &switches, ui::interactive()),
+            consent,
+            approval,
+        )
+        .await;
+        if let Err(e) = result {
+            ui::warn(&format!("{label}: not updated: {e:#}"));
+            failures += 1;
+        }
+    }
+    ensure!(failures == 0, "{failures} update(s) did not happen; nothing was changed for them");
+    Ok(())
+}
+
+pub async fn verify(
+    registry: &Registry,
+    flags: &HubFlags,
+    name: Option<&str>,
+    online: bool,
+    as_json: bool,
+) -> Result<()> {
+    let shards = hub_shards(registry, name)?;
+    if shards.is_empty() {
+        println!("No shards installed.");
+        return Ok(());
+    }
+    let mut problems = 0;
+    let mut out = Vec::new();
+    for shard in &shards {
+        let mut findings = hub_install::verify_installed(shard);
+        if online {
+            match hub_record(shard) {
+                Some(record) => {
+                    let hub = Hub::new(Some(flags.hub.as_deref().unwrap_or(&record.url)))?;
+                    match hub_install::verify_online(&hub, shard).await {
+                        Ok(more) => findings.extend(more),
+                        Err(e) => findings.push(hub_install::Finding {
+                            problem: true,
+                            message: format!("cannot ask the Hub: {e:#}"),
+                        }),
+                    }
+                }
+                None => findings.push(hub_install::Finding {
+                    problem: false,
+                    message: "not installed from the Hub: nothing to ask it".into(),
+                }),
+            }
+        }
+        problems += findings.iter().filter(|f| f.problem).count();
+        if as_json {
+            out.push(json!({
+                "shard": shard.manifest.name,
+                "version": shard.manifest.version.to_string(),
+                "ok": findings.iter().all(|f| !f.problem),
+                "findings": findings.iter().map(|f| json!({ "problem": f.problem, "message": f.message })).collect::<Vec<_>>(),
+            }));
+        } else {
+            println!("{} {}", style(ui::printable(&shard.manifest.name)).cyan().bold(), shard.manifest.version);
+            for finding in &findings {
+                let mark = if finding.problem { style("✗").red() } else { style("✓").green() };
+                println!("  {mark} {}", ui::printable(&finding.message));
+            }
+        }
+    }
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&Value::Array(out))?);
+    }
+    ensure!(problems == 0, "{problems} problem(s) found");
+    Ok(())
+}
+
+/// What `brok shard info` adds for a shard that came from the Hub.
+pub fn print_record(hub: &HubRecord) {
+    println!(
+        "hub:     {}/{} at {}",
+        ui::printable(&hub.namespace),
+        ui::printable(&hub.package),
+        ui::printable(&hub.url)
+    );
+    println!("artifact {} ({})", ui::printable(&hub.artifact.digest), ui::printable(&hub.artifact.provider));
+    println!("tree:    {}", ui::printable(&hub.tree_hash));
+    println!(
+        "verdict: {} ({}, {} {}){}",
+        ui::printable(&hub.verdict.decision),
+        ui::printable(&hub.verdict.tier),
+        ui::printable(&hub.verdict.ruleset),
+        ui::printable(&hub.verdict.ruleset_version),
+        if hub.verdict.accepted_unverified { ", installed with --allow-unverified" } else { "" }
+    );
+    match &hub.attestation {
+        Some(a) if a.status == "verified" => println!(
+            "signed:  verified when installed: {} (commit {}){}",
+            ui::printable(a.signer.as_deref().unwrap_or("?")),
+            ui::printable(a.commit.as_deref().unwrap_or("not stated")),
+            if a.provenance_verified { ", build provenance verified" } else { ", no build provenance" }
+        ),
+        Some(a) => println!("signed:  NOT verified ({})", ui::printable(a.reason.as_deref().unwrap_or("not checked"))),
+        None => println!("signed:  not checked locally (use --verify-attestation when installing)"),
+    }
+    if let Some(checker) = &hub.checker {
+        println!(
+            "checker: {} (ruleset {}): {}{}",
+            ui::printable(checker.version.as_deref().unwrap_or("?")),
+            ui::printable(checker.ruleset_version.as_deref().unwrap_or("?")),
+            ui::printable(checker.verdict.as_deref().unwrap_or("?")),
+            if checker.verified { ", from a signed statement" } else { ", as the Hub reported it" }
+        );
+    }
+    if let Some(commit) = &hub.source_commit {
+        println!("commit:  {}", ui::printable(commit));
+    }
+    if let Some(runtime) = &hub.runtime {
+        println!(
+            "brok:    {} installed it; the shard asks for {}",
+            ui::printable(&runtime.brok),
+            ui::printable(runtime.requires.as_deref().unwrap_or("any version"))
+        );
+    }
+    if let Some(local) = &hub.local_verdict {
+        println!(
+            "policy:  reproduced locally as `{}` (hub-policy {}){}",
+            ui::printable(&local.decision),
+            ui::printable(&local.ruleset_version),
+            if local.matches_hub { "" } else { ", NOT the Hub's decision" }
+        );
+    }
+    println!(
+        "sandbox: {} when installed (files {}, network {}, programs {}); {}",
+        ui::printable(&hub.sandbox.status),
+        ui::printable(&hub.sandbox.files),
+        ui::printable(&hub.sandbox.network),
+        ui::printable(&hub.sandbox.process),
+        ui::printable(&hub.sandbox.detail)
+    );
+}
+
+/// `github:owner/repo` or `npm:package`, as the Hub's provider and external id.
+fn parse_source(text: &str) -> Result<(&'static str, String)> {
+    let (provider, id) =
+        text.split_once(':').with_context(|| format!("`{text}` is not `github:owner/repo` or `npm:package`"))?;
+    ensure!(!id.is_empty() && !id.contains(char::is_whitespace), "`{text}` has no valid name after the colon");
+    match provider {
+        "github" => {
+            ensure!(
+                id.split('/').count() == 2 && id.split('/').all(|p| !p.is_empty()),
+                "a GitHub source is `github:owner/repository`"
+            );
+            Ok(("github_releases", id.to_owned()))
+        }
+        "npm" => Ok(("npm", id.to_owned())),
+        other => bail!("unknown source `{other}`: use github or npm"),
+    }
+}
+
+pub async fn publish(command: Command) -> Result<()> {
+    let Command::Publish { path, namespace, source, create, tags, dry_run, yes, hub: flags } = command else {
+        unreachable!()
+    };
+    let (provider, external_id) = parse_source(&source)?;
+    ensure!(
+        Coordinate::looks_like(&format!("{namespace}/xx")),
+        "`{namespace}` is not a publisher namespace (lowercase letters, digits and single dashes)"
+    );
+    for tag in &tags {
+        ensure!(
+            ["latest", "stable", "beta"].contains(&tag.as_str()),
+            "`{tag}` is not a version tag (latest, stable, beta)"
+        );
+    }
+    // The same static checks as `brok shard new`: nothing in the folder is run.
+    let report = brok_skills::check::shard(&path, None);
+    ui::validation(&path.display().to_string(), &report);
+    ensure!(report.ok, "the shard does not pass its checks: fix them before publishing");
+    let declared = brok_shard::manifest::load(&path)?;
+    let manifest = &declared.manifest;
+    let raw: Value =
+        serde_json::from_str(std::fs::read_to_string(path.join("shard.json"))?.trim_start_matches('\u{feff}'))?;
+    let readme = ["README.md", "readme.md"]
+        .iter()
+        .find_map(|name| std::fs::read_to_string(path.join(name)).ok())
+        .map(|text| text.chars().take(100_000).collect::<String>());
+    let content_type = if manifest.has_process() { "shard" } else { "skill" };
+    let mut package = json!({
+        "name": manifest.name,
+        "displayName": manifest.name.chars().take(80).collect::<String>(),
+        "description": manifest.description.chars().take(500).collect::<String>(),
+        "contentTypes": [content_type],
+    });
+    if let Some(license) = &manifest.license {
+        package["license"] = json!(license);
+    }
+    if provider == "github_releases" {
+        package["repository"] = json!(external_id);
+    }
+    let mut version = json!({
+        "version": manifest.version.to_string(),
+        "source": { "provider": provider, "externalId": external_id },
+        "meta": { "manifest": raw, "permissions": raw.get("permissions").cloned().unwrap_or(Value::Null) },
+    });
+    if !tags.is_empty() {
+        version["tags"] = json!(tags);
+    }
+    if let Some(readme) = readme {
+        version["meta"]["readme"] = json!(readme);
+    }
+
+    let hub = client(&flags)?;
+    println!();
+    println!("Publishing {}/{} {}", ui::printable(&namespace), ui::printable(&manifest.name), manifest.version);
+    println!("  to:          {}", ui::printable(&hub.base_url()));
+    println!("  artifact:    {} {}", provider, ui::printable(&external_id));
+    for line in manifest.capability_report() {
+        println!("  {}", ui::printable(&line));
+    }
+    ui::hint(
+        "The Hub resolves the artifact from the source and checks every digest itself; permissions are checked against your manifest when people install it.",
+    );
+    if dry_run {
+        if create {
+            println!(
+                "\ncreate package: POST publishers/{namespace}/packages\n{}",
+                ui::printable_json(&serde_json::to_string_pretty(&package)?)
+            );
+        }
+        println!(
+            "\npublish version: POST packages/{namespace}/{}/versions\n{}",
+            manifest.name,
+            ui::printable_json(&serde_json::to_string_pretty(&version)?)
+        );
+        println!("\n--dry-run: nothing was sent.");
+        return Ok(());
+    }
+    if !yes {
+        ensure!(ui::interactive(), "not a terminal: pass --yes to publish");
+        let go = dialoguer::Confirm::new()
+            .with_prompt("Publish this version? It cannot be changed afterwards")
+            .default(false)
+            .interact()?;
+        ensure!(go, "publishing cancelled");
+    }
+    if create {
+        hub.create_package(&namespace, &package).await.context("creating the package")?;
+        ui::success(&format!("Created {namespace}/{}", manifest.name));
+    }
+    let result = hub.publish_version(&namespace, &manifest.name, &version).await.context("publishing the version")?;
+    ui::success(&format!(
+        "Published {namespace}/{} {} (digest {})",
+        manifest.name,
+        manifest.version,
+        ui::printable(result.get("digest").and_then(Value::as_str).unwrap_or("not reported"))
+    ));
+    for warning in result.get("warnings").and_then(Value::as_array).into_iter().flatten() {
+        ui::warn(&format!(
+            "the Hub flagged {}: {}",
+            ui::printable(warning["tool"].as_str().unwrap_or("?")),
+            ui::printable(&warning["reasons"].to_string())
+        ));
+    }
+    Ok(())
+}

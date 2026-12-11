@@ -79,8 +79,44 @@ to these files out of what the model sees, and say so. After upgrading from brok
 | `exclude` | `.git`, `.brokspace`, `target`, `node_modules`, `dist`, `build`, lock files (`*.lock`, `pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`, `go.sum`), `*.min.js` | Globs to skip. `.gitignore` files are always honored on top of this, also when one changed file is indexed. |
 | `max_file_kb` | `512` | Larger files are skipped. Binary files (NUL bytes) and non UTF-8 files are always skipped, and symbolic links are never followed. |
 | `max_chunk_lines` | `120` | A syntactic unit longer than this is split: containers into members, other nodes at line boundaries. |
-| `store` | `auto` | `auto` (a new index uses the built-in store, `arrow`; an index made with LanceDB keeps it while this build has it), `lancedb` (needs a build with LanceDB: `cargo install brok-cli --features lancedb`) or `arrow` (memory-mapped Arrow IPC, exact vector search, up to about 100 000 chunks). |
+| `store` | `auto` | `auto` (a new index uses the built-in store, `arrow`; an index made with LanceDB keeps it while this build has it), `lancedb` (needs a build with LanceDB: `cargo install brok-cli --features lancedb`) or `arrow` (memory-mapped Arrow IPC, exact vector search below `ann_threshold` chunks, an approximate index above it, see `ann`). |
+| `ann` | `auto` | Approximate vector index of the built-in store ([ADR 0029](adr/0029-ann-vector-index-for-the-built-in-store.md)). `auto`: a partition with at least `ann_threshold` chunks gets an HNSW graph file next to each big segment (`seg-*.ann`) and searches through them; smaller partitions search exactly, as before. `off`: always exact (graph files already written are left unused). A missing or damaged graph file never breaks a search: that segment is searched exactly. `brok status` and `brok doctor` show whether it is in use and its measured recall. Not used by LanceDB, which has its own index. |
+| `ann_threshold` | `100000` | Live chunks of a partition from which `ann: auto` builds and uses graphs. Graphs are built by the next write or `brok index` after the partition passes it (about 0.4 ms per vector on four cores: some minutes for 400 000 chunks, once). |
 | `low_priority` | `true` | Background indexing (reading, chunking, embedding) runs on its own threads at low OS priority: nice 10 and best-effort I/O level 7 on Linux, background QoS on macOS, below normal on Windows. Searches keep normal priority. `false` turns it off. |
+| `max_parallel_files` | by [profile](#runtime) | Files read and chunked at the same time: a number of at least 1, or `auto` (every core). |
+| `max_inflight_bytes` | by [profile](#runtime) | Bytes of files read and chunked before they are written. A batch of files ends before the file that would pass it, and the next one is read only after the batch is written, so memory stays bounded; a file larger than the whole budget is indexed alone, never skipped and never blocking. Memory is about 3 to 4 times this, as the text exists as bytes, a string and chunks. `0` turns the budget off. |
+
+## `runtime`
+
+| Key | Default | Description |
+|---|---|---|
+| `resource_profile` | `balanced` | How much of the machine indexing may use: `low`, `balanced` or `fast`. |
+| `shard_sandbox` | `off` | Whether the OS enforces the file system and network permissions of shards: `off`, `auto` (Landlock on Linux 5.13+, one warning where it cannot) or `strict` (no shard starts that cannot be enforced). `shards.<name>.sandbox` overrides it for one shard. What is and is not limited: [shards.md](shards.md#os-sandbox-linux). A brok older than this key refuses it. |
+| `telemetry.otlp` | off | Opt-in export of the supervisor's metrics and spans to an OpenTelemetry collector: `enabled`, `endpoint`, `signals` (`metrics`, `traces`), `interval_seconds`, `headers_env`. Nothing is sent unless `enabled: true` and the endpoint is valid (`https`, or this machine). What is exported, and what never is: [shards.md](shards.md#sending-it-to-an-opentelemetry-collector-opt-in). |
+
+A profile only fills in what `index:` and `embeddings:` leave out: **a key you set always wins**, and a
+file without `runtime` indexes as brok always did. Results do not depend on the profile: the same files give
+the same chunks, ids and search results (the profile changes memory and time, never what is indexed). The one exception is the order of chunks that
+score exactly the same, which follows how the store was written and could already differ between runs.
+
+| | `low` | `balanced` (default) | `fast` |
+|---|---|---|---|
+| Files chunked at once (`index.max_parallel_files`) | 2 | every core | every core |
+| Bytes in flight (`index.max_inflight_bytes`) | 8 MiB | no byte limit | no byte limit |
+| Files per batch | 64 | 512 | 1024 |
+| Written to disk during a run, after | 16 MiB of files | once, at the end | once, at the end |
+| Chunks embedded and appended per group | 64 | 256 | 512 |
+| Chunks embedded between two saves, at most | 512 | 4096 | 4096 |
+| Texts per inference batch (`embeddings.batch_size`) | 1 | 1 | 1, or 4 on a GPU (`cuda`, `coreml`, `directml`) |
+| Threads of the embedding model (`embeddings.threads`) | 2 | the machine's, at most 8 | the machine's, at most 8 |
+| Model loaded | when a text needs it | at start | at start |
+| Model freed after (`embeddings.unload_after_secs`) | 300 s without use | never | never |
+
+`balanced` is the behaviour before profiles existed, and a test keeps it so. `low` is for a laptop that
+shares its memory with an IDE, containers or a local model: indexing takes longer. Measurements are in
+[benchmarks](benchmarks.md#resource-profiles). `brok status` and `brok doctor` show the profile in use.
+The background `brok run` reads it at start (`brok restart` after changing it). An older brok does not know
+the `runtime` section and refuses a file that has one.
 
 ## `embeddings`
 
@@ -91,7 +127,9 @@ to these files out of what the model sees, and say so. After upgrading from brok
 | `variant` | `quantized` | `quantized` (~140 MB, int8) or `full` (~550 MB, fp32). |
 | `dimensions` | `768` | Matryoshka truncation: `64`, `128`, `256`, `512` or `768`. |
 | `device` | `auto` | `auto`, `cpu`, `cuda`, `coreml`, `directml` (GPU devices need the matching build feature). |
-| `batch_size` | `1` | Texts per inference batch. Memory grows steeply with it and a CPU gains no speed ([measurements](benchmarks.md#embedding-batch-size)); GPU builds may want more. |
+| `batch_size` | `1` (by [profile](#runtime)) | Texts per inference batch. Memory grows steeply with it and a CPU gains no speed ([measurements](benchmarks.md#embedding-batch-size)); GPU builds may want more. |
+| `threads` | by [profile](#runtime) | Threads the model uses: a number of at least 1, or `auto` (the machine's, at most 8). |
+| `unload_after_secs` | by [profile](#runtime) | Frees the model after this many seconds without a text to embed, and loads it again with the next one (a few seconds). The model is then also loaded when first needed instead of at start, so opening the index or finding nothing changed does not load it. `0` keeps the model once loaded. Off with `balanced`. |
 
 Model files are downloaded once per user and shared by every workspace:
 `~/.cache/brokspace/models` (Linux), `~/Library/Caches/brokspace/models`
@@ -143,7 +181,7 @@ See [memory.md](memory.md) for where memories live and how they are captured.
 
 | Key | Default | Description |
 |---|---|---|
-| `enabled` | `true` | Record timings and counts of searches, answers, indexing and errors in `metrics/` of the workspace state. They never leave the machine; `brok stats` shows them. |
+| `enabled` | `true` | Record timings and counts of searches, answers, indexing and errors in `metrics/` of the workspace state. They never leave the machine; `brok stats` shows them, and `brok usage` the tokens the providers reported. |
 | `retention_days` | `90` | Older months are deleted when brok starts (1 to 3650). |
 
 See [troubleshooting.md](troubleshooting.md#metrics) for what is recorded.
@@ -431,6 +469,10 @@ What a limit leaves out is counted in the report, and the context is then `parti
 The provider is `--provider`, else `llm.roles.reviewer`, else `llm.default`; one that does not run on this
 machine is used only when named by `--provider` or `llm.roles.reviewer`.
 
+There is no `brok.yml` key for the accepted findings baseline: it is a file of its own,
+`.brokspace/review-baseline.json` (committed, next to `brok.yml`), kept with `brok review baseline` and read by a
+review from its base revision. See [Accept known findings](pr-intelligence/README.md#accept-known-findings-the-baseline).
+
 ## `llm`
 
 OpenAI-compatible chat completion endpoints used by `brok-agent`.
@@ -544,17 +586,42 @@ llm:
 
 ## `sync`
 
-Where the index is mirrored, configured with `brok setup sync`.
+Where the index is mirrored, configured with `brok setup sync` and used by [`brok sync`](integrations.md#sharing-the-index-brok-sync).
+
+```yaml
+sync:
+  backend: r2            # none | s3 | r2 | minio | git-lfs
+  remote:
+    bucket: team-brok
+    prefix: brokspace            # key prefix inside the bucket
+    region: auto                 # S3 region; `auto` for R2
+    endpoint: https://<account-id>.r2.cloudflarestorage.com
+    workspace: acme-platform     # name of this workspace in the bucket
+    access_key_env: R2_ACCESS_KEY_ID
+    secret_key_env: R2_SECRET_ACCESS_KEY
+```
 
 | Key | Description |
 |---|---|
 | `backend` | `none`, `s3`, `r2`, `minio` or `git-lfs`. |
-| `remote.bucket` / `prefix` / `region` / `endpoint` | Object storage coordinates. |
+| `remote.bucket` / `prefix` / `region` / `endpoint` | Object storage coordinates. `endpoint` is required for R2 and MinIO (`https://<account-id>.r2.cloudflarestorage.com`, `http://host:9000`) and unset for AWS S3. Everything is stored under `<prefix>/workspaces/<workspace>/`. |
+| `remote.workspace` | The name of this workspace in the bucket: 3 to 64 lowercase letters, digits, `-` or `_`. Everyone who shares an index uses the same name, so `brok setup sync` writes it to `brok.yml` (default: the id of the clone that ran it) and you commit the file. Unset: the id of this clone, which only this machine knows. |
 | `remote.access_key_env` / `secret_key_env` | Names of the variables holding the credentials (default `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`). |
+| `remote.session_token_env` | Optional name of a variable holding a session token, for temporary credentials (STS, a CI identity). |
+
+**Credentials are never stored.** `brok.yml` only names the environment variables, and a value that is not a variable
+name (a key pasted by mistake) is refused when the file is read, without being echoed. brok reads the variables when a
+`brok sync` command runs, never writes them anywhere and never prints them; a missing one is reported by name. brok does
+not read `~/.aws`, instance metadata or any other tool's credential store.
 
 `git-lfs` tracks `.brokspace/databases/**` with Git LFS and stops ignoring it,
-so the index travels with the repository (it stays in `.brokspace/databases/` of the project, the one folder of state that does). The object storage sync engine
-(`brok sync`) is on the roadmap: today `brok setup sync` records the target.
+so the index travels with the repository (it stays in `.brokspace/databases/` of the project, the one folder of state that does).
+`brok sync` does not apply to it.
+
+The object storage backends are driven by `brok sync push | pull | status | plan | history | restore`: see
+[integrations.md](integrations.md#sharing-the-index-brok-sync) for the commands, and
+[ADR 0032](adr/0032-index-synchronization-protocol.md) for the protocol. The index can only be pulled into a workspace
+whose `embeddings` and `index.store` settings match the ones it was built with.
 
 ## `debug`
 

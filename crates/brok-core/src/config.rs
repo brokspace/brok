@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{CoreError, Result};
+use crate::resources::{RuntimeConfig, ShardSandbox, Workers};
 use crate::validation::ValidationConfig;
 
 /// Where the JSON Schema of `brok.yml` is published (the repository's
@@ -53,6 +54,10 @@ pub struct BrokConfig {
     pub isolated: bool,
     /// Workspace topology.
     pub workspace: WorkspaceConfig,
+    /// How much of the machine indexing may use. Absent while the default
+    /// profile applies, so older versions still read the file.
+    #[serde(skip_serializing_if = "RuntimeConfig::is_default")]
+    pub runtime: RuntimeConfig,
     /// What gets indexed and how.
     pub index: IndexConfig,
     /// Local embedding model.
@@ -93,6 +98,7 @@ impl Default for BrokConfig {
             version: CONFIG_VERSION,
             isolated: false,
             workspace: WorkspaceConfig::default(),
+            runtime: RuntimeConfig::default(),
             index: IndexConfig::default(),
             embeddings: EmbeddingsConfig::default(),
             search: SearchConfig::default(),
@@ -451,6 +457,18 @@ pub struct IndexConfig {
     pub store: StoreBackend,
     /// Runs background indexing at low OS priority (brokspace/brok#425).
     pub low_priority: bool,
+    /// Files read and chunked at the same time (`auto`: every core). Absent:
+    /// the resource profile decides (brokspace/brok#72).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_parallel_files: Option<Workers>,
+    /// Bytes of files read and chunked before they are written (`0`: no
+    /// limit). Absent: the resource profile decides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_inflight_bytes: Option<u64>,
+    /// Approximate vector index for large built-in stores (ADR 0029).
+    pub ann: AnnMode,
+    /// Chunks of a partition from which `ann: auto` builds and uses the index.
+    pub ann_threshold: usize,
 }
 
 impl Default for IndexConfig {
@@ -477,6 +495,10 @@ impl Default for IndexConfig {
             max_chunk_lines: 120,
             store: StoreBackend::Auto,
             low_priority: true,
+            max_parallel_files: None,
+            max_inflight_bytes: None,
+            ann: AnnMode::Auto,
+            ann_threshold: 100_000,
         }
     }
 }
@@ -495,6 +517,18 @@ pub enum StoreBackend {
     Arrow,
 }
 
+/// Approximate vector index of the built-in store (ADR 0029).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AnnMode {
+    /// Build and use the index in partitions above `index.ann_threshold`
+    /// chunks; smaller ones keep exact search.
+    #[default]
+    Auto,
+    /// Exact search only. Index files already written are left unused.
+    Off,
+}
+
 /// `embeddings:` section.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -511,7 +545,17 @@ pub struct EmbeddingsConfig {
     pub device: Device,
     /// Texts per inference batch. On a CPU a batch costs memory without
     /// saving time (see docs/benchmarks.md); GPU builds may want more.
-    pub batch_size: usize,
+    /// Absent: 1, or what the resource profile says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch_size: Option<usize>,
+    /// Threads of the model (`auto`: the machine's, at most 8). Absent: the
+    /// resource profile decides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Workers>,
+    /// Frees the model after this many seconds without use (`0`: never) and
+    /// loads it again when needed. Absent: the resource profile decides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unload_after_secs: Option<u64>,
 }
 
 impl Default for EmbeddingsConfig {
@@ -522,7 +566,9 @@ impl Default for EmbeddingsConfig {
             variant: ModelVariant::Quantized,
             dimensions: 768,
             device: Device::Auto,
-            batch_size: 1,
+            batch_size: None,
+            threads: None,
+            unload_after_secs: None,
         }
     }
 }
@@ -900,6 +946,32 @@ pub struct RemoteStore {
     /// Variable holding the secret access key.
     #[serde(default = "default_secret_key_env")]
     pub secret_key_env: String,
+    /// Variable holding a session token, for temporary credentials (STS, CI
+    /// identity federation). Optional: unset means long-lived keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_token_env: Option<String>,
+    /// Name of this workspace in the bucket (`workspaces/<name>/`). Everyone
+    /// who shares an index uses the same name: it is committed in `brok.yml`.
+    /// Unset means the id of this clone, which only this machine knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+}
+
+impl RemoteStore {
+    /// Whether `name` can name a workspace in the bucket: lowercase letters,
+    /// digits, `-` and `_`, 3 to 64 characters, starting with a letter or digit.
+    pub fn is_workspace_name(name: &str) -> bool {
+        (3..=64).contains(&name.len())
+            && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'))
+    }
+
+    /// Whether `name` can name an environment variable.
+    pub fn is_env_name(name: &str) -> bool {
+        !name.is_empty()
+            && !name.starts_with(|c: char| c.is_ascii_digit())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    }
 }
 
 fn default_prefix() -> String {
@@ -921,11 +993,14 @@ pub struct ShardEntry {
     /// Free-form settings handed to the shard on connect.
     #[serde(skip_serializing_if = "Value::is_null")]
     pub settings: Value,
+    /// Overrides `runtime.shard_sandbox` for this shard.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<ShardSandbox>,
 }
 
 impl Default for ShardEntry {
     fn default() -> Self {
-        Self { enabled: true, settings: Value::Null }
+        Self { enabled: true, settings: Value::Null, sandbox: None }
     }
 }
 
@@ -1012,8 +1087,15 @@ impl BrokConfig {
         if ![64, 128, 256, 512, 768].contains(&self.embeddings.dimensions) {
             errors.push("embeddings.dimensions must be one of 64, 128, 256, 512, 768".into());
         }
-        if self.embeddings.batch_size == 0 {
+        errors.extend(self.runtime.telemetry.otlp.problems());
+        if self.embeddings.batch_size == Some(0) {
             errors.push("embeddings.batch_size must be greater than zero".into());
+        }
+        if self.embeddings.threads.and_then(Workers::count) == Some(0) {
+            errors.push("embeddings.threads must be `auto` or at least 1".into());
+        }
+        if self.index.max_parallel_files.and_then(Workers::count) == Some(0) {
+            errors.push("index.max_parallel_files must be `auto` or at least 1".into());
         }
         if self.index.max_chunk_lines < 10 {
             errors.push("index.max_chunk_lines must be at least 10".into());
@@ -1077,12 +1159,47 @@ impl BrokConfig {
         if self.sync.backend.is_object_store() && self.sync.remote.is_none() {
             errors.push("sync.remote is required for object storage backends (run `brok setup`)".into());
         }
+        if let Some(remote) = &self.sync.remote {
+            // Credentials are only ever named here, never held: a value that is not
+            // a variable name is most likely a key pasted by mistake, so it is
+            // refused without being echoed.
+            for (key, value) in [
+                ("access_key_env", Some(&remote.access_key_env)),
+                ("secret_key_env", Some(&remote.secret_key_env)),
+                ("session_token_env", remote.session_token_env.as_ref()),
+            ] {
+                if value.is_some_and(|name| !RemoteStore::is_env_name(name)) {
+                    errors.push(format!(
+                        "sync.remote.{key} must be the NAME of an environment variable, not a credential"
+                    ));
+                }
+            }
+            if remote.workspace.as_deref().is_some_and(|name| !RemoteStore::is_workspace_name(name)) {
+                errors.push("sync.remote.workspace must be 3 to 64 lowercase letters, digits, `-` or `_`".into());
+            }
+            if remote.bucket.trim().is_empty() {
+                errors.push("sync.remote.bucket is empty".into());
+            }
+            if remote.prefix.split('/').any(|part| part == "..") || remote.prefix.contains('\\') {
+                errors.push("sync.remote.prefix must not contain `..` or backslashes".into());
+            }
+            if remote.endpoint.as_deref().is_some_and(|endpoint| endpoint.contains('@')) {
+                errors.push("sync.remote.endpoint must not contain credentials (user@host)".into());
+            }
+        }
         if errors.is_empty() { Ok(()) } else { Err(CoreError::Config(errors.join("; "))) }
     }
 
     /// Whether a shard is enabled (shards absent from the file are enabled).
     pub fn shard_enabled(&self, name: &str) -> bool {
         self.shards.get(name).is_none_or(|entry| entry.enabled)
+    }
+
+    /// Whether the operating system enforces the file system and network
+    /// permissions of the shard `name`: its own `sandbox`, else
+    /// `runtime.shard_sandbox`.
+    pub fn shard_sandbox(&self, name: &str) -> ShardSandbox {
+        self.shards.get(name).and_then(|entry| entry.sandbox).unwrap_or(self.runtime.shard_sandbox)
     }
 
     /// Settings of a shard (`null` when absent).
@@ -1484,6 +1601,8 @@ mod tests {
             endpoint: None,
             access_key_env: "AWS_ACCESS_KEY_ID".into(),
             secret_key_env: "AWS_SECRET_ACCESS_KEY".into(),
+            session_token_env: None,
+            workspace: None,
         });
         config.save(&path).unwrap();
 
@@ -1659,6 +1778,48 @@ mod tests {
     }
 
     #[test]
+    fn shard_sandbox_is_off_unless_asked_and_a_shard_can_differ() {
+        assert_eq!(BrokConfig::default().shard_sandbox("any"), ShardSandbox::Off);
+        let yaml = "version: 1\nruntime:\n  shard_sandbox: auto\nshards:\n  loose:\n    sandbox: off\n  tight:\n    sandbox: strict\n";
+        let config = BrokConfig::from_yaml(yaml).unwrap();
+        assert_eq!(config.shard_sandbox("other"), ShardSandbox::Auto);
+        assert_eq!(config.shard_sandbox("loose"), ShardSandbox::Off);
+        assert_eq!(config.shard_sandbox("tight"), ShardSandbox::Strict);
+        assert!(BrokConfig::from_yaml("version: 1\nruntime:\n  shard_sandbox: maybe\n").is_err());
+        // A file that does not mention it is written back without it.
+        assert!(!serde_yaml_ng::to_string(&BrokConfig::default()).unwrap().contains("sandbox"));
+    }
+
+    #[test]
+    fn otlp_export_is_off_by_default_and_needs_a_safe_endpoint() {
+        let config = BrokConfig::default();
+        assert!(!config.runtime.telemetry.otlp.enabled);
+        assert!(!serde_yaml_ng::to_string(&config).unwrap().contains("telemetry"));
+        let load =
+            |otlp: &str| BrokConfig::from_yaml(&format!("version: 1\nruntime:\n  telemetry:\n    otlp:\n{otlp}"));
+        // Written but not switched on: nothing is checked, nothing is sent.
+        assert!(load("      endpoint: nonsense\n").is_ok());
+        assert!(load("      enabled: true\n      endpoint: http://localhost:4318\n").is_ok());
+        assert!(
+            load("      enabled: true\n      endpoint: https://otel.example.com\n      signals: [metrics, traces]\n")
+                .is_ok()
+        );
+        for bad in [
+            "      enabled: true\n",
+            "      enabled: true\n      endpoint: http://otel.example.com\n",
+            "      enabled: true\n      endpoint: https://user:pw@otel.example.com\n",
+            "      enabled: true\n      endpoint: https://otel.example.com/?token=1\n",
+            "      enabled: true\n      endpoint: ftp://localhost\n",
+            "      enabled: true\n      endpoint: http://localhost:4318\n      signals: []\n",
+            "      enabled: true\n      endpoint: http://localhost:4318\n      interval_seconds: 1\n",
+            "      enabled: true\n      endpoint: http://localhost:4318\n      headers_env: \"A B\"\n",
+            "      enabled: true\n      endpoint: http://localhost:4318\n      password: x\n",
+        ] {
+            assert!(load(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn replace_yaml_value_handles_non_ascii_spacing() {
         let updated = replace_yaml_value("value:\u{a0}old", "value: new");
         assert_eq!(updated, "value:\u{a0}new");
@@ -1694,6 +1855,38 @@ mod tests {
         assert!(err.contains("llm.default"), "{err}");
         let err = BrokConfig::from_yaml("sync:\n  backend: s3\n").unwrap_err().to_string();
         assert!(err.contains("sync.remote"), "{err}");
+    }
+
+    #[test]
+    fn the_sync_remote_names_credentials_and_never_holds_them() {
+        let yaml = |remote: &str| format!("sync:\n  backend: minio\n  remote:\n    bucket: b\n{remote}");
+        let ok = BrokConfig::from_yaml(&yaml(
+            "    workspace: team-index\n    session_token_env: AWS_SESSION_TOKEN\n    endpoint: http://localhost:9000\n",
+        ))
+        .unwrap();
+        let remote = ok.sync.remote.unwrap();
+        assert_eq!(remote.workspace.as_deref(), Some("team-index"));
+        assert_eq!(
+            (remote.access_key_env.as_str(), remote.session_token_env.as_deref()),
+            ("AWS_ACCESS_KEY_ID", Some("AWS_SESSION_TOKEN"))
+        );
+
+        for (line, expect) in [
+            ("    secret_key_env: wJalrXUtnFEMI/K7MDENG/bPxRfiCY\n", "NAME of an environment variable"),
+            ("    access_key_env: AKIAIOSFODNN7EXAMPLE=\n", "NAME of an environment variable"),
+            ("    session_token_env: has space\n", "NAME of an environment variable"),
+            ("    workspace: Team Index\n", "sync.remote.workspace"),
+            ("    workspace: ../escape\n", "sync.remote.workspace"),
+            ("    prefix: a/../b\n", "sync.remote.prefix"),
+            ("    endpoint: https://key:secret@host\n", "must not contain credentials"),
+        ] {
+            let error = BrokConfig::from_yaml(&yaml(line)).unwrap_err().to_string();
+            assert!(error.contains(expect), "{line}: {error}");
+            assert!(
+                !error.contains("wJalr") && !error.contains("AKIAIOSFODNN7") && !error.contains("secret@"),
+                "echoed: {error}"
+            );
+        }
     }
 
     #[test]
@@ -1995,6 +2188,15 @@ mod tests {
         assert!(missing.contains("llm.roles.planner `nowhere` is not listed in llm.providers"), "{missing}");
         let unknown = BrokConfig::from_yaml(&yaml("  roles:\n    boss: ollama\n")).unwrap_err().to_string();
         assert!(unknown.contains("not a role") && unknown.contains("reviewer"), "{unknown}");
+    }
+
+    #[test]
+    fn the_vector_index_is_automatic_unless_switched_off() {
+        let default = BrokConfig::from_yaml("version: 1\n").unwrap();
+        assert_eq!((default.index.ann, default.index.ann_threshold), (AnnMode::Auto, 100_000));
+        let tuned = BrokConfig::from_yaml("version: 1\nindex:\n  ann: off\n  ann_threshold: 50000\n").unwrap();
+        assert_eq!((tuned.index.ann, tuned.index.ann_threshold), (AnnMode::Off, 50_000));
+        assert!(BrokConfig::from_yaml("version: 1\nindex:\n  ann: sometimes\n").is_err());
     }
 
     /// `docs/brok.schema.json` is generated from the config types. After

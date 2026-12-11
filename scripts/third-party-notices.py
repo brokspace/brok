@@ -216,7 +216,7 @@ def license_texts(package: dict, packages: list) -> list:
                     return [(f"{name} (from {other['name']} {other['version']})", text) for name, text in files]
     options = re.split(r"\s+OR\s+|/", package["license"] or "")
     if "Apache-2.0" in [o.strip() for o in options]:
-        return [("Apache-2.0 (standard text)", read_text(ROOT / "LICENSE-APACHE"))]
+        return [("Apache-2.0 (standard text)", read_text(ROOT / "scripts" / "third-party" / "Apache-2.0.txt"))]
     if package["license"] == "MIT":
         holders = ", ".join(re.sub(r"\s*<[^>]*>", "", a) for a in package["authors"])
         return [("MIT (standard text)", MIT_TEXT.format(holders=holders or f"the {package['name']} authors"))]
@@ -292,7 +292,7 @@ def notices() -> str:
 
     out = [
         "THIRD-PARTY NOTICES\n\n",
-        "brok is licensed under MIT OR Apache-2.0. Its release binaries and packages\n",
+        "brok is licensed under MIT. Its release binaries and packages\n",
         "also contain the third-party software listed here, under its own licenses.\n",
         "The list covers all release platforms together: a component may be absent\n",
         "from the binary of one of them. Written by scripts/third-party-notices.py\n",
@@ -317,7 +317,7 @@ def notices() -> str:
         "Linked into every binary. Copyright (c) The Rust Project Developers,\n"
         "MIT OR Apache-2.0: https://github.com/rust-lang/rust\n\n"
     )
-    out.append(read_text(ROOT / "LICENSE-APACHE"))
+    out.append(read_text(ROOT / "scripts" / "third-party" / "Apache-2.0.txt"))
     out.append(heading(f"ONNX Runtime {ORT_VERSION} (not in the macOS x86_64 binary)"))
     out.append("https://github.com/microsoft/onnxruntime\n")
     for name, text in onnx_runtime(packages, shipped):

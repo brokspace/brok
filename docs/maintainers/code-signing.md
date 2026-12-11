@@ -35,7 +35,7 @@ laptop:
 
 - [ ] **Windows signing provider.** Options, cheapest first:
   - **SignPath Foundation** (recommended to try first): free for open
-    source. Requirements: OSI license (we are MIT/Apache-2.0), public
+    source. Requirements: OSI license (we are MIT), public
     repositories, MFA for every team member, and we sign only what we build
     from our own source. The certificate is issued to SignPath Foundation,
     so the publisher shown is "SignPath Foundation", not "Brokspace". Apply

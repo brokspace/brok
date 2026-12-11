@@ -40,17 +40,24 @@ same characters are `\uXXXX` escapes inside the JSON strings: a program reads th
 | `... is not started`, `not used`, `withheld` or `not read: you have not approved` | The workspace asks for something you have not agreed to on this machine. Since brok 0.20.1 and 0.20.2 this includes setups you made yourself | [`brok trust`](configuration.md#where-your-keys-questions-and-files-may-go) lists it and asks; then `brok restart` |
 | `brok chat` seems to forget the start of a long conversation | Only the latest 12 turns are sent; the agent is told how many earlier turns were left out | `/clear` and restate what matters, or save it with `brok memory add` |
 | "another brok process is writing the index" | `brok run` is indexing | Wait, or `brok stop` before `brok index --rebuild` |
+| `brok sync`: "the environment variable ... is not set" | The credentials are read from the variables named in `sync.remote`, never from `brok.yml` | Export them (in CI, from a secret); see [configuration.md](configuration.md#sync) |
+| `brok sync`: "a brok process is writing the index" | `brok run` or `brok index` holds the index while a push or pull needs a still copy | `brok stop`, then run the command again; `brok sync status` works meanwhile |
+| `brok sync push` or `pull` says "conflict" | The remote and this machine both changed, or this machine never synced with that bucket | `brok sync plan` shows both sides; `pull --force` keeps the remote (the old index goes to `cache/sync/backup-*`), `push --force` keeps this one |
+| `brok sync pull`: "was embedded with ..." or "newer brok" | The snapshot does not match `embeddings` or `index.store` in `brok.yml`, or this brok is older | Align the setting named in the message, or `brok upgrade`; nothing local was changed |
 
 ## Metrics
 
 brok records how long searches, answers and indexing take, and which
 commands failed, in `metrics/` of the workspace state (`brok status` or `brok doctor` shows where; one JSON line per event, one file
-per month). They stay on your machine: nothing is sent anywhere.
+per month). They stay on your machine: nothing is sent anywhere, unless you switch on the
+[OpenTelemetry export](shards.md#sending-it-to-an-opentelemetry-collector-opt-in) of `brok run`, which is off by default.
 
 ```sh
 brok stats            # the last 7 days
 brok stats --days 30
 brok stats --json     # for scripts and editors
+brok usage            # tokens in and out per model (what the provider reported)
+brok usage --json     # per model and per day, for editors
 ```
 
 ```text
@@ -67,11 +74,23 @@ What is recorded, by event:
 | Event | Fields |
 |---|---|
 | `search` | duration, hits, whether embeddings were used, hits from linked workspaces, memories |
-| `answer` | duration, time to the first words, provider and model, skill, success, number of earlier turns |
+| `answer` | duration, time to the first words, provider and model, skill, success, number of earlier turns, and when the provider reported them the tokens of the prompt and of the answer (`input_tokens`, `output_tokens`; counts only), and whether an agent CLI answered |
 | `index` | duration, files scanned, indexed and removed, chunks, full run or live update |
 | `error` | the command and the first line of its message (secrets masked) |
 
-Queries, answers and file contents are never recorded. Turn metrics off with
+`brok usage` adds the tokens up. Providers report counts at the end of an answer and not all do: an
+answer from an agent CLI, or from a provider that reports none, counts as an answer and adds no
+tokens, so `brok usage` says "tokens not reported" for it instead of a zero. brok knows no prices
+and shows no cost.
+
+An answer can lose its workspace context: with `context.max_input_tokens` set, a long system prompt, skill, question or history can
+leave no room for the code the index found, and the agent sends none. That used to be silent. Now `brok ask` prints a line on
+stderr, the `done` event of `--json` has `context_dropped`, the answer is recorded with the tokens left out, `brok usage` shows how
+many answers had no context, and `brok status` says so for the last 7 days. The agent logs the same as a `context_dropped` warning
+(`brok logs`). Counts only. The cure is a larger `context.max_input_tokens`, a shorter skill or history, or fewer reserved
+output tokens.
+
+Queries, answers and file contents are never recorded. `brok run` adds a `shard-run` event per run of a shard (name, outcome, run time, and on Linux peak memory and CPU), shown by `brok shard metrics` ([shards.md](shards.md#what-a-shard-uses-brok-shard-metrics)). Turn metrics off with
 `brok config set metrics.enabled false`; months older than
 `metrics.retention_days` (90) are deleted when brok starts.
 
@@ -201,6 +220,10 @@ and restart brok (the index does not need rebuilding):
 brok config set embeddings.batch_size 1
 brok restart
 ```
+
+On a machine that is short of memory for other reasons (an IDE, containers, a local model), choose the `low`
+[resource profile](configuration.md#runtime): `brok config set runtime.resource_profile low`. Indexing takes longer, and
+the embedding model is loaded only while it is needed.
 
 ## Private files were committed
 

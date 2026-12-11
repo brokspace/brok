@@ -104,8 +104,13 @@ enum Command {
     Workspace(cmd::workspace::Command),
     /// Local metrics: how searches, answers and indexing perform, and what failed.
     Stats(cmd::stats::Args),
+    /// Tokens the model providers reported for answers, per model and per day (local metrics; counts only).
+    Usage(cmd::usage::Args),
     /// Move this workspace's machine-local state (index, memory, logs, ...) out of the project into ~/.brokspace.
     Migrate(cmd::migrate::Args),
+    /// Share the index through S3, Cloudflare R2 or MinIO: push, pull, status, plan, history, restore (manual).
+    #[command(subcommand)]
+    Sync(cmd::sync::Command),
     /// Disk used by this workspace, per kind of data, and what is left over (read only).
     Storage(cmd::storage::Args),
     /// Remove what brok can make again and nothing uses: old index files, temporary files, unfinished downloads,
@@ -168,8 +173,11 @@ fn main() -> ExitCode {
     // A confined step of `brok verify` is brok started again. Before anything
     // else: it must not touch the workspace, and it limits this thread.
     let mut raw = std::env::args_os().skip(1);
-    if raw.next().is_some_and(|arg| arg == brok_shard::confine::STEP_COMMAND) {
-        return brok_shard::confine::step_main(raw.collect());
+    match raw.next() {
+        Some(arg) if arg == brok_shard::confine::STEP_COMMAND => return brok_shard::confine::step_main(raw.collect()),
+        // Likewise a shard started in its sandbox (ADR 0030).
+        Some(arg) if arg == brok_shard::os_sandbox::COMMAND => return brok_shard::os_sandbox::main(raw.collect()),
+        _ => {}
     }
     quiet_on_closed_pipe();
     // Before parsing: `brok --version` exits inside `parse`.
@@ -201,9 +209,9 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(dir) => dir,
         None => std::env::current_dir()?,
     };
-    // A review report writes nothing but the report: no state moved, no
-    // .gitignore repaired, no metrics.
-    let read_only = matches!(&cli.command, Command::Review(args) if args.writes_report());
+    // A review report writes nothing but the report, and `review baseline` nothing but the
+    // baseline: no state moved, no .gitignore repaired, no metrics.
+    let read_only = matches!(&cli.command, Command::Review(args) if args.is_read_only());
     // A workspace of an older brok moves its state out of the project before anything uses it.
     if !read_only && !matches!(cli.command, Command::Migrate(_) | Command::Completions { .. }) {
         cmd::migrate::auto(&cwd);
@@ -246,7 +254,9 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Link(command) => cmd::link::run(&cwd, command).await,
         Command::Workspace(command) => cmd::workspace::run(&cwd, command).await,
         Command::Stats(args) => cmd::stats::run(&cwd, args).await,
+        Command::Usage(args) => cmd::usage::run(&cwd, args).await,
         Command::Migrate(args) => cmd::migrate::run(&cwd, args).await,
+        Command::Sync(command) => cmd::sync::run(&cwd, command).await,
         Command::Storage(args) => cmd::storage::run(&cwd, args).await,
         Command::Gc(args) => cmd::storage::gc(&cwd, args).await,
         Command::Bug(args) => cmd::bug::run(&cwd, args).await,
@@ -302,7 +312,9 @@ fn command_name(command: &Command) -> &'static str {
         Command::Link(_) => "link",
         Command::Workspace(_) => "workspace",
         Command::Stats(_) => "stats",
+        Command::Usage(_) => "usage",
         Command::Migrate(_) => "migrate",
+        Command::Sync(_) => "sync",
         Command::Storage(_) => "storage",
         Command::Gc(_) => "gc",
         Command::Bug(_) => "bug",

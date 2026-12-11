@@ -1,0 +1,79 @@
+name: ANN benchmark
+
+# The approximate vector index of the built-in store at the sizes it is for
+# (brokspace/brok#367, ADR 0029): exact search, graph search and, to compare
+# with, LanceDB, at 100 000 and 400 000 chunks on the 4 core `ubuntu-latest`
+# runner. Search p50 and memory, recall@10 against exact search, the cost of
+# writing, of saving one file and of the graph files, as in the Store
+# benchmark. On demand only (it takes a long time with LanceDB): not a
+# required check and never run by a pull request.
+#
+#   gh workflow run ann-benchmark.yml --ref staging
+#   gh workflow run ann-benchmark.yml --ref staging -f sizes=20000 -f lancedb=false   # a quick try
+
+on:
+  workflow_dispatch:
+    inputs:
+      sizes:
+        description: Sizes of the benchmark, in chunks
+        default: "100000,400000"
+      lancedb:
+        description: "Also measure LanceDB (builds it, about 25 minutes more)"
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  ann:
+    name: ann (linux-x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: brok
+      - uses: actions/checkout@v7
+        with:
+          repository: brokspace/brok-sdk
+          path: brok-sdk
+      - name: Use the brok-sdk checkout
+        shell: bash
+        run: |
+          mkdir -p .cargo
+          echo '[patch.crates-io]' > .cargo/config.toml
+          echo 'brok-sdk = { path = "brok-sdk" }' >> .cargo/config.toml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+        if: inputs.lancedb
+        with:
+          repo-token: ${{ github.token }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: brok
+          key: ann-benchmark
+          save-if: false
+      - name: Measure
+        working-directory: brok
+        shell: bash
+        env:
+          BROK_BENCH_SIZES: ${{ inputs.sizes }}
+        run: |
+          features=""
+          if [ "${{ inputs.lancedb }}" = "true" ]; then features="--features lancedb"; fi
+          cargo test --release --no-default-features $features -p brok-index ann_benchmark \
+            -- --ignored --nocapture | tee "$RUNNER_TEMP/out.txt"
+          {
+            echo "## Approximate vector index, linux-x86_64"
+            echo
+            grep '^|' "$RUNNER_TEMP/out.txt"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -97,12 +97,12 @@ pub struct InstallOutcome {
 
 /// Short random directory name: staging paths must stay well under Windows'
 /// path length limit even in deep workspaces.
-fn staging_id() -> String {
+pub(crate) fn staging_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..8].to_owned()
 }
 
 /// Deletes the staging directory on every exit path.
-struct Staging(PathBuf);
+pub(crate) struct Staging(pub(crate) PathBuf);
 
 impl Drop for Staging {
     fn drop(&mut self) {
@@ -136,13 +136,66 @@ pub async fn install(
             (path, provenance)
         }
     };
+    let cloned = matches!(source, InstallSource::Git { .. });
+    install_from(registry, &staging, Folder { src, provenance, cloned }, options, consent, log, None).await
+}
 
+/// A folder to install from, and where it came from.
+pub(crate) struct Folder {
+    pub(crate) src: PathBuf,
+    pub(crate) provenance: ShardSource,
+    /// Every link in it is the shard's own (a clone), not the developer's.
+    pub(crate) cloned: bool,
+}
+
+/// What a Hub install adds to the checks of every install.
+pub(crate) struct HubContext {
+    /// The name the package has on the Hub: the shard must be called that.
+    pub(crate) expect_name: String,
+    /// Shown with the permissions: the verdict, the evidence, the artifact.
+    pub(crate) report: Vec<String>,
+    /// What the user approved of the version being replaced, when it came from the Hub.
+    pub(crate) previous_declared: Option<Vec<String>>,
+    /// The new version may ask for more than the one that was approved.
+    pub(crate) allow_widening: bool,
+    /// A `build` command of the manifest may run.
+    pub(crate) allow_build: bool,
+    /// The sandbox mode, for the record.
+    pub(crate) sandbox: brok_core::resources::ShardSandbox,
+    /// What `shards.lock` records, but for what is only known here.
+    pub(crate) record: crate::registry::HubRecord,
+}
+
+/// Everything after the sources are in a folder: the same for a clone, a directory and a Hub package.
+pub(crate) async fn install_from(
+    registry: &Registry,
+    staging: &Staging,
+    folder: Folder,
+    options: InstallOptions,
+    consent: &dyn Consent,
+    log: &(dyn Fn(&str) + Sync),
+    mut hub: Option<HubContext>,
+) -> Result<InstallOutcome> {
+    let Folder { src, provenance, cloned } = folder;
     // Nothing brok takes out of a shard may be a link: the installed copy would
     // hold whatever it points to on this machine. Checked before the user is
     // asked, so a refused shard runs and downloads nothing.
     refuse_link(&src.join(MANIFEST_FILE))?;
     let Declared { manifest, secrets, runtime } = crate::manifest::load(&src)?;
     check_compatible(&manifest)?;
+    if let Some(hub) = &hub {
+        ensure!(
+            manifest.name == hub.expect_name,
+            "the package is `{}` on the Hub but its shard.json is named `{}`: refused",
+            hub.expect_name,
+            manifest.name
+        );
+        ensure!(
+            manifest.name != crate::SYSTEM_AGENT,
+            "`{}` is brok's own system agent: it is not installed from the Hub",
+            manifest.name
+        );
+    }
 
     let existing = registry.get(&manifest.name)?;
     if let Some(existing) = &existing
@@ -157,21 +210,67 @@ pub async fn install(
         );
     }
 
+    if let (Some(hub), Some(existing)) = (&hub, &existing) {
+        let wanted = format!("{}/{}", hub.record.namespace, hub.record.package);
+        let same = existing
+            .lock
+            .as_ref()
+            .is_some_and(|lock| matches!(&lock.source, ShardSource::Hub { package, .. } if *package == wanted));
+        ensure!(
+            same || options.force,
+            "{} is already installed from {}: installing the Hub package over it needs --force",
+            manifest.name,
+            existing.lock.as_ref().map_or_else(|| "an unknown source".to_owned(), |lock| lock.source.to_string())
+        );
+    }
+
     for dir in &manifest.skills {
         refuse_links_under(&skills_folder(&src, dir)?)?;
     }
     let plan = plan(&manifest, &runtime, &src);
+    if let (Some(hub), Plan::Build(command)) = (&hub, &plan) {
+        ensure!(
+            hub.allow_build,
+            "this package ships no program for this platform and asks brok to build it with `{}`. brok does not run \
+             the build commands of Hub packages unless you pass --allow-build",
+            command.join(" ")
+        );
+    }
     match &plan {
         Plan::Prebuilt(path) => {
             path_without_links(&src, path.strip_prefix(&src).unwrap_or(path))?;
         }
         Plan::Build(_) => {
             let artifact = &manifest.build.as_ref().expect("build plan").artifact;
-            refuse_shipped_link(&src, artifact, &runtime, matches!(source, InstallSource::Git { .. }))?;
+            refuse_shipped_link(&src, artifact, &runtime, cloned)?;
         }
         _ => {}
     }
     let mut report = capability_report(&manifest, &runtime);
+    if let Some(hub) = &hub {
+        let widened = hub
+            .previous_declared
+            .as_deref()
+            .map(|old| crate::hub::permissions_widened(old, &manifest.capability_report()))
+            .unwrap_or_default();
+        if !widened.is_empty() {
+            ensure!(
+                hub.allow_widening,
+                "{} {} asks for more than the version you approved ({}). Nothing was changed. Run the update in a \
+                 terminal to read and approve the change, or pass --accept-permission-changes",
+                manifest.name,
+                manifest.version,
+                widened.join("; ")
+            );
+        }
+        let mut lines = hub.report.clone();
+        if !widened.is_empty() {
+            lines.push("warning: this version asks for MORE than the one you approved:".to_owned());
+            lines.extend(widened.iter().map(|line| format!("warning:   {line}")));
+        }
+        lines.extend(report);
+        report = lines;
+    }
     if !secrets.is_empty() {
         report.push(format!(
             "secrets:         {} (approving grants them; consent, not protection: see `brok secret grants`)",
@@ -235,7 +334,20 @@ pub async fn install(
         }
         None => content_hash(&prepared)?,
     };
-    let entry = LockEntry::new(manifest.version.clone(), provenance, sha256);
+    let mut entry = LockEntry::new(manifest.version.clone(), provenance, sha256);
+    if let Some(hub) = hub.take() {
+        let mut record = hub.record;
+        record.installed_tree_hash = crate::treehash::hash_dir(&prepared, &crate::treehash::Limits::default())
+            .map_err(|e| anyhow::anyhow!("hashing the installed files: {e}"))?
+            .to_string();
+        record.declared_permissions = manifest.capability_report();
+        record.runtime = Some(crate::registry::RuntimeRecord {
+            requires: manifest.brok.as_ref().map(ToString::to_string),
+            brok: BROK_VERSION.to_owned(),
+        });
+        record.sandbox = crate::hub_install::sandbox_record(&manifest, hub.sandbox);
+        entry.hub = Some(record);
+    }
     let shard = registry.commit(&prepared, manifest, secrets, runtime, entry)?;
     Ok(InstallOutcome { shard, replaced: existing.map(|e| e.manifest.version), method })
 }

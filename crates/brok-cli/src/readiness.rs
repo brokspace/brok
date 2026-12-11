@@ -260,6 +260,7 @@ mod tests {
             embedded,
             waiting,
             semantic,
+            ann: None,
         }
     }
 

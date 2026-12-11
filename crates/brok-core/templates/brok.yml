@@ -21,6 +21,15 @@ workspace:
   #     branch: main
   links: {}
 
+# How much of the machine indexing may use: low | balanced | fast. `balanced` is
+# the default; `low` keeps memory small on a busy laptop (indexing takes longer).
+# Keys set in `index:` and `embeddings:` win over the profile.
+# runtime:
+#   resource_profile: balanced
+#   # Whether the operating system enforces what shards declare: off | auto | strict.
+#   # `auto` uses Landlock on Linux 5.13+ and warns once where it cannot; see docs/shards.md.
+#   shard_sandbox: off
+
 index:
   # Glob patterns, relative to the workspace root. .gitignore is always honored.
   include: ["**/*"]
@@ -55,8 +64,10 @@ embeddings:
   dimensions: 768
   # auto | cpu | cuda | coreml | directml
   device: auto
-  # Texts embedded at once. More uses much more memory; it pays off on a GPU only.
-  batch_size: 1
+  # Texts embedded at once (default 1). More uses much more memory; it pays off on a GPU only.
+  # batch_size: 1
+  # Free the model after this many seconds without use (0 = never; `low` uses 300).
+  # unload_after_secs: 300
 
 search:
   limit: 8

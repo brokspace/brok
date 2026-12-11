@@ -1,5 +1,8 @@
 //! Shards: standalone mini-agents that join the Brokspace event bus.
 //!
+//! - [`hub`], [`hub_install`], [`archive`], [`treehash`]: installing from the Shard Hub, checked end to end;
+//! - [`attest`], [`attestation`], [`hub_policy`]: offline verification of Sigstore attestations and the Hub's install
+//!   policy reproduced locally (ADR 0034);
 //! - [`confine`]: what confines the steps of `brok verify`;
 //! - [`registry`]: what is installed in `.brokspace/shards/`, and from where;
 //! - [`install`]: git/local installation with capability consent and
@@ -7,17 +10,29 @@
 //! - [`launch`]: how a shard is started, as a program or through a `runtime`;
 //! - [`manifest`]: `shard.json` with the secrets and the `runtime` a shard declares;
 //! - [`sandbox`]: the scrubbed environment shards run in;
-//! - [`supervisor`]: process lifecycle for `brok run`.
+//! - [`os_sandbox`]: what the operating system enforces of a shard's permissions (Landlock);
+//! - [`supervisor`]: process lifecycle for `brok run`;
+//! - [`usage`]: what a shard process uses, recorded locally as `shard-run` metrics events.
 
 #![warn(missing_docs)]
 
+pub mod archive;
+pub mod attest;
+pub mod attestation;
 pub mod confine;
+pub mod hub;
+pub mod hub_install;
+pub mod hub_policy;
 pub mod install;
 pub mod launch;
 pub mod manifest;
+pub mod os_sandbox;
 pub mod registry;
 pub mod sandbox;
 pub mod supervisor;
+pub mod telemetry;
+pub mod treehash;
+pub mod usage;
 
 pub use install::{AutoApprove, Consent, InstallMethod, InstallOptions, InstallOutcome, InstallSource, install};
 pub use registry::{InstalledShard, LockEntry, Registry, ShardSource};

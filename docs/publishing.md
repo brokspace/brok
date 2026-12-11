@@ -15,7 +15,7 @@ Brokspace ships through independent release streams. Keep the CLI, agent and VS 
 
 ## crates.io Trusted Publishing
 
-The main workspace workflow is `.github/workflows/publish-crates.yml`. Configure a Trusted Publisher separately on each of these crates: `brok-core`, `brok-bus`, `brok-index`, `brok-shard`, `brok-skills`, and `brok-cli`.
+The main workspace workflow is `.github/workflows/publish-crates.yml`. Configure a Trusted Publisher separately on each of these crates: `brok-core`, `brok-bus`, `brok-index`, `brok-sync`, `brok-shard`, `brok-skills`, and `brok-cli`.
 
 For each crate, use:
 

@@ -3,7 +3,7 @@
   "name": "todo-java",
   "version": "0.1.0",
   "description": "Example shard in Java: reports TODO and FIXME lines and searches the index",
-  "license": "MIT OR Apache-2.0",
+  "license": "MIT",
   "brok": ">=0.8.0, <1.0.0",
   "entrypoint": "bin/todo-java",
   "build": {

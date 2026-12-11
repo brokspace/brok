@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/brokspace/brok/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/brokspace/brok?sort=semver"></a>
   <a href="https://github.com/brokspace/brok/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/brokspace/brok/ci.yml?branch=staging&label=CI"></a>
-  <a href="#license"><img alt="License: MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue"></a>
+  <a href="#license"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <a href="docs/integrations.md"><img alt="MCP compatible" src="https://img.shields.io/badge/MCP-compatible-5A4BE6"></a>
   <a href="SCOPE.md"><img alt="Local-first" src="https://img.shields.io/badge/local--first-yes-2EA043"></a>
 </p>
@@ -166,6 +166,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok chat [--skill name]` | Conversation with follow-ups (`/skill`, `/clear`, `/exit`) |
 | `brok review [--staged \| --base main]` | Code review of your changes with the `code-review` skill |
 | `brok review --report [FILE] [--format json\|markdown\|sarif]` | Deterministic review report, no model or network: secrets, credential files, untested changes, optional checks, and context from the index ([details](docs/pr-intelligence/report.md#running-a-review)) |
+| `brok review baseline init\|update\|list\|check` | Keep the accepted findings (made-up credentials in tests) that a review leaves out of its counts and its gate: only what you name is accepted, and a review reads the file from its base revision ([details](docs/pr-intelligence/README.md#accept-known-findings-the-baseline)) |
 | `brok commit [--yes \| --print]` | Commit message for the staged changes, then commit |
 | `brok start` / `stop` / `restart` / `logs -f` | The background daemon (bus, live indexing, agent) |
 | `brok isolate` | Keep this workspace apart: no global memories or Obsidian vault in it |
@@ -175,6 +176,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok trust` | Approve what a repository asks of your machine: shards to run, keys and questions to send, folders to read |
 | `brok status` / `brok doctor` | What is indexed and running / health check with fixes |
 | `brok stats [--days N]` | Local metrics: search and answer latency, indexing, recent errors |
+| `brok usage [--days N] [--json]` | Tokens the model providers reported for answers, per model and per day (local metrics, counts only) |
 | `brok storage [--json]` | Disk used per kind of data and partition, and what is left over (read only) |
 | `brok gc [--apply \| --yes] [--json]` | Shows what is left over and what removing it frees; `--apply` removes it after asking, `--yes` without asking |
 | `brok bug` | A bug report with diagnostics (secrets masked) and a prefilled issue |
@@ -188,6 +190,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok link add \| list \| sync \| remove` | Workspaces this one depends on (a path or a git URL) |
 | `brok config get \| set \| unset` | Read and change `brok.yml` |
 | `brok setup llm \| agents \| sync` | Local LLM, coding agent integrations, index mirroring |
+| `brok sync push \| pull \| status \| plan \| history \| restore` | Share the index through S3, R2 or MinIO (manual; see [integrations](docs/integrations.md#sharing-the-index-brok-sync)) |
 | `brok skill list \| show \| run \| new \| export` | Agent skills |
 | `brok shard new \| install \| list \| info \| remove` | Shards |
 | `brok recommend [--json]` | Skills and shards that fit this workspace, worked out locally; installs nothing |
@@ -259,9 +262,11 @@ searches favour the code you are working in. Details in
 The bus is local-only and token-authenticated; every shard is limited to the
 event topics its manifest declares, starts with a scrubbed environment, and
 its requested permissions are shown before install. File system and network
-permissions are declared but not yet enforced by the OS (planned, see
-[ADR 0004](docs/adr/0004-advisory-filesystem-and-network-sandbox.md)), so
-install shards you trust.
+permissions are declared and shown for consent; on Linux you can have the OS
+enforce them with Landlock (`runtime.shard_sandbox: auto`, off by default, see
+[shards](docs/shards.md#os-sandbox-linux) and
+[ADR 0030](docs/adr/0030-landlock-for-shard-permissions.md)), and brok says what is
+and is not enforced. Install shards you trust.
 
 A cloned repository brings its own `.brokspace/`. Its shards do not run, its servers get no key or question,
 and folders outside it are not read until you approve them with
@@ -277,8 +282,7 @@ implementation and review. Start with [CONTRIBUTING.md](CONTRIBUTING.md),
 
 ## License
 
-Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at
-your option.
+Licensed under the [MIT license](LICENSE). Releases up to v0.26.0 remain available under `MIT OR Apache-2.0`.
 
 The [VS Code extension](https://github.com/brokspace/vscode) is licensed under MIT only.
 

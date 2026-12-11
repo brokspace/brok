@@ -1,6 +1,8 @@
 ## What and why
 
-<!-- What does this change and which problem does it solve? Link the issue: "Closes #123". -->
+Closes #<issue-number>
+
+<!-- What does this change and which problem does it solve? A pull request from a fork needs a linked, approved issue (see CONTRIBUTING.md). -->
 
 ## Evidence it works
 
@@ -15,6 +17,7 @@
 
 ## Checklist
 
+- [ ] The linked issue is approved (`ready-for-agent`, `ready-for-human`, `help wanted` or `good first issue`) and this change stays within [SCOPE.md](https://github.com/brokspace/brok/blob/main/SCOPE.md)
 - [ ] Targets `staging`; PR title follows Conventional Commits (`feat(index): ...`, `fix(bus): ...`)
 - [ ] `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass
 - [ ] User-visible changes are in `CHANGELOG.md` (Unreleased) and the docs

@@ -269,6 +269,11 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
         for line in shard.capability_report() {
             println!("    {}", ui::printable(&line));
         }
+        let mode = workspace.config().shard_sandbox(&shard.manifest.name);
+        let status = brok_shard::os_sandbox::assess(&shard.manifest, mode, &brok_shard::os_sandbox::Support::detect());
+        for line in status.lines() {
+            println!("    {}", ui::printable(&line));
+        }
         if !shard.secrets.is_empty() {
             let secrets = ui::printable(&shard.secrets.join(", "));
             println!("    secrets:         {secrets} (consent, not protection)");

@@ -1,5 +1,30 @@
 {
   "$defs": {
+    "AnnMode": {
+      "description": "Approximate vector index of the built-in store (ADR 0029).",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "Build and use the index in partitions above `index.ann_threshold`\nchunks; smaller ones keep exact search.",
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "Exact search only. Index files already written are left unused.",
+          "type": "string"
+        }
+      ]
+    },
+    "AutoKeyword": {
+      "description": "The word `auto`.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "Whatever the machine has.",
+          "type": "string"
+        }
+      ]
+    },
     "ConfineConfig": {
       "additionalProperties": false,
       "description": "`validation.profiles.<name>.confine`.",
@@ -61,11 +86,13 @@
       "description": "`embeddings:` section.",
       "properties": {
         "batch_size": {
-          "default": 1,
-          "description": "Texts per inference batch. On a CPU a batch costs memory without\nsaving time (see docs/benchmarks.md); GPU builds may want more.",
+          "description": "Texts per inference batch. On a CPU a batch costs memory without\nsaving time (see docs/benchmarks.md); GPU builds may want more.\nAbsent: 1, or what the resource profile says.",
           "format": "uint",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "device": {
           "$ref": "#/$defs/Device",
@@ -89,6 +116,26 @@
           "description": "Model id.",
           "type": "string"
         },
+        "threads": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Workers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Threads of the model (`auto`: the machine's, at most 8). Absent: the\nresource profile decides."
+        },
+        "unload_after_secs": {
+          "description": "Frees the model after this many seconds without use (`0`: never) and\nloads it again when needed. Absent: the resource profile decides.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "variant": {
           "$ref": "#/$defs/ModelVariant",
           "default": "quantized",
@@ -101,6 +148,18 @@
       "additionalProperties": false,
       "description": "`index:` section.",
       "properties": {
+        "ann": {
+          "$ref": "#/$defs/AnnMode",
+          "default": "auto",
+          "description": "Approximate vector index for large built-in stores (ADR 0029)."
+        },
+        "ann_threshold": {
+          "default": 100000,
+          "description": "Chunks of a partition from which `ann: auto` builds and uses the index.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "exclude": {
           "default": [
             "**/.git/**",
@@ -150,6 +209,26 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "max_inflight_bytes": {
+          "description": "Bytes of files read and chunked before they are written (`0`: no\nlimit). Absent: the resource profile decides.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_parallel_files": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Workers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Files read and chunked at the same time (`auto`: every core). Absent:\nthe resource profile decides (brokspace/brok#72)."
         },
         "store": {
           "$ref": "#/$defs/StoreBackend",
@@ -535,6 +614,60 @@
       ],
       "description": "`llm.fallback` as written: one provider name, or the names in order."
     },
+    "OtlpConfig": {
+      "additionalProperties": false,
+      "description": "`runtime.telemetry.otlp:`. Needs `enabled: true` and an `endpoint`; with either missing nothing is exported.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Export to `endpoint` while `brok run` is running. Default off.",
+          "type": "boolean"
+        },
+        "endpoint": {
+          "default": "",
+          "description": "Base URL of an OTLP/HTTP collector, such as `http://localhost:4318` (`/v1/metrics` and `/v1/traces` are added).\n`https` is required unless the host is this machine. No user name, password, query or fragment.",
+          "type": "string"
+        },
+        "headers_env": {
+          "default": "",
+          "description": "Name of an environment variable that holds request headers as `name=value,name2=value2` (as\n`OTEL_EXPORTER_OTLP_HEADERS` does), for a token. The values are never written to `brok.yml`, logs or reports.",
+          "type": "string"
+        },
+        "interval_seconds": {
+          "default": 60,
+          "description": "Seconds between exports, 10 to 3600.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "signals": {
+          "default": [
+            "metrics"
+          ],
+          "description": "What is exported: `metrics`, `traces` or both. Anything not listed is not sent.",
+          "items": {
+            "$ref": "#/$defs/OtlpSignal"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "OtlpSignal": {
+      "description": "What may be exported over OTLP.",
+      "oneOf": [
+        {
+          "const": "metrics",
+          "description": "Counters and gauges: heartbeat, event bus counters, shard runs, memory and CPU.",
+          "type": "string"
+        },
+        {
+          "const": "traces",
+          "description": "One span per shard run, whose trace context the shard is given in `TRACEPARENT`.",
+          "type": "string"
+        }
+      ]
+    },
     "ProviderKind": {
       "description": "How brok reaches a provider's model.",
       "oneOf": [
@@ -650,12 +783,46 @@
           "default": "AWS_SECRET_ACCESS_KEY",
           "description": "Variable holding the secret access key.",
           "type": "string"
+        },
+        "session_token_env": {
+          "description": "Variable holding a session token, for temporary credentials (STS, CI\nidentity federation). Optional: unset means long-lived keys.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspace": {
+          "description": "Name of this workspace in the bucket (`workspaces/<name>/`). Everyone\nwho shares an index uses the same name: it is committed in `brok.yml`.\nUnset means the id of this clone, which only this machine knows.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "bucket"
       ],
       "type": "object"
+    },
+    "ResourceProfile": {
+      "description": "How much of the machine indexing may use.",
+      "oneOf": [
+        {
+          "const": "low",
+          "description": "Least memory and CPU, for laptops that share the machine with an IDE,\ncontainers or a local LLM. Indexing takes longer.",
+          "type": "string"
+        },
+        {
+          "const": "balanced",
+          "description": "What brok did before profiles: every core, files in batches of 512.",
+          "type": "string"
+        },
+        {
+          "const": "fast",
+          "description": "Larger batches. Uses more memory for a shorter wait.",
+          "type": "string"
+        }
+      ]
     },
     "ReviewConfig": {
       "additionalProperties": false,
@@ -747,6 +914,27 @@
       },
       "type": "object"
     },
+    "RuntimeConfig": {
+      "additionalProperties": false,
+      "description": "`runtime:` section.",
+      "properties": {
+        "resource_profile": {
+          "$ref": "#/$defs/ResourceProfile",
+          "default": "balanced",
+          "description": "`low`, `balanced` (default, the behaviour before profiles) or `fast`.\nKeys set in `index:` and `embeddings:` win over what the profile says."
+        },
+        "shard_sandbox": {
+          "$ref": "#/$defs/ShardSandbox",
+          "default": "off",
+          "description": "`off` (default), `auto` or `strict`: whether the operating system\nenforces the file system and network permissions of shards (Landlock\non Linux). `shards.<name>.sandbox` overrides it for one shard."
+        },
+        "telemetry": {
+          "$ref": "#/$defs/TelemetryConfig",
+          "description": "Opt-in export of what the supervisor measures (brokspace/brok#96). Nothing is sent unless it is switched on."
+        }
+      },
+      "type": "object"
+    },
     "SearchConfig": {
       "additionalProperties": false,
       "description": "`search:` section.",
@@ -782,11 +970,42 @@
           "description": "Whether `brok run` starts the shard.",
           "type": "boolean"
         },
+        "sandbox": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShardSandbox"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Overrides `runtime.shard_sandbox` for this shard."
+        },
         "settings": {
           "description": "Free-form settings handed to the shard on connect."
         }
       },
       "type": "object"
+    },
+    "ShardSandbox": {
+      "description": "Whether the file system and network permissions of a shard are enforced by\nthe operating system ([ADR 0030](https://github.com/brokspace/brok/blob/staging/docs/adr/0030-landlock-for-shard-permissions.md)).",
+      "oneOf": [
+        {
+          "const": "off",
+          "description": "Permissions are declared and shown, not enforced: what shards had\nbefore. The default.",
+          "type": "string"
+        },
+        {
+          "const": "auto",
+          "description": "Enforce what the system can (Landlock on Linux 5.13 or newer) and start\nthe shard anyway where it cannot, with one warning.",
+          "type": "string"
+        },
+        {
+          "const": "strict",
+          "description": "Enforce every declared file system and network permission, or do not\nstart the shard.",
+          "type": "string"
+        }
+      ]
     },
     "SkillsConfig": {
       "additionalProperties": false,
@@ -897,6 +1116,26 @@
       },
       "type": "object"
     },
+    "TelemetryConfig": {
+      "additionalProperties": false,
+      "description": "`runtime.telemetry:` section.",
+      "properties": {
+        "otlp": {
+          "$ref": "#/$defs/OtlpConfig",
+          "default": {
+            "enabled": false,
+            "endpoint": "",
+            "headers_env": "",
+            "interval_seconds": 60,
+            "signals": [
+              "metrics"
+            ]
+          },
+          "description": "OpenTelemetry (OTLP over HTTP with JSON) export. Off by default."
+        }
+      },
+      "type": "object"
+    },
     "ValidationConfig": {
       "additionalProperties": false,
       "description": "`validation:` section. Absent in a workspace without checks.",
@@ -985,6 +1224,21 @@
       ],
       "type": "object"
     },
+    "Workers": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AutoKeyword",
+          "description": "`auto`."
+        },
+        {
+          "description": "At least one.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      ],
+      "description": "A number of workers, or `auto`: as many as the machine has."
+    },
     "WorkspaceConfig": {
       "additionalProperties": false,
       "description": "`workspace:` section.",
@@ -1032,7 +1286,6 @@
     "embeddings": {
       "$ref": "#/$defs/EmbeddingsConfig",
       "default": {
-        "batch_size": 1,
         "device": "auto",
         "dimensions": 768,
         "enabled": true,
@@ -1044,6 +1297,8 @@
     "index": {
       "$ref": "#/$defs/IndexConfig",
       "default": {
+        "ann": "auto",
+        "ann_threshold": 100000,
         "exclude": [
           "**/.git/**",
           "**/.brokspace/**",
@@ -1112,6 +1367,10 @@
     "review": {
       "$ref": "#/$defs/ReviewConfig",
       "description": "`brok review` settings. Absent when they are the defaults."
+    },
+    "runtime": {
+      "$ref": "#/$defs/RuntimeConfig",
+      "description": "How much of the machine indexing may use. Absent while the default\nprofile applies, so older versions still read the file."
     },
     "search": {
       "$ref": "#/$defs/SearchConfig",

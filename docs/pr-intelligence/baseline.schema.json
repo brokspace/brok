@@ -1,0 +1,64 @@
+{
+  "$defs": {
+    "Entry": {
+      "additionalProperties": false,
+      "description": "One accepted finding.",
+      "properties": {
+        "fingerprint": {
+          "description": "`sha256:` and 64 lowercase hex digits: [`Baseline::fingerprint`].",
+          "type": "string"
+        },
+        "path": {
+          "description": "The file, relative to the top of the repository, with `/`. For a\nrenamed file the finding is also matched against the old path.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why it was accepted. A made-up value, not a real one; not a secret.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule": {
+          "description": "The rule of the finding: one of [`RULES`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "rule",
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The file `.brokspace/review-baseline.json`.",
+  "properties": {
+    "findings": {
+      "description": "The accepted findings, in the order of [`Baseline::to_json`].",
+      "items": {
+        "$ref": "#/$defs/Entry"
+      },
+      "type": "array"
+    },
+    "salt": {
+      "description": "16 random bytes in lowercase hex, made when the file is created and\nkept by every update. It makes the fingerprints of one repository\nuseless for another and rules out precomputed tables of guesses.",
+      "type": "string"
+    },
+    "version": {
+      "description": "[`BASELINE_VERSION`]. A newer file is refused: it may mean something\nthis brok does not know.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "salt",
+    "findings"
+  ],
+  "title": "Baseline",
+  "type": "object"
+}

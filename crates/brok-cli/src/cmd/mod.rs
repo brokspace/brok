@@ -23,6 +23,7 @@ pub mod model;
 pub mod outside;
 pub mod pack;
 pub mod recommend;
+pub mod review_baseline;
 pub mod review_model;
 pub mod review_report;
 pub mod run;
@@ -32,13 +33,17 @@ pub mod secret;
 pub mod service;
 pub mod setup;
 pub mod shard;
+pub mod shard_hub;
+pub mod shard_metrics;
 pub mod skill;
 pub mod stats;
 pub mod status;
 pub mod storage;
+pub mod sync;
 pub mod timeline;
 pub mod trust;
 pub mod upgrade;
+pub mod usage;
 pub mod verify;
 pub mod workspace;
 
@@ -56,7 +61,7 @@ pub fn workspace(cwd: &Path) -> Result<Workspace> {
 
 /// Loads the embedder for search: failures degrade to BM25 with a warning.
 pub fn embedder_for_search(workspace: &Workspace) -> Option<Arc<dyn Embedder>> {
-    match brok_index::load_embedder(&workspace.config().embeddings, &workspace.paths().models) {
+    match brok_index::load_embedder_for(workspace.config(), &workspace.paths().models) {
         Ok(embedder) => embedder,
         Err(e) => {
             crate::ui::warn(&format!("semantic search unavailable, using text search only: {e:#}"));

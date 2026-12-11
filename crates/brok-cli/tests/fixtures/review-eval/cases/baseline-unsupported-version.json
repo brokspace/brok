@@ -1,0 +1,44 @@
+{
+ "id": "baseline-unsupported-version",
+ "description": "A baseline of a newer version is refused, not half read.",
+ "languages": [
+  "typescript"
+ ],
+ "tags": [
+  "secrets",
+  "baseline",
+  "guard",
+  "fail-closed"
+ ],
+ "refs": [
+  "#497"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT like the repository",
+ "base": {
+  "docs/setup.md": [
+   "# Setup"
+  ],
+  ".brokspace/review-baseline.json": "{\"version\": 2, \"salt\": \"00112233445566778899aabbccddeeff\", \"findings\": [], \"rules\": [\"*\"]}\n"
+ },
+ "head": {
+  "tests/auth.test.ts": [
+   "import { login } from './auth';",
+   "// the helpers",
+   "const token = \"{{fake:github-token}}\";",
+   "login(token);"
+  ]
+ },
+ "expect": {
+  "findings": [
+   {
+    "rule_id": "secrets/secret-value",
+    "path": "tests/auth.test.ts",
+    "line": 3,
+    "severity": "error",
+    "confidence": "low"
+   }
+  ],
+  "baseline_analyzer": "failed",
+  "exit_code": 1
+ }
+}

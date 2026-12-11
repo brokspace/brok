@@ -1,0 +1,58 @@
+{
+ "id": "baseline-accepted-line-moved",
+ "description": "An accepted made-up token is moved inside its file, so git shows it as added again: it stays in the report as accepted and fails nothing.",
+ "languages": [
+  "typescript"
+ ],
+ "tags": [
+  "secrets",
+  "baseline",
+  "positive",
+  "regression"
+ ],
+ "refs": [
+  "#497"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT like the repository",
+ "base": {
+  "docs/setup.md": [
+   "# Setup"
+  ],
+  "tests/auth.test.ts": [
+   "import { login } from './auth';",
+   "// the helpers",
+   "const token = \"{{fake:github-token}}\";",
+   "login(token);"
+  ]
+ },
+ "head": {
+  "tests/auth.test.ts": [
+   "const token = \"{{fake:github-token}}\";",
+   "import { login } from './auth';",
+   "// the helpers",
+   "login(token);"
+  ]
+ },
+ "expect": {
+  "suppressed": [
+   {
+    "rule_id": "secrets/secret-value",
+    "path": "tests/auth.test.ts",
+    "line": 1,
+    "severity": "error",
+    "confidence": "low"
+   }
+  ],
+  "baseline_analyzer": "ran",
+  "exit_code": 0
+ },
+ "baseline": {
+  "accept": [
+   {
+    "path": "tests/auth.test.ts",
+    "line": 3
+   }
+  ],
+  "reason": "made-up token of the auth tests"
+ }
+}

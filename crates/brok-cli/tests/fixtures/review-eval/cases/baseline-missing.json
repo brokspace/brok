@@ -1,0 +1,41 @@
+{
+ "id": "baseline-missing",
+ "description": "No baseline in the base: a made-up token is a finding, as before.",
+ "languages": [
+  "typescript"
+ ],
+ "tags": [
+  "secrets",
+  "baseline",
+  "guard"
+ ],
+ "refs": [
+  "#497"
+ ],
+ "provenance": "synthetic: written for this corpus, MIT like the repository",
+ "base": {
+  "docs/setup.md": [
+   "# Setup"
+  ]
+ },
+ "head": {
+  "tests/auth.test.ts": [
+   "import { login } from './auth';",
+   "// the helpers",
+   "const token = \"{{fake:github-token}}\";",
+   "login(token);"
+  ]
+ },
+ "expect": {
+  "findings": [
+   {
+    "rule_id": "secrets/secret-value",
+    "path": "tests/auth.test.ts",
+    "line": 3,
+    "severity": "error",
+    "confidence": "low"
+   }
+  ],
+  "exit_code": 1
+ }
+}

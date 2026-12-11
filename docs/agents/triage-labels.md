@@ -33,7 +33,11 @@ These never replace a role; they help people find work.
 | `help wanted`      | Maintainers would welcome a contribution        |
 | `documentation`    | Docs only                                       |
 | `dependencies`     | Dependency updates (Dependabot)                 |
+| `needs-issue`      | Pull request without a linked, approved issue (set by the Issue first check) |
+| `blocked`          | Waiting on something outside the issue; not closed automatically |
 | `area:*`           | Component: `cli`, `index`, `bus`, `shards`, `skills`, `integrations` |
+
+An issue is **approved** for outside pull requests when it carries `ready-for-agent`, `ready-for-human`, `help wanted` or `good first issue` and none of `needs-triage`, `needs-info` or `wontfix`.
 
 ## State machine
 

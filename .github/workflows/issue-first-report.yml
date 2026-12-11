@@ -1,0 +1,25 @@
+# Issue first, part 2 of 2: applies the result of the "Issue first" check as the
+# `needs-issue` label and one comment. workflow_run only runs the copy on the
+# default branch, with a write token, so this file must be merged there and the
+# reusable workflow is pinned by commit SHA. Maintained in brokspace/.github
+# (workflow-templates/).
+name: Issue first report
+
+on:
+  workflow_run:
+    workflows: [Issue first]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: issue-first-report-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    uses: brokspace/.github/.github/workflows/issue-first-apply.yml@a7238153093a5667a7523890a0cf9da6a67ce383 # staging, 2026-12-11
+    permissions:
+      actions: read
+      issues: write
+      pull-requests: write

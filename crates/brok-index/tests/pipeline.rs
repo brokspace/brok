@@ -149,6 +149,25 @@ async fn lancedb_store_hybrid() {
 }
 
 #[tokio::test]
+async fn the_vector_index_settings_reach_the_store_and_a_small_index_stays_exact() {
+    use brok_core::config::AnnMode;
+    for (mode, enabled) in [(AnnMode::Auto, true), (AnnMode::Off, false)] {
+        let (_dir, mut ws) = workspace(StoreBackend::Arrow, true);
+        let mut config: BrokConfig = ws.config().clone();
+        config.index.ann = mode;
+        ws.save_config(config).unwrap();
+        let mut index = Index::open(&ws, embedder(true), Access::ReadWrite).await.unwrap();
+        index.index_all(false, &|_| {}).await.unwrap();
+        let ann = index.status().await.unwrap()[0].ann.clone().expect("the built-in store reports it");
+        // A handful of chunks is far below the threshold: exact search, no graph file.
+        assert_eq!((ann.enabled, ann.active, ann.graphs, ann.threshold), (enabled, false, 0, 100_000));
+        assert!(index.ann_recall(4).is_empty());
+        let found = index.search(&query("load config")).await.unwrap();
+        assert_eq!(found.hits[0].path, "src/config.rs");
+    }
+}
+
+#[tokio::test]
 async fn writer_requires_the_model_when_embeddings_are_enabled() {
     let (_dir, ws) = workspace(StoreBackend::Arrow, true);
     let err = Index::open(&ws, None, Access::ReadWrite).await.err().expect("must fail");

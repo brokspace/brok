@@ -1,0 +1,24 @@
+# Issue first, part 1 of 2: checks that a pull request links an approved issue
+# (read-only token, no secrets, safe for forks). Part 2 is issue-first-report.yml.
+# Maintained in brokspace/.github (workflow-templates/); the reusable workflow
+# is pinned by commit SHA.
+name: Issue first
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: issue-first-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  issue:
+    uses: brokspace/.github/.github/workflows/issue-first-check.yml@a7238153093a5667a7523890a0cf9da6a67ce383 # staging, 2026-12-11
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read

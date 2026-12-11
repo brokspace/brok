@@ -8,8 +8,8 @@
    "location": 1.0
   },
   "secrets/secret-value": {
-   "precision": 0.88,
-   "recall": 0.8,
+   "precision": 0.94,
+   "recall": 0.89,
    "location": 1.0
   },
   "secrets/private-key": {

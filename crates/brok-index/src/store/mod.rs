@@ -10,6 +10,7 @@
 //! [`ChunkStore::delete_paths`] / [`ChunkStore::append`] and published by
 //! [`ChunkStore::commit`].
 
+pub mod ann;
 pub mod arrow;
 #[cfg(feature = "lancedb")]
 pub mod lance;
@@ -118,10 +119,46 @@ impl ChunkStore {
         }
     }
 
+    /// Sets when the built-in store builds and uses approximate vector
+    /// graphs (`index.ann`). Other stores have their own indexes.
+    pub fn set_ann(&mut self, settings: ann::Settings) {
+        // Irrefutable in builds without LanceDB.
+        #[allow(irrefutable_let_patterns)]
+        if let Self::Arrow(store) = self {
+            store.set_ann(settings);
+        }
+    }
+
+    /// What the approximate vector graphs are doing (`None` for stores without them).
+    pub fn ann_status(&self) -> Option<ann::Status> {
+        match self {
+            Self::Arrow(store) => Some(store.ann_status()),
+            #[cfg(feature = "lancedb")]
+            Self::Lance(_) => None,
+        }
+    }
+
+    /// Percent of the exact top 10 that graph searches return, over `queries`
+    /// stored vectors (`None` when graphs are not in use).
+    pub fn ann_recall(&self, queries: usize) -> Option<u8> {
+        match self {
+            Self::Arrow(store) => store.ann_recall(queries),
+            #[cfg(feature = "lancedb")]
+            Self::Lance(_) => None,
+        }
+    }
+
     /// Publishes staged changes.
     pub async fn commit(&mut self) -> Result<()> {
         match self {
-            Self::Arrow(store) => store.commit(),
+            // Writing may build vector graphs, which takes a while: do not
+            // hold up the other tasks of the runtime meanwhile.
+            Self::Arrow(store) => match tokio::runtime::Handle::try_current() {
+                Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                    tokio::task::block_in_place(|| store.commit())
+                }
+                _ => store.commit(),
+            },
             #[cfg(feature = "lancedb")]
             Self::Lance(store) => store.commit().await,
         }
@@ -164,6 +201,8 @@ pub(crate) fn sql_list(values: &[String]) -> String {
     values.iter().map(|v| format!("'{}'", v.replace('\'', "''"))).collect::<Vec<_>>().join(", ")
 }
 
+#[cfg(test)]
+mod ann_benchmark;
 #[cfg(test)]
 mod precision_benchmark;
 #[cfg(test)]

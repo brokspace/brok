@@ -22,7 +22,10 @@ use crate::manifest::Declared;
 
 /// Lock file name inside `.brokspace/shards/`.
 pub const LOCK_FILE: &str = "shards.lock";
-const LOCK_VERSION: u32 = 1;
+/// The newest lock format this brok reads and writes.
+const LOCK_VERSION: u32 = 2;
+/// What a lock without any Hub entry is written as: older versions of brok read it.
+const LOCK_VERSION_PLAIN: u32 = 1;
 pub(crate) const STAGING_DIR: &str = ".staging";
 
 /// Where an installed shard came from.
@@ -44,6 +47,13 @@ pub enum ShardSource {
         /// Absolute path.
         path: String,
     },
+    /// A package of the Shard Hub, downloaded from the place the Hub lists and checked against its digest.
+    Hub {
+        /// The Hub API that was asked.
+        url: String,
+        /// `namespace/name`.
+        package: String,
+    },
     /// Shipped alongside `brok` (the system agent).
     Builtin,
 }
@@ -53,6 +63,7 @@ impl std::fmt::Display for ShardSource {
         match self {
             Self::Git { url, rev, .. } => write!(f, "{url}@{}", &rev[..rev.len().min(10)]),
             Self::Local { path } => write!(f, "{path}"),
+            Self::Hub { package, .. } => write!(f, "hub:{package}"),
             Self::Builtin => f.write_str("builtin"),
         }
     }
@@ -69,12 +80,187 @@ pub struct LockEntry {
     pub binary_sha256: String,
     /// Install time (seconds since the Unix epoch).
     pub installed_at: u64,
+    /// What was checked and decided when a Hub package was installed. Only Hub installs have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<HubRecord>,
+}
+
+/// How one kind of permission is enforced on the machine that installed the shard, in the words of
+/// [ADR 0030](../../../docs/adr/0030-landlock-for-shard-permissions.md): `enforced`, `not_enforced`, `unsupported`, or
+/// `declared` (in the manifest, and the system enforces only a part of it: see `detail`). `enforced` is never written
+/// for a permission that is only partly limited.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxRecord {
+    /// `off`, `auto` or `strict`: the mode that was set when installing.
+    pub mode: String,
+    /// The whole shard.
+    pub status: String,
+    /// File system permissions.
+    pub files: String,
+    /// Network permission.
+    pub network: String,
+    /// Programs it may start (never enforced by name).
+    pub process: String,
+    /// The sentence `brok shard info` shows.
+    pub detail: String,
+}
+
+/// The artifact a Hub install used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactRecord {
+    /// `github_releases` or `npm`.
+    pub provider: String,
+    /// The URL it was downloaded from.
+    pub url: String,
+    /// `sha256:<hex>` the Hub listed and brok computed (they are the same, or nothing was installed).
+    pub digest: String,
+    /// `os-arch`, for a platform specific artifact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+}
+
+/// The install verdict, as shown when the shard was installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerdictRecord {
+    /// `allow` or `warn` (`deny` is never installed).
+    pub decision: String,
+    /// `official` or `community`.
+    pub tier: String,
+    /// The ruleset id.
+    pub ruleset: String,
+    /// The ruleset version.
+    pub ruleset_version: String,
+    /// Codes of the reasons.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<String>,
+    /// The checker evidence verdict (`passed`, `failed`, `error`, `not_run`), when there was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+    /// Whether the user installed it although the verdict was `warn`.
+    #[serde(default)]
+    pub accepted_unverified: bool,
+}
+
+/// What was checked about the signature and provenance of the artifact, locally (ADR 0034). `status` is `verified`
+/// only when brok itself verified a Sigstore bundle against its pinned trust root; what the Hub says about signatures is
+/// never recorded as verified here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttestationRecord {
+    /// `verified`, `failed` (a bundle was given or found and did not verify; `reason` says why) or `not_checked`.
+    pub status: String,
+    /// Why it failed or was not checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The signer's identity (the workflow URL of the certificate).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer: Option<String>,
+    /// The OIDC issuer of the certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer: Option<String>,
+    /// `owner/repo` the certificate names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+    /// The commit the certificate names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    /// The predicate types that verified (SLSA provenance, the checker's predicate, an SBOM).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub predicate_types: Vec<String>,
+    /// Whether SLSA provenance verified and agreed with the certificate.
+    #[serde(default)]
+    pub provenance_verified: bool,
+    /// When the transparency log recorded the signature (Unix seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at: Option<i64>,
+    /// Which trust root it was verified against: `sigstore-public-good 2026-12-10`, or `file sha256:...`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub trusted_root: String,
+}
+
+/// What the checker said about the package, as far as brok knows it (from the Hub's evidence, or from a verified
+/// attestation of the checker's predicate, which is what `verified` says).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckerRecord {
+    /// Checker version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The ruleset version the report was judged against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ruleset_version: Option<String>,
+    /// `passed`, `failed`, `error` or `not_run`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<String>,
+    /// Whether this came from a signed predicate that brok verified (and whose tree digest equals the artifact's),
+    /// not only from the Hub's word.
+    #[serde(default)]
+    pub verified: bool,
+}
+
+/// What brok it was installed for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeRecord {
+    /// The `brok` range of the manifest, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires: Option<String>,
+    /// The version of brok that installed it (and found the range satisfied).
+    pub brok: String,
+}
+
+/// The install verdict as this brok reproduced it from the public ruleset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalVerdictRecord {
+    /// `allow`, `warn` or `deny`.
+    pub decision: String,
+    /// The ruleset version it was evaluated against.
+    pub ruleset_version: String,
+    /// Whether the Hub's decision was the same. A local `deny` the Hub did not give refuses the install.
+    pub matches_hub: bool,
+}
+
+/// What `shards.lock` records of a Hub install (lock version 2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HubRecord {
+    /// The Hub API.
+    pub url: String,
+    /// Publisher.
+    pub namespace: String,
+    /// Package.
+    pub package: String,
+    /// The version digest the Hub gave.
+    pub version_digest: String,
+    /// The downloaded artifact.
+    pub artifact: ArtifactRecord,
+    /// `tree-v1` digest of the artifact's files, as extracted.
+    pub tree_hash: String,
+    /// `tree-v1` digest of the folder that was installed (what `brok shard verify` compares).
+    pub installed_tree_hash: String,
+    /// What the manifest declared when it was approved: the lines the user read.
+    pub declared_permissions: Vec<String>,
+    /// What the system enforces of them.
+    pub sandbox: SandboxRecord,
+    /// The verdict that allowed the install.
+    pub verdict: VerdictRecord,
+    /// The commit the version was built from, as the Hub resolved it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_commit: Option<String>,
+    /// What the checker said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checker: Option<CheckerRecord>,
+    /// What brok it needs and what brok installed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<RuntimeRecord>,
+    /// The local verification of the signature and provenance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attestation: Option<AttestationRecord>,
+    /// The verdict reproduced locally.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_verdict: Option<LocalVerdictRecord>,
 }
 
 impl LockEntry {
     pub(crate) fn new(version: semver::Version, source: ShardSource, binary_sha256: String) -> Self {
         let installed_at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        Self { version, source, binary_sha256, installed_at }
+        Self { version, source, binary_sha256, installed_at, hub: None }
     }
 }
 
@@ -86,7 +272,7 @@ struct LockFile {
 
 impl LockFile {
     fn empty() -> Self {
-        Self { version: LOCK_VERSION, shards: BTreeMap::new() }
+        Self { version: LOCK_VERSION_PLAIN, shards: BTreeMap::new() }
     }
 }
 
@@ -258,7 +444,12 @@ impl Registry {
     }
 
     fn write_lock(&self, lock: &LockFile) -> Result<()> {
-        let json = serde_json::to_vec_pretty(&LockFile { version: LOCK_VERSION, shards: lock.shards.clone() })?;
+        // Version 2 only when an entry needs it: a workspace that never installs from the Hub keeps a lock that
+        // every brok reads. Older versions refuse a version 2 lock instead of reading it and dropping the Hub
+        // records the next time they write.
+        let version =
+            if lock.shards.values().any(|entry| entry.hub.is_some()) { LOCK_VERSION } else { LOCK_VERSION_PLAIN };
+        let json = serde_json::to_vec_pretty(&LockFile { version, shards: lock.shards.clone() })?;
         brok_core::fsutil::write_atomic(&self.dir.join(LOCK_FILE), &json)?;
         Ok(())
     }

@@ -57,9 +57,9 @@ And when a score drops below its threshold.
 Precision is TP / (TP + FP), recall TP / (TP + FN), location the share of matched findings at the expected
 line (or about the file when that is expected). A row with nothing to count scores 1.
 
-## Baseline (2026-12-05, report version 1)
+## Baseline (2026-12-05, report version 1; secrets rows updated 2026-12-10)
 
-64 cases: 20 expect findings, 43 are guards (`must_not_find`), 13 carry a known limit, 20 seed defects for
+64 cases on 2026-12-05 (brokspace/brok#497 added 13 about the [accepted findings baseline](#baseline-cases): 77 in all, and the secrets rows below count them): 20 expect findings, 43 are guards (`must_not_find`), 13 carry a known limit, 20 seed defects for
 models and 5 are clean controls (brokspace/brok#172 added 16 defects and 4 controls, which every rule must
 leave alone too). They cover Rust, Python, Go, TypeScript, JavaScript, Java, Kotlin, Ruby, C# and PHP, and
 files that are not source (SQL, Terraform, YAML, Markdown, data, images). Lean build (`--no-default-features`):
@@ -67,8 +67,8 @@ files that are not source (SQL, Terraform, YAML, Markdown, data, images). Lean b
 | Rule or fact | TP | FP | FN | Precision | Recall | Location | Threshold (P / R / L) |
 |---|--:|--:|--:|--:|--:|--:|---|
 | `secrets/credential-file` | 4 | 1 | 0 | 0.80 | 1.00 | 1.00 | 0.80 / 1.00 / 1.00 |
-| `secrets/secret-value` | 8 | 1 | 2 | 0.89 | 0.80 | 1.00 | 0.88 / 0.80 / 1.00 |
-| `secrets/private-key` | 1 | 0 | 0 | 1.00 | 1.00 | 1.00 | 1.00 / 1.00 / 1.00 |
+| `secrets/secret-value` | 17 | 1 | 2 | 0.94 | 0.89 | 1.00 | 0.94 / 0.89 / 1.00 |
+| `secrets/private-key` | 2 | 0 | 0 | 1.00 | 1.00 | 1.00 | 1.00 / 1.00 / 1.00 |
 | `tests/source-without-test` | 14 | 1 | 1 | 0.93 | 0.93 | 1.00 | 0.93 / 0.93 / 1.00 |
 | `files/not-analyzed` | 11 | 0 | 0 | 1.00 | 1.00 | | 1.00 / 1.00 |
 | `changes/symbols` | 43 | 4 | 3 | 0.91 | 0.93 | | 0.91 / 0.93 |
@@ -127,7 +127,7 @@ that is removed from the corpus is hidden, not fixed.
  "languages": ["python"],
  "tags": ["secrets", "positive"],
  "refs": [],
- "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "provenance": "synthetic: written for this corpus, MIT like the repository",
  "base": {"app/settings.py": ["DEBUG = False", "REGION = \"eu-west-1\""]},
  "head": {"app/settings.py": ["DEBUG = False", "REGION = \"eu-west-1\"", "AWS_ACCESS_KEY_ID = \"{{fake:aws-access-key-id}}\""]},
  "expect": {
@@ -143,7 +143,11 @@ that is removed from the corpus is hidden, not fixed.
 | Field | Meaning |
 |---|---|
 | `base`, `head` | Files by path. `head` lists only what differs; `null` deletes a file. A file is a list of lines (each ends with `\n`), a string (exact text), `{"hex": "..."}` (bytes) or `{"prefix": [...], "line": "...", "times": N}` (large files). |
-| `expect.findings` | Every observed finding expected, and no other: anything else is a false positive. `line` is on the new side, `null` for a finding about the file. |
+| `expect.findings` | Every observed finding expected that is **active**, and no other: anything else is a false positive. `line` is on the new side, `null` for a finding about the file. |
+| `baseline`, `head_baseline` | `{"accept": [{"path", "line"}], "reason"}`: before the head is made (`baseline`, committed to the base) or after it (`head_baseline`, a change that accepts its own findings), the runner calls `brok review baseline update --json` and then `--accept <id> --yes` for the findings at those places of the checked-out revision. Brokspace's own command writes the file, as a maintainer would. A broken baseline is a `base` file with the text in it (`.brokspace/review-baseline.json`). |
+| `expect.suppressed` | Every finding the base's baseline accepts (`suppression.source: baseline`), and no other: they must stay in the report. The runner also checks that the summary counts only the active ones, and that no fake secret is in the baseline file. |
+| `expect.baseline_analyzer` | `ran`, `failed` or `absent` (the default: a case without a baseline file has no `baseline` analyzer in its report, which keeps every older case a check of the unchanged report). |
+| `expect.exit_code` | The exit code of the review, for cases about the gate: 0 when everything is accepted, 1 when a finding is active. |
 | `expect.must_not_find` | Rule id prefixes (`secrets/`, or `*` for any rule) whose finding fails the run. |
 | `expect.not_analyzed` | Every file that must be marked not analyzed, with a part of the reason (`binary`, `generated`, `bytes`, `changed lines`, `credentials`). |
 | `expect.symbols` | All the symbols of the files listed. |
@@ -152,18 +156,27 @@ that is removed from the corpus is hidden, not fixed.
 | `expect.never_in_report` | Strings that must not reach the report, such as the content of a credential file. |
 | `expect.known` | Why the case does not score perfectly. Required for `known-limit` cases and for any miss. |
 
+### Baseline cases
+
+The `baseline-*` cases ([#497](https://github.com/brokspace/brok/issues/497), [ADR 0031](../adr/0031-review-gate-accepted-findings-baseline.md))
+cover: an accepted line moved (stays accepted), a new secret in an accepted file, a replaced secret, the same secret
+in another file, a renamed file, no baseline, an empty baseline, a corrupted one, a newer version, a duplicate
+fingerprint, a change that accepts its own finding, and a private key moved or replaced. The matching rules
+themselves are unit-tested in `crates/brok-core/src/review/baseline/tests.rs` and the command in
+`crates/brok-cli/tests/review_baseline.rs`.
+
 ### Fake secrets
 
 No file of the repository holds a value in a provider's format: secret scanning and push protection would flag
 it, and a test value that looks real teaches nothing. A case writes `{{fake:NAME}}`, and the runner builds the
 value from pieces when it writes the file: `github-token`, `aws-access-key-id`, `slack-bot-token`,
-`stripe-live-key`, `jwt`, `url-credentials`, `private-key-begin`, `private-key-body`, `private-key-end`. Every
+`stripe-live-key`, `jwt`, `url-credentials`, `private-key-begin`, `private-key-body`, `private-key-end`, and the second values `github-token-other` and `private-key-body-other` for cases about a replaced secret. Every
 value except the key's header and footer must never appear in the report. Plain made-up values such as
 `hunter2hunter2` need no template.
 
 ### Licensing and provenance
 
-Every case is synthetic, written for this corpus, and under the repository's licence (`MIT OR Apache-2.0`);
+Every case is synthetic, written for this corpus, and under the repository's licence (`MIT`);
 each says so in `provenance`. No code is copied from other projects; a case that adapts one must name it and its
 licence in `provenance`, and only permissive licences compatible with the repository's are accepted.
 

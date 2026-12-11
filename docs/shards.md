@@ -67,6 +67,67 @@ shards:
     enabled: false
 ```
 
+## The Shard Hub
+
+`brok shard search`, `info`, `install`, `update`, `verify` and `publish` talk to the Shard Hub, an index of shards with
+the evidence the Hub has about them. **The Hub service is not live yet**: the default address
+(`https://hub.brokspace.org/api/v1`) does not answer until it is, and `--hub <url>` or `BROK_HUB_URL` points brok at
+another one. Everything below is about the client; installing from a git repository or a folder works as before.
+
+```sh
+brok shard search lint --type shard           # packages, with the trust words the Hub has evidence for
+brok shard info acme/license-check            # versions, verdict, evidence, where the artifact is
+brok shard install acme/license-check         # newest version; acme/license-check@1.2.0 for one
+brok shard update                             # every shard installed from the Hub (--check only lists)
+brok shard verify --online                    # files against shards.lock, and the Hub's current verdict
+brok shard publish ./my-shard --namespace acme --source github:acme/license-check --create
+```
+
+**What install does.** The Hub does not host files: a version lists where its artifact is and the SHA-256 it must have.
+brok refuses a package or version that is quarantined, suspended, delisted or blocked, and a `deny` verdict, whatever
+flag you pass, before it downloads anything. A `warn` verdict means a signal is missing ("not verified", never "safe"):
+it needs `--allow-unverified`, and the lock remembers you did. It then downloads the artifact (without sending your
+token), refuses it unless its digest is the listed one, reads it as a `.tar.gz` or a `.zip` (told apart by the first bytes, not
+by the name) that can hold only plain files (no links, devices, encrypted entries or paths that leave the folder, size
+and file count limits, no zip bomb: entries that share bytes are refused), and shows the permissions together with the verdict,
+the evidence, the artifact digest and what the system enforces, before it asks. It never runs `postinstall` or package
+scripts, and it does not run the `build` command of a package that has no program for your platform unless you pass
+`--allow-build`. A package cannot replace brok's system agent, or a shard installed from elsewhere (without `--force`),
+and its `shard.json` must be named like the package.
+
+**What a verdict is.** It says which published rules the recorded evidence meets. It is not a claim that the package is
+safe, and the checker's `passed` means its rules found nothing. brok applies the public `hub-policy` ruleset to the Hub's
+evidence itself: a verdict it would deny that the Hub allowed is refused. Signatures and provenance are shown as "not
+verified" unless you ask brok to verify them (below): what the Hub says about signatures is never taken as verified.
+
+**Verifying the signature and provenance (opt-in).** `--attestation FILE` verifies a Sigstore bundle you hold against the
+artifact, `--verify-attestation` reads the artifact's attestations from GitHub's public API first (a network read; nothing
+is fetched otherwise) and `--require-attestation` refuses the install unless one verified. Verification is offline, with
+the Sigstore public-good trust root compiled into brok (`--trusted-root FILE` pins another): the certificate chain, the
+transparency log entry, the signature, the artifact digest, the repository (`--attestation-repository owner/repo` for an
+npm package) and, when the Hub has one, the commit. A signature says who signed it and provenance where it was built,
+not that it is safe. See [ADR 0034](adr/0034-local-verification-of-hub-attestations.md).
+
+```sh
+brok shard install acme/license-check --verify-attestation --require-attestation
+brok shard install acme/license-check --attestation ./artifact.sigstore.json
+```
+
+**Updates and permissions.** `brok shard update` asks the Hub the package came from. A version that asks for more than the
+one you approved (a new path, network, a program, a topic) is listed with a warning, and `--yes` does not approve it:
+run the update in a terminal, or pass `--accept-permission-changes`.
+
+**`shards.lock`.** A Hub install adds a record to the entry: Hub, artifact digest, tree hash of the download and of the
+installed folder, the permissions you read, what the system enforced (`enforced`, `not_enforced`, `unsupported`, or
+`declared` when it limits only part of it), the verdict, the source commit, the checker version and result, the `brok`
+range the shard asks for and the version that installed it, the signature and provenance result of your local
+verification (`not checked` when you did not ask) and the verdict brok reproduced. The lock is `version: 2` only while it holds such a record;
+older versions of brok refuse it instead of dropping the records ([ADR 0033](adr/0033-shard-hub-client-and-lock-version-2.md)).
+
+**Publishing** sends the Hub where your artifact is (`github:owner/repo` release or `npm:package`) and your manifest;
+the Hub resolves and checks the artifact itself. It needs an access token in `BROK_HUB_TOKEN` (read from the
+environment, never stored). `--dry-run` prints what would be sent and needs no token.
+
 ## `shard.json`
 
 ```json
@@ -326,8 +387,70 @@ the environment variables passed, the topics it may use, whether it declared net
 leaves your machine. The file rotates at 1 MB, three earlier ones are kept, and Git ignores the folder.
 
 It does **not** record which files a shard read or what it connected to: brok does not enforce those
-permissions ([ADR 0004](adr/0004-advisory-filesystem-and-network-sandbox.md)), so it cannot know. It is a
+permissions unless the [OS sandbox](#os-sandbox-linux) is on, and even then it logs what the system stopped nowhere
+(the kernel does not tell brok), so it cannot know. It is a
 debugging aid, not tamper-evident proof: anything running as you can change it.
+
+## What a shard uses (`brok shard metrics`)
+
+While `brok run` supervises a shard it records one `shard-run` event per run in the local [metrics](troubleshooting.md):
+the shard's name and version, how the run ended (`exited`, `crashed`, `stopped`, `killed`), the exit code, which restart it
+was, the run time and, **on Linux**, its peak resident memory, CPU time and threads, read from `/proc` every 5 seconds (so
+they are a lower bound). On macOS and Windows those numbers are absent, shown as `not measured`, never as zero. An event
+holds names and numbers only: never what the shard printed, a message, a file, a path, a prompt or a variable. Nothing
+leaves the machine, `metrics.enabled: false` records nothing, and `brok stats` is unchanged.
+
+```sh
+brok shard metrics              # the last 7 days, per shard
+brok shard metrics --days 30 --json
+```
+
+Already in the supervisor: graceful shutdown with a 3 second grace period before a kill, restart with exponential backoff
+(at most 5 crashes a minute, then it gives up), the shard's output captured to `logs/<name>.log`, and the
+[activity log](#activity-log-debugging). Not done yet: resource limits ([ADR 0035](adr/0035-local-first-shard-run-metrics.md)).
+
+### Sending it to an OpenTelemetry collector (opt-in)
+
+Off by default, and nothing is sent until you switch it on in `brok.yml`:
+
+```yaml
+runtime:
+  telemetry:
+    otlp:
+      enabled: true
+      endpoint: http://localhost:4318      # a collector speaking OTLP over HTTP (JSON)
+      signals: [metrics, traces]           # default: [metrics]. What is not listed is not sent
+      interval_seconds: 60                 # 10 to 3600
+      headers_env: OTLP_HEADERS            # optional: a variable holding `authorization=Bearer ...`
+```
+
+While `brok run` is running, brok posts to `<endpoint>/v1/metrics` (and `/v1/traces`) every interval and once more when it
+stops. The endpoint must be `https`, unless it is this machine (`localhost`, `127.0.0.1`, `::1`); it may hold no user name,
+password or query, and redirects are not followed. A token goes in a variable named by `headers_env` (as
+`OTEL_EXPORTER_OTLP_HEADERS` does), never in `brok.yml`; its value is not logged or shown. A wrong setting, or a variable
+that is not set, is said at start and nothing is sent. A collector that is down costs a warning (once) and no more: brok
+tries again at the next interval and nothing is queued beyond 256 spans.
+
+What can leave, as a closed list (a test checks every word of the documents):
+
+| Metric | What it is |
+|---|---|
+| `brok.heartbeat`, `brok.uptime` | `1` every interval while brok is up (a gap is an outage), seconds since start |
+| `brok.shards.running` | shards running now |
+| `brok.bus.connections`, `brok.bus.published`, `brok.bus.delivered`, `brok.bus.dropped`, `brok.bus.denied` | the event bus counters since start: how many, never which event or what it said |
+| `brok.shard.runs` (`brok.shard`, `brok.shard.outcome`), `brok.shard.run_time` | runs by how they ended, and their time |
+| `brok.shard.cpu_time`, `brok.shard.peak_memory` | CPU and peak memory of the last run, **only where measured** (Linux) |
+| `brok.telemetry.spans_dropped` | spans lost because the collector was away |
+
+With `traces`, each run of a shard is one span `shard.run` (shard name and version, outcome, exit code, restart, and the
+numbers above). The resource is `service.name=brok` and the brok version: no machine name, user, path or workspace name.
+**Never exported**: what a shard prints, messages and events of the bus, prompts, files, paths, environment values and
+secrets. The shard's name and version are sent, so leave the export off if those are private.
+
+Trace context: while the export is on, each run of a shard is started with a W3C `TRACEPARENT` (`00-<trace>-<span>-01`)
+so that a shard that reads it can log it or make its own spans children of the run, and brok's own log lines and the
+`started` record of the activity log carry `trace_id`. With the export off the shard gets no such variable and the log
+lines are as before. Decision and reasons: [ADR 0039](adr/0039-opt-in-otlp-export-without-the-opentelemetry-sdk.md).
 
 ## Secrets
 
@@ -365,9 +488,9 @@ Every secret handed over is recorded in `audit/shards.jsonl` as a `secret_read` 
 program, the secret's name and its scope, even with `debug.shard_log` off. Never the value.
 
 **A grant is consent, not protection.** brok hands a value only to the programs you granted it to, but
-shards are not confined by the OS yet ([ADR 0004](adr/0004-advisory-filesystem-and-network-sandbox.md),
-brok#6): a shard that can read files as you could read the store itself. Grant secrets only to shards
-you trust.
+shards are not confined by the OS unless you turned on the [OS sandbox](#os-sandbox-linux) (off by default,
+Linux only, [ADR 0030](adr/0030-landlock-for-shard-permissions.md)): a shard that can read files as you could
+read the store itself. Grant secrets only to shards you trust.
 
 `brok-sdk` does not know `permissions.secrets` yet: brok reads it before handing the rest of the
 manifest to the SDK, so older brok versions, and tools that check a manifest with the SDK, may reject one that uses it.
@@ -392,8 +515,78 @@ settings with `brok trust`, and a change of any `review` setting asks again.
 What the runtime **enforces**: topic ACLs, `source` stamping, reply routing,
 the scrubbed environment, the working directory.
 
-What is **declared but not yet enforced by the OS**: file system and network
-access. Consent at install time is the safeguard until OS sandboxes (Landlock,
-Seatbelt, AppContainer) land. `build.command` runs arbitrary code from the
+What is **declared, and enforced by the OS only where you turn it on and the system can**: file system and
+network access, see [OS sandbox](#os-sandbox-linux). By default, and on macOS and Windows always, they are
+declared and shown for consent, not enforced: consent at install time is the safeguard. `build.command` runs arbitrary code from the
 shard repository (e.g. `build.rs`); the consent prompt shows it before it
 runs. Prefer shards that publish checksum-pinned `releases`.
+
+### OS sandbox (Linux)
+
+`runtime.shard_sandbox` in `brok.yml` (or `shards.<name>.sandbox` for one shard) is `off` (the default: nothing
+changes), `auto` or `strict`. With `auto`, brok starts each shard with a [Landlock](https://landlock.io) ruleset that
+the shard and every program it starts keep until they exit and cannot lift; `strict` does not start a shard whose
+declared permissions the system cannot enforce. `brok restart` applies a change.
+
+```yaml
+runtime:
+  shard_sandbox: auto
+shards:
+  brok-agent:
+    sandbox: off        # for one shard that needs more than it declares
+```
+
+**What it limits** (Linux 5.13 or newer with Landlock enabled; the kernel's ABI decides how much):
+
+| Permission | What the system does | Needs |
+|---|---|---|
+| `filesystem.read` | The shard reads only these paths (workspace relative, links resolved, never outside the workspace), its own installed folder, system libraries and a short list of system files, and a temporary folder of its own (`TMPDIR`). | Linux 5.13 (ABI 1) |
+| `filesystem.write` | It creates, changes, truncates, renames and removes files only below these paths, which are also readable, and its own temporary folder. A write path that does not exist is created. | Linux 6.2 (ABI 3) for all of it; with ABI 1 or 2 it is `partially enforced` (the kernel cannot stop `truncate`) |
+| `network: false` | TCP `connect` and `bind` fail with "permission denied". | Linux 6.7 (ABI 4) |
+
+What the shard can read besides what it declares: `/usr`, `/lib*`, `/bin`, `/sbin`, `/nix/store`; of `/etc`, only
+the files for certificates, name resolution, the dynamic loader, time zones, users and groups (not the folder);
+`/dev/null`, `/dev/urandom` and a few more devices; `/proc/<its own pid>`, `/proc/cpuinfo`, `/proc/meminfo` and the
+CPU and cgroup folders of `/sys`; the program that runs it (its `runtime`) with its folder, and the installation it
+belongs to, but never a folder at or just under your home such as `~/.cargo`; the programs named in `process`; and the
+files your `SSL_CERT_FILE` and `SSL_CERT_DIR` name. Your home, `/etc`, `/var`, `/opt`, the other shards and your
+workspace state (tokens, other workspaces) are not readable unless the manifest declares a path there. A file a shard
+may only read or write is never run: it can run its own folder and the system.
+
+**What it does not limit**, and `brok shard info` says so:
+
+- `process`: Landlock cannot limit programs by name, so what a shard lists is declared only. What it starts has the
+  same limits as the shard, which is why agent CLIs a shard starts (`claude`, `codex`) may fail under `auto`: they
+  need files the manifest does not declare. Use `sandbox: off` for that shard.
+- Network is never reported as `enforced`: only TCP can be limited. UDP (including DNS to a remote server), raw
+  sockets, and connections to local Unix sockets (the D-Bus session, the Docker socket, an SSH agent) are not.
+  A shard with `network: true` is not limited at all.
+- The kernel features of newer ABIs: ioctl on devices, abstract Unix sockets and signals.
+- Reading what another process of yours has open, and anything you hand the shard (its token, secrets, the bus).
+- Changes of permission bits, owners, extended attributes and timestamps of files it may reach.
+- A hard link inside a writable path is the same file as its target.
+- The bus: topics and the scrubbed environment are enforced by brok as before, with or without the sandbox.
+- Programs that need to gain privileges (`sudo`, setuid) fail, as Landlock sets `no_new_privs`.
+- Resources: memory, CPU and disk space.
+
+**Honest status.** `brok shard info <name>`, the approval text of `brok shard install` and `brok trust`, and (when the
+sandbox is on) `brok status` and `brok doctor` say, per shard, one of:
+
+| Says | Means |
+|---|---|
+| `enforced` | Files are limited by the system and the manifest grants network. |
+| `partially enforced` | Files are limited with gaps (older kernel), or `network: false` is limited for TCP only. |
+| `not enforced (<why>)` | The sandbox is `off`, or the kernel is older than 5.13 or has Landlock disabled. The permissions are declared and shown, nothing more. |
+| `unsupported (<system>)` | macOS and Windows: brok has no sandbox there yet. |
+
+**macOS and Windows.** There is no sandbox, so declared permissions are shown for consent and never enforced, whatever
+`shard_sandbox` says (`auto` says so once and starts the shard; `strict` does not start a shard whose permissions it cannot enforce). The mechanisms were looked
+at and are not shipped, and what a future one must prove is in [ADR 0037](adr/0037-macos-and-windows-stay-unsupported-for-now.md).
+`shards.lock` records the status each install had (`sandbox.status`), so a lock made on one system says what that
+system did.
+
+`auto` warns once at `brok start` when the system cannot enforce everything and starts the shard as it would be
+without the sandbox. `strict` writes why the shard was not started to the log (`brok logs`). Tests prove each claim:
+`crates/brok-shard/tests/sandbox.rs` runs a shard under the sandbox and shows reads, writes and TCP connections
+outside the grant failing, and they are skipped, with a message, on a kernel without Landlock. The design is in
+[ADR 0030](adr/0030-landlock-for-shard-permissions.md).

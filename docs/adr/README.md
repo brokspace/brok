@@ -8,7 +8,7 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0001](0001-polyrepo-with-brok-sdk-as-contract.md) | Polyrepo with brok-sdk as the shared contract | Accepted |
 | [0002](0002-native-backends-behind-cargo-features.md) | Native backends behind default-on cargo features | Accepted |
 | [0003](0003-local-event-bus-with-capability-acls.md) | Local event bus with token auth and topic ACLs | Accepted |
-| [0004](0004-advisory-filesystem-and-network-sandbox.md) | File system and network permissions are advisory for now | Accepted |
+| [0004](0004-advisory-filesystem-and-network-sandbox.md) | File system and network permissions are advisory for now | Accepted (opt-in Landlock on Linux: 0030) |
 | [0005](0005-agent-skills-format-for-skills.md) | Agent Skills (SKILL.md) as the skill format | Accepted |
 | [0006](0006-mcp-stdio-server-for-coding-agents.md) | MCP stdio server for coding agents | Accepted |
 | [0007](0007-lancedb-remote-feature-workaround.md) | LanceDB `remote` feature workaround | Accepted (temporary) |
@@ -32,3 +32,14 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0025](0025-optional-confinement-for-verify.md) | Confining `brok verify`: a WebAssembly sandbox everywhere, a Landlock write limit on Linux | Accepted |
 | [0026](0026-optional-qdrant-backend.md) | Optional Qdrant backend: a search replica of the local index, connected per machine | Accepted (not built) |
 | [0027](0027-engineering-knowledge-model.md) | Engineering knowledge: prefixed front matter on memory files, and a file can only lower its own standing | Accepted |
+| [0028](0028-resource-profiles.md) | Resource profiles bound indexing memory by batches, and the embedding model can leave memory when idle | Accepted |
+| [0029](0029-ann-vector-index-for-the-built-in-store.md) | An approximate vector index for the built-in store: one HNSW graph per big segment | Accepted |
+| [0030](0030-landlock-for-shard-permissions.md) | Landlock enforces shard file system permissions on Linux, opt-in, with an honest status | Accepted |
+| [0031](0031-review-gate-accepted-findings-baseline.md) | Review gate: an accepted findings baseline, read from the base revision | Accepted |
+| [0032](0032-index-synchronization-protocol.md) | Index synchronization: immutable objects, a manifest per generation, a conditional head | Accepted |
+| [0033](0033-shard-hub-client-and-lock-version-2.md) | The Shard Hub client verifies everything locally and records it in `shards.lock` version 2, only when needed | Accepted |
+| [0034](0034-local-verification-of-hub-attestations.md) | Verify the attestation of a Hub artifact locally, offline, and reproduce the Hub's verdict | Accepted |
+| [0035](0035-local-first-shard-run-metrics.md) | Local first metrics of shard runs (memory, CPU, outcome), before any export | Accepted |
+| [0036](0036-enterprise-boundary-contracts-and-deprecation.md) | Enterprise boundary: a list of public contracts, a deprecation policy and a sample consumer | Accepted |
+| [0037](0037-macos-and-windows-stay-unsupported-for-now.md) | macOS and Windows: no shard sandbox yet, and what a future one must prove | Accepted |
+| [0039](0039-opt-in-otlp-export-without-the-opentelemetry-sdk.md) | Opt-in OTLP export of the supervisor, written on `reqwest`, without the OpenTelemetry SDK | Accepted |

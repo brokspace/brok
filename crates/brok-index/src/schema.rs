@@ -287,6 +287,22 @@ impl<'a> ChunkColumns<'a> {
         }
     }
 
+    /// Whether a row has an embedding.
+    pub fn has_vector(&self, row: usize) -> bool {
+        self.stored_vector(row).is_some()
+    }
+
+    /// Writes a row's embedding, widened to `f32`, into `out` (which must be
+    /// as long as the embedding); `false` when the row has none.
+    pub fn vector_into(&self, row: usize, out: &mut [f32]) -> bool {
+        match self.stored_vector(row) {
+            Some(Stored::Single(values)) if values.len() == out.len() => out.copy_from_slice(values),
+            Some(Stored::Half(values)) if values.len() == out.len() => values.convert_to_f32_slice(out),
+            _ => return false,
+        }
+        true
+    }
+
     /// Dot product of a row's embedding with `query` (their cosine similarity,
     /// both being normalized).
     pub fn similarity(&self, row: usize, query: &[f32]) -> Option<f32> {

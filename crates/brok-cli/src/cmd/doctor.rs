@@ -268,8 +268,18 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
         );
     }
 
+    report.line(Status::Ok, "profile", &config.resources().summary(), None);
+
+    // The vector graphs are checked against exact search on a few stored vectors.
+    let mut ann_recall = Vec::new();
     let index_status = match Index::open(workspace, None, Access::ReadOnly).await {
-        Ok(index) => index.status().await,
+        Ok(index) => {
+            let status = index.status().await;
+            if status.as_ref().is_ok_and(|parts| parts.iter().any(|p| p.ann.as_ref().is_some_and(|a| a.active))) {
+                ann_recall = index.ann_recall(ANN_CHECK_QUERIES);
+            }
+            status
+        }
         Err(e) => Err(e),
     };
     match index_status {
@@ -284,13 +294,50 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
             let chunks: usize = parts.iter().map(|p| p.chunks).sum();
             let mode = if parts.iter().any(|p| p.semantic) { "hybrid" } else { "text only" };
             let waiting: usize = parts.iter().map(|p| p.waiting).sum();
-            if parts.iter().any(|p| p.backend == "arrow" && p.chunks > brok_index::EXACT_SEARCH_CHUNKS) {
+            let big =
+                |p: &&brok_index::PartitionStatus| p.backend == "arrow" && p.chunks > brok_index::EXACT_SEARCH_CHUNKS;
+            let exact_only = |p: &&brok_index::PartitionStatus| !p.ann.as_ref().is_some_and(|a| a.active);
+            if parts.iter().filter(big).any(|p| exact_only(&p)) {
+                let off = parts.iter().filter(big).any(|p| p.ann.as_ref().is_some_and(|a| !a.enabled));
                 report.line(
                     Status::Warn,
                     "store",
                     "over 100 000 chunks in the built-in store: search compares every vector and slows down as it grows",
-                    Some("exclude what is not source (index.exclude), or build brok with LanceDB: cargo install brok-cli --features lancedb"),
+                    Some(if off {
+                        "set index.ann: auto (the default) for an approximate vector index, exclude what is not source (index.exclude), or build brok with LanceDB: cargo install brok-cli --features lancedb"
+                    } else {
+                        "brok index   builds the approximate vector index; or exclude what is not source (index.exclude)"
+                    }),
                 );
+            }
+            for p in parts.iter().filter(|p| p.ann.as_ref().is_some_and(|a| a.active)) {
+                let Some(ann) = &p.ann else { continue };
+                let live = ann_recall.iter().find(|(id, _)| *id == p.id).map(|(_, percent)| *percent);
+                let detail = format!(
+                    "approximate vector index (HNSW) in {}: {} of {} chunks in {} graph(s), {}; recall@10 {} against exact search on {ANN_CHECK_QUERIES} stored vectors, {} when built",
+                    p.id,
+                    ann.rows,
+                    ann.chunks,
+                    ann.graphs,
+                    indicatif::HumanBytes(ann.bytes),
+                    live.map_or("not measured".into(), |r| format!("{r}%")),
+                    ann.build_recall.map_or("not measured".into(), |r| format!("{r}%")),
+                );
+                if live.is_some_and(|r| r < ANN_MIN_RECALL) || ann.unusable > 0 {
+                    let why = if ann.unusable > 0 {
+                        "a graph file was damaged or made for other data, and its segment is searched exactly"
+                    } else {
+                        "recall is below 95%"
+                    };
+                    report.line(
+                        Status::Warn,
+                        "vector index",
+                        &format!("{detail}; {why}"),
+                        Some("brok index   rebuilds missing graphs; index.ann: off returns to exact search"),
+                    );
+                } else {
+                    report.line(Status::Ok, "vector index", &detail, None);
+                }
             }
             if parts.iter().any(|p| p.backend == "lancedb") {
                 report.line(
@@ -359,6 +406,8 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
             Some("install brok-agent next to brok, then `brok init`"),
         ),
     }
+
+    check_shard_sandbox(workspace, report);
 
     if daemon::is_running(workspace).await {
         report.line(Status::Ok, "daemon", "running", None);
@@ -493,6 +542,30 @@ const CPU_BATCH_LIMIT: usize = 4;
 /// What to say about a batch size that costs a CPU gigabytes for nothing
 /// (`brok.yml` files written by brok 0.9 and earlier say 16).
 /// Disk use against the `storage:` thresholds of `brok.yml`.
+/// Stored vectors used to compare graph search with exact search.
+const ANN_CHECK_QUERIES: usize = 8;
+/// Percent of the exact top 10 below which the check warns.
+const ANN_MIN_RECALL: u8 = 95;
+/// What the system enforces of the permissions of each shard, for the shards
+/// the sandbox is on for: nothing is said while it is off.
+fn check_shard_sandbox(workspace: &Workspace, report: &mut Report) {
+    use brok_shard::os_sandbox::Level;
+    let Ok(shards) = Registry::new(workspace.paths()).list() else { return };
+    for shard in shards {
+        let Some(status) = super::status::sandbox_status(workspace, &shard) else { continue };
+        let detail = format!("{}: {}", shard.manifest.name, status.headline());
+        match status.overall() {
+            Level::Enforced => report.line(Status::Ok, "shard sandbox", &detail, None),
+            _ => report.line(
+                Status::Warn,
+                "shard sandbox",
+                &detail,
+                Some("`brok shard info <name>` says what is and is not limited; the permissions that are not are declared only"),
+            ),
+        }
+    }
+}
+
 async fn check_storage(workspace: &Workspace, report: &mut Report) {
     let limits = workspace.config().storage.clone();
     let measured = workspace.clone();
@@ -520,11 +593,11 @@ async fn check_storage(workspace: &Workspace, report: &mut Report) {
 
 fn costly_batch(embeddings: &EmbeddingsConfig, gpu_build: bool) -> Option<(String, &'static str)> {
     let on_cpu = embeddings.device == Device::Cpu || (embeddings.device == Device::Auto && !gpu_build);
-    (embeddings.enabled && on_cpu && embeddings.batch_size > CPU_BATCH_LIMIT).then(|| {
+    (embeddings.enabled && on_cpu && embeddings.batch_size.unwrap_or(1) > CPU_BATCH_LIMIT).then(|| {
         (
             format!(
                 "batch_size {} can take gigabytes while indexing on a CPU, without being faster",
-                embeddings.batch_size
+                embeddings.batch_size.unwrap_or(1)
             ),
             "brok config set embeddings.batch_size 1   (then `brok restart`)",
         )
@@ -610,7 +683,11 @@ mod tests {
 
     #[test]
     fn warns_about_large_batches_on_a_cpu_only() {
-        let with = |batch_size, device| EmbeddingsConfig { batch_size, device, ..EmbeddingsConfig::default() };
+        let with = |batch_size, device| EmbeddingsConfig {
+            batch_size: Some(batch_size),
+            device,
+            ..EmbeddingsConfig::default()
+        };
         let (detail, fix) = costly_batch(&with(16, Device::Auto), false).unwrap();
         assert!(detail.contains("batch_size 16"), "{detail}");
         assert!(fix.starts_with("brok config set embeddings.batch_size 1"));

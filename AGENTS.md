@@ -11,6 +11,7 @@ crates/
   brok-core/    workspace discovery, .brokspace/ layout, brok.yml, partitions, git helpers
   brok-bus/     local event bus: listener, sessions, router actor, token auth and topic ACLs
   brok-index/   chunking (tree-sitter), Arrow schema, BM25, stores, embeddings, hybrid search
+  brok-sync/    `brok sync`: index snapshots in S3, R2 or MinIO (object store, manifests, generations, staged activation)
   brok-shard/   shard registry, installer, sandbox environment, supervisor, confinement of verify steps
   brok-cli/     the `brok` binary, one module per subcommand (src/cmd/)
   brok-bench/   developer tool (not published): reproducible resource benchmarks, see docs/benchmarks.md

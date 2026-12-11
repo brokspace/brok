@@ -60,6 +60,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             "disabled (BM25 only)".into()
         }
     );
+    println!("  resources:   {}", config.resources().summary());
     if config.llm.fallback.is_empty() {
         println!("  llm:         {}", ui::printable(&config.llm.default));
     } else {
@@ -70,6 +71,16 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         );
     }
     println!("  sync:        {:?}", config.sync.backend);
+    let (lost, tokens) = super::usage::context_dropped(&brok_core::metrics::load(workspace.paths(), 7));
+    if lost > 0 {
+        println!(
+            "  context:     {}",
+            style(format!(
+                "{lost} answer(s) in the last 7 days had no workspace context ({tokens} tokens left out): the prompt window was full (`brok usage`)"
+            ))
+            .yellow()
+        );
+    }
 
     println!();
     ui::header("Index");
@@ -77,7 +88,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     if partitions.is_empty() {
         println!("  not indexed yet (run `brok index`)");
     }
-    if partitions.iter().any(|p| p.backend == "arrow" && p.chunks > brok_index::EXACT_SEARCH_CHUNKS) {
+    if partitions.iter().any(|p| p.backend == "arrow" && p.chunks > brok_index::EXACT_SEARCH_CHUNKS && !ann_active(p)) {
         println!("  {}", LARGE_HINT);
     }
     if brok_index::needs_conversion(&workspace.paths().databases) {
@@ -95,6 +106,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             p.backend,
             search_mode(&p)
         );
+        if let Some(line) = ann_line(&p) {
+            println!("        {line}");
+        }
     }
 
     let links = super::link::statuses(&workspace).await?;
@@ -189,6 +203,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         let source = shard.lock.as_ref().map(|l| l.source.to_string()).unwrap_or_default();
         let source = style(ui::printable(&source)).dim();
         println!("  {:<24} {:<10} {:<16} {source}", ui::printable(&shard.manifest.name), shard.manifest.version, state);
+        // Only where the user turned it on, so the output of everyone else is unchanged.
+        if let Some(status) = sandbox_status(&workspace, &shard) {
+            println!("    os sandbox: {}", style(status.headline()).dim());
+        }
     }
     Ok(())
 }
@@ -210,6 +228,7 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
                 "tier": tier(p), "path": display_path(p), "files": p.files, "chunks": p.chunks,
                 "backend": p.backend, "semantic": p.semantic,
                 "embedded": p.embedded, "waiting": p.waiting,
+                "ann": p.ann.as_ref().map(ann_json),
             })
         })
         .collect();
@@ -217,13 +236,17 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
         .list()?
         .iter()
         .map(|shard| {
-            json!({
+            let mut entry = json!({
                 "name": shard.manifest.name,
                 "version": shard.manifest.version.to_string(),
                 "description": shard.manifest.description,
                 "state": shard_state(workspace, shard),
                 "source": shard.lock.as_ref().map(|l| l.source.to_string()),
-            })
+            });
+            if let Some(status) = sandbox_status(workspace, shard) {
+                entry["sandbox"] = json!(status);
+            }
+            entry
         })
         .collect();
     let memories = memory_counts(workspace);
@@ -252,6 +275,7 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
             "model": config.embeddings.model,
             "dimensions": config.embeddings.dimensions,
         },
+        "runtime": { "resource_profile": config.runtime.resource_profile.name() },
         "llm": {
             "provider": config.llm.default,
             "model": llm.map(|p| p.model.as_str()),
@@ -274,6 +298,11 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
     }
     if config.debug.shard_log {
         status["shard_log"] = json!(true);
+    }
+    // Present only when it happened, so the output of every other workspace is unchanged.
+    let (lost, tokens) = super::usage::context_dropped(&brok_core::metrics::load(workspace.paths(), 7));
+    if lost > 0 {
+        status["context_dropped"] = json!({ "days": 7, "answers": lost, "tokens": tokens });
     }
     if let Some(first) = config.llm.fallback.first() {
         status["llm"]["fallback"] = json!(first);
@@ -309,6 +338,45 @@ pub(crate) const CONVERT_HINT: &str =
 pub(crate) const LARGE_HINT: &str = "over 100 000 chunks in the built-in store: search compares every vector, so it slows down and uses more memory as it grows; a build with LanceDB (`cargo install brok-cli --features lancedb`, `index.store: lancedb`) searches large indexes faster";
 
 /// How the partition is searched, and how far its embedding has got.
+fn ann_active(p: &PartitionStatus) -> bool {
+    p.ann.as_ref().is_some_and(|ann| ann.active)
+}
+
+/// How the approximate vector index of a partition stands, for a partition
+/// where that matters: big enough for it, or already holding graphs.
+fn ann_line(p: &PartitionStatus) -> Option<String> {
+    let ann = p.ann.as_ref()?;
+    if ann.active {
+        let recall = ann.build_recall.map_or(String::new(), |r| format!(", recall {r}% when built"));
+        return Some(format!(
+            "vector index: approximate (HNSW), {} of {} chunks in {} graph{}, {}{recall}",
+            ann.rows,
+            ann.chunks,
+            ann.graphs,
+            if ann.graphs == 1 { "" } else { "s" },
+            indicatif::HumanBytes(ann.bytes),
+        ));
+    }
+    if ann.chunks < ann.threshold && ann.graphs == 0 {
+        return None;
+    }
+    Some(if !ann.enabled {
+        "vector index: exact (index.ann is off)".to_owned()
+    } else if ann.chunks >= ann.threshold {
+        "vector index: exact for now; the approximate index is built by the next `brok index`".to_owned()
+    } else {
+        "vector index: exact (below index.ann_threshold)".to_owned()
+    })
+}
+
+fn ann_json(ann: &brok_index::store::ann::Status) -> Value {
+    json!({
+        "enabled": ann.enabled, "threshold": ann.threshold, "active": ann.active, "graphs": ann.graphs,
+        "segments": ann.segments, "rows": ann.rows, "bytes": ann.bytes, "build_recall": ann.build_recall,
+        "unusable": ann.unusable,
+    })
+}
+
 fn search_mode(p: &PartitionStatus) -> String {
     let mode = if p.semantic { "hybrid" } else { "bm25" };
     if p.waiting == 0 {
@@ -326,6 +394,15 @@ fn display_path(p: &PartitionStatus) -> &str {
     if p.path.is_empty() { "." } else { p.path.as_str() }
 }
 
+/// What the system enforces of a shard's permissions, when the sandbox is on
+/// for it and the shard has a process.
+pub(crate) fn sandbox_status(workspace: &Workspace, shard: &InstalledShard) -> Option<brok_shard::os_sandbox::Status> {
+    use brok_core::resources::ShardSandbox;
+    let mode = workspace.config().shard_sandbox(&shard.manifest.name);
+    (mode != ShardSandbox::Off && shard.manifest.has_process())
+        .then(|| brok_shard::os_sandbox::assess(&shard.manifest, mode, &brok_shard::os_sandbox::Support::detect()))
+}
+
 /// `enabled`, `disabled`, `skills` (a skill-only shard) or `missing-binary`.
 fn shard_state(workspace: &Workspace, shard: &InstalledShard) -> &'static str {
     match (workspace.config().shard_enabled(&shard.manifest.name), shard.manifest.has_process(), shard.is_runnable()) {
@@ -341,6 +418,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_vector_index_is_mentioned_only_where_it_matters() {
+        use brok_index::store::ann::Status;
+        let part = |ann: Option<Status>| PartitionStatus {
+            id: "root".into(),
+            path: String::new(),
+            tier: brok_core::Tier::Cold,
+            backend: "arrow",
+            files: 1,
+            chunks: 1,
+            embedded: 1,
+            waiting: 0,
+            semantic: true,
+            ann,
+        };
+        let status = |enabled, chunks, graphs| Status {
+            enabled,
+            threshold: 100_000,
+            chunks,
+            active: graphs > 0,
+            graphs,
+            segments: 3,
+            rows: chunks,
+            bytes: 51_000_000,
+            build_recall: Some(97),
+            unusable: 0,
+        };
+        assert_eq!(ann_line(&part(None)), None);
+        assert_eq!(ann_line(&part(Some(status(true, 5_000, 0)))), None, "small indexes say nothing");
+        let line = ann_line(&part(Some(status(true, 400_000, 2)))).unwrap();
+        assert!(line.starts_with("vector index: approximate (HNSW), 400000 of 400000 chunks in 2 graphs"), "{line}");
+        assert!(line.contains("recall 97% when built"), "{line}");
+        assert!(ann_line(&part(Some(status(true, 400_000, 0)))).unwrap().contains("built by the next `brok index`"));
+        assert!(ann_line(&part(Some(status(false, 400_000, 0)))).unwrap().contains("index.ann is off"));
+    }
+
+    #[test]
     fn search_mode_shows_what_is_still_waiting() {
         let part = |embedded, waiting, semantic| PartitionStatus {
             id: "root".into(),
@@ -352,6 +465,7 @@ mod tests {
             embedded,
             waiting,
             semantic,
+            ann: None,
         };
         assert_eq!(search_mode(&part(10, 0, true)), "hybrid");
         assert_eq!(search_mode(&part(0, 0, false)), "bm25");

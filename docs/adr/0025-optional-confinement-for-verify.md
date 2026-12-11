@@ -142,7 +142,7 @@ script. It is not a way to run native code you do not trust.
 - A module is compiled on every run.
 - An older brok that meets `confine` stops with its unknown-field error, as for `validation`. It would start a `.wasm`
   command as a program.
-- ADR 0004 and shard permissions do not change. brokspace/brok#6 needs its own record.
+- ADR 0004 and shard permissions do not change. brokspace/brok#6 has its own record, [0030](0030-landlock-for-shard-permissions.md).
 
 ## Alternatives
 

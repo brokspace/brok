@@ -9,7 +9,7 @@ Companion of the ADRs [0008](../adr/0008-supabase-as-hub-backend.md) to [0013](.
 | Manifest | `brok-sdk` `manifest.rs`, `shard.schema.json` | `shard.json` with strict validation (`deny_unknown_fields`), permissions, topics, `releases` with SHA-256 | No source coordinates, tree hash, attestation or MCP connector fields |
 | Install | `brok` `crates/brok-shard` `install.rs` | Install from git (build) or checksum-pinned `releases`; skill-only shards | No provider abstraction, no digest verification against external evidence |
 | Lockfile | `crates/brok-shard` `registry.rs` | `shards.lock` v1: version, source (git or local), binary SHA-256, install time | Unreadable lock is treated as empty (brokspace/brok#116); no artifact digest, no evidence |
-| Supervisor | `crates/brok-shard` `supervisor.rs`, `sandbox.rs` | Spawns and restarts shards; filesystem and network permissions are advisory ([0004](../adr/0004-advisory-filesystem-and-network-sandbox.md)) | No health or resource metrics; no honest enforced/not-enforced status |
+| Supervisor | `crates/brok-shard` `supervisor.rs`, `sandbox.rs` | Spawns and restarts shards; filesystem and network permissions are advisory by default ([0004](../adr/0004-advisory-filesystem-and-network-sandbox.md)); opt-in Landlock on Linux ([0030](../adr/0030-landlock-for-shard-permissions.md)) | No health or resource metrics; no honest enforced/not-enforced status |
 | Event bus | `crates/brok-bus` | Local bus with token auth and topic ACLs ([0003](../adr/0003-local-event-bus-with-capability-acls.md)) | Fine as is |
 | MCP | `brok mcp` ([0006](../adr/0006-mcp-stdio-server-for-coding-agents.md)) | Server exposing `brok_search`, `brok_status` | No MCP connectors as installable packages |
 | Template | `brok-shard-template` | Native shard with `shard.json`, CI | No publish workflow |
@@ -33,6 +33,8 @@ Smallest set first ([0013](../adr/0013-open-core-and-repository-boundaries.md)):
 ## 3. License audit (for maintainer review, not legal advice)
 
 Rust and publishing manifests all say `MIT OR Apache-2.0`, with `LICENSE-MIT` and `LICENSE-APACHE` present. Mismatches found; published terms are not changed here.
+
+> Update 2026-12-11: `brok`, `brok-agent`, `brok-api-watch`, `brok-shard-check`, `brok-sdk` and `website` are now `MIT` only, with a single `LICENSE`. The audit below is the state of 2026-11-22.
 
 | Repository | Declared | Files | GitHub detects | Note |
 |---|---|---|---|---|
