@@ -144,6 +144,21 @@
       },
       "type": "object"
     },
+    "HubConfig": {
+      "additionalProperties": false,
+      "description": "`hub:` section: what `brok shard install namespace/name` accepts (ADR 0038).",
+      "properties": {
+        "allow_unverified_publishers": {
+          "default": [],
+          "description": "Publisher namespaces whose packages may be installed from a registry other than GitHub Releases (npm, crates.io,\nPyPI, Maven Central, Go) although the Hub does not list them as verified and trusted. Empty by default: it is\nthe explicit policy that lowers the rule for one publisher, never a switch for all of them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "IndexConfig": {
       "additionalProperties": false,
       "description": "`index:` section.",
@@ -1293,6 +1308,10 @@
         "variant": "quantized"
       },
       "description": "Local embedding model."
+    },
+    "hub": {
+      "$ref": "#/$defs/HubConfig",
+      "description": "What brok accepts from the Shard Hub. Absent while the defaults apply."
     },
     "index": {
       "$ref": "#/$defs/IndexConfig",

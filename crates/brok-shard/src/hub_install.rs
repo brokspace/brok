@@ -4,7 +4,8 @@
 //!
 //! 1. ask the Hub for the version, its sources and its verdict; refuse a package or version that is quarantined,
 //!    suspended, delisted or blocked, and a `deny` verdict, whatever flag is given; refuse `warn` without
-//!    `--allow-unverified`;
+//!    `--allow-unverified`; refuse an artifact from a registry other than GitHub Releases unless its publisher is
+//!    verified and trusted on the Hub (or named by `hub.allow_unverified_publishers`, ADR 0038);
 //! 2. download the artifact for this platform, outside the workspace's shards, and refuse it unless its SHA-256 is the
 //!    one the Hub listed;
 //! 3. read it as an archive that can hold only plain files and folders (see [`crate::archive`]), and compute its
@@ -49,6 +50,9 @@ pub struct HubInstallOptions {
     pub limits: ArchiveLimits,
     /// Local verification of the signature and provenance (off unless asked for; ADR 0034).
     pub attest: crate::attestation::AttestOptions,
+    /// Namespaces whose packages may come from a registry other than GitHub Releases without being verified and
+    /// trusted on the Hub (`hub.allow_unverified_publishers`, ADR 0038). Empty unless the user's policy says so.
+    pub allow_unverified_publishers: Vec<String>,
 }
 
 impl Default for HubInstallOptions {
@@ -61,6 +65,7 @@ impl Default for HubInstallOptions {
             sandbox: ShardSandbox::Off,
             limits: ArchiveLimits::default(),
             attest: crate::attestation::AttestOptions::default(),
+            allow_unverified_publishers: Vec::new(),
         }
     }
 }
@@ -146,6 +151,8 @@ pub async fn install_from_hub(
     // Refused here, before anything is downloaded.
     let first = hub::gate(&info, options.allow_unverified)?;
     let source = hub::pick_source(&info.sources, &hub::platform_names())?.clone();
+    // Also before anything is downloaded: whose package it is, when it comes from a third party registry.
+    hub::gate_publisher(&info, &source, &options.allow_unverified_publishers)?;
     let expected = hub::parse_digest(&source.digest)?;
 
     let staging = Staging(registry.staging_dir().join(staging_id()));
@@ -174,6 +181,7 @@ pub async fn install_from_hub(
         "the Hub's description of {coordinate} changed while it was being installed: nothing was installed"
     );
     let gated = hub::gate(&last, options.allow_unverified)?;
+    let publisher_gate = hub::gate_publisher(&last, &source, &options.allow_unverified_publishers)?;
     let mut accepted = matches!(gated, Gate::AcceptedUnverified(_)) || matches!(first, Gate::AcceptedUnverified(_));
 
     // The signature and provenance, verified here when asked for; then the Hub's verdict reproduced from the public
@@ -235,6 +243,17 @@ pub async fn install_from_hub(
         format!("artifact:        {actual} from {}", source.reference),
         format!("tree hash:       {tree_hash}"),
     ];
+    match publisher_gate {
+        hub::PublisherGate::NotRequired => {}
+        hub::PublisherGate::VerifiedAndTrusted => report.push(format!(
+            "publisher:       {} is verified and trusted on the Hub (the artifact comes from {})",
+            last.namespace, source.provider
+        )),
+        hub::PublisherGate::AllowedByPolicy => report.push(format!(
+            "warning: {} is NOT a verified and trusted publisher on the Hub; hub.allow_unverified_publishers in brok.yml lets its {} package through",
+            last.namespace, source.provider
+        )),
+    }
     if let Gate::AcceptedUnverified(reasons) = &gated {
         report.push(
             "warning: this package is NOT verified by the Hub's policy; you accepted that with --allow-unverified"
@@ -277,6 +296,11 @@ pub async fn install_from_hub(
         runtime: None,
         attestation: attested.as_ref().map(|a| a.record.clone()),
         local_verdict: local_record,
+        publisher: (publisher_gate != hub::PublisherGate::NotRequired).then(|| crate::registry::PublisherRecord {
+            verified: last.publisher.verified,
+            trusted: last.publisher.trusted,
+            accepted_by_policy: publisher_gate == hub::PublisherGate::AllowedByPolicy,
+        }),
     };
     let context = HubContext {
         expect_name: last.name.clone(),
