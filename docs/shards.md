@@ -95,6 +95,23 @@ scripts, and it does not run the `build` command of a package that has no progra
 `--allow-build`. A package cannot replace brok's system agent, or a shard installed from elsewhere (without `--force`),
 and its `shard.json` must be named like the package.
 
+**Packages from other registries.** A version can list its artifact at npm, crates.io, PyPI, Maven Central or the Go
+module proxy instead of a GitHub release. brok installs such a package only when the Hub lists its publisher as
+**verified and trusted** (`brok shard info` shows both). Otherwise it refuses before downloading anything and says so;
+`--allow-unverified` does not change that, because it answers a different question (a missing signal on a package, not
+whose package it is). The one way to lower the rule is to name the publisher in `brok.yml`, which is shown with a
+warning when you approve and is recorded in `shards.lock`:
+
+```yaml
+hub:
+  allow_unverified_publishers: [acme]   # namespaces, no wildcard; empty by default
+```
+
+Brokspace does not audit what strangers put on those registries: the rule says whose packages it will deliver. Everything
+else still applies (the digest and the lock, attestations where you ask for them, the capabilities you approve, the
+sandbox, `brok trust`, no `postinstall`, `setup.py` or build hook). The reasoning is in
+[ADR 0038](adr/0038-third-party-registries-need-verified-and-trusted-publishers.md).
+
 **What a verdict is.** It says which published rules the recorded evidence meets. It is not a claim that the package is
 safe, and the checker's `passed` means its rules found nothing. brok applies the public `hub-policy` ruleset to the Hub's
 evidence itself: a verdict it would deny that the Hub allowed is refused. Signatures and provenance are shown as "not
@@ -124,7 +141,7 @@ range the shard asks for and the version that installed it, the signature and pr
 verification (`not checked` when you did not ask) and the verdict brok reproduced. The lock is `version: 2` only while it holds such a record;
 older versions of brok refuse it instead of dropping the records ([ADR 0033](adr/0033-shard-hub-client-and-lock-version-2.md)).
 
-**Publishing** sends the Hub where your artifact is (`github:owner/repo` release or `npm:package`) and your manifest;
+**Publishing** sends the Hub where your artifact is (`github:owner/repo` release, `npm:package`, `crates:name`, `pypi:name`, `maven:group:artifact` or `go:module`) and your manifest;
 the Hub resolves and checks the artifact itself. It needs an access token in `BROK_HUB_TOKEN` (read from the
 environment, never stored). `--dry-run` prints what would be sent and needs no token.
 

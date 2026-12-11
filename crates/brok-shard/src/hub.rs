@@ -290,6 +290,17 @@ pub struct Policy {
     pub reasons: Vec<Reason>,
 }
 
+/// What the Hub records about the publisher of a package (ADR 0038). Both are the Hub's word, shown to the user and
+/// never a reason to skip a check brok makes itself. A Hub that does not send this says neither: unknown is not true.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PublisherInfo {
+    /// The Hub verified who the publisher is (a repository, a domain).
+    pub verified: bool,
+    /// The publisher is on the Hub's list of trusted publishers, set by Hub staff.
+    pub trusted: bool,
+}
+
 /// Everything the Hub says about installing one version.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -306,6 +317,8 @@ pub struct InstallInfo {
     pub commit_sha: Option<String>,
     /// Whether it is an official package.
     pub official: bool,
+    /// What the Hub records about the publisher.
+    pub publisher: PublisherInfo,
     /// `active`, `suspended`, `quarantined` or `delisted`.
     pub package_moderation: String,
     /// `active`, `quarantined` or `blocked`.
@@ -610,6 +623,52 @@ pub fn pick_source<'a>(sources: &'a [Source], platforms: &[String]) -> Result<&'
     bail!("no artifact for this platform ({}); the version has: {}", platforms.join(" / "), available.join(", "))
 }
 
+/// The provider of artifacts that are GitHub release assets. Every other provider (npm, crates.io, PyPI, Maven Central,
+/// Go, and any the Hub adds later) is a third party registry.
+pub const GITHUB_PROVIDER: &str = "github_releases";
+
+/// How the publisher of an artifact from `provider` was accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublisherGate {
+    /// The artifact is a GitHub release asset: this rule does not apply.
+    NotRequired,
+    /// The Hub lists the publisher as verified and trusted.
+    VerifiedAndTrusted,
+    /// The publisher is not, and the user's policy (`hub.allow_unverified_publishers`) names the namespace.
+    AllowedByPolicy,
+}
+
+/// Packages from a registry other than GitHub Releases are accepted only from publishers the Hub lists as verified and
+/// trusted. brok does not judge third party packages: the Hub's record says whose they are, and brok's own checks (the
+/// digest, the lock, attestations, the sandbox, `brok trust`) still apply. `allowed` is the explicit policy that lowers
+/// the rule for named namespaces.
+pub fn gate_publisher(info: &InstallInfo, source: &Source, allowed: &[String]) -> Result<PublisherGate> {
+    if source.provider == GITHUB_PROVIDER {
+        return Ok(PublisherGate::NotRequired);
+    }
+    if info.publisher.verified && info.publisher.trusted {
+        return Ok(PublisherGate::VerifiedAndTrusted);
+    }
+    if allowed.iter().any(|namespace| namespace == &info.namespace) {
+        return Ok(PublisherGate::AllowedByPolicy);
+    }
+    let word = |on: bool| if on { "yes" } else { "no" };
+    bail!(
+        "{}/{}@{} is refused: its artifact comes from {} and brok accepts packages from a registry other than GitHub \
+         Releases only from publishers the Hub lists as verified and trusted (publisher `{}`: verified {}, trusted {}). \
+         Nothing was installed. If you trust this publisher anyway, add `{}` to `hub.allow_unverified_publishers` in \
+         brok.yml",
+        info.namespace,
+        info.name,
+        info.version,
+        source.provider,
+        info.namespace,
+        word(info.publisher.verified),
+        word(info.publisher.trusted),
+        info.namespace
+    )
+}
+
 /// What brok does with the Hub's verdict before it asks anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Gate {
@@ -688,6 +747,61 @@ pub fn permissions_widened(old: &[String], new: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn source(provider: &str) -> Source {
+        Source { provider: provider.into(), ..Default::default() }
+    }
+
+    fn published_by(namespace: &str, verified: bool, trusted: bool) -> InstallInfo {
+        InstallInfo {
+            namespace: namespace.into(),
+            name: "x".into(),
+            version: "1.0.0".into(),
+            publisher: PublisherInfo { verified, trusted },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_registry_other_than_github_needs_a_publisher_that_is_verified_and_trusted() {
+        // GitHub release assets are not subject to the rule, whoever publishes them.
+        let none = published_by("acme", false, false);
+        assert_eq!(gate_publisher(&none, &source(GITHUB_PROVIDER), &[]).unwrap(), PublisherGate::NotRequired);
+        for provider in ["npm", "crates_io", "pypi", "maven", "go", "a_provider_added_later"] {
+            for (verified, trusted) in [(false, false), (true, false), (false, true)] {
+                let err = gate_publisher(&published_by("acme", verified, trusted), &source(provider), &[]).unwrap_err();
+                let message = err.to_string();
+                assert!(
+                    message.contains("verified and trusted") && message.contains("hub.allow_unverified_publishers"),
+                    "{provider}: {message}"
+                );
+            }
+            assert_eq!(
+                gate_publisher(&published_by("acme", true, true), &source(provider), &[]).unwrap(),
+                PublisherGate::VerifiedAndTrusted
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_namespace_named_in_the_policy_is_let_through_and_no_wildcard_works() {
+        let info = published_by("acme", false, false);
+        let allowed = vec!["other".to_owned(), "acme".to_owned()];
+        assert_eq!(gate_publisher(&info, &source("npm"), &allowed).unwrap(), PublisherGate::AllowedByPolicy);
+        for not_a_policy in [vec![], vec!["other".to_owned()], vec!["*".to_owned()], vec!["Acme".to_owned()]] {
+            assert!(gate_publisher(&info, &source("npm"), &not_a_policy).is_err(), "{not_a_policy:?}");
+        }
+    }
+
+    #[test]
+    fn a_hub_that_says_nothing_about_the_publisher_is_not_trusted() {
+        let info: InstallInfo = serde_json::from_value(serde_json::json!({
+            "namespace": "acme", "name": "x", "version": "1.0.0", "sources": [{ "provider": "npm" }]
+        }))
+        .unwrap();
+        assert_eq!(info.publisher, PublisherInfo::default());
+        assert!(gate_publisher(&info, &info.sources[0], &[]).is_err());
+    }
 
     #[test]
     fn coordinates() {

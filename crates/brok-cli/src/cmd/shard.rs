@@ -138,7 +138,9 @@ pub enum Command {
         /// Your publisher namespace on the Hub.
         #[arg(long)]
         namespace: String,
-        /// Where the artifact is: `github:owner/repository` (a release) or `npm:package`.
+        /// Where the artifact is: `github:owner/repository` (a release), `npm:package`, `crates:name`, `pypi:name`,
+        /// `maven:group:artifact` or `go:module`. Outside GitHub, an install needs a publisher the Hub lists as
+        /// verified and trusted.
         #[arg(long)]
         source: String,
         /// Create the package first (the first time).

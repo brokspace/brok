@@ -629,6 +629,12 @@ whose `embeddings` and `index.store` settings match the ones it was built with.
 |---|---|
 | `shard_log` | Default `false`. Record what brok does with shards in `audit/` of the workspace state ([Activity log](shards.md#activity-log-debugging)). A brok older than this key stops on it. |
 
+## `hub`
+
+| Key | Description |
+|---|---|
+| `allow_unverified_publishers` | Default `[]`. Publisher namespaces whose packages may be installed from a registry other than GitHub Releases (npm, crates.io, PyPI, Maven Central, Go) although the Hub does not list them as verified and trusted. There is no wildcard and no flag for it. A package that comes through it is shown with a warning before you approve it and is recorded in `shards.lock`. See [the Shard Hub](shards.md#the-shard-hub) and [ADR 0038](adr/0038-third-party-registries-need-verified-and-trusted-publishers.md). A brok older than this key stops on it. |
+
 ## `shards`
 
 ```yaml

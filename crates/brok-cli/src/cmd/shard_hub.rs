@@ -163,6 +163,13 @@ fn print_verdict(info: &InstallInfo) {
         if e.signature_verified { "verified" } else { "not verified" },
         if e.provenance_verified { "verified" } else { "not verified" },
     );
+    let (verified, trusted) = (info.publisher.verified, info.publisher.trusted);
+    println!(
+        "publisher:   {} ({}, {})",
+        ui::printable(&info.namespace),
+        if verified { "verified" } else { "not verified" },
+        if trusted { "trusted" } else { "not trusted" }
+    );
     println!(
         "moderation:  package {}, version {}",
         ui::printable(&info.package_moderation),
@@ -224,6 +231,7 @@ fn options(workspace: &Workspace, flags: &Flags, interactive: bool) -> HubInstal
     HubInstallOptions {
         force: flags.force,
         allow_unverified: flags.allow_unverified,
+        allow_unverified_publishers: workspace.config().hub.allow_unverified_publishers.clone(),
         allow_build: flags.allow_build,
         // A person at the prompt reads the change; `--yes` does not approve it.
         allow_widening: flags.accept_permission_changes || (!flags.yes && interactive),
@@ -515,6 +523,18 @@ pub fn print_record(hub: &HubRecord) {
             ui::printable(runtime.requires.as_deref().unwrap_or("any version"))
         );
     }
+    if let Some(publisher) = &hub.publisher {
+        println!(
+            "publisher: {}{}",
+            match (publisher.verified, publisher.trusted) {
+                (true, true) => "verified and trusted on the Hub",
+                (true, false) => "verified, not trusted on the Hub",
+                (false, true) => "trusted, not verified on the Hub",
+                (false, false) => "neither verified nor trusted on the Hub",
+            },
+            if publisher.accepted_by_policy { ", installed through hub.allow_unverified_publishers" } else { "" }
+        );
+    }
     if let Some(local) = &hub.local_verdict {
         println!(
             "policy:  reproduced locally as `{}` (hub-policy {}){}",
@@ -533,10 +553,12 @@ pub fn print_record(hub: &HubRecord) {
     );
 }
 
-/// `github:owner/repo` or `npm:package`, as the Hub's provider and external id.
+/// `github:owner/repo`, `npm:package`, `crates:name`, `pypi:name`, `maven:group:artifact` or `go:module/path`, as the Hub's
+/// provider and external id. The Hub checks the id for its provider: the shape of a name is the registry's.
 fn parse_source(text: &str) -> Result<(&'static str, String)> {
-    let (provider, id) =
-        text.split_once(':').with_context(|| format!("`{text}` is not `github:owner/repo` or `npm:package`"))?;
+    let (provider, id) = text
+        .split_once(':')
+        .with_context(|| format!("`{text}` is not `provider:id` (github, npm, crates, pypi, maven or go)"))?;
     ensure!(!id.is_empty() && !id.contains(char::is_whitespace), "`{text}` has no valid name after the colon");
     match provider {
         "github" => {
@@ -547,7 +569,11 @@ fn parse_source(text: &str) -> Result<(&'static str, String)> {
             Ok(("github_releases", id.to_owned()))
         }
         "npm" => Ok(("npm", id.to_owned())),
-        other => bail!("unknown source `{other}`: use github or npm"),
+        "crates" => Ok(("crates_io", id.to_owned())),
+        "pypi" => Ok(("pypi", id.to_owned())),
+        "maven" => Ok(("maven", id.to_owned())),
+        "go" => Ok(("go", id.to_owned())),
+        other => bail!("unknown source `{other}`: use github, npm, crates, pypi, maven or go"),
     }
 }
 

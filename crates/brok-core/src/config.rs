@@ -84,6 +84,9 @@ pub struct BrokConfig {
     /// Debugging aids, all off by default. Absent when none is on.
     #[serde(skip_serializing_if = "DebugConfig::is_default")]
     pub debug: DebugConfig,
+    /// What brok accepts from the Shard Hub. Absent while the defaults apply.
+    #[serde(skip_serializing_if = "HubConfig::is_default")]
+    pub hub: HubConfig,
     /// LLM routing (OpenAI-compatible providers).
     pub llm: LlmConfig,
     /// Index mirroring.
@@ -109,6 +112,7 @@ impl Default for BrokConfig {
             validation: ValidationConfig::default(),
             review: ReviewConfig::default(),
             debug: DebugConfig::default(),
+            hub: HubConfig::default(),
             llm: LlmConfig::default(),
             sync: SyncConfig::default(),
             shards: BTreeMap::new(),
@@ -126,6 +130,22 @@ pub struct DebugConfig {
 }
 
 impl DebugConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `hub:` section: what `brok shard install namespace/name` accepts (ADR 0038).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct HubConfig {
+    /// Publisher namespaces whose packages may be installed from a registry other than GitHub Releases (npm, crates.io,
+    /// PyPI, Maven Central, Go) although the Hub does not list them as verified and trusted. Empty by default: it is
+    /// the explicit policy that lowers the rule for one publisher, never a switch for all of them.
+    pub allow_unverified_publishers: Vec<String>,
+}
+
+impl HubConfig {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -1775,6 +1795,18 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("        temperature: 0.25"), "{text}");
         assert_eq!(BrokConfig::load(&path).unwrap(), config);
+    }
+
+    #[test]
+    fn the_hub_policy_is_empty_by_default_absent_from_the_file_and_names_only_namespaces() {
+        let config = BrokConfig::default();
+        assert!(config.hub.allow_unverified_publishers.is_empty());
+        assert!(!serde_yaml_ng::to_string(&config).unwrap().contains("hub:"), "a default config does not write it");
+        let yaml = "version: 1\nhub:\n  allow_unverified_publishers: [acme, other]\n";
+        let config = BrokConfig::from_yaml(yaml).unwrap();
+        assert_eq!(config.hub.allow_unverified_publishers, ["acme", "other"]);
+        assert!(serde_yaml_ng::to_string(&config).unwrap().contains("allow_unverified_publishers"));
+        assert!(BrokConfig::from_yaml("version: 1\nhub:\n  allow_everyone: true\n").is_err());
     }
 
     #[test]

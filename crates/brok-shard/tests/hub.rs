@@ -151,6 +151,10 @@ struct Version {
     /// The checker verdict the Hub recorded.
     evidence: &'static str,
     official: bool,
+    /// The provider the Hub lists for the artifact.
+    provider: &'static str,
+    /// What the Hub says about the publisher: `(verified, trusted)`; `None` leaves the field out.
+    publisher: Option<(bool, bool)>,
 }
 
 impl Version {
@@ -164,6 +168,8 @@ impl Version {
             version_moderation: "active",
             evidence: "passed",
             official: false,
+            provider: "github_releases",
+            publisher: None,
         }
     }
 }
@@ -192,7 +198,7 @@ async fn hub(versions: Vec<Version>) -> Mock {
             "namespace": "acme", "name": "demo-shard", "version": v.number, "digest": listed,
             "commitSha": "0123456789abcdef0123456789abcdef01234567", "official": v.official, "packageModeration": v.package_moderation, "versionModeration": v.version_moderation,
             "sources": [{
-                "provider": "github_releases", "externalId": "acme/demo-shard",
+                "provider": v.provider, "externalId": "acme/demo-shard",
                 "ref": format!("{}/artifact/{}", url_slot.lock().unwrap(), v.number),
                 "digest": listed, "platform": null, "someFutureField": 1
             }],
@@ -204,6 +210,10 @@ async fn hub(versions: Vec<Version>) -> Mock {
             },
             "installCommand": "brok shard install acme/demo-shard"
         });
+        let mut body = body;
+        if let Some((verified, trusted)) = v.publisher {
+            body["publisher"] = json!({ "verified": verified, "trusted": trusted });
+        }
         (200, body.to_string().into_bytes())
     }))
     .await;
@@ -870,4 +880,104 @@ async fn a_zip_artifact_installs_under_the_same_checks_as_a_tarball() {
     .unwrap_err();
     assert!(format!("{err:#}").contains("link"), "{err:#}");
     assert!(registry.list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_package_from_another_registry_needs_a_verified_and_trusted_publisher() {
+    for provider in ["npm", "crates_io", "pypi", "maven", "go"] {
+        for publisher in [None, Some((false, false)), Some((true, false)), Some((false, true))] {
+            let mut version = Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})));
+            version.provider = provider;
+            version.publisher = publisher;
+            let mock = hub(vec![version]).await;
+            let (_ws, registry) = workspace();
+            // Every flag that exists, and `--allow-unverified` too: only the policy of the user lowers this rule.
+            let options =
+                HubInstallOptions { allow_unverified: true, allow_build: true, force: true, ..Default::default() };
+            let err = install_from_hub(
+                &registry,
+                &client(&mock),
+                &coordinate("acme/demo-shard"),
+                options,
+                &AutoApprove,
+                QUIET,
+            )
+            .await
+            .unwrap_err();
+            let message = format!("{err:#}");
+            assert!(
+                message.contains("verified and trusted") && message.contains("hub.allow_unverified_publishers"),
+                "{provider} {publisher:?}: {message}"
+            );
+            assert!(mock.requests("/artifact/").is_empty(), "nothing is downloaded before the publisher is accepted");
+            assert!(registry.list().unwrap().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_verified_and_trusted_publisher_installs_from_another_registry_and_the_lock_says_so() {
+    let mut version = Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})));
+    version.provider = "npm";
+    version.publisher = Some((true, true));
+    let mock = hub(vec![version]).await;
+    let (_ws, registry) = workspace();
+    let consent = Record(Mutex::default(), true);
+    let done = install_from_hub(
+        &registry,
+        &client(&mock),
+        &coordinate("acme/demo-shard"),
+        Default::default(),
+        &consent,
+        QUIET,
+    )
+    .await
+    .unwrap();
+    let record = done.outcome.shard.lock.unwrap().hub.unwrap();
+    assert_eq!(record.artifact.provider, "npm");
+    let publisher = record.publisher.unwrap();
+    assert!(publisher.verified && publisher.trusted && !publisher.accepted_by_policy);
+    let shown = consent.0.lock().unwrap().join("\n");
+    assert!(shown.contains("publisher:       acme is verified and trusted on the Hub"), "{shown}");
+}
+
+#[tokio::test]
+async fn the_policy_of_the_user_lets_one_namespace_through_and_the_lock_and_the_report_say_so() {
+    let mut version = Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})));
+    version.provider = "pypi";
+    let mock = hub(vec![version]).await;
+    let (_ws, registry) = workspace();
+    // Another namespace in the policy changes nothing.
+    let other = HubInstallOptions { allow_unverified_publishers: vec!["someone-else".into()], ..Default::default() };
+    assert!(
+        install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), other, &AutoApprove, QUIET)
+            .await
+            .is_err()
+    );
+    let consent = Record(Mutex::default(), true);
+    let named = HubInstallOptions { allow_unverified_publishers: vec!["acme".into()], ..Default::default() };
+    let done = install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), named, &consent, QUIET)
+        .await
+        .unwrap();
+    let publisher = done.outcome.shard.lock.unwrap().hub.unwrap().publisher.unwrap();
+    assert!(publisher.accepted_by_policy && !publisher.verified && !publisher.trusted);
+    let shown = consent.0.lock().unwrap().join("\n");
+    assert!(shown.contains("warning: acme is NOT a verified and trusted publisher"), "{shown}");
+}
+
+#[tokio::test]
+async fn github_release_assets_are_not_subject_to_the_publisher_rule() {
+    let mock = hub(vec![Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})))]).await;
+    let (_ws, registry) = workspace();
+    let done = install_from_hub(
+        &registry,
+        &client(&mock),
+        &coordinate("acme/demo-shard"),
+        Default::default(),
+        &AutoApprove,
+        QUIET,
+    )
+    .await
+    .unwrap();
+    assert!(done.outcome.shard.lock.unwrap().hub.unwrap().publisher.is_none());
 }
