@@ -27,6 +27,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- ADR 0033 (`shards.lock` version 2 only while a Hub record exists) is recorded as accepted by the maintainer on 2026-12-11.
 - The pull request template asks for `Closes #<issue-number>` and for an approved issue (`ready-for-agent`, `ready-for-human`, `help wanted` or `good first issue`) within [SCOPE.md](https://github.com/brokspace/brok/blob/main/SCOPE.md); see [Pull requests start with an issue](https://github.com/brokspace/.github/blob/main/CONTRIBUTING.md#pull-requests-start-with-an-issue).
 - The Obsidian guide describes what exists for a vault on another machine (the brok-obsidian shard mirrors it, read only, and why brok has no live remote source: [ADR 0016](docs/adr/0016-remote-obsidian-vaults-by-mirroring.md)) and for searching from inside Obsidian (a desktop plugin that runs `brok search --json`, not released yet), and no longer lists them as not supported ([#104](https://github.com/brokspace/brok/issues/104), [#105](https://github.com/brokspace/brok/issues/105)).
 - The template written by `brok init` no longer writes `embeddings.batch_size: 1` (it is the default, and an explicit value now overrides the profile); existing files keep theirs. A brok older than this version refuses a `brok.yml` that has a `runtime` section or the new keys, `runtime.shard_sandbox` and `shards.<name>.sandbox` included.
