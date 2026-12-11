@@ -1087,6 +1087,7 @@ impl BrokConfig {
         if ![64, 128, 256, 512, 768].contains(&self.embeddings.dimensions) {
             errors.push("embeddings.dimensions must be one of 64, 128, 256, 512, 768".into());
         }
+        errors.extend(self.runtime.telemetry.otlp.problems());
         if self.embeddings.batch_size == Some(0) {
             errors.push("embeddings.batch_size must be greater than zero".into());
         }
@@ -1787,6 +1788,35 @@ mod tests {
         assert!(BrokConfig::from_yaml("version: 1\nruntime:\n  shard_sandbox: maybe\n").is_err());
         // A file that does not mention it is written back without it.
         assert!(!serde_yaml_ng::to_string(&BrokConfig::default()).unwrap().contains("sandbox"));
+    }
+
+    #[test]
+    fn otlp_export_is_off_by_default_and_needs_a_safe_endpoint() {
+        let config = BrokConfig::default();
+        assert!(!config.runtime.telemetry.otlp.enabled);
+        assert!(!serde_yaml_ng::to_string(&config).unwrap().contains("telemetry"));
+        let load =
+            |otlp: &str| BrokConfig::from_yaml(&format!("version: 1\nruntime:\n  telemetry:\n    otlp:\n{otlp}"));
+        // Written but not switched on: nothing is checked, nothing is sent.
+        assert!(load("      endpoint: nonsense\n").is_ok());
+        assert!(load("      enabled: true\n      endpoint: http://localhost:4318\n").is_ok());
+        assert!(
+            load("      enabled: true\n      endpoint: https://otel.example.com\n      signals: [metrics, traces]\n")
+                .is_ok()
+        );
+        for bad in [
+            "      enabled: true\n",
+            "      enabled: true\n      endpoint: http://otel.example.com\n",
+            "      enabled: true\n      endpoint: https://user:pw@otel.example.com\n",
+            "      enabled: true\n      endpoint: https://otel.example.com/?token=1\n",
+            "      enabled: true\n      endpoint: ftp://localhost\n",
+            "      enabled: true\n      endpoint: http://localhost:4318\n      signals: []\n",
+            "      enabled: true\n      endpoint: http://localhost:4318\n      interval_seconds: 1\n",
+            "      enabled: true\n      endpoint: http://localhost:4318\n      headers_env: \"A B\"\n",
+            "      enabled: true\n      endpoint: http://localhost:4318\n      password: x\n",
+        ] {
+            assert!(load(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -370,6 +370,7 @@ fn supervised_run(mode: ShardSandbox, support: Support) -> (String, Fixture) {
         activity: ActivityLog::off(),
         sandbox: Some(sandbox),
         metrics: brok_core::metrics::Recorder::off(),
+        telemetry: None,
     };
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let done = runtime.block_on(async {

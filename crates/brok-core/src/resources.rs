@@ -67,7 +67,7 @@ impl ShardSandbox {
 }
 
 /// `runtime:` section.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct RuntimeConfig {
     /// `low`, `balanced` (default, the behaviour before profiles) or `fast`.
@@ -77,6 +77,122 @@ pub struct RuntimeConfig {
     /// enforces the file system and network permissions of shards (Landlock
     /// on Linux). `shards.<name>.sandbox` overrides it for one shard.
     pub shard_sandbox: ShardSandbox,
+    /// Opt-in export of what the supervisor measures (brokspace/brok#96). Nothing is sent unless it is switched on.
+    #[serde(skip_serializing_if = "TelemetryConfig::is_default")]
+    pub telemetry: TelemetryConfig,
+}
+
+/// `runtime.telemetry:` section.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct TelemetryConfig {
+    /// OpenTelemetry (OTLP over HTTP with JSON) export. Off by default.
+    pub otlp: OtlpConfig,
+}
+
+impl TelemetryConfig {
+    /// Whether this is what an absent section means.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// What may be exported over OTLP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum OtlpSignal {
+    /// Counters and gauges: heartbeat, event bus counters, shard runs, memory and CPU.
+    Metrics,
+    /// One span per shard run, whose trace context the shard is given in `TRACEPARENT`.
+    Traces,
+}
+
+impl OtlpSignal {
+    /// The word used in `brok.yml`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Metrics => "metrics",
+            Self::Traces => "traces",
+        }
+    }
+}
+
+/// `runtime.telemetry.otlp:`. Needs `enabled: true` and an `endpoint`; with either missing nothing is exported.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct OtlpConfig {
+    /// Export to `endpoint` while `brok run` is running. Default off.
+    pub enabled: bool,
+    /// Base URL of an OTLP/HTTP collector, such as `http://localhost:4318` (`/v1/metrics` and `/v1/traces` are added).
+    /// `https` is required unless the host is this machine. No user name, password, query or fragment.
+    pub endpoint: String,
+    /// What is exported: `metrics`, `traces` or both. Anything not listed is not sent.
+    pub signals: Vec<OtlpSignal>,
+    /// Seconds between exports, 10 to 3600.
+    pub interval_seconds: u32,
+    /// Name of an environment variable that holds request headers as `name=value,name2=value2` (as
+    /// `OTEL_EXPORTER_OTLP_HEADERS` does), for a token. The values are never written to `brok.yml`, logs or reports.
+    pub headers_env: String,
+}
+
+impl Default for OtlpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            endpoint: String::new(),
+            signals: vec![OtlpSignal::Metrics],
+            interval_seconds: 60,
+            headers_env: String::new(),
+        }
+    }
+}
+
+impl OtlpConfig {
+    /// What is wrong with an enabled export, as messages for `brok.yml` validation. Nothing when it is off.
+    pub fn problems(&self) -> Vec<String> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        let mut problems = Vec::new();
+        match self.endpoint() {
+            Ok(_) => {}
+            Err(why) => problems.push(format!("runtime.telemetry.otlp.endpoint {why}")),
+        }
+        if self.signals.is_empty() {
+            problems.push("runtime.telemetry.otlp.signals must list `metrics`, `traces` or both".into());
+        }
+        if !(10..=3600).contains(&self.interval_seconds) {
+            problems.push("runtime.telemetry.otlp.interval_seconds must be between 10 and 3600".into());
+        }
+        let name = &self.headers_env;
+        let valid = name.len() <= 128 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            problems.push("runtime.telemetry.otlp.headers_env must be the name of an environment variable".into());
+        }
+        problems
+    }
+
+    /// The endpoint as a URL, if it may be used: `https`, or `http` only for this machine; no credentials, query or
+    /// fragment.
+    pub fn endpoint(&self) -> Result<url::Url, String> {
+        let url = url::Url::parse(self.endpoint.trim()).map_err(|_| "must be a URL such as http://localhost:4318")?;
+        let local = match url.host() {
+            Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => return Err("must have a host".into()),
+        };
+        match url.scheme() {
+            "https" => {}
+            "http" if local => {}
+            "http" => return Err("must use https unless it is this machine".into()),
+            _ => return Err("must start with https:// (or http:// for this machine)".into()),
+        }
+        if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+            return Err("must not hold a user name, password, query or fragment (use headers_env for a token)".into());
+        }
+        Ok(url)
+    }
 }
 
 impl RuntimeConfig {

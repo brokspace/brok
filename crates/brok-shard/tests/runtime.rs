@@ -221,6 +221,7 @@ async fn run_shard(runtime: &str, path: OsString) -> (tempfile::TempDir, Install
         log_dir,
         activity: ActivityLog::off(),
         sandbox: None,
+        telemetry: None,
         metrics: brok_core::metrics::Recorder::new(
             &brok_core::WorkspacePaths::new(ws.path()),
             &brok_core::config::MetricsConfig::default(),

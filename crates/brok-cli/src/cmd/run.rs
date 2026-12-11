@@ -83,6 +83,37 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     catch_up_members(&workspace);
     brok_core::metrics::prune(workspace.paths(), &workspace.config().metrics);
 
+    // Opt-in OTLP export (`runtime.telemetry.otlp`): nothing happens unless the config switches it on.
+    let telemetry_shutdown = CancellationToken::new();
+    let mut exporter = None;
+    let telemetry =
+        match brok_shard::telemetry::Settings::from_config(&workspace.config().runtime.telemetry.otlp, |name| {
+            std::env::var(name).ok()
+        }) {
+            Ok(settings) => settings.map(brok_shard::telemetry::Telemetry::new),
+            Err(why) => {
+                ui::warn(&format!("OTLP export is not started: {why}"));
+                None
+            }
+        };
+    if let Some(telemetry) = telemetry.clone() {
+        let bus = bus.clone();
+        let counters = move || {
+            let bus = bus.clone();
+            async move {
+                let stats = bus.stats().await;
+                brok_shard::telemetry::BusCounters {
+                    connections: stats.connections as u64,
+                    published: stats.published,
+                    delivered: stats.delivered,
+                    dropped: stats.dropped,
+                    denied: stats.denied,
+                }
+            }
+        };
+        exporter = Some(tokio::spawn(telemetry.export_loop(counters, telemetry_shutdown.clone())));
+    }
+
     // Shards.
     let shard_shutdown = CancellationToken::new();
     let mut shards = JoinSet::new();
@@ -154,7 +185,16 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
                 said_sandbox = true;
             }
             let metrics = brok_core::metrics::Recorder::new(&paths, &workspace.config().metrics);
-            let spec = LaunchSpec { shard, env, cwd, log_dir: paths.logs.clone(), activity, sandbox, metrics };
+            let spec = LaunchSpec {
+                shard,
+                env,
+                cwd,
+                log_dir: paths.logs.clone(),
+                activity,
+                sandbox,
+                metrics,
+                telemetry: telemetry.clone(),
+            };
             shards.spawn(supervise(spec, shard_shutdown.clone()));
             started.push(name);
         }
@@ -178,6 +218,11 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     shard_shutdown.cancel();
     let grace = brok_shard::supervisor::GRACE_PERIOD + std::time::Duration::from_secs(2);
     let _ = tokio::time::timeout(grace, async { while shards.join_next().await.is_some() {} }).await;
+    // The last export, with the runs that just ended, before the bus goes away.
+    telemetry_shutdown.cancel();
+    if let Some(exporter) = exporter {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), exporter).await;
+    }
     index_shutdown.cancel();
     let _ =
         tokio::time::timeout(std::time::Duration::from_secs(5), async { while tasks.join_next().await.is_some() {} })

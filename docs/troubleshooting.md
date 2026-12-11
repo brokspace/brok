@@ -49,7 +49,8 @@ same characters are `\uXXXX` escapes inside the JSON strings: a program reads th
 
 brok records how long searches, answers and indexing take, and which
 commands failed, in `metrics/` of the workspace state (`brok status` or `brok doctor` shows where; one JSON line per event, one file
-per month). They stay on your machine: nothing is sent anywhere.
+per month). They stay on your machine: nothing is sent anywhere, unless you switch on the
+[OpenTelemetry export](shards.md#sending-it-to-an-opentelemetry-collector-opt-in) of `brok run`, which is off by default.
 
 ```sh
 brok stats            # the last 7 days
