@@ -1,7 +1,7 @@
 # 0033. The Shard Hub client: verify everything locally, record it in `shards.lock` version 2
 
-- **Status**: Accepted (takes effect when the pull request that carries it is merged; an agent wrote it, so the maintainer's review of that pull request is what accepts it)
-- **Date**: 2026-12-10
+- **Status**: Accepted (reviewed and accepted by the maintainer on 2026-12-11)
+- **Date**: 2026-12-10 (written); accepted 2026-12-11
 - Issue: brokspace/brok#86 (epic brokspace/brok#101). Builds on [0009](0009-federated-distribution-and-distribution-provider.md), [0010](0010-trust-model-and-attestations.md) and [0012](0012-shard-manifest-and-lockfile-compatibility.md).
 
 Nothing here changes an existing command. `brok shard search`, `update`, `verify` and `publish` are new, `brok shard
