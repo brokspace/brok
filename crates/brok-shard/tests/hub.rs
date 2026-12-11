@@ -1,5 +1,5 @@
 //! Installing from the Shard Hub against a mock server on this machine: the public HTTP contract the client calls,
-//! with an artifact that is a `.tar.gz`. No network.
+//! with an artifact that is a `.tar.gz` or a `.zip`. No network.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -800,4 +800,68 @@ async fn an_attestation_that_is_not_required_is_recorded_as_not_verified() {
     assert_eq!(a.status, "failed");
     assert!(a.reason.as_deref().unwrap().contains("not about this artifact"), "{a:?}");
     assert!(a.signer.is_none());
+}
+
+/// A zip (a wheel, a JAR) of `(path, content)`, all under `prefix`.
+fn zipfile(prefix: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .unix_permissions(0o644);
+    for (path, content) in files {
+        writer.start_file(format!("{prefix}{path}"), options).unwrap();
+        std::io::Write::write_all(&mut writer, content).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+#[tokio::test]
+async fn a_zip_artifact_installs_under_the_same_checks_as_a_tarball() {
+    let artifact = zipfile(
+        "package/",
+        &[
+            ("shard.json", manifest("demo-shard", "1.0.0", json!({})).to_string().as_bytes()),
+            (program(), b"#!/bin/sh\necho demo\n"),
+        ],
+    );
+    let mock = hub(vec![Version::new("1.0.0", artifact.clone())]).await;
+    let (ws, registry) = workspace();
+    let done = install_from_hub(
+        &registry,
+        &client(&mock),
+        &coordinate("acme/demo-shard"),
+        Default::default(),
+        &AutoApprove,
+        QUIET,
+    )
+    .await
+    .unwrap();
+    let record = done.outcome.shard.lock.as_ref().unwrap().hub.as_ref().unwrap();
+    // The digest of the zip itself, and the tree hash of the files in it: the same as for the same files in a tarball.
+    assert_eq!(record.artifact.digest, digest(&artifact));
+    assert!(record.tree_hash.starts_with("tree-v1:sha256:"));
+    assert!(verify_installed(&done.outcome.shard).iter().all(|f| !f.problem));
+    drop(ws);
+
+    // A zip that holds a link installs nothing.
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    writer.start_file("package/shard.json", options).unwrap();
+    std::io::Write::write_all(&mut writer, manifest("demo-shard", "1.0.0", json!({})).to_string().as_bytes()).unwrap();
+    writer.add_symlink("package/evil", "/etc/passwd", options).unwrap();
+    let evil = writer.finish().unwrap().into_inner();
+    let mock = hub(vec![Version::new("1.0.0", evil)]).await;
+    let (_ws, registry) = workspace();
+    let err = install_from_hub(
+        &registry,
+        &client(&mock),
+        &coordinate("acme/demo-shard"),
+        Default::default(),
+        &AutoApprove,
+        QUIET,
+    )
+    .await
+    .unwrap_err();
+    assert!(format!("{err:#}").contains("link"), "{err:#}");
+    assert!(registry.list().unwrap().is_empty());
 }

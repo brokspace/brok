@@ -87,8 +87,9 @@ brok shard publish ./my-shard --namespace acme --source github:acme/license-chec
 brok refuses a package or version that is quarantined, suspended, delisted or blocked, and a `deny` verdict, whatever
 flag you pass, before it downloads anything. A `warn` verdict means a signal is missing ("not verified", never "safe"):
 it needs `--allow-unverified`, and the lock remembers you did. It then downloads the artifact (without sending your
-token), refuses it unless its digest is the listed one, reads it as a `.tar.gz` that can hold only plain files (no
-links, no paths that leave the folder, size and file count limits), and shows the permissions together with the verdict,
+token), refuses it unless its digest is the listed one, reads it as a `.tar.gz` or a `.zip` (told apart by the first bytes, not
+by the name) that can hold only plain files (no links, devices, encrypted entries or paths that leave the folder, size
+and file count limits, no zip bomb: entries that share bytes are refused), and shows the permissions together with the verdict,
 the evidence, the artifact digest and what the system enforces, before it asks. It never runs `postinstall` or package
 scripts, and it does not run the `build` command of a package that has no program for your platform unless you pass
 `--allow-build`. A package cannot replace brok's system agent, or a shard installed from elsewhere (without `--force`),

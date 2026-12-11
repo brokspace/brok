@@ -19,7 +19,7 @@ use brok_core::resources::ShardSandbox;
 use brok_sdk::ShardManifest;
 use sha2::{Digest, Sha256};
 
-use crate::archive::{ArchiveLimits, extract_tar_gz, package_root};
+use crate::archive::{ArchiveLimits, extract_archive, package_root};
 use crate::hub::{self, Coordinate, Gate, Hub, InstallInfo};
 use crate::hub_policy::{
     self, AnalysisVerdict, Decision, HubRuleset, PackageModeration, PolicyInput, VersionModeration,
@@ -150,7 +150,7 @@ pub async fn install_from_hub(
 
     let staging = Staging(registry.staging_dir().join(staging_id()));
     std::fs::create_dir_all(&staging.0).with_context(|| format!("creating {}", staging.0.display()))?;
-    let archive = staging.0.join("artifact.tgz");
+    let archive = staging.0.join("artifact");
     log(&format!("downloading {} ({})", source.reference, source.provider));
     hub.download(&source.reference, &source.digest, options.limits.max_compressed, &archive).await?;
     // Computed from the file that was written, not from what the transport said.
@@ -158,7 +158,7 @@ pub async fn install_from_hub(
     ensure!(actual == format!("sha256:{expected}"), "the artifact does not match its digest");
 
     let extracted = staging.0.join("extracted");
-    extract_tar_gz(&archive, &extracted, &options.limits)?;
+    extract_archive(&archive, &extracted, &options.limits)?;
     let root = package_root(&extracted)?;
     let tree_hash = treehash::hash_dir(&root, &Limits::default())
         .map_err(|e| anyhow::anyhow!("the artifact cannot be hashed: {e}"))?

@@ -58,6 +58,9 @@ x509-cert = { version = "0.3", default-features = false, features = ["std"] }
 # Reading the .tar.gz artifacts of the Shard Hub (never unpacked by the crate: brok validates every entry itself).
 tar = { version = "0.4", default-features = false }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+# Reading the .zip artifacts of the Shard Hub (wheels, JARs). Deflate through the flate2 above and nothing else:
+# no encryption, no bzip2, no zstd, no xz, no time or chrono. Entries are read and written by brok, never by this crate.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 getrandom = "0.4"
 globset = "0.4"
 process-wrap = { version = "11", default-features = false, features = ["std", "process-group", "job-object"] }
