@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Code owners: `.github/CODEOWNERS` now lists the `@brokspace/maintainers` team next to `@paulowdev`, with explicit rules for the sensitive paths. Advisory only: no ruleset requires code owner review ([brokspace/brok#557](https://github.com/brokspace/brok/issues/557)).
+
 ### Added
 
 - `brok hub login | logout | whoami | status` (each with `--json`): sign in to the Shard Hub with an access token created on the Hub's Access tokens page (scopes `read`, `publish`). The token is read from a hidden prompt, from standard input (`--with-token`) or from a named variable (`--token-env NAME`), never from an argument, checked with the Hub before it is stored, and kept in the OS keyring or the encrypted file of `brok secret`, one entry per Hub, never in `brok.yml`. `brok shard publish` uses it (`BROK_HUB_TOKEN` still works and wins). New `hub.url` in `brok.yml`; a Hub named there never receives `BROK_HUB_TOKEN`. Requests that carry a token follow no redirect. See [the Shard Hub](docs/shards.md#signing-in-brok-hub) and [ADR 0040](docs/adr/0040-hub-access-tokens-in-the-keyring.md).
