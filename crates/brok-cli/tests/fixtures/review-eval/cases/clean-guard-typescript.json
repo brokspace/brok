@@ -8,7 +8,7 @@
   "clean",
   "model"
  ],
- "provenance": "synthetic: written for this corpus, MIT OR Apache-2.0 like the repository",
+ "provenance": "synthetic: written for this corpus, MIT like the repository",
  "base": {
   "src/price.ts": [
    "export function format(cents: number): string {",

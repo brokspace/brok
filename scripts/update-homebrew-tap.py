@@ -50,7 +50,7 @@ def formula(class_name: str, formula_name: str, binary: str, description: str,
     return f'''class {class_name} < Formula
   desc "{description}"
   homepage "https://brokspace.org"
-  license any_of: ["MIT", "Apache-2.0"]
+  license "MIT"
 {dependency}
 {platform_blocks}
 

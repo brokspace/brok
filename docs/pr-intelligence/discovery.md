@@ -19,7 +19,7 @@ From `gh repo list brokspace` and each checkout's `origin`. Every repository's d
 | `vscode` | TypeScript | Could show a report later; out of v1 |
 | `brok-shard-template`, `brok-obsidian`, `brok-api-watch`, `brok-fde`, `brok-dock`, `example-nestjs`, `homebrew-brok`, `ide`, `brand` | various | Not involved |
 
-Licence: `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`, workspace `Cargo.toml`). Release platforms
+Licence: `MIT` (`LICENSE`, workspace `Cargo.toml`). Release platforms
 (`.github/workflows/release.yml`): Linux x86_64 (glibc 2.31) and aarch64, macOS aarch64 and x86_64 (text
 search only), Windows x86_64.
 

@@ -12,6 +12,7 @@ on:
       - scripts/glibc-compat.c
       - scripts/package-deb.sh
       - scripts/third-party-notices.py
+      - scripts/third-party/Apache-2.0.txt
   workflow_dispatch:
 
 permissions:
