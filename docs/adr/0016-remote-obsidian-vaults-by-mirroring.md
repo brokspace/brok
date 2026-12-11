@@ -66,3 +66,7 @@ Shard sandboxing is advisory ([0004](0004-advisory-filesystem-and-network-sandbo
 1. Read only (mirror) is enough for the first version.
 2. The `brokspace/brok-obsidian` repository is created from the shard template.
 3. The maintainer tests against a real vault with the plugin before the first release.
+
+## Confirmed by the maintainer (2026-12-11)
+
+Keep the mirror as it is. A live source inside brok that talks to the Local REST API plugin at search time (the first alternative above) is not pursued, and brok#104 is closed. The `brok-obsidian` shard stays the way to read a vault on another machine.

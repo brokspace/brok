@@ -143,6 +143,8 @@ Why a mirror and not a live connection (the decision and the threat model are in
 | Approval | The shard's permissions at install, and `brok trust` for the folder as for any vault | A new network target for `brok trust` |
 | Cost | A copy of the notes under `.brokspace/` on this machine (use the shard's `exclude`) | None |
 
+The maintainer confirmed on 2026-12-11 that the mirror stays and a live source inside brok is not pursued ([why it is out of scope](https://github.com/brokspace/brok/blob/staging/.out-of-scope/live-remote-obsidian-source-in-core.md)).
+
 The shard trusts only the certificate authority you give it (no option to skip verification), refuses
 redirects and other hosts, and bounds time, notes and bytes. It has not been run against the real plugin on a
 release yet.
