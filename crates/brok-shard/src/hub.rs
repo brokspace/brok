@@ -10,11 +10,14 @@
 //! | search | `GET /packages?q=&type=&limit=&cursor=` | none |
 //! | package | `GET /packages/{namespace}/{name}` | none |
 //! | install info | `GET /packages/{namespace}/{name}/versions/{version|latest}/install[?observedDigest=]` | none |
-//! | create package | `POST /publishers/{namespace}/packages` | bearer token |
-//! | publish version | `POST /packages/{namespace}/{name}/versions` | bearer token |
+//! | create package | `POST /publishers/{namespace}/packages` | bearer token (scope `publish`) |
+//! | publish version | `POST /packages/{namespace}/{name}/versions` | bearer token (scope `publish`) |
+//! | whoami | `GET /me` | bearer token (scope `read`) |
+//! | contract | `GET /openapi.json` | none |
 //!
 //! Every response is parsed leniently (unknown fields are ignored, as the Hub adds fields) and read with a size limit.
-//! The token is sent only to the Hub's own origin, never to the host an artifact is downloaded from.
+//! The token is sent only to the Hub's own origin, never to the host an artifact is downloaded from, and a request
+//! that carries it follows no redirect: a Hub that answers with one is refused, not obeyed.
 
 use std::path::Path;
 use std::time::Duration;
@@ -32,7 +35,7 @@ use tokio::io::AsyncWriteExt;
 pub const DEFAULT_URL: &str = "https://hub.brokspace.org/api/v1";
 /// Environment variable that replaces [`DEFAULT_URL`].
 pub const ENV_URL: &str = "BROK_HUB_URL";
-/// Environment variable with the access token used by `publish`. It is read when needed and never stored.
+/// Environment variable with an access token, for scripts and CI. It wins over a token stored by `brok hub login`.
 pub const ENV_TOKEN: &str = "BROK_HUB_TOKEN";
 
 const MAX_JSON: usize = 4 * 1024 * 1024;
@@ -114,6 +117,16 @@ pub enum HubError {
         /// `X-Request-Id`, to quote in a bug report.
         request: Option<String>,
     },
+    /// A request that carries a token was answered with a redirect. The token is not sent anywhere else.
+    #[error(
+        "the Hub at {url} answered with a redirect ({status}), which brok does not follow when it carries a token; check the Hub URL"
+    )]
+    Redirected {
+        /// The base URL.
+        url: String,
+        /// HTTP status.
+        status: u16,
+    },
     /// No usable answer.
     #[error("cannot use the Hub at {url}: {reason}")]
     Unreachable {
@@ -122,6 +135,44 @@ pub enum HubError {
         /// What went wrong.
         reason: String,
     },
+}
+
+/// The answer of `GET /me`: the account a token belongs to.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Me {
+    /// The GitHub login.
+    pub github_login: Option<String>,
+    /// The name shown on the Hub.
+    pub display_name: String,
+    /// The publishers the account belongs to.
+    pub publishers: Vec<MyPublisher>,
+    /// Present when the caller used an access token: which one.
+    pub token: Option<TokenInfo>,
+}
+
+/// A publisher the account belongs to.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct MyPublisher {
+    /// The namespace.
+    pub namespace: String,
+    /// `owner` or `member`.
+    pub role: String,
+}
+
+/// The access token a request used, as the Hub describes it (never the secret).
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TokenInfo {
+    /// The name its owner gave it.
+    pub name: String,
+    /// `bhub_` and the first characters.
+    pub prefix: String,
+    /// `read`, `publish`.
+    pub scopes: Vec<String>,
+    /// When it stops working (RFC 3339).
+    pub expires_at: String,
 }
 
 /// Trust signals of a package or version.
@@ -348,7 +399,10 @@ pub struct Search {
 #[derive(Debug, Clone)]
 pub struct Hub {
     base: Url,
+    /// Reads without credentials; follows redirects that stay https (or this machine).
     http: Client,
+    /// Requests that carry the token: follows nothing.
+    authenticated: Client,
     token: Option<String>,
 }
 
@@ -362,6 +416,16 @@ fn allowed_scheme(url: &Url) -> bool {
         }
         _ => false,
     }
+}
+
+/// The client for requests that carry a token: no redirect is followed, because the token must never leave the
+/// origin it was given for, and a Hub URL is not a reason to trust where it points next.
+fn client_without_redirects(timeout: Duration) -> Result<Client> {
+    Ok(Client::builder()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("brok/", env!("CARGO_PKG_VERSION")))
+        .build()?)
 }
 
 fn client(timeout: Duration) -> Result<Client> {
@@ -383,15 +447,16 @@ fn client(timeout: Duration) -> Result<Client> {
 }
 
 impl Hub {
-    /// A client of the Hub at `base` (`None`: `BROK_HUB_URL`, else [`DEFAULT_URL`]). The token is read from
-    /// `BROK_HUB_TOKEN` when there is one.
+    /// A client of the Hub at `base` (`None`: `BROK_HUB_URL`, else [`DEFAULT_URL`]) that holds no token: it can read
+    /// the catalog and nothing else. Which token goes with which Hub is decided by the caller (`brok hub`), never
+    /// here, so that no URL taken from a file can pick up a token from the environment.
     pub fn new(base: Option<&str>) -> Result<Self> {
         let env = std::env::var(ENV_URL).ok().filter(|v| !v.trim().is_empty());
         let base = base.map(str::to_owned).or(env).unwrap_or_else(|| DEFAULT_URL.to_owned());
-        Self::with_token(&base, std::env::var(ENV_TOKEN).ok().filter(|t| !t.trim().is_empty()))
+        Self::with_token(&base, None)
     }
 
-    /// A client with an explicit token (tests).
+    /// A client with an explicit token.
     pub fn with_token(base: &str, token: Option<String>) -> Result<Self> {
         let mut base = Url::parse(base).with_context(|| format!("`{base}` is not a URL"))?;
         ensure!(allowed_scheme(&base), "the Hub URL must be https (http only for localhost): {base}");
@@ -403,7 +468,18 @@ impl Hub {
         if !base.path().ends_with('/') {
             base.set_path(&format!("{}/", base.path()));
         }
-        Ok(Self { base, http: client(TIMEOUT)?, token })
+        Ok(Self { base, http: client(TIMEOUT)?, authenticated: client_without_redirects(TIMEOUT)?, token })
+    }
+
+    /// Whether this client holds a token.
+    pub fn has_token(&self) -> bool {
+        self.token.is_some()
+    }
+
+    /// The Hub's website: the scheme and host of the API (`https://hub.brokspace.org/api/v1` is
+    /// `https://hub.brokspace.org`), where the account and its access tokens page live.
+    pub fn site_url(&self) -> String {
+        self.base.origin().ascii_serialization()
     }
 
     /// The base URL, as given.
@@ -424,6 +500,11 @@ impl Hub {
             |e: &dyn std::fmt::Display| HubError::Unreachable { url: self.base_url(), reason: e.to_string() };
         let response = request.send().await.map_err(|e| unreachable(&e))?;
         let status = response.status();
+        if status.is_redirection() {
+            // Only requests that carry a token are built without redirects, so this is the one case where the
+            // Hub tried to send the token somewhere else.
+            return Err(HubError::Redirected { url: self.base_url(), status: status.as_u16() }.into());
+        }
         let request_id = response.headers().get("x-request-id").and_then(|v| v.to_str().ok()).map(str::to_owned);
         let mut body = Vec::new();
         let mut stream = response.bytes_stream();
@@ -493,25 +574,50 @@ impl Hub {
         self.get(url).await
     }
 
-    fn authorized(&self, request: reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder> {
+    /// A request that carries the token, on the client that follows no redirect.
+    fn authorized(&self, method: reqwest::Method, url: Url) -> Result<reqwest::RequestBuilder> {
         let token = self.token.as_deref().with_context(|| {
             format!(
-                "publishing needs an access token: set {ENV_TOKEN} (it is read from the environment and never stored)"
+                "this needs an access token: run `brok hub login` (create one on the Hub's Access tokens page), or set {ENV_TOKEN}"
             )
         })?;
-        Ok(request.bearer_auth(token))
+        Ok(self.authenticated.request(method, url).bearer_auth(token))
     }
 
     /// `POST /publishers/{namespace}/packages`.
     pub async fn create_package(&self, namespace: &str, body: &Value) -> Result<Value> {
         let url = self.url(&["publishers", namespace, "packages"]);
-        self.send(self.authorized(self.http.post(url).json(body))?).await
+        self.send(self.authorized(reqwest::Method::POST, url)?.json(body)).await
     }
 
     /// `POST /packages/{namespace}/{name}/versions`.
     pub async fn publish_version(&self, namespace: &str, name: &str, body: &Value) -> Result<Value> {
         let url = self.url(&["packages", namespace, name, "versions"]);
-        self.send(self.authorized(self.http.post(url).json(body))?).await
+        self.send(self.authorized(reqwest::Method::POST, url)?.json(body)).await
+    }
+
+    /// `GET /me`: who the token belongs to. Needs scope `read`.
+    pub async fn me(&self) -> Result<Me> {
+        let url = self.url(&["me"]);
+        let value = self.send(self.authorized(reqwest::Method::GET, url)?).await?;
+        serde_json::from_value(value).map_err(|e| {
+            HubError::Unreachable { url: self.base_url(), reason: format!("the answer has an unexpected shape ({e})") }
+                .into()
+        })
+    }
+
+    /// `GET /openapi.json`: the version of the API contract the Hub serves, if it says.
+    pub async fn contract_version(&self) -> Result<Option<String>> {
+        let value = self.send(self.http.get(self.url(&["openapi.json"]))).await?;
+        Ok(value.pointer("/info/version").and_then(Value::as_str).map(str::to_owned))
+    }
+
+    /// `GET <site>/api/health`: the version of the running Hub, if it answers like one.
+    pub async fn server_version(&self) -> Result<Option<String>> {
+        let mut url = self.base.clone();
+        url.set_path("/api/health");
+        let value = self.send(self.http.get(url)).await?;
+        Ok(value.get("version").and_then(Value::as_str).map(str::to_owned))
     }
 
     /// Downloads `url` to `target` and fails unless its SHA-256 is `expected` (`sha256:<hex>`). The artifact is

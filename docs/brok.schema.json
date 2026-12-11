@@ -146,7 +146,7 @@
     },
     "HubConfig": {
       "additionalProperties": false,
-      "description": "`hub:` section: what `brok shard install namespace/name` accepts (ADR 0038).",
+      "description": "`hub:` section: which Shard Hub brok talks to and what `brok shard install namespace/name` accepts (ADR 0038, 0040).",
       "properties": {
         "allow_unverified_publishers": {
           "default": [],
@@ -155,6 +155,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "url": {
+          "description": "The Shard Hub API, for example `https://hub.example.com/api/v1`. `--hub` and `BROK_HUB_URL` win over it. https\nonly (http for this machine). A Hub named here is used for reading the catalog and installing; it never\nreceives `BROK_HUB_TOKEN`, because a file in a repository must not be able to point your credentials elsewhere\n(a token stored by `brok hub login` is kept per Hub and goes only to that one). Never put a token here.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"

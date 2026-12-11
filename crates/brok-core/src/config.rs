@@ -135,10 +135,16 @@ impl DebugConfig {
     }
 }
 
-/// `hub:` section: what `brok shard install namespace/name` accepts (ADR 0038).
+/// `hub:` section: which Shard Hub brok talks to and what `brok shard install namespace/name` accepts (ADR 0038, 0040).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct HubConfig {
+    /// The Shard Hub API, for example `https://hub.example.com/api/v1`. `--hub` and `BROK_HUB_URL` win over it. https
+    /// only (http for this machine). A Hub named here is used for reading the catalog and installing; it never
+    /// receives `BROK_HUB_TOKEN`, because a file in a repository must not be able to point your credentials elsewhere
+    /// (a token stored by `brok hub login` is kept per Hub and goes only to that one). Never put a token here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     /// Publisher namespaces whose packages may be installed from a registry other than GitHub Releases (npm, crates.io,
     /// PyPI, Maven Central, Go) although the Hub does not list them as verified and trusted. Empty by default: it is
     /// the explicit policy that lowers the rule for one publisher, never a switch for all of them.
