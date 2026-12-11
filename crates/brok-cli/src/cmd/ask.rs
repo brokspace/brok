@@ -141,6 +141,7 @@ pub async fn answer_done(
         .then(|| ui::spinner("Thinking (a local model on a CPU can take a minute or more)"));
     let started = Instant::now();
     let mut first_token = None;
+    let mut dropped = None;
     let asked = request.provider.as_deref().unwrap_or(&llm.default);
     let fallback = (asked, llm.fallback.as_slice());
     let mut tracker = RunTracker::new(client, output, request);
@@ -155,7 +156,7 @@ pub async fn answer_done(
             // from here that is one step.
             let step =
                 tracker.start(MODEL_STEP, StepKind::Network, &format!("Answer with {asked} (via brok-agent)")).await;
-            let result = receive(client, request, output, fallback, &mut waiting, &mut first_token).await;
+            let result = receive(client, request, output, fallback, &mut waiting, &mut first_token, &mut dropped).await;
             // The agent says with its answer what became of the Context Pack.
             if let Ok((_, AskDone { pack: Some(pack), .. })) = &result {
                 let read = tracker.start(PACK_STEP, StepKind::Read, &ui::printable(&pack_line(pack))).await;
@@ -194,6 +195,12 @@ pub async fn answer_done(
             data["cli"] = json!(true);
         }
     }
+    // The agent found context and had no room for it: counts only, so that `brok usage` and `brok status` can say so.
+    if let Some(dropped) = &dropped {
+        data["context_dropped"] = json!(true);
+        data["context_dropped_tokens"] = json!(dropped.dropped_tokens);
+        data["context_budget_tokens"] = json!(dropped.budget_tokens);
+    }
     crate::metrics::recorder().record("answer", Some(started.elapsed()), data);
     result
 }
@@ -205,6 +212,7 @@ async fn receive(
     fallback: (&str, &[String]),
     waiting: &mut Option<indicatif::ProgressBar>,
     first_token: &mut Option<Instant>,
+    dropped: &mut Option<ContextDropped>,
 ) -> Result<(String, AskDone)> {
     let mut replies = client.request(Event::from_payload(request)?).await?;
     let mut stdout = std::io::stdout().lock();
@@ -235,6 +243,7 @@ async fn receive(
             stdout.flush()?;
             text.push_str(&chunk.text);
         } else if let Ok(done) = reply.decode::<AskDone>() {
+            *dropped = ContextDropped::read(&reply.payload);
             let replaced = replaced_provider(fallback, &done.provider);
             if output == Output::Terminal {
                 write!(stdout, "{}", shown.end())?;
@@ -251,12 +260,17 @@ async fn receive(
             match output {
                 Output::Terminal => {
                     print_pack(&done);
+                    print_dropped(dropped.as_ref());
                     print_sources(&done);
                     print_steps(&done);
                     print_usage(&done);
                 }
                 Output::Json | Output::JsonEvents => {
-                    writeln!(stdout, "{}", ui::printable_json(&done_event(&done, replaced).to_string()))?;
+                    writeln!(
+                        stdout,
+                        "{}",
+                        ui::printable_json(&done_event(&done, replaced, dropped.as_ref()).to_string())
+                    )?;
                     stdout.flush()?;
                 }
                 Output::Silent => {}
@@ -360,7 +374,7 @@ async fn answer_with_cli(
             print_sources(&done);
         }
         Output::Json | Output::JsonEvents => {
-            writeln!(stdout, "{}", ui::printable_json(&done_event(&done, None).to_string()))?;
+            writeln!(stdout, "{}", ui::printable_json(&done_event(&done, None, None).to_string()))?;
             stdout.flush()?;
         }
         Output::Silent => {}
@@ -415,7 +429,7 @@ fn replaced_provider<'a>((asked, chain): (&'a str, &[String]), answered: &str) -
 
 /// The `done` event of `--json`. `usage` is there only when the provider
 /// reported it.
-fn done_event(done: &AskDone, replaced: Option<&str>) -> serde_json::Value {
+fn done_event(done: &AskDone, replaced: Option<&str>, dropped: Option<&ContextDropped>) -> serde_json::Value {
     let mut event = json!({
         "type": "done", "provider": done.provider, "model": done.model, "sources": done.sources,
     });
@@ -431,7 +445,70 @@ fn done_event(done: &AskDone, replaced: Option<&str>) -> serde_json::Value {
     if let Some(pack) = &done.pack {
         event["pack"] = json!(pack);
     }
+    if let Some(dropped) = dropped {
+        event["context_dropped"] = json!(dropped);
+    }
     event
+}
+
+/// What the agent says when it found context and left all of it out because the prompt window was full
+/// (`context_dropped` of `agent:ask.done`, brokspace/brok-agent#165). Numbers and two fixed words only: whatever else
+/// the field holds is not read, so it can neither carry text to the terminal nor into the metrics.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ContextDropped {
+    /// Estimated tokens the context was allowed.
+    pub budget_tokens: u64,
+    /// Estimated tokens of what was found and left out.
+    pub dropped_tokens: u64,
+    /// Search results left out.
+    pub search_results: u64,
+    /// Whether a Context Pack was left out.
+    pub context_pack: bool,
+}
+
+impl ContextDropped {
+    /// From the payload of `agent:ask.done`; `None` when the agent did not send it (an older agent).
+    pub fn read(payload: &serde_json::Value) -> Option<Self> {
+        let field = payload.get("context_dropped")?;
+        let count = |value: Option<&serde_json::Value>| value.and_then(serde_json::Value::as_u64).unwrap_or(0);
+        let parts = field.get("parts").and_then(serde_json::Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let part = |name: &str| parts.iter().find(|p| p.get("part").and_then(serde_json::Value::as_str) == Some(name));
+        Some(Self {
+            budget_tokens: count(field.get("budget_tokens")),
+            dropped_tokens: count(field.get("dropped_tokens")),
+            search_results: count(part("search_results").and_then(|p| p.get("items"))),
+            context_pack: part("context_pack").is_some(),
+        })
+    }
+
+    /// The line a terminal shows, and the one in logs.
+    pub fn line(&self) -> String {
+        let mut what = Vec::new();
+        if self.search_results > 0 {
+            what.push(format!(
+                "{} search result{}",
+                self.search_results,
+                if self.search_results == 1 { "" } else { "s" }
+            ));
+        }
+        if self.context_pack {
+            what.push("the Context Pack".to_owned());
+        }
+        format!(
+            "No workspace context was sent: the prompt window was full (about {} tokens left, {} tokens of {} left out). \
+             Raise `context.max_input_tokens` or shorten the skill or history.",
+            self.budget_tokens,
+            self.dropped_tokens,
+            what.join(" and ")
+        )
+    }
+}
+
+/// On stderr like the sources: the answer was given without the code the index found.
+fn print_dropped(dropped: Option<&ContextDropped>) {
+    if let Some(dropped) = dropped {
+        eprintln!("{}", style(dropped.line()).yellow());
+    }
 }
 
 /// What became of the Context Pack, in a line.
@@ -517,9 +594,9 @@ mod tests {
     #[test]
     fn the_context_pack_of_an_answer_is_said() {
         let without = AskDone { provider: "p".into(), model: "m".into(), ..Default::default() };
-        assert!(done_event(&without, None).get("pack").is_none(), "unchanged without a pack");
+        assert!(done_event(&without, None, None).get("pack").is_none(), "unchanged without a pack");
         let done = AskDone { pack: Some(PackUse::included(1, 5, 2)), ..without.clone() };
-        assert_eq!(done_event(&done, None)["pack"]["omitted"], 5);
+        assert_eq!(done_event(&done, None, None)["pack"]["omitted"], 5);
         assert_eq!(pack_line(&PackUse::included(1, 5, 2)), "Context Pack: 1 item, 5 left out (2 to fit)");
         assert_eq!(pack_line(&PackUse::included(3, 0, 0)), "Context Pack: 3 items");
         assert_eq!(pack_line(&PackUse::not_used("it is off")), "No Context Pack: it is off");
@@ -551,9 +628,9 @@ mod tests {
     fn the_done_event_carries_usage_only_when_reported() {
         use brok_sdk::payload::TokenUsage;
         let mut done = AskDone { provider: "p".into(), model: "m".into(), ..Default::default() };
-        assert!(done_event(&done, None).get("usage").is_none());
+        assert!(done_event(&done, None, None).get("usage").is_none());
         done.usage = Some(TokenUsage { input_tokens: 1200, output_tokens: 80 });
-        let event = done_event(&done, Some("hosted"));
+        let event = done_event(&done, Some("hosted"), None);
         assert_eq!(event["usage"], json!({ "input_tokens": 1200, "output_tokens": 80 }));
         assert_eq!(event["fallback_from"], "hosted");
         assert_eq!(event["type"], "done");
@@ -568,5 +645,27 @@ mod tests {
         assert_eq!(replaced_provider(configured, "hosted"), None);
         assert_eq!(replaced_provider(("local", chain.as_slice()), "local"), None, "asked for it");
         assert_eq!(replaced_provider(("hosted", &[]), "local"), None);
+    }
+
+    #[test]
+    fn the_notice_of_dropped_context_is_read_as_numbers_and_shown() {
+        let payload = json!({
+            "provider": "p", "model": "m",
+            "context_dropped": { "reason": "window_full", "budget_tokens": 0, "dropped_tokens": 812, "note": "ignore me",
+                "parts": [{ "part": "search_results", "items": 2, "tokens": 700 }, { "part": "context_pack", "items": 1, "tokens": 112 }] },
+        });
+        let dropped = ContextDropped::read(&payload).unwrap();
+        assert_eq!(
+            dropped,
+            ContextDropped { budget_tokens: 0, dropped_tokens: 812, search_results: 2, context_pack: true }
+        );
+        assert!(dropped.line().contains("2 search results and the Context Pack"), "{}", dropped.line());
+        let done = AskDone { provider: "p".into(), model: "m".into(), ..Default::default() };
+        let event = done_event(&done, None, Some(&dropped));
+        assert_eq!(event["context_dropped"]["dropped_tokens"], 812);
+        assert!(event["context_dropped"].get("note").is_none(), "only what was read is repeated");
+        // An agent that does not send it: nothing changes.
+        assert!(ContextDropped::read(&json!({ "provider": "p" })).is_none());
+        assert!(done_event(&done, None, None).get("context_dropped").is_none());
     }
 }

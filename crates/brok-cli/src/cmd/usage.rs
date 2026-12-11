@@ -56,6 +56,21 @@ pub struct Totals {
     pub input_tokens: u64,
     /// Tokens the models generated, over the answers that reported.
     pub output_tokens: u64,
+    /// Answers given without the code the index found, because the prompt window was full (brokspace/brok-agent#165).
+    /// Left out of `--json` when there are none.
+    #[serde(skip_serializing_if = "is_zero_count")]
+    pub context_dropped: usize,
+    /// Estimated tokens of the context those answers lost.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub context_dropped_tokens: u64,
+}
+
+fn is_zero_count(n: &usize) -> bool {
+    *n == 0
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Totals {
@@ -65,6 +80,12 @@ impl Totals {
             return;
         }
         self.answers += 1;
+        if event.flag("context_dropped") == Some(true) {
+            self.context_dropped += 1;
+            self.context_dropped_tokens = self
+                .context_dropped_tokens
+                .saturating_add(event.number("context_dropped_tokens").map_or(0, |n| n as u64));
+        }
         if let Some((input, output)) = tokens(event) {
             self.reported += 1;
             self.input_tokens = self.input_tokens.saturating_add(input);
@@ -255,6 +276,13 @@ impl Sum {
     }
 }
 
+/// Answers in the last `days` days that lost their context to a full window, and the tokens that were left out.
+pub fn context_dropped(events: &[Event]) -> (usize, u64) {
+    let mut totals = Totals::default();
+    events.iter().filter(|e| e.kind == "answer").for_each(|e| totals.add(e));
+    (totals.context_dropped, totals.context_dropped_tokens)
+}
+
 /// Sums up the answers among `events` (oldest first). `since` is an RFC 3339 moment.
 pub fn summarize(events: &[Event], days: u32, offset_minutes: i32, since: Option<&str>, enabled: bool) -> Usage {
     let answers: Vec<&Event> = events.iter().filter(|e| e.kind == "answer").collect();
@@ -368,6 +396,15 @@ fn print(usage: &Usage) {
         t.reported,
         t.answers
     );
+    if t.context_dropped > 0 {
+        println!(
+            "  {:<9} {} of {} answers had no workspace context ({} tokens left out): the prompt window was full",
+            style("context").bold().yellow(),
+            t.context_dropped,
+            t.answers,
+            count(t.context_dropped_tokens)
+        );
+    }
     for model in &usage.models {
         let used = if model.reported == 0 {
             "tokens not reported".to_owned()
@@ -418,6 +455,35 @@ mod tests {
     }
 
     #[test]
+    fn answers_that_lost_their_context_are_counted_and_old_output_is_unchanged() {
+        let events = vec![
+            answer("2026-12-10T10:00:00Z", 1, json!({ "ok": true, "provider": "p", "model": "m" })),
+            answer(
+                "2026-12-10T11:00:00Z",
+                1,
+                json!({ "ok": true, "provider": "p", "model": "m", "context_dropped": true, "context_dropped_tokens": 800, "context_budget_tokens": 0 }),
+            ),
+            answer(
+                "2026-12-10T12:00:00Z",
+                1,
+                json!({ "ok": true, "provider": "p", "model": "m", "context_dropped": true, "context_dropped_tokens": 200 }),
+            ),
+        ];
+        assert_eq!(context_dropped(&events), (2, 1_000));
+        let usage = summarize(&events, 7, 0, None, true);
+        assert_eq!((usage.totals.context_dropped, usage.totals.context_dropped_tokens), (2, 1_000));
+        let json = serde_json::to_value(&usage).unwrap();
+        assert_eq!(json["totals"]["context_dropped"], 2);
+        // Nothing was dropped: the fields are not there, so `--json` is what it was.
+        let plain = summarize(&events[..1], 7, 0, None, true);
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(
+            json["totals"].get("context_dropped").is_none() && json["totals"].get("context_dropped_tokens").is_none()
+        );
+        assert_eq!(context_dropped(&events[..1]), (0, 0));
+    }
+
+    #[test]
     fn sums_only_what_providers_reported() {
         let events = vec![
             answer(
@@ -441,7 +507,7 @@ mod tests {
         let usage = summarize(&events, 7, 0, None, true);
         assert_eq!(
             usage.totals,
-            Totals { answers: 3, failed: 1, reported: 2, input_tokens: 2000, output_tokens: 100 },
+            Totals { answers: 3, failed: 1, reported: 2, input_tokens: 2000, output_tokens: 100, ..Default::default() },
             "an answer without counts adds nothing, a failed answer is not counted"
         );
         let sonnet = &usage.models[0];
