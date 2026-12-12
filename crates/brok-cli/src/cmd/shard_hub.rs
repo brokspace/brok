@@ -328,6 +328,59 @@ fn print_verdict(info: &InstallInfo) {
     );
 }
 
+/// `brok shard versions namespace/name`: every published version, newest first.
+pub async fn versions(name: &str, json: bool, flags: &HubFlags) -> Result<()> {
+    let coordinate = Coordinate::parse(name)?;
+    ensure!(
+        coordinate.version.is_none(),
+        "give the package without a version: `{}/{}`",
+        coordinate.namespace,
+        coordinate.name
+    );
+    let hub = client(flags)?;
+    let package = hub.package(&coordinate.namespace, &coordinate.name).await?;
+    if json {
+        let list: Vec<Value> = package
+            .versions
+            .iter()
+            .map(|v| {
+                serde_json::json!({
+                    "version": v.version, "published_at": v.published_at, "digest": v.digest, "tags": v.tags,
+                    "moderation": v.moderation, "runtime_compat": v.runtime_compat,
+                })
+            })
+            .collect();
+        let out = serde_json::json!({
+            "schema": 1, "namespace": coordinate.namespace, "name": coordinate.name, "versions": list,
+        });
+        println!("{}", ui::printable_json(&serde_json::to_string_pretty(&out)?));
+        return Ok(());
+    }
+    if package.versions.is_empty() {
+        println!(
+            "{}/{} has no published version.",
+            ui::printable(&coordinate.namespace),
+            ui::printable(&coordinate.name)
+        );
+        return Ok(());
+    }
+    for v in &package.versions {
+        let tags = if v.tags.is_empty() { String::new() } else { format!("  [{}]", v.tags.join(", ")) };
+        let state = match v.moderation.as_deref() {
+            Some(m) if m != "active" => format!("  ({m})"),
+            _ => String::new(),
+        };
+        println!(
+            "{:<14} {}{}{}",
+            ui::printable(&v.version),
+            ui::printable(v.published_at.as_deref().map(|d| d.get(..10).unwrap_or(d)).unwrap_or("-")),
+            ui::printable(&tags),
+            ui::printable(&state)
+        );
+    }
+    Ok(())
+}
+
 pub async fn info(name: &str, flags: &HubFlags) -> Result<()> {
     let coordinate = Coordinate::parse(name)?;
     let hub = client(flags)?;
