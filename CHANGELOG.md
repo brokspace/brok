@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-12
+
+### Changed
+
+- Load a vector graph without copying its links three times (#568)
+
 ## [0.28.0] - 2026-12-12
 
 ### Changed
