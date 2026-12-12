@@ -139,7 +139,10 @@ enum Command {
     #[command(subcommand)]
     Shard(cmd::shard::Command),
     /// Your account on the Shard Hub: sign in with an access token, who you are, whether the Hub answers.
-    #[command(subcommand)]
+    #[command(
+        subcommand,
+        after_help = "Aliases of `brok shard`: `brok hub search | info | install (add) | update | verify | publish | versions` run the command of the same name."
+    )]
     Hub(cmd::hub::Command),
     /// Manage the local embedding model.
     #[command(subcommand)]
@@ -175,6 +178,27 @@ fn quiet_on_closed_pipe() {
     }));
 }
 
+/// `brok hub search | info | install | add | update | verify | publish | versions` are aliases of the `brok shard`
+/// commands of the same name (`add` of `install`), kept as one implementation: the arguments are rewritten before
+/// parsing, so flags, help, exit codes and output are exactly those of `brok shard`. Only the first words are read, so
+/// a global flag before the command still works.
+fn hub_aliases(args: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<_> = args.collect();
+    let Some(at) = args.iter().skip(1).position(|a| a == "hub").map(|i| i + 1) else { return args };
+    // `hub` must be the command: nothing but flags before it.
+    if !args[1..at].iter().all(|a| a.to_str().is_some_and(|s| s.starts_with('-'))) {
+        return args;
+    }
+    let target = match args.get(at + 1).and_then(|a| a.to_str()) {
+        Some(word @ ("search" | "info" | "install" | "update" | "verify" | "publish" | "versions")) => word.to_owned(),
+        Some("add") => "install".to_owned(),
+        _ => return args,
+    };
+    args[at] = "shard".into();
+    args[at + 1] = target.into();
+    args
+}
+
 fn main() -> ExitCode {
     // A confined step of `brok verify` is brok started again. Before anything
     // else: it must not touch the workspace, and it limits this thread.
@@ -188,7 +212,7 @@ fn main() -> ExitCode {
     quiet_on_closed_pipe();
     // Before parsing: `brok --version` exits inside `parse`.
     cmd::upgrade::remove_leftovers();
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(hub_aliases(std::env::args_os()));
     init_tracing(&cli);
 
     let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
@@ -383,5 +407,37 @@ mod pipe_tests {
         assert!(is_closed_pipe("failed printing to stderr: Broken pipe (os error 32)"));
         assert!(!is_closed_pipe("failed printing to stdout: No space left on device (os error 28)"));
         assert!(!is_closed_pipe("index out of bounds: the len is 1 but the index is 5"));
+    }
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use super::hub_aliases;
+
+    fn rewritten(args: &[&str]) -> Vec<String> {
+        hub_aliases(args.iter().map(std::ffi::OsString::from))
+            .into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn hub_catalog_commands_become_shard_commands() {
+        assert_eq!(rewritten(&["brok", "hub", "search", "x"]), ["brok", "shard", "search", "x"]);
+        assert_eq!(rewritten(&["brok", "hub", "add", "a/b"]), ["brok", "shard", "install", "a/b"]);
+        assert_eq!(rewritten(&["brok", "-v", "hub", "versions", "a/b"]), ["brok", "-v", "shard", "versions", "a/b"]);
+    }
+
+    #[test]
+    fn everything_else_is_left_alone() {
+        for args in [
+            &["brok", "hub", "login"][..],
+            &["brok", "hub"],
+            &["brok", "hub", "--help"],
+            &["brok", "shard", "search", "hub", "search"],
+            &["brok", "ask", "hub", "search"],
+        ] {
+            assert_eq!(rewritten(args), args);
+        }
     }
 }

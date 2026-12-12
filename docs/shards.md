@@ -81,7 +81,11 @@ brok shard install acme/license-check         # newest version; acme/license-che
 brok shard update                             # every shard installed from the Hub (--check only lists)
 brok shard verify --online                    # files against shards.lock, and the Hub's current verdict
 brok shard publish ./my-shard --namespace acme --source github:acme/license-check --create
+brok shard versions acme/license-check        # every version, newest first (--json)
 ```
+
+`brok shard` is the canonical name. `brok hub search | info | install | add | update | verify | publish | versions` are
+aliases that run the command of the same name (`add` is `install`), with the same flags, output and exit codes.
 
 **What install does.** The Hub does not host files: a version lists where its artifact is and the SHA-256 it must have.
 brok refuses a package or version that is quarantined, suspended, delisted or blocked, and a `deny` verdict, whatever

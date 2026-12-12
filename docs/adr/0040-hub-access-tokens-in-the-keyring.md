@@ -39,4 +39,4 @@ to sign in that does not leak the token and cannot be turned against the person 
 - `publish` now finds a stored token. `--dry-run` touches no credential store.
 - `logout` removes the local copy only; the token lives until it expires or is revoked on the Hub, and the command says so.
 - A repository that sets `hub.url` can read the catalog through its Hub, but cannot make brok send it a credential.
-- Not done here: aliases of the catalog commands under `brok hub` and a `versions` command (a follow-up).
+- `brok hub search | info | install (add) | update | verify | publish | versions` are aliases of the `brok shard` commands (arguments are rewritten before parsing, so there is one implementation); `brok shard versions` is new. `brok shard` stays canonical.
