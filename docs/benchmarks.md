@@ -430,7 +430,38 @@ gh workflow run ann-benchmark.yml --ref staging -f lancedb=false     # without t
 cargo test --release -p brok-index ann_benchmark -- --ignored --nocapture   # locally, BROK_BENCH_SIZES=20000 BROK_BENCH_ANN_THRESHOLD=10000
 ```
 
-The results of that run are not in this page yet.
+Result of the run of 2026-12-11 (workflow run 48703333546, `staging` at 629e2c5, 4 core Linux x86_64 runner, release
+profile, 768 dimension `float16` vectors in 200 clusters, one run, graphs built at the default threshold):
+
+| chunks | store | write s | update ms | disk MB | open ms | p50 ms | p95 ms | search peak MB | recall@10 | graphs MB |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 000 | arrow (exact) | 1.6 | 9 | 284 | 25.7 | 14.6 | 15.0 | 189 | 100.0% | 0 |
+| 100 000 | arrow (graphs) | 35.3 | 11 | 298 | 27.0 | 0.9 | 1.0 | 208 | 100.0% | 13 |
+| 100 000 | lancedb (index) | 11.3 | 27 | 540 | 1.2 | 4.6 | 5.6 | 113 | 42.2% | 0 |
+| 400 000 | arrow (exact) | 13.0 | 74 | 1137 | 107.3 | 55.2 | 56.8 | 684 | 99.6% | 0 |
+| 400 000 | arrow (graphs) | 263.5 | 115 | 1191 | 166.1 | 1.0 | 1.4 | 766 | 99.6% | 53 |
+| 400 000 | lancedb (index) | 72.8 | 384 | 4423 | 1.7 | 6.2 | 8.7 | 130 | 26.6% | 0 |
+
+Against the acceptance criteria of brokspace/brok#367 at 400 000 chunks:
+
+- **Search p50 within twice LanceDB's: met.** 1.0 ms with graphs against 6.2 ms for LanceDB, and 55.2 ms without graphs.
+- **Recall@10 of at least 0.95 against exact search: met.** 99.6% (100.0% at 100 000 chunks). The 26.6% of the LanceDB row is
+  its index as the benchmark builds it, untuned: it says nothing about LanceDB tuned, and is not a comparison of quality.
+- **Saving one file: within the benchmark's own baseline, not compared with the brokspace/brok#308 figure at this size.**
+  115 ms with graphs against 74 ms without, and 384 ms for LanceDB. The 15 ms of brokspace/brok#308 was measured at
+  100 000 chunks on a development machine; the same step takes 11 ms at 100 000 here. brokspace/brok#308 has no figure
+  for 400 000 chunks to compare with.
+- **Memory within twice LanceDB's: NOT met.** The search peak is 766 MB with graphs against 130 MB for LanceDB (5.9 times),
+  and 684 MB without graphs. The run does not say where the memory goes (the segments are memory mapped, and the
+  peak is measured for the process). Graphs fix the time, not the memory: brokspace/brok#563 tracks it.
+- **Binary growth below 5 MB: not measured by this run.** The ADR 0029 comparison measured 0.2 MB for the chosen
+  graph code.
+- **An index without graph data still opens and searches; `brok status` and `brok doctor` report the graphs:** not
+  measured by this run.
+
+Other things the run shows: the graphs cost time at write (35 s at 100 000 chunks and 264 s at 400 000, against 2 s
+and 13 s exact), and `open ms` grows from 107 to 166 ms at 400 000 chunks. On disk the built-in store is 1.2 GB at
+400 000 chunks against 4.4 GB for LanceDB. One run on one runner: read the figures as an order of magnitude, not as exact.
 
 A comparison of the candidates for the ADR (30 000 synthetic vectors, 4 threads, a throwaway benchmark, not kept)
 is in the ADR.
