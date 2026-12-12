@@ -848,7 +848,7 @@ dependencies = [
 
 [[package]]
 name = "brok-bench"
-version = "0.27.0"
+version = "0.28.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "brok-bus"
-version = "0.27.0"
+version = "0.28.0"
 dependencies = [
  "brok-sdk",
  "futures",
@@ -877,7 +877,7 @@ dependencies = [
 
 [[package]]
 name = "brok-cli"
-version = "0.27.0"
+version = "0.28.0"
 dependencies = [
  "anyhow",
  "brok-bus",
@@ -917,7 +917,7 @@ dependencies = [
 
 [[package]]
 name = "brok-core"
-version = "0.27.0"
+version = "0.28.0"
 dependencies = [
  "brok-sdk",
  "chacha20poly1305",
@@ -941,7 +941,7 @@ dependencies = [
 
 [[package]]
 name = "brok-index"
-version = "0.27.0"
+version = "0.28.0"
 dependencies = [
  "anyhow",
  "arrow-array",
@@ -1008,7 +1008,7 @@ dependencies = [
 
 [[package]]
 name = "brok-shard"
-version = "0.27.0"
+version = "0.28.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1041,7 +1041,7 @@ dependencies = [
 
 [[package]]
 name = "brok-skills"
-version = "0.27.0"
+version = "0.28.0"
 dependencies = [
  "anyhow",
  "brok-core",
@@ -1058,7 +1058,7 @@ dependencies = [
 
 [[package]]
 name = "brok-sync"
-version = "0.27.0"
+version = "0.28.0"
 dependencies = [
  "anyhow",
  "async-trait",
