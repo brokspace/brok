@@ -125,11 +125,11 @@ impl Peak {
                 system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&[pid]), false, refresh);
                 if let Some(process) = system.process(pid) {
                     let now = process.memory();
-                    if seen.fetch_max(now, Ordering::Relaxed) < now {
-                        if let Some((a, f)) = resident_split() {
-                            seen_anon.store(a, Ordering::Relaxed);
-                            seen_file.store(f, Ordering::Relaxed);
-                        }
+                    if seen.fetch_max(now, Ordering::Relaxed) < now
+                        && let Some((a, f)) = resident_split()
+                    {
+                        seen_anon.store(a, Ordering::Relaxed);
+                        seen_file.store(f, Ordering::Relaxed);
                     }
                 }
                 std::thread::sleep(Duration::from_millis(10));
