@@ -451,9 +451,10 @@ Against the acceptance criteria of brokspace/brok#367 at 400 000 chunks:
   115 ms with graphs against 74 ms without, and 384 ms for LanceDB. The 15 ms of brokspace/brok#308 was measured at
   100 000 chunks on a development machine; the same step takes 11 ms at 100 000 here. brokspace/brok#308 has no figure
   for 400 000 chunks to compare with.
-- **Memory within twice LanceDB's: NOT met.** The search peak is 766 MB with graphs against 130 MB for LanceDB (5.9 times),
-  and 684 MB without graphs. Where it goes is in "Where the search memory goes" below:
-  most of it is the vector file mapped into the process, not memory the search needs.
+- **Memory within twice LanceDB's: met on heap, by decision.** The search peak of this run is 766 MB with graphs
+  against 130 MB for LanceDB (5.9 times, 684 MB without graphs), but 630 MB of it is the vector file mapped into the process,
+  not memory the search holds (see "Where the search memory goes" below). The maintainer decided on 2026-12-12 that the
+  criterion counts heap only; after the graph loading change below the heap is 95 MB against 130 MB.
 - **Binary growth below 5 MB: not measured by this run.** The ADR 0029 comparison measured 0.2 MB for the chosen
   graph code.
 - **An index without graph data still opens and searches; `brok status` and `brok doctor` report the graphs:** not
@@ -476,14 +477,18 @@ without the LanceDB build (workflow run 48971535644, same runner type, `staging`
 | 100 000 | arrow (graphs) | 195 | 31 | 165 | 12 / 11 | 31 / 164 |
 | 400 000 | arrow (exact) | 672 | 41 | 630 | 41 / 15 | 41 / 630 |
 | 400 000 | arrow (graphs) | 754 | 123 | 630 | 41 / 15 | 123 / 621 |
+| 400 000 | arrow (graphs), graph loaded without the extra copies | 725 | 95 | 630 | 41 / 16 | 95 / 622 |
 
 - **Mapped memory: 630 of the 754 MB.** The vectors of 400 000 chunks are 614 MB in the segment files, and one
   graph query already maps nearly all of them (621 MB after the first query), although a graph query reads about
   3 000 vectors of 1.5 KB, some 5 MB. Opening an index maps 15 MB.
-- **Heap: 123 MB with graphs, 41 MB without.** The 82 MB the graphs add are the graph file read whole (53 MB) and
-  the links parsed from it (about the same again); the rest of the heap is the id map and the benchmark itself.
-  LanceDB's 130 MB is the same kind of number (it reads with `pread`, so the file pages never count as its own
-  memory): 123 MB against 130 MB is within 2x, 754 MB against 130 MB is not.
+- **Heap: 123 MB with graphs when this run was made, 41 MB without.** The 82 MB the graphs added were the graph file
+  read whole (53 MB), a copy of all its links and the links parsed again into the graph, three buffers of about the
+  graph's size alive at once while it loaded. Loading now maps the file and parses each link once into the graph
+  (brokspace/brok#563): the same run on the changed code (workflow run 48977379259) gives **95 MB** of heap at
+  400 000 chunks (41 MB without graphs plus the graph's own 53 MB), and 48 MB against 24 MB at 200 000 chunks. LanceDB's
+  130 MB is the same kind of number (it reads with `pread`, so the file pages never count as its own memory):
+  95 MB against 130 MB is within 2x, and 754 MB against 130 MB would not be.
 - **Why a query maps the whole file.** When a process touches a page of a mapped file the kernel also maps
   the neighbouring pages that are already in the page cache ("fault-around", 64 KB by default, more with large
   folios on recent kernels). A graph query jumps between far rows, so every jump maps a window around a 1.5 KB
@@ -494,14 +499,14 @@ without the LanceDB build (workflow run 48971535644, same runner type, `staging`
   that kernel); the mapping behaviour, not the search, sets this figure.
 - **What it means.** The mapped figure is not memory the search holds: it is clean file pages that count in the
   process's resident size while mapped, are shared with the page cache, and are dropped under memory pressure. It
-  does not shrink the search's real need (about 5 MB of vectors and 123 MB of heap at 400 000 chunks), and it
+  does not shrink the search's real need (about 5 MB of vectors and 95 MB of heap at 400 000 chunks), and it
   does count against a container's memory limit until the system reclaims it.
 
-What would reduce it, not done: release the mapped pages of the vectors after a query as opening already does
-(`madvise(DONTNEED)`, a system call per segment per query, and the peak inside one query stays), read the
-vectors of a graph query with `pread` (as LanceDB does; the Arrow buffers are mapped, so it is a larger change),
-or read the graph file without a second copy (about 50 MB at 400 000 chunks). Whether the criterion "memory within twice
-LanceDB's" should count mapped file pages is the decision brokspace/brok#563 waits for.
+Done: the graph file is mapped and each link parsed once (28 MB less heap at 400 000 chunks). The criterion counts
+heap only (maintainer, 2026-12-12). Not done, and not needed for the criterion: release the mapped pages of the
+vectors after a query as opening already does (`madvise(DONTNEED)`, a system call per segment per query, and the peak
+inside one query stays), or read the vectors of a graph query with `pread` (as LanceDB does; the Arrow buffers are
+mapped, so it is a larger change). They would matter for a container with a tight memory limit.
 
 A comparison of the candidates for the ADR (30 000 synthetic vectors, 4 threads, a throwaway benchmark, not kept)
 is in the ADR.
