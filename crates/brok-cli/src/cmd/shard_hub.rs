@@ -7,7 +7,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use brok_core::Workspace;
 use brok_core::activity::ActivityLog;
-use brok_shard::hub::{Coordinate, Hub, InstallInfo, PackageSummary, Search, Trust};
+use brok_shard::hub::{Coordinate, Hub, HubError, InstallInfo, PackageSummary, Search, Trust};
 use brok_shard::hub_install::{self, HubInstallOptions};
 use brok_shard::registry::HubRecord;
 use brok_shard::{AutoApprove, Consent, InstalledShard, Registry};
@@ -76,8 +76,159 @@ pub struct Flags {
     pub accept_permission_changes: bool,
 }
 
+/// Where the Hub URL came from. It decides whether a token may go there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UrlSource {
+    /// `--hub`.
+    Flag,
+    /// `BROK_HUB_URL`.
+    Env,
+    /// `hub.url` in `brok.yml`: a file in the repository, so never trusted with `BROK_HUB_TOKEN`.
+    Config,
+    /// The address built into brok.
+    Default,
+}
+
+impl UrlSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Flag => "from --hub",
+            Self::Env => "from BROK_HUB_URL",
+            Self::Config => "from hub.url in brok.yml",
+            Self::Default => "the default",
+        }
+    }
+}
+
+/// The Hub a command talks to.
+#[derive(Debug, Clone)]
+pub struct Target {
+    pub url: String,
+    pub source: UrlSource,
+}
+
+/// `--hub`, else `BROK_HUB_URL`, else `hub.url` of the workspace we are in, else the built-in address.
+pub fn target(flags: &HubFlags) -> Target {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    resolve_target(&cwd, flags.hub.as_deref(), std::env::var(brok_shard::hub::ENV_URL).ok().as_deref())
+}
+
+fn resolve_target(cwd: &std::path::Path, flag: Option<&str>, env: Option<&str>) -> Target {
+    if let Some(url) = flag {
+        return Target { url: url.to_owned(), source: UrlSource::Flag };
+    }
+    if let Some(url) = env.filter(|v| !v.trim().is_empty()) {
+        return Target { url: url.to_owned(), source: UrlSource::Env };
+    }
+    if let Some(url) = Workspace::discover(cwd).ok().and_then(|w| w.config().hub.url.clone()) {
+        return Target { url, source: UrlSource::Config };
+    }
+    Target { url: brok_shard::hub::DEFAULT_URL.to_owned(), source: UrlSource::Default }
+}
+
+/// A token and where it was found.
+#[derive(Debug, Clone)]
+pub struct Credential {
+    pub token: String,
+    pub source: TokenSource,
+}
+
+/// Where a token came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenSource {
+    /// `BROK_HUB_TOKEN`.
+    Env,
+    /// Stored by `brok hub login`.
+    Stored,
+}
+
+impl TokenSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Env => "the environment (BROK_HUB_TOKEN)",
+            Self::Stored => "this machine's keyring or encrypted file",
+        }
+    }
+}
+
+/// The name of the stored token of one Hub: `hub-token.<host>` (and `_<port>`), a valid secret name.
+pub fn secret_name(url: &str) -> Result<String> {
+    let parsed = reqwest::Url::parse(url).with_context(|| format!("`{url}` is not a URL"))?;
+    let host = parsed.host_str().context("the Hub URL has no host")?;
+    let mut name = format!("hub-token.{}", host.to_ascii_lowercase());
+    if let Some(port) = parsed.port() {
+        name.push_str(&format!("_{port}"));
+    }
+    let name: String =
+        name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_') { c } else { '_' }).collect();
+    ensure!(brok_core::secrets::valid_name(&name), "the Hub URL is too long to name a stored token");
+    Ok(name)
+}
+
+/// The token to send to `target`. `BROK_HUB_TOKEN` wins, except for a Hub named in `brok.yml`: a repository must not
+/// be able to point your credentials elsewhere, so that case is refused in words. Otherwise the token `brok hub login`
+/// stored for exactly this Hub, if any.
+pub fn credential(target: &Target, store: &brok_core::secrets::SecretStore) -> Result<Option<Credential>> {
+    let env = std::env::var(brok_shard::hub::ENV_TOKEN).ok().filter(|t| !t.trim().is_empty());
+    if let Some(token) = env {
+        ensure!(
+            target.source != UrlSource::Config,
+            "{} is set, but the Hub {} comes from hub.url in brok.yml, a file in this repository, and a token from your \
+             environment is not sent where a repository points. If you mean this Hub, say so: add `--hub {}`.",
+            brok_shard::hub::ENV_TOKEN,
+            target.url,
+            target.url
+        );
+        return Ok(Some(Credential { token: token.trim().to_owned(), source: TokenSource::Env }));
+    }
+    let name = secret_name(&target.url)?;
+    Ok(store
+        .get(&brok_core::secrets::SecretScope::Global, &name)?
+        .map(|token| Credential { token, source: TokenSource::Stored }))
+}
+
+/// A Hub failure in words that say what to do next.
+pub fn explain(error: anyhow::Error, target: &Target, hub: &Hub) -> anyhow::Error {
+    let site = hub.site_url();
+    match error.downcast_ref::<HubError>() {
+        Some(HubError::Api { status: 401, .. }) => anyhow::anyhow!(
+            "the Hub at {} does not accept this token: it is invalid, expired or revoked. Create a new one on {site}/dashboard/tokens and run `brok hub login`.",
+            target.url
+        ),
+        Some(HubError::Api { code, message, .. }) if code == "insufficient_scope" => anyhow::anyhow!(
+            "this token is not allowed to do that ({message}). Create a token with the scope it needs on {site}/dashboard/tokens and run `brok hub login`."
+        ),
+        Some(HubError::Api { code, .. }) if code == "session_required" => {
+            anyhow::anyhow!("the Hub wants a signed-in browser session for this, not an access token: open {site}")
+        }
+        Some(HubError::Api { status: 429, .. }) => {
+            anyhow::anyhow!("the Hub is rate limiting this client: wait a minute and try again ({error})")
+        }
+        Some(HubError::Unreachable { reason, .. }) => anyhow::anyhow!(
+            "cannot reach the Hub at {}: {reason}. Check your network and the Hub URL (`brok hub status`); nothing was changed.",
+            target.url
+        ),
+        _ => error,
+    }
+}
+
 fn client(flags: &HubFlags) -> Result<Hub> {
-    Hub::new(flags.hub.as_deref())
+    let target = target(flags);
+    if target.source == UrlSource::Config {
+        ui::note(&format!("Hub {} (from hub.url in brok.yml)", ui::printable(&target.url)));
+    }
+    Hub::new(Some(&target.url))
+}
+
+/// The Hub and the token to publish with, or the words saying how to get one.
+fn authenticated_client(flags: &HubFlags) -> Result<(Hub, Target)> {
+    let target = target(flags);
+    let store = brok_core::secrets::SecretStore::open()?;
+    let credential = credential(&target, &store)?;
+    let hub = Hub::with_token(&target.url, credential.map(|c| c.token))?;
+    Ok((hub, target))
 }
 
 /// `trust` as a few words: what the Hub has evidence for, never "safe".
@@ -163,11 +314,71 @@ fn print_verdict(info: &InstallInfo) {
         if e.signature_verified { "verified" } else { "not verified" },
         if e.provenance_verified { "verified" } else { "not verified" },
     );
+    let (verified, trusted) = (info.publisher.verified, info.publisher.trusted);
+    println!(
+        "publisher:   {} ({}, {})",
+        ui::printable(&info.namespace),
+        if verified { "verified" } else { "not verified" },
+        if trusted { "trusted" } else { "not trusted" }
+    );
     println!(
         "moderation:  package {}, version {}",
         ui::printable(&info.package_moderation),
         ui::printable(&info.version_moderation)
     );
+}
+
+/// `brok shard versions namespace/name`: every published version, newest first.
+pub async fn versions(name: &str, json: bool, flags: &HubFlags) -> Result<()> {
+    let coordinate = Coordinate::parse(name)?;
+    ensure!(
+        coordinate.version.is_none(),
+        "give the package without a version: `{}/{}`",
+        coordinate.namespace,
+        coordinate.name
+    );
+    let hub = client(flags)?;
+    let package = hub.package(&coordinate.namespace, &coordinate.name).await?;
+    if json {
+        let list: Vec<Value> = package
+            .versions
+            .iter()
+            .map(|v| {
+                serde_json::json!({
+                    "version": v.version, "published_at": v.published_at, "digest": v.digest, "tags": v.tags,
+                    "moderation": v.moderation, "runtime_compat": v.runtime_compat,
+                })
+            })
+            .collect();
+        let out = serde_json::json!({
+            "schema": 1, "namespace": coordinate.namespace, "name": coordinate.name, "versions": list,
+        });
+        println!("{}", ui::printable_json(&serde_json::to_string_pretty(&out)?));
+        return Ok(());
+    }
+    if package.versions.is_empty() {
+        println!(
+            "{}/{} has no published version.",
+            ui::printable(&coordinate.namespace),
+            ui::printable(&coordinate.name)
+        );
+        return Ok(());
+    }
+    for v in &package.versions {
+        let tags = if v.tags.is_empty() { String::new() } else { format!("  [{}]", v.tags.join(", ")) };
+        let state = match v.moderation.as_deref() {
+            Some(m) if m != "active" => format!("  ({m})"),
+            _ => String::new(),
+        };
+        println!(
+            "{:<14} {}{}{}",
+            ui::printable(&v.version),
+            ui::printable(v.published_at.as_deref().map(|d| d.get(..10).unwrap_or(d)).unwrap_or("-")),
+            ui::printable(&tags),
+            ui::printable(&state)
+        );
+    }
+    Ok(())
 }
 
 pub async fn info(name: &str, flags: &HubFlags) -> Result<()> {
@@ -224,6 +435,7 @@ fn options(workspace: &Workspace, flags: &Flags, interactive: bool) -> HubInstal
     HubInstallOptions {
         force: flags.force,
         allow_unverified: flags.allow_unverified,
+        allow_unverified_publishers: workspace.config().hub.allow_unverified_publishers.clone(),
         allow_build: flags.allow_build,
         // A person at the prompt reads the change; `--yes` does not approve it.
         allow_widening: flags.accept_permission_changes || (!flags.yes && interactive),
@@ -515,6 +727,18 @@ pub fn print_record(hub: &HubRecord) {
             ui::printable(runtime.requires.as_deref().unwrap_or("any version"))
         );
     }
+    if let Some(publisher) = &hub.publisher {
+        println!(
+            "publisher: {}{}",
+            match (publisher.verified, publisher.trusted) {
+                (true, true) => "verified and trusted on the Hub",
+                (true, false) => "verified, not trusted on the Hub",
+                (false, true) => "trusted, not verified on the Hub",
+                (false, false) => "neither verified nor trusted on the Hub",
+            },
+            if publisher.accepted_by_policy { ", installed through hub.allow_unverified_publishers" } else { "" }
+        );
+    }
     if let Some(local) = &hub.local_verdict {
         println!(
             "policy:  reproduced locally as `{}` (hub-policy {}){}",
@@ -533,10 +757,12 @@ pub fn print_record(hub: &HubRecord) {
     );
 }
 
-/// `github:owner/repo` or `npm:package`, as the Hub's provider and external id.
+/// `github:owner/repo`, `npm:package`, `crates:name`, `pypi:name`, `maven:group:artifact` or `go:module/path`, as the Hub's
+/// provider and external id. The Hub checks the id for its provider: the shape of a name is the registry's.
 fn parse_source(text: &str) -> Result<(&'static str, String)> {
-    let (provider, id) =
-        text.split_once(':').with_context(|| format!("`{text}` is not `github:owner/repo` or `npm:package`"))?;
+    let (provider, id) = text
+        .split_once(':')
+        .with_context(|| format!("`{text}` is not `provider:id` (github, npm, crates, pypi, maven or go)"))?;
     ensure!(!id.is_empty() && !id.contains(char::is_whitespace), "`{text}` has no valid name after the colon");
     match provider {
         "github" => {
@@ -547,7 +773,11 @@ fn parse_source(text: &str) -> Result<(&'static str, String)> {
             Ok(("github_releases", id.to_owned()))
         }
         "npm" => Ok(("npm", id.to_owned())),
-        other => bail!("unknown source `{other}`: use github or npm"),
+        "crates" => Ok(("crates_io", id.to_owned())),
+        "pypi" => Ok(("pypi", id.to_owned())),
+        "maven" => Ok(("maven", id.to_owned())),
+        "go" => Ok(("go", id.to_owned())),
+        other => bail!("unknown source `{other}`: use github, npm, crates, pypi, maven or go"),
     }
 }
 
@@ -603,7 +833,8 @@ pub async fn publish(command: Command) -> Result<()> {
         version["meta"]["readme"] = json!(readme);
     }
 
-    let hub = client(&flags)?;
+    // A dry run needs no token and touches no credential store.
+    let (hub, target) = if dry_run { (client(&flags)?, target(&flags)) } else { authenticated_client(&flags)? };
     println!();
     println!("Publishing {}/{} {}", ui::printable(&namespace), ui::printable(&manifest.name), manifest.version);
     println!("  to:          {}", ui::printable(&hub.base_url()));
@@ -638,10 +869,17 @@ pub async fn publish(command: Command) -> Result<()> {
         ensure!(go, "publishing cancelled");
     }
     if create {
-        hub.create_package(&namespace, &package).await.context("creating the package")?;
+        hub.create_package(&namespace, &package)
+            .await
+            .map_err(|e| explain(e, &target, &hub))
+            .context("creating the package")?;
         ui::success(&format!("Created {namespace}/{}", manifest.name));
     }
-    let result = hub.publish_version(&namespace, &manifest.name, &version).await.context("publishing the version")?;
+    let result = hub
+        .publish_version(&namespace, &manifest.name, &version)
+        .await
+        .map_err(|e| explain(e, &target, &hub))
+        .context("publishing the version")?;
     ui::success(&format!(
         "Published {namespace}/{} {} (digest {})",
         manifest.name,
@@ -656,4 +894,51 @@ pub async fn publish(command: Command) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod credential_tests {
+    use super::*;
+
+    #[test]
+    fn the_url_comes_from_the_flag_then_the_environment_then_brok_yml_then_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let nowhere = resolve_target(dir.path(), None, None);
+        assert_eq!((nowhere.url.as_str(), nowhere.source), (brok_shard::hub::DEFAULT_URL, UrlSource::Default));
+        let flag = resolve_target(dir.path(), Some("https://a.example/api/v1"), Some("https://b.example/api/v1"));
+        assert_eq!((flag.url.as_str(), flag.source), ("https://a.example/api/v1", UrlSource::Flag));
+        let env = resolve_target(dir.path(), None, Some("https://b.example/api/v1"));
+        assert_eq!(env.source, UrlSource::Env);
+        assert_eq!(resolve_target(dir.path(), None, Some("  ")).source, UrlSource::Default);
+    }
+
+    #[test]
+    fn a_stored_token_belongs_to_one_hub() {
+        let a = secret_name("https://hub.brokspace.org/api/v1").unwrap();
+        assert_eq!(a, "hub-token.hub.brokspace.org");
+        assert_eq!(secret_name("HTTPS://Hub.Brokspace.Org/other").unwrap(), a);
+        assert_eq!(secret_name("http://127.0.0.1:8080/api/v1").unwrap(), "hub-token.127.0.0.1_8080");
+        assert!(brok_core::secrets::valid_name(&secret_name("http://[::1]:3000/api/v1").unwrap()));
+        assert_ne!(a, secret_name("https://hub.example.com/api/v1").unwrap());
+        assert!(secret_name("not a url").is_err());
+    }
+
+    #[test]
+    fn the_stored_token_of_another_hub_is_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = brok_core::secrets::SecretStore::at(dir.path(), false);
+        let mine = Target { url: "https://hub.example.com/api/v1".into(), source: UrlSource::Flag };
+        let other = Target { url: "https://evil.example/api/v1".into(), source: UrlSource::Config };
+        store
+            .set(
+                &brok_core::secrets::SecretScope::Global,
+                &secret_name(&mine.url).unwrap(),
+                "bhub_secretsecretsecretsecret",
+            )
+            .unwrap();
+        if std::env::var_os(brok_shard::hub::ENV_TOKEN).is_none() {
+            assert!(credential(&mine, &store).unwrap().is_some_and(|c| c.source == TokenSource::Stored));
+            assert!(credential(&other, &store).unwrap().is_none());
+        }
+    }
 }

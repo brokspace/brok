@@ -30,7 +30,7 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0023](0023-workspace-state-in-the-user-home.md) | Machine-local workspace state lives in the user home, not in the project | Accepted |
 | [0024](0024-pr-intelligence-boundaries.md) | PR Intelligence: a deterministic review in `brok review`, published by a separate trusted job | Accepted |
 | [0025](0025-optional-confinement-for-verify.md) | Confining `brok verify`: a WebAssembly sandbox everywhere, a Landlock write limit on Linux | Accepted |
-| [0026](0026-optional-qdrant-backend.md) | Optional Qdrant backend: a search replica of the local index, connected per machine | Accepted (not built) |
+| [0026](0026-optional-qdrant-backend.md) | Optional Qdrant backend: a search replica of the local index, connected per machine | Accepted (built in steps) |
 | [0027](0027-engineering-knowledge-model.md) | Engineering knowledge: prefixed front matter on memory files, and a file can only lower its own standing | Accepted |
 | [0028](0028-resource-profiles.md) | Resource profiles bound indexing memory by batches, and the embedding model can leave memory when idle | Accepted |
 | [0029](0029-ann-vector-index-for-the-built-in-store.md) | An approximate vector index for the built-in store: one HNSW graph per big segment | Accepted |
@@ -42,4 +42,6 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0035](0035-local-first-shard-run-metrics.md) | Local first metrics of shard runs (memory, CPU, outcome), before any export | Accepted |
 | [0036](0036-enterprise-boundary-contracts-and-deprecation.md) | Enterprise boundary: a list of public contracts, a deprecation policy and a sample consumer | Accepted |
 | [0037](0037-macos-and-windows-stay-unsupported-for-now.md) | macOS and Windows: no shard sandbox yet, and what a future one must prove | Accepted |
+| [0038](0038-third-party-registries-need-verified-and-trusted-publishers.md) | Third party registries: only from publishers the Hub lists as verified and trusted | Accepted |
 | [0039](0039-opt-in-otlp-export-without-the-opentelemetry-sdk.md) | Opt-in OTLP export of the supervisor, written on `reqwest`, without the OpenTelemetry SDK | Accepted |
+| [0040](0040-hub-access-tokens-in-the-keyring.md) | Hub access tokens: keyring storage per Hub, never an argument, never sent where a repository points | Accepted |

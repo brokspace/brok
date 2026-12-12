@@ -14,7 +14,8 @@ same validation.
 Changing `embeddings.model`, `embeddings.dimensions` or setting `index.store` to a store other than the
 index has triggers a rebuild of the affected partitions on the next `brok index`. With `auto`, an index made
 with LanceDB is left alone: `brok status` and `brok doctor` say so, and `brok index --rebuild` converts it to
-the built-in store (embedding everything again).
+the built-in store (embedding everything again). Switching between `auto` or `arrow` and `qdrant` rebuilds
+nothing, embeds nothing and deletes nothing, on this machine or on the server.
 
 ## Editor validation
 
@@ -79,7 +80,7 @@ to these files out of what the model sees, and say so. After upgrading from brok
 | `exclude` | `.git`, `.brokspace`, `target`, `node_modules`, `dist`, `build`, lock files (`*.lock`, `pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`, `go.sum`), `*.min.js` | Globs to skip. `.gitignore` files are always honored on top of this, also when one changed file is indexed. |
 | `max_file_kb` | `512` | Larger files are skipped. Binary files (NUL bytes) and non UTF-8 files are always skipped, and symbolic links are never followed. |
 | `max_chunk_lines` | `120` | A syntactic unit longer than this is split: containers into members, other nodes at line boundaries. |
-| `store` | `auto` | `auto` (a new index uses the built-in store, `arrow`; an index made with LanceDB keeps it while this build has it), `lancedb` (needs a build with LanceDB: `cargo install brok-cli --features lancedb`) or `arrow` (memory-mapped Arrow IPC, exact vector search below `ann_threshold` chunks, an approximate index above it, see `ann`). |
+| `store` | `auto` | `auto` (a new index uses the built-in store, `arrow`; an index made with LanceDB keeps it while this build has it), `lancedb` (needs a build with LanceDB: `cargo install brok-cli --features lancedb`) or `arrow` (memory-mapped Arrow IPC, exact vector search below `ann_threshold` chunks, an approximate index above it, see `ann`). `qdrant`: the built-in store plus a search copy of the vectors on a Qdrant server **you connect on this machine** with `brok store connect`; without that connection it behaves as `arrow` and nothing leaves the machine. See [the vector server](vector-server.md). |
 | `ann` | `auto` | Approximate vector index of the built-in store ([ADR 0029](adr/0029-ann-vector-index-for-the-built-in-store.md)). `auto`: a partition with at least `ann_threshold` chunks gets an HNSW graph file next to each big segment (`seg-*.ann`) and searches through them; smaller partitions search exactly, as before. `off`: always exact (graph files already written are left unused). A missing or damaged graph file never breaks a search: that segment is searched exactly. `brok status` and `brok doctor` show whether it is in use and its measured recall. Not used by LanceDB, which has its own index. |
 | `ann_threshold` | `100000` | Live chunks of a partition from which `ann: auto` builds and uses graphs. Graphs are built by the next write or `brok index` after the partition passes it (about 0.4 ms per vector on four cores: some minutes for 400 000 chunks, once). |
 | `low_priority` | `true` | Background indexing (reading, chunking, embedding) runs on its own threads at low OS priority: nice 10 and best-effort I/O level 7 on Linux, background QoS on macOS, below normal on Windows. Searches keep normal priority. `false` turns it off. |
@@ -628,6 +629,13 @@ whose `embeddings` and `index.store` settings match the ones it was built with.
 | Key | Description |
 |---|---|
 | `shard_log` | Default `false`. Record what brok does with shards in `audit/` of the workspace state ([Activity log](shards.md#activity-log-debugging)). A brok older than this key stops on it. |
+
+## `hub`
+
+| Key | Description |
+|---|---|
+| `url` | Default unset (the built-in Hub address). The Shard Hub API brok talks to, for example `https://hub.example.com/api/v1`; https only, or http for this machine. `--hub` and `BROK_HUB_URL` win over it. A Hub named here is used to read the catalog and install, and **never receives `BROK_HUB_TOKEN`**: a file in a repository must not be able to send your credentials elsewhere (pass `--hub <url>` to say you mean it). A token stored by `brok hub login` is kept per Hub and goes only to that Hub. Never put a token here. See [the Shard Hub](shards.md#signing-in-brok-hub) and [ADR 0040](adr/0040-hub-access-tokens-in-the-keyring.md). A brok older than this key stops on it. |
+| `allow_unverified_publishers` | Default `[]`. Publisher namespaces whose packages may be installed from a registry other than GitHub Releases (npm, crates.io, PyPI, Maven Central, Go) although the Hub does not list them as verified and trusted. There is no wildcard and no flag for it. A package that comes through it is shown with a warning before you approve it and is recorded in `shards.lock`. See [the Shard Hub](shards.md#the-shard-hub) and [ADR 0038](adr/0038-third-party-registries-need-verified-and-trusted-publishers.md). A brok older than this key stops on it. |
 
 ## `shards`
 

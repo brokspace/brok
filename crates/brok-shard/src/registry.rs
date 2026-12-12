@@ -217,6 +217,20 @@ pub struct LocalVerdictRecord {
     pub matches_hub: bool,
 }
 
+/// What the Hub recorded about the publisher when a package from a registry other than GitHub Releases was installed
+/// (ADR 0038), and whether the user's policy, not the Hub, let it through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublisherRecord {
+    /// The Hub verified who the publisher is.
+    pub verified: bool,
+    /// The Hub lists the publisher as trusted.
+    pub trusted: bool,
+    /// The install was accepted by `hub.allow_unverified_publishers`, although the Hub does not list the publisher as
+    /// verified and trusted.
+    #[serde(default)]
+    pub accepted_by_policy: bool,
+}
+
 /// What `shards.lock` records of a Hub install (lock version 2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HubRecord {
@@ -255,6 +269,9 @@ pub struct HubRecord {
     /// The verdict reproduced locally.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_verdict: Option<LocalVerdictRecord>,
+    /// The publisher, for an artifact from a registry other than GitHub Releases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<PublisherRecord>,
 }
 
 impl LockEntry {

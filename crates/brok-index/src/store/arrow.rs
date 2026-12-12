@@ -436,6 +436,34 @@ impl ArrowStore {
         Ok(())
     }
 
+    /// Ids of the live chunks that have a vector.
+    pub(crate) fn vector_ids(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (id, &(segment, part, row)) in &self.ids {
+            let batch = &self.segments[segment].parts[part].batch;
+            if ChunkColumns::new(batch).is_ok_and(|columns| columns.has_vector(row)) {
+                out.push(id.clone());
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// The vectors of the live chunks `ids` that have one.
+    pub(crate) fn vectors_of(&self, ids: &[String]) -> Vec<(String, Vec<f32>)> {
+        let Some(dims) = self.dims else { return Vec::new() };
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(&(segment, part, row)) = self.ids.get(id) else { continue };
+            let Ok(columns) = ChunkColumns::new(&self.segments[segment].parts[part].batch) else { continue };
+            let mut vector = vec![0.0; dims];
+            if columns.vector_into(row, &mut vector) {
+                out.push((id.clone(), vector));
+            }
+        }
+        out
+    }
+
     pub(crate) fn get(&self, ids: &[String]) -> Result<Vec<Chunk>> {
         let mut chunks = Vec::with_capacity(ids.len());
         for id in ids {

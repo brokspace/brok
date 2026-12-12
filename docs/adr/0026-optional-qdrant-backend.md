@@ -4,10 +4,13 @@
 - **Date**: 2026-12-07
 - Issue: brokspace/brok#368 (related: brokspace/brok#367, brokspace/vscode#141)
 
-**Accepted as a design, not to be built yet.** The maintainer approved this record as proposed on 2026-12-07. Nothing
-here is to be implemented until someone reports a large workspace (above the 100 000 chunks that
-[0021](0021-default-chunk-store.md) supports) and its owner wants Qdrant. brokspace/brok#367, a vector index with no
-server, comes first. brokspace/brok#368 stays open, blocked on such a report.
+**Accepted. Built in steps from 2026-12-11.** The maintainer approved this record as proposed on 2026-12-07 and
+decided on 2026-12-11 to implement it (see "Implementation notes" at the end). The text below is the design as
+approved, including its original wording on timing.
+
+The original decision was: nothing here is to be implemented until someone reports a large workspace (above the
+100 000 chunks that [0021](0021-default-chunk-store.md) supports) and its owner wants Qdrant. brokspace/brok#367, a
+vector index with no server, comes first.
 
 ## Context
 
@@ -283,3 +286,23 @@ All approved as proposed.
 9. **Deletion**: only on request (`purge`, `disconnect`, `gc --apply`), never as a side effect of switching.
 10. **Code**: in `brok-index`, a third enum variant, no trait, no Cargo feature, no generic contract.
 11. **Testing**: a fake server in required CI, a real container opt-in, and measurements before release.
+
+## Implementation notes (2026-12-11)
+
+Built as the design says, in small opt-in steps (brokspace/brok#368). Where the code differs from the text above:
+
+- **Not a `ChunkStore` variant.** `index.store: qdrant` resolves to the built-in store, and the replica is an
+  optional field of `PartitionIndex` (`crates/brok-index/src/qdrant.rs`). The effect is the one decision 10
+  describes (the local store does everything except the vector search of a partition whose server holds the saved
+  state), with far less code in every `match` of the enum. Still no trait and no Cargo feature.
+- **One query per partition**, not one batched query for all of them: search asks each partition's store in turn.
+  The partition tag filter is the same.
+- **The saved state is a fingerprint**: a hash of the manifest (every file's path, hash, chunk count and pending
+  flag, and the embedding model and dimensions). The server is searched only when the fingerprint it acknowledged
+  equals the current one. The acknowledged chunk ids are kept in `<state>/replica/<partition tag>.json`.
+- **Not built yet**: `--ca-file`, `--api-key-secret`, `brok gc` for collections of deleted projects, and
+  `brok store sync --verify`. `brok store sync --reset` (delete the collection and send everything again) covers
+  most of what `--verify` is for.
+- **No real Qdrant has been run.** The tests use a fake server in the test process. The opt-in container tests
+  and the measurements before release (decision 11) are still to do, and the "Not verified" list above still
+  stands.

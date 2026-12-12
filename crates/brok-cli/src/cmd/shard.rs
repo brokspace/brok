@@ -138,7 +138,9 @@ pub enum Command {
         /// Your publisher namespace on the Hub.
         #[arg(long)]
         namespace: String,
-        /// Where the artifact is: `github:owner/repository` (a release) or `npm:package`.
+        /// Where the artifact is: `github:owner/repository` (a release), `npm:package`, `crates:name`, `pypi:name`,
+        /// `maven:group:artifact` or `go:module`. Outside GitHub, an install needs a publisher the Hub lists as
+        /// verified and trusted.
         #[arg(long)]
         source: String,
         /// Create the package first (the first time).
@@ -153,6 +155,16 @@ pub enum Command {
         /// Publish without asking.
         #[arg(short, long)]
         yes: bool,
+        #[command(flatten)]
+        hub: shard_hub::HubFlags,
+    },
+    /// List the versions of a package on the Shard Hub (`namespace/name`), newest first.
+    Versions {
+        /// Package, `namespace/name`.
+        name: String,
+        /// Print the list as JSON (schema 1).
+        #[arg(long)]
+        json: bool,
         #[command(flatten)]
         hub: shard_hub::HubFlags,
     },
@@ -225,6 +237,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
     match &command {
         Command::Search { .. } => return shard_hub::search(command).await,
         Command::Publish { .. } => return shard_hub::publish(command).await,
+        Command::Versions { name, json, hub } => return shard_hub::versions(name, *json, hub).await,
         Command::Info { name, hub } if brok_shard::hub::Coordinate::looks_like(name) => {
             return shard_hub::info(name, hub).await;
         }
@@ -290,7 +303,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             shard_hub::verify(&registry, &hub, name.as_deref(), online, json).await?;
         }
         Command::Metrics { days, json } => super::shard_metrics::run(&workspace, days, json)?,
-        Command::Search { .. } | Command::Publish { .. } => unreachable!("handled above"),
+        Command::Search { .. } | Command::Publish { .. } | Command::Versions { .. } => unreachable!("handled above"),
         Command::List => {
             let shards = registry.list()?;
             if shards.is_empty() {

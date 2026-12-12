@@ -144,6 +144,28 @@
       },
       "type": "object"
     },
+    "HubConfig": {
+      "additionalProperties": false,
+      "description": "`hub:` section: which Shard Hub brok talks to and what `brok shard install namespace/name` accepts (ADR 0038, 0040).",
+      "properties": {
+        "allow_unverified_publishers": {
+          "default": [],
+          "description": "Publisher namespaces whose packages may be installed from a registry other than GitHub Releases (npm, crates.io,\nPyPI, Maven Central, Go) although the Hub does not list them as verified and trusted. Empty by default: it is\nthe explicit policy that lowers the rule for one publisher, never a switch for all of them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "url": {
+          "description": "The Shard Hub API, for example `https://hub.example.com/api/v1`. `--hub` and `BROK_HUB_URL` win over it. https\nonly (http for this machine). A Hub named here is used for reading the catalog and installing; it never\nreceives `BROK_HUB_TOKEN`, because a file in a repository must not be able to point your credentials elsewhere\n(a token stored by `brok hub login` is kept per Hub and goes only to that one). Never put a token here.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "IndexConfig": {
       "additionalProperties": false,
       "description": "`index:` section.",
@@ -1060,6 +1082,11 @@
           "const": "arrow",
           "description": "Memory-mapped Arrow IPC files with exact (flat) vector search.",
           "type": "string"
+        },
+        {
+          "const": "qdrant",
+          "description": "The built-in store, plus a search replica of its vectors on a Qdrant\nserver the user connected with `brok store connect` (ADR 0026). Without\na connection it behaves as `arrow`; nothing leaves the machine.",
+          "type": "string"
         }
       ]
     },
@@ -1293,6 +1320,10 @@
         "variant": "quantized"
       },
       "description": "Local embedding model."
+    },
+    "hub": {
+      "$ref": "#/$defs/HubConfig",
+      "description": "What brok accepts from the Shard Hub. Absent while the defaults apply."
     },
     "index": {
       "$ref": "#/$defs/IndexConfig",

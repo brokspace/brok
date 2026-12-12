@@ -102,7 +102,7 @@ fn hub(decision: &'static str, version_moderation: &'static str) -> Hub {
                         "namespace": "acme", "name": "demo-shard", "displayName": "Demo", "description": "A demo shard",
                         "contentTypes": ["shard"], "latestVersion": "1.0.0", "license": "MIT",
                         "trust": { "unverified": true, "quarantined": false, "blocked": false, "signals": [] },
-                        "versions": [{ "version": "1.0.0", "digest": digest }]
+                        "versions": [{ "version": "1.1.0", "publishedAt": "2026-12-10T09:00:00Z", "tags": ["latest"], "moderation": "quarantined" }, { "version": "1.0.0", "publishedAt": "2026-12-01T09:00:00Z", "digest": digest }]
                     });
                     (200, detail.to_string().into_bytes())
                 } else if path.starts_with("/api/v1/packages/acme/demo-shard/versions/") && path.ends_with("/install") {
@@ -306,4 +306,62 @@ fn publish_dry_run_sends_nothing_and_needs_no_token_but_a_real_publish_does() {
         .output()
         .unwrap();
     assert!(!bad.status.success());
+}
+
+#[test]
+fn versions_lists_every_version_and_hub_commands_are_aliases_of_shard() {
+    let hub = hub("allow", "active");
+    let dir = tempfile::tempdir().unwrap();
+    let out = brok(dir.path()).args(["shard", "versions", "acme/demo-shard", "--hub", &hub.url]).output().unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stdout.contains("1.1.0")
+            && stdout.contains("2026-12-10")
+            && stdout.contains("[latest]")
+            && stdout.contains("(quarantined)"),
+        "{stdout}"
+    );
+    assert!(stdout.find("1.1.0").unwrap() < stdout.find("1.0.0").unwrap(), "newest first: {stdout}");
+
+    let json_out =
+        brok(dir.path()).args(["shard", "versions", "acme/demo-shard", "--json", "--hub", &hub.url]).output().unwrap();
+    let parsed: Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    assert_eq!((parsed["schema"].as_i64(), parsed["versions"][1]["version"].as_str()), (Some(1), Some("1.0.0")));
+
+    // A version is not part of the question.
+    let bad =
+        brok(dir.path()).args(["shard", "versions", "acme/demo-shard@1.0.0", "--hub", &hub.url]).output().unwrap();
+    assert!(!bad.status.success() && text(&bad).1.contains("without a version"), "{:?}", text(&bad));
+
+    // The same through `brok hub`, byte for byte.
+    for (alias, canonical) in [
+        (
+            vec!["hub", "versions", "acme/demo-shard", "--hub", &hub.url],
+            vec!["shard", "versions", "acme/demo-shard", "--hub", &hub.url],
+        ),
+        (
+            vec!["hub", "info", "acme/demo-shard", "--hub", &hub.url],
+            vec!["shard", "info", "acme/demo-shard", "--hub", &hub.url],
+        ),
+        (
+            vec!["hub", "search", "demo", "--json", "--hub", &hub.url],
+            vec!["shard", "search", "demo", "--json", "--hub", &hub.url],
+        ),
+    ] {
+        let a = brok(dir.path()).args(&alias).output().unwrap();
+        let c = brok(dir.path()).args(&canonical).output().unwrap();
+        assert!(a.status.success() && a.stdout == c.stdout, "{alias:?}");
+    }
+
+    // `add` is `install`.
+    let ws = workspace();
+    let out = brok(ws.path()).args(["hub", "add", "acme/demo-shard", "--yes", "--hub", &hub.url]).output().unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    let list = brok(ws.path()).args(["shard", "list"]).output().unwrap();
+    assert!(text(&list).0.contains("demo-shard"), "{:?}", text(&list));
+
+    // `brok hub login` and the rest are not rewritten.
+    let status = brok(dir.path()).args(["hub", "status", "--hub", &hub.url]).output().unwrap();
+    assert!(text(&status).0.contains("Hub:"), "{:?}", text(&status));
 }

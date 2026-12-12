@@ -111,6 +111,9 @@ enum Command {
     /// Share the index through S3, Cloudflare R2 or MinIO: push, pull, status, plan, history, restore (manual).
     #[command(subcommand)]
     Sync(cmd::sync::Command),
+    /// The optional vector server that holds a search copy of the index: connect, test, sync, purge (opt-in).
+    #[command(subcommand)]
+    Store(cmd::store::Command),
     /// Disk used by this workspace, per kind of data, and what is left over (read only).
     Storage(cmd::storage::Args),
     /// Remove what brok can make again and nothing uses: old index files, temporary files, unfinished downloads,
@@ -135,6 +138,12 @@ enum Command {
     /// Manage shards.
     #[command(subcommand)]
     Shard(cmd::shard::Command),
+    /// Your account on the Shard Hub: sign in with an access token, who you are, whether the Hub answers.
+    #[command(
+        subcommand,
+        after_help = "Aliases of `brok shard`: `brok hub search | info | install (add) | update | verify | publish | versions` run the command of the same name."
+    )]
+    Hub(cmd::hub::Command),
     /// Manage the local embedding model.
     #[command(subcommand)]
     Model(cmd::model::Command),
@@ -169,6 +178,27 @@ fn quiet_on_closed_pipe() {
     }));
 }
 
+/// `brok hub search | info | install | add | update | verify | publish | versions` are aliases of the `brok shard`
+/// commands of the same name (`add` of `install`), kept as one implementation: the arguments are rewritten before
+/// parsing, so flags, help, exit codes and output are exactly those of `brok shard`. Only the first words are read, so
+/// a global flag before the command still works.
+fn hub_aliases(args: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<_> = args.collect();
+    let Some(at) = args.iter().skip(1).position(|a| a == "hub").map(|i| i + 1) else { return args };
+    // `hub` must be the command: nothing but flags before it.
+    if !args[1..at].iter().all(|a| a.to_str().is_some_and(|s| s.starts_with('-'))) {
+        return args;
+    }
+    let target = match args.get(at + 1).and_then(|a| a.to_str()) {
+        Some(word @ ("search" | "info" | "install" | "update" | "verify" | "publish" | "versions")) => word.to_owned(),
+        Some("add") => "install".to_owned(),
+        _ => return args,
+    };
+    args[at] = "shard".into();
+    args[at + 1] = target.into();
+    args
+}
+
 fn main() -> ExitCode {
     // A confined step of `brok verify` is brok started again. Before anything
     // else: it must not touch the workspace, and it limits this thread.
@@ -182,7 +212,7 @@ fn main() -> ExitCode {
     quiet_on_closed_pipe();
     // Before parsing: `brok --version` exits inside `parse`.
     cmd::upgrade::remove_leftovers();
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(hub_aliases(std::env::args_os()));
     init_tracing(&cli);
 
     let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
@@ -257,6 +287,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Usage(args) => cmd::usage::run(&cwd, args).await,
         Command::Migrate(args) => cmd::migrate::run(&cwd, args).await,
         Command::Sync(command) => cmd::sync::run(&cwd, command).await,
+        Command::Store(command) => cmd::store::run(&cwd, command).await,
         Command::Storage(args) => cmd::storage::run(&cwd, args).await,
         Command::Gc(args) => cmd::storage::gc(&cwd, args).await,
         Command::Bug(args) => cmd::bug::run(&cwd, args).await,
@@ -273,6 +304,8 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Ok(())
         }
         Command::Shard(command) => cmd::shard::run(&cwd, command).await,
+        // Its exit code says whether you are signed in and the Hub answers.
+        Command::Hub(command) => return cmd::hub::run(command).await,
         Command::Model(command) => cmd::model::run(&cwd, command).await,
         Command::Llm(command) => cmd::llm::run(&cwd, command).await,
         Command::Bus(command) => cmd::bus::run(&cwd, command).await,
@@ -315,6 +348,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Usage(_) => "usage",
         Command::Migrate(_) => "migrate",
         Command::Sync(_) => "sync",
+        Command::Store(_) => "store",
         Command::Storage(_) => "storage",
         Command::Gc(_) => "gc",
         Command::Bug(_) => "bug",
@@ -324,6 +358,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Mcp(_) => "mcp",
         Command::Completions { .. } => "completions",
         Command::Shard(_) => "shard",
+        Command::Hub(_) => "hub",
         Command::Model(_) => "model",
         Command::Llm(_) => "llm",
         Command::Bus(_) => "bus",
@@ -372,5 +407,37 @@ mod pipe_tests {
         assert!(is_closed_pipe("failed printing to stderr: Broken pipe (os error 32)"));
         assert!(!is_closed_pipe("failed printing to stdout: No space left on device (os error 28)"));
         assert!(!is_closed_pipe("index out of bounds: the len is 1 but the index is 5"));
+    }
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use super::hub_aliases;
+
+    fn rewritten(args: &[&str]) -> Vec<String> {
+        hub_aliases(args.iter().map(std::ffi::OsString::from))
+            .into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn hub_catalog_commands_become_shard_commands() {
+        assert_eq!(rewritten(&["brok", "hub", "search", "x"]), ["brok", "shard", "search", "x"]);
+        assert_eq!(rewritten(&["brok", "hub", "add", "a/b"]), ["brok", "shard", "install", "a/b"]);
+        assert_eq!(rewritten(&["brok", "-v", "hub", "versions", "a/b"]), ["brok", "-v", "shard", "versions", "a/b"]);
+    }
+
+    #[test]
+    fn everything_else_is_left_alone() {
+        for args in [
+            &["brok", "hub", "login"][..],
+            &["brok", "hub"],
+            &["brok", "hub", "--help"],
+            &["brok", "shard", "search", "hub", "search"],
+            &["brok", "ask", "hub", "search"],
+        ] {
+            assert_eq!(rewritten(args), args);
+        }
     }
 }

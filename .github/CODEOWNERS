@@ -1,2 +1,25 @@
-# Default reviewers for everything in this repository.
-* @paulowdev
+# Code owners. The last matching pattern wins. Every owner needs write access to this repository.
+# Sensitive paths are repeated on purpose: if another team is ever added to the default rule, they stay maintainers-only.
+# @paulowdev stays next to the team on every rule during the transition.
+* @brokspace/maintainers @paulowdev
+
+# Automation, release and supply chain
+/.github/ @brokspace/maintainers @paulowdev
+/.cargo/ @brokspace/maintainers @paulowdev
+/.devcontainer/ @brokspace/maintainers @paulowdev
+/scripts/ @brokspace/maintainers @paulowdev
+/packaging/ @brokspace/maintainers @paulowdev
+Cargo.toml @brokspace/maintainers @paulowdev
+Cargo.lock @brokspace/maintainers @paulowdev
+
+# Bus permissions and shard install (see SECURITY.md scope)
+/crates/brok-bus/ @brokspace/maintainers @paulowdev
+/crates/brok-shard/ @brokspace/maintainers @paulowdev
+
+# Policy and scope decisions
+/SECURITY.md @brokspace/maintainers @paulowdev
+/SCOPE.md @brokspace/maintainers @paulowdev
+/.out-of-scope/ @brokspace/maintainers @paulowdev
+/CODE_OF_CONDUCT.md @brokspace/maintainers @paulowdev
+/LICENSE @brokspace/maintainers @paulowdev
+/docs/adr/ @brokspace/maintainers @paulowdev

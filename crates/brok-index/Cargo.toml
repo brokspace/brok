@@ -58,6 +58,7 @@ sha2.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
+url.workspace = true
 
 lancedb = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
