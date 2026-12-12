@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- [benchmarks.md](docs/benchmarks.md#approximate-vector-index) now has the 400 000 chunk results of the ANN benchmark: search p50 1.0 ms (LanceDB 6.2 ms) and recall@10 99.6%, but a search peak of 766 MB against 130 MB for LanceDB, so the memory criterion of [#367](https://github.com/brokspace/brok/issues/367) is not met; [#563](https://github.com/brokspace/brok/issues/563) tracks it.
 - Code owners: `.github/CODEOWNERS` now lists the `@brokspace/maintainers` team next to `@paulowdev`, with explicit rules for the sensitive paths. Advisory only: no ruleset requires code owner review ([brokspace/brok#557](https://github.com/brokspace/brok/issues/557)).
 
 ### Added
