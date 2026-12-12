@@ -614,9 +614,13 @@ impl Graph {
         if links.len() != slots * 4 {
             bail!("links cut short or too long");
         }
-        let all: Vec<u32> = links.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
-        ensure!(all.iter().all(|&l| l == EMPTY || (l as usize) < rows), "link out of range");
-        let (bottom, upper) = all.split_at(rows * m * 2);
+        // Each link is read once into the vector it belongs to: no copy of all
+        // the links first, which doubled the memory of a big graph while loading.
+        let link = |c: &[u8; 4]| u32::from_le_bytes(*c);
+        let (bottom_bytes, upper_bytes) = links.split_at(rows * m * 2 * 4);
+        let bottom: Vec<u32> = bottom_bytes.as_chunks::<4>().0.iter().map(link).collect();
+        let upper: Vec<u32> = upper_bytes.as_chunks::<4>().0.iter().map(link).collect();
+        ensure!(bottom.iter().chain(&upper).all(|&l| l == EMPTY || (l as usize) < rows), "link out of range");
         Ok(Self {
             rows,
             m,
@@ -626,10 +630,10 @@ impl Graph {
             fingerprint,
             recall,
             levels,
-            bottom: bottom.to_vec(),
+            bottom,
             upper_rows,
             upper_start,
-            upper: upper.to_vec(),
+            upper,
         })
     }
 }

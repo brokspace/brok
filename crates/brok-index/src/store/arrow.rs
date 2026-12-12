@@ -207,9 +207,21 @@ impl Segment {
 
     fn read_graph(&self, dir: &Path, dims: usize) -> Option<Arc<Graph>> {
         let path = dir.join(graph_name(&self.file));
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
+        // Mapped, not read into memory: the links are copied once, into the
+        // graph, and the mapping is dropped after this function.
+        let file = match File::open(&path) {
+            Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => {
+                tracing::warn!(file = %path.display(), "cannot read the vector graph; searching exactly: {e}");
+                return None;
+            }
+        };
+        // SAFETY: a graph file is written once and renamed into place (see
+        // `write_atomic`), never modified afterwards, like the segment files.
+        #[allow(unsafe_code)]
+        let bytes = match unsafe { memmap2::Mmap::map(&file) } {
+            Ok(bytes) => bytes,
             Err(e) => {
                 tracing::warn!(file = %path.display(), "cannot read the vector graph; searching exactly: {e}");
                 return None;
