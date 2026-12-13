@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.28.0"
+version = "0.28.1"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -16,12 +16,12 @@ authors = ["Brokspace contributors"]
 # crates.io; for polyrepo development `scripts/bootstrap` patches it to the
 # sibling checkout (see CONTRIBUTING.md).
 brok-sdk = "0.6"
-brok-core = { version = "0.28.0", path = "crates/brok-core" }
-brok-bus = { version = "0.28.0", path = "crates/brok-bus" }
-brok-index = { version = "0.28.0", path = "crates/brok-index", default-features = false }
-brok-shard = { version = "0.28.0", path = "crates/brok-shard" }
-brok-skills = { version = "0.28.0", path = "crates/brok-skills" }
-brok-sync = { version = "0.28.0", path = "crates/brok-sync" }
+brok-core = { version = "0.28.1", path = "crates/brok-core" }
+brok-bus = { version = "0.28.1", path = "crates/brok-bus" }
+brok-index = { version = "0.28.1", path = "crates/brok-index", default-features = false }
+brok-shard = { version = "0.28.1", path = "crates/brok-shard" }
+brok-skills = { version = "0.28.1", path = "crates/brok-skills" }
+brok-sync = { version = "0.28.1", path = "crates/brok-sync" }
 
 # Async runtime & plumbing
 tokio = { version = "1.47", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
@@ -51,7 +51,7 @@ semver = { version = "1.0", features = ["serde"] }
 sha2 = "0.11"
 hex = "0.4"
 # Offline verification of Sigstore bundles (crates/brok-shard/src/attest, ADR 0034): pure Rust, no C toolchain.
-base64 = "0.22"
+base64 = "0.23"
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 x509-cert = { version = "0.3", default-features = false, features = ["std"] }

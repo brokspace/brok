@@ -6,10 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-13
+
+### Changed
+
+- Bump serde from 1.0.229 to 1.0.230 (#573)
+- Bump getrandom from 0.4.3 to 0.4.4 (#572)
+- Bump base64 from 0.22.1 to 0.23.1 (#574)
+- Bump process-wrap from 11.0.0 to 11.1.0 (#571)
+- Bump serde_json from 1.0.154 to 1.0.157 (#570)
+- Load a vector graph without copying its links three times (#568)
+
 ## [0.28.0] - 2026-12-12
 
 ### Changed
 
+- Loading a vector graph (`seg-*.ann`) no longer holds three copies of its links at once: the file is mapped instead of read whole and each link is parsed once into the graph. A graph search of 400 000 chunks needs 95 MB of heap instead of 123 MB, measured by the ANN benchmark. Results, files and formats are unchanged ([#563](https://github.com/brokspace/brok/issues/563)).
 - The ANN benchmark splits the search peak into heap and mapped file memory, and [benchmarks.md](docs/benchmarks.md#where-the-search-memory-goes) says where the 754 MB of a 400 000 chunk graph search goes: 123 MB of heap and 630 MB of memory-mapped vector file that one query maps almost entirely ([#563](https://github.com/brokspace/brok/issues/563)).
 - [benchmarks.md](docs/benchmarks.md#approximate-vector-index) now has the 400 000 chunk results of the ANN benchmark: search p50 1.0 ms (LanceDB 6.2 ms) and recall@10 99.6%, but a search peak of 766 MB against 130 MB for LanceDB, so the memory criterion of [#367](https://github.com/brokspace/brok/issues/367) is not met; [#563](https://github.com/brokspace/brok/issues/563) tracks it.
 - Code owners: `.github/CODEOWNERS` now lists the `@brokspace/maintainers` team next to `@paulowdev`, with explicit rules for the sensitive paths. Advisory only: no ruleset requires code owner review ([brokspace/brok#557](https://github.com/brokspace/brok/issues/557)).
