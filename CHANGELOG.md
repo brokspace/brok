@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-13
+
+### Changed
+
+- Bump serde from 1.0.229 to 1.0.230 (#573)
+- Bump getrandom from 0.4.3 to 0.4.4 (#572)
+- Bump base64 from 0.22.1 to 0.23.1 (#574)
+- Bump process-wrap from 11.0.0 to 11.1.0 (#571)
+- Bump serde_json from 1.0.154 to 1.0.157 (#570)
+- Load a vector graph without copying its links three times (#568)
+
 ## [0.28.0] - 2026-12-12
 
 ### Changed
