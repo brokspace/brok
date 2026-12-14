@@ -188,6 +188,15 @@ fn verdict_record(info: &InstallInfo, accepted_unverified: bool) -> VerdictRecor
     }
 }
 
+/// Whether no shard of the Hub namespace `namespace` is installed from a Hub in this workspace yet: the first
+/// package of a publisher is the one a person has the least reason to know. A shard that came from git or a folder
+/// does not count.
+pub fn first_in_workspace(registry: &Registry, namespace: &str) -> Result<bool> {
+    Ok(!registry.list()?.iter().any(|shard| {
+        shard.lock.as_ref().and_then(|lock| lock.hub.as_ref()).is_some_and(|hub| hub.namespace == namespace)
+    }))
+}
+
 /// Installs `coordinate` from `hub`.
 pub async fn install_from_hub(
     registry: &Registry,
@@ -300,12 +309,25 @@ pub async fn install_from_hub(
         format!("artifact:        {actual} from {}", source.reference),
         format!("tree hash:       {tree_hash}"),
     ]);
+    // Always said, whatever registry the artifact comes from: the Hub's word about the publisher, not a safety claim.
+    report.push(format!(
+        "publisher:       {} ({}) on the Hub{}",
+        last.namespace,
+        last.publisher_words(),
+        if publisher_gate == hub::PublisherGate::NotRequired {
+            String::new()
+        } else {
+            format!("; the artifact comes from {}", source.provider)
+        }
+    ));
+    if first_in_workspace(registry, &last.namespace)? {
+        report.push(format!(
+            "                 first package of {} installed from the Hub in this workspace",
+            last.namespace
+        ));
+    }
     match publisher_gate {
-        hub::PublisherGate::NotRequired => {}
-        hub::PublisherGate::VerifiedAndTrusted => report.push(format!(
-            "publisher:       {} is verified and trusted on the Hub (the artifact comes from {})",
-            last.namespace, source.provider
-        )),
+        hub::PublisherGate::NotRequired | hub::PublisherGate::VerifiedAndTrusted => {}
         hub::PublisherGate::AllowedByPolicy => report.push(format!(
             "warning: {} is NOT a verified and trusted publisher on the Hub; hub.allow_unverified_publishers in brok.yml lets its {} package through",
             last.namespace, source.provider

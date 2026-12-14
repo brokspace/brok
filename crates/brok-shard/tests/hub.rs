@@ -9,7 +9,7 @@ use brok_core::resources::ShardSandbox;
 use brok_sdk::ShardManifest;
 use brok_shard::hub::{Coordinate, ENV_TOKEN, Hub};
 use brok_shard::hub_install::{
-    DigestMismatch, HubInstallOptions, PinStage, install_from_hub, newer_version, verify_installed,
+    DigestMismatch, HubInstallOptions, PinStage, first_in_workspace, install_from_hub, newer_version, verify_installed,
 };
 use brok_shard::{AutoApprove, Consent, Registry, ShardSource};
 use serde_json::{Value, json};
@@ -948,7 +948,12 @@ async fn a_verified_and_trusted_publisher_installs_from_another_registry_and_the
     let publisher = record.publisher.unwrap();
     assert!(publisher.verified && publisher.trusted && !publisher.accepted_by_policy);
     let shown = consent.0.lock().unwrap().join("\n");
-    assert!(shown.contains("publisher:       acme is verified and trusted on the Hub"), "{shown}");
+    assert!(
+        shown.contains(
+            "publisher:       acme (verified, trusted, not official) on the Hub; the artifact comes from npm"
+        ),
+        "{shown}"
+    );
 }
 
 #[tokio::test]
@@ -1136,4 +1141,79 @@ async fn a_digest_that_changes_between_the_two_lookups_is_refused() {
     assert!(format!("{err:#}").contains("changed while"), "{err:#}");
     assert!(registry.list().unwrap().is_empty());
     assert!(!WorkspacePaths::new(ws.path()).shards.join("shards.lock").exists(), "nothing recorded");
+}
+
+/// The `publisher:` line of an install report for what the Hub said, and the report of the install.
+async fn publisher_line(publisher: Option<(bool, bool)>, official: bool, provider: &'static str) -> Vec<String> {
+    let mut version = Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})));
+    version.publisher = publisher;
+    version.official = official;
+    version.provider = provider;
+    let mock = hub(vec![version]).await;
+    let (_ws, registry) = workspace();
+    let consent = Record(Mutex::default(), true);
+    let options = HubInstallOptions { allow_unverified_publishers: vec!["acme".into()], ..Default::default() };
+    install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &consent, QUIET)
+        .await
+        .unwrap();
+    consent.0.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn the_report_says_whether_the_publisher_is_verified_trusted_and_official() {
+    for (publisher, official, words) in [
+        (Some((true, true)), false, "acme (verified, trusted, not official) on the Hub"),
+        (Some((true, false)), false, "acme (verified, not trusted, not official) on the Hub"),
+        (Some((false, true)), false, "acme (not verified, trusted, not official) on the Hub"),
+        (Some((false, false)), false, "acme (not verified, not trusted, not official) on the Hub"),
+        // A field the Hub left out is false: unknown is not true.
+        (None, false, "acme (not verified, not trusted, not official) on the Hub"),
+    ] {
+        // A GitHub release and another registry both show it.
+        for (provider, tail) in [("github_releases", ""), ("npm", "; the artifact comes from npm")] {
+            let report = publisher_line(publisher, official, provider).await;
+            let line = format!("publisher:       {words}{tail}");
+            assert!(report.contains(&line), "{publisher:?} {official} {provider}: {report:#?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn official_is_said_too() {
+    // The public ruleset denies an `official` package without a verified signature, so this one is read, not
+    // installed: the words are the ones the install report and `brok shard info` use.
+    for (publisher, official, words) in [
+        (Some((true, true)), true, "verified, trusted, official"),
+        (None, true, "not verified, not trusted, official"),
+        (None, false, "not verified, not trusted, not official"),
+    ] {
+        let mut version = Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})));
+        version.publisher = publisher;
+        version.official = official;
+        let mock = hub(vec![version]).await;
+        let info = client(&mock).install_info(&coordinate("acme/demo-shard@1.0.0"), None).await.unwrap();
+        assert_eq!(info.publisher_words(), words);
+    }
+}
+
+#[tokio::test]
+async fn the_report_says_when_it_is_the_first_package_of_the_publisher_in_this_workspace() {
+    let mock = hub(vec![Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})))]).await;
+    let (_ws, registry) = workspace();
+    assert!(first_in_workspace(&registry, "acme").unwrap());
+    let consent = Record(Mutex::default(), true);
+    install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), Default::default(), &consent, QUIET)
+        .await
+        .unwrap();
+    assert!(consent.0.lock().unwrap().iter().any(|l| l.contains("first package of acme")), "{:?}", consent.0);
+    assert!(!first_in_workspace(&registry, "acme").unwrap());
+    assert!(first_in_workspace(&registry, "someone-else").unwrap());
+
+    // An update of what is installed is not the first package any more.
+    let consent = Record(Mutex::default(), true);
+    let options = HubInstallOptions { force: true, ..Default::default() };
+    install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &consent, QUIET)
+        .await
+        .unwrap();
+    assert!(!consent.0.lock().unwrap().iter().any(|l| l.contains("first package")), "{:?}", consent.0);
 }

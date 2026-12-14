@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The install report and `brok shard info` always say whether the Hub lists the publisher as verified, trusted and official (a field the Hub leaves out is "not"), for packages from GitHub releases as well as from other registries, and the report says when it is the first package of that namespace installed from the Hub in the workspace. It shows state and changes no rule ([#583](https://github.com/brokspace/brok/issues/583), [ADR 0041](docs/adr/0041-one-click-install-deep-link-and-editor-consent.md)).
 - `brok shard install namespace/name@X.Y.Z --expect-digest sha256:<hex>` (and `brok hub add`) installs only if the Hub's version digest for that version is the pinned one, checked before the download and again at the second lookup; the report says `pinned` and the activity log records it. A git or path source, no version, `@latest` or a digest that is not `sha256:` and 64 lower case hex digits is a usage error with exit code 2 ([#582](https://github.com/brokspace/brok/issues/582), [ADR 0041](docs/adr/0041-one-click-install-deep-link-and-editor-consent.md)).
 
 ### Changed

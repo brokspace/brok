@@ -343,12 +343,10 @@ fn print_verdict(info: &InstallInfo) {
         if e.signature_verified { "verified" } else { "not verified" },
         if e.provenance_verified { "verified" } else { "not verified" },
     );
-    let (verified, trusted) = (info.publisher.verified, info.publisher.trusted);
     println!(
-        "publisher:   {} ({}, {})",
+        "publisher:   {} ({}): the Hub's word about who published it, not a claim that it is safe",
         ui::printable(&info.namespace),
-        if verified { "verified" } else { "not verified" },
-        if trusted { "trusted" } else { "not trusted" }
+        ui::printable(&info.publisher_words())
     );
     println!(
         "moderation:  package {}, version {}",

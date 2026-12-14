@@ -153,8 +153,13 @@ fn search_and_info_show_the_hub_without_trusting_its_text() {
     let out = brok(dir.path()).args(["shard", "info", "acme/demo-shard", "--hub", &hub.url]).output().unwrap();
     let (stdout, stderr) = text(&out);
     assert!(out.status.success(), "{stderr}");
-    for needle in ["verdict:     allow", "hub-policy", "signature not verified", "not a claim that the package is safe"]
-    {
+    for needle in [
+        "verdict:     allow",
+        "hub-policy",
+        "signature not verified",
+        "acme (not verified, not trusted, not official)",
+        "not a claim that the package is safe",
+    ] {
         assert!(stdout.contains(needle), "{needle}: {stdout}");
     }
 }
