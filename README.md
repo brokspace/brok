@@ -41,9 +41,9 @@ level menu and a getting-started checklist, and it offers to download `brok`
 when it is missing. The `brok` CLI below is optional: use it if you live in a
 terminal, or to wire Brokspace into scripts, CI and other tools.
 
-Shard Hub, Brokspace Desktop and a floating app are planned
-([Hub](https://github.com/brokspace/brok/issues/83),
-[Desktop and floating launcher](https://github.com/brokspace/brok/issues/376));
+Brokspace Hub, the catalog of shards and integrations, is an Alpha version: see
+[Brokspace Hub](docs/shards.md#brokspace-hub). Brokspace Desktop and a floating app are planned
+([Desktop and floating launcher](https://github.com/brokspace/brok/issues/376));
 they are not available yet.
 
 ## What you get
@@ -193,7 +193,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok sync push \| pull \| status \| plan \| history \| restore` | Share the index through S3, R2 or MinIO (manual; see [integrations](docs/integrations.md#sharing-the-index-brok-sync)) |
 | `brok skill list \| show \| run \| new \| export` | Agent skills |
 | `brok shard new \| install \| list \| info \| remove` | Shards |
-| `brok hub login \| logout \| whoami \| status` | Sign in to the Shard Hub with an access token kept in the keyring (see [the Shard Hub](docs/shards.md#signing-in-brok-hub)) |
+| `brok hub login \| logout \| whoami \| status` | Sign in to Brokspace Hub, to publish, with an access token kept in the keyring (see [Brokspace Hub](docs/shards.md#signing-in-brok-hub)) |
 | `brok recommend [--json]` | Skills and shards that fit this workspace, worked out locally; installs nothing |
 | `brok mcp` | MCP server for coding agents (started by them) |
 | `brok completions <shell>` | Shell completions (bash, zsh, fish, powershell) |
