@@ -115,8 +115,9 @@ brok shard versions acme/license-check        # every version, newest first (--j
 aliases that run the command of the same name (`add` is `install`), with the same flags, output and exit codes.
 
 **What install does.** The Hub does not host files: a version lists where its artifact is and the SHA-256 it must have.
-brok refuses a package or version that is quarantined, suspended, delisted or blocked, and a `deny` verdict, whatever
-flag you pass, before it downloads anything. A `warn` verdict means a signal is missing ("not verified", never "safe"):
+brok refuses a package or version that is suspended, delisted or blocked, and a `deny` verdict, whatever flag you pass,
+before it downloads anything. A **quarantined** package or version is refused too, unless you accept the risk on purpose
+with `--allow-quarantined` ([below](#quarantined-packages)). A `warn` verdict means a signal is missing ("not verified", never "safe"):
 it needs `--allow-unverified`, and the lock remembers you did. It then downloads the artifact (without sending your
 token), refuses it unless its digest is the listed one, reads it as a `.tar.gz` or a `.zip` (told apart by the first bytes, not
 by the name) that can hold only plain files (no links, devices, encrypted entries or paths that leave the folder, size
@@ -139,6 +140,31 @@ downloads anything and again at the second lookup that every install makes, and 
 needs a Hub package with a version (`@1.2.0`, not `latest`) and the digest in the Hub's spelling (`sha256:` and 64 lower
 case hex digits); anything else is a usage error (exit 2). It proves that the Hub still lists what you saw, not that the
 publisher or the Hub is honest: the digest and the verdict come from the same Hub. It is not a flag of `update`.
+
+**Quarantined packages.** Hub moderators can quarantine a package or one version while they review it. A quarantined
+version stays listed, with a warning on its page, and the Hub's verdict for it is `deny` with the reason `quarantined`. It
+means "under review, not found safe". It does not mean the package is malicious, and it does not mean it is safe.
+
+- Without a flag, `brok shard install` refuses it before any download, and says so, with the way forward and this section.
+  `--yes`, `--allow-unverified` and `--force` do not change that.
+- `brok shard install acme/license-check@1.2.0 --allow-quarantined` is the one opt-in. In a terminal brok shows the
+  quarantine warning first, then asks you to **type the package name** (`acme/license-check`); anything else cancels.
+  The usual permission prompt follows. Without a terminal, `--yes --allow-quarantined` (both, written out) is the
+  explicit form: it skips the typed question and the report says so. `--yes` alone never installs a quarantined package.
+- It opens the quarantine and **nothing else**. A blocked version, a suspended or delisted package, and a `deny` for any
+  other reason (for example an official package without its signature, no source, or a changed digest) stay refused. A
+  `warn` that is left needs `--allow-unverified` as well, and the permission widening of an update still needs its own
+  approval.
+- It is for the terminal. `--consent-stdio` (editors) together with `--allow-quarantined` is a usage error, a
+  quarantined version in the editor flow ends in the error `moderated`, `brok shard update` never installs one, and a
+  one-click link never carries it.
+- `shards.lock` records `quarantined_acknowledged` (UTC time) next to the verdict, which stays `deny` with its reason, so
+  the record is not made to look clean. `brok shard info` says it, `brok shard verify` notes it, and `brok shard verify
+  --online` reports a **problem** while the Hub still lists the version as quarantined. The activity log of the install
+  has the same field.
+
+The decision is in [ADR 0042](adr/0042-quarantined-packages-need-an-explicit-acknowledgement.md). Whether this flag exists
+in your brok depends on its version: an older brok answers it with a usage error (exit 2) and installs nothing.
 
 **Packages from other registries.** A version can list its artifact at npm, crates.io, PyPI, Maven Central or the Go
 module proxy instead of a GitHub release. brok installs such a package only when the Hub lists its publisher as
@@ -183,7 +209,7 @@ run the update in a terminal, or pass `--accept-permission-changes`.
 installed folder, the permissions you read, what the system enforced (`enforced`, `not_enforced`, `unsupported`, or
 `declared` when it limits only part of it), the verdict, the source commit, the checker version and result, the `brok`
 range the shard asks for and the version that installed it, the signature and provenance result of your local
-verification (`not checked` when you did not ask) and the verdict brok reproduced. The lock is `version: 2` only while it holds such a record;
+verification (`not checked` when you did not ask) and the verdict brok reproduced, and `quarantined_acknowledged` when you installed a quarantined version on purpose. The lock is `version: 2` only while it holds such a record;
 older versions of brok refuse it instead of dropping the records ([ADR 0033](adr/0033-shard-hub-client-and-lock-version-2.md)).
 
 **Publishing** needs you signed in ([below](#signing-in-brok-hub)). On the Hub's website the publish wizard (`/publish`) walks you through type, source, details, checks and the first version, and `/how-to-publish` explains the flow and shows a release workflow to copy; the commands below do the same from a terminal. It sends the Hub where your artifact is (`github:owner/repo` release, `npm:package`, `crates:name`, `pypi:name`, `maven:group:artifact` or `go:module`) and your manifest;
@@ -214,7 +240,8 @@ and Windows the permissions are shown for consent and not enforced ([ADR 0037](a
 
 **The machine interface (schema 1).** `brok shard install <source> --consent-stdio` works for every source (Hub, git,
 folder). It is a usage error (exit code 2, nothing on stdout) together with `--yes`, `--force`, `--allow-unverified`,
-`--allow-build` or `--accept-permission-changes`: the person decides those in the answer, so no flag can. It needs no
+`--allow-quarantined`, `--allow-build` or `--accept-permission-changes`: the person decides those in the answer, so no
+flag can (a quarantined version is not one of them: it is refused here, [above](#quarantined-packages)). It needs no
 terminal. Apart from where consent is asked, the install is the same one: the same gates, limits, hashes and
 `shards.lock`, and `warn` and `deny` mean the same.
 

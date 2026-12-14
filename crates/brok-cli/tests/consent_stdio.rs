@@ -926,7 +926,15 @@ fn a_default_or_env_hub_is_named_in_the_consent() {
 fn flags_that_decide_for_the_person_are_usage_errors_with_no_events() {
     let hub = hub(vec![Ver::new("1.0.0")]);
     let dir = workspace();
-    for flag in ["--yes", "-y", "--force", "--allow-unverified", "--allow-build", "--accept-permission-changes"] {
+    for flag in [
+        "--yes",
+        "-y",
+        "--force",
+        "--allow-unverified",
+        "--allow-quarantined",
+        "--allow-build",
+        "--accept-permission-changes",
+    ] {
         let out = brok(dir.path())
             .args(["shard", "install", SOURCE, "--hub", &hub.url, "--consent-stdio", flag])
             .output()

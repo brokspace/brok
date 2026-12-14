@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `brok shard install namespace/name@X.Y.Z --allow-quarantined` (and `brok hub add`): the one opt-in for a package or version the Hub lists as quarantined (its moderators are reviewing it), which brok refused with no way forward. It opens the quarantine and nothing else: a blocked version, a suspended or delisted package and a `deny` for any other reason stay refused, and a `warn` that is left still needs `--allow-unverified`. In a terminal brok shows the warning and asks you to type the package name; without a terminal `--yes --allow-quarantined` (both written out) is the explicit form, and `--yes` alone never installs a quarantined package. It is a usage error with `--consent-stdio`, `brok shard update` never installs a quarantined version, and a one-click link cannot carry it. `shards.lock` records `quarantined_acknowledged` (UTC time) while the verdict stays `deny`; `brok shard info` and `brok shard verify` say so, and `verify --online` reports a problem while the Hub still lists the version as quarantined. The refusal now says what quarantine means, how to go on and where to read ([#598](https://github.com/brokspace/brok/issues/598), [ADR 0042](docs/adr/0042-quarantined-packages-need-an-explicit-acknowledgement.md), counterpart of brokspace/hub#74). Needs a release of brok to be available; an older brok answers the flag with a usage error and installs nothing.
+
 ## [0.29.0] - 2026-12-14
 
 ### Added

@@ -173,6 +173,9 @@ pub struct HubConsent {
     pub publisher: PublisherConsent,
     /// `--expect-digest` was given and matched.
     pub pinned: bool,
+    /// The Hub lists the package or version as quarantined and the person passed `--allow-quarantined` (ADR 0042).
+    /// The consent step of a terminal asks for its own confirmation; the editor protocol never gets here.
+    pub quarantined: bool,
     /// The digests brok records in `shards.lock`.
     pub digests: DigestsConsent,
     /// The verdict.
