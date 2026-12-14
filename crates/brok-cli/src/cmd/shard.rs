@@ -62,6 +62,15 @@ pub enum Command {
         /// Hub only: with `--yes`, also approve a version that asks for more permissions than the one approved.
         #[arg(long)]
         accept_permission_changes: bool,
+        /// Ask the calling program, not a terminal, for the consent: events as one JSON object per line on stdout
+        /// (`start`, `progress`, `consent`, then `installed` or `error`), the answer as one `decision` line on stdin.
+        /// For editors (ADR 0041); a terminal needs neither this nor `--yes`. Not with `--yes`, `--force`,
+        /// `--allow-unverified`, `--allow-build` or `--accept-permission-changes`.
+        #[arg(
+            long,
+            conflicts_with_all = ["yes", "force", "allow_unverified", "allow_build", "accept_permission_changes"]
+        )]
+        consent_stdio: bool,
         /// Hub only, with `namespace/name@X.Y.Z`: install only if the Hub lists exactly this version digest
         /// (`sha256:` and 64 lower case hex digits), checked before the download and again before the install.
         #[arg(long, value_name = "DIGEST", value_parser = shard_hub::parse_pin)]
@@ -242,6 +251,10 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         let target = dir.unwrap_or_else(|| cwd.join(&name));
         return new_shard(&name, &target, skills_only, description, json).await;
     }
+    // Its own protocol, errors included: the workspace is looked for after the `start` event.
+    if matches!(&command, Command::Install { consent_stdio: true, .. }) {
+        return super::consent_stdio::run(cwd, command).await;
+    }
     match &command {
         Command::Search { .. } => return shard_hub::search(command).await,
         Command::Publish { .. } => return shard_hub::publish(command).await,
@@ -265,6 +278,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             allow_build,
             accept_permission_changes,
             expect_digest,
+            consent_stdio: _,
             attest,
         } => {
             // `--expect-digest` was checked against the source before the workspace was opened.
@@ -412,20 +426,8 @@ pub(super) fn finish_install(
     approval: &str,
     extra: serde_json::Value,
 ) -> Result<()> {
-    super::trust::approve_shard(workspace.root(), &outcome.shard)?;
+    record_install(workspace, activity, outcome, approval, extra)?;
     let manifest = &outcome.shard.manifest;
-    let mut detail = json!({
-        "version": manifest.version.to_string(),
-        "source": outcome.shard.lock.as_ref().map(|l| l.source.to_string()),
-        "approval": approval,
-        "permissions": manifest.capability_report(),
-        "runtime": outcome.shard.runtime,
-        "secrets": outcome.shard.secrets,
-    });
-    if let (Some(detail), serde_json::Value::Object(extra)) = (detail.as_object_mut(), extra) {
-        detail.extend(extra);
-    }
-    activity.record("installed", &manifest.name, detail);
     let how = match outcome.method {
         InstallMethod::Release => "verified release",
         InstallMethod::Build => "built from source",
@@ -443,6 +445,32 @@ pub(super) fn finish_install(
     if !manifest.skills.is_empty() {
         ui::hint("Its skills are available now: `brok skill list`; refresh your agents with `brok skill export`.");
     }
+    Ok(())
+}
+
+/// What an install leaves behind besides the shard: the approval of the user's trust file and the activity log. It
+/// prints nothing.
+pub(super) fn record_install(
+    workspace: &brok_core::Workspace,
+    activity: &ActivityLog,
+    outcome: &brok_shard::InstallOutcome,
+    approval: &str,
+    extra: serde_json::Value,
+) -> Result<()> {
+    super::trust::approve_shard(workspace.root(), &outcome.shard)?;
+    let manifest = &outcome.shard.manifest;
+    let mut detail = json!({
+        "version": manifest.version.to_string(),
+        "source": outcome.shard.lock.as_ref().map(|l| l.source.to_string()),
+        "approval": approval,
+        "permissions": manifest.capability_report(),
+        "runtime": outcome.shard.runtime,
+        "secrets": outcome.shard.secrets,
+    });
+    if let (Some(detail), serde_json::Value::Object(extra)) = (detail.as_object_mut(), extra) {
+        detail.extend(extra);
+    }
+    activity.record("installed", &manifest.name, detail);
     Ok(())
 }
 

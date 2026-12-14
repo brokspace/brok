@@ -143,6 +143,11 @@ pub fn target(flags: &HubFlags) -> Target {
     resolve_target(&cwd, flags.hub.as_deref(), std::env::var(brok_shard::hub::ENV_URL).ok().as_deref())
 }
 
+/// [`target`] for the workspace at `cwd` (what `-C` selected), not the process's current directory.
+pub fn target_in(cwd: &std::path::Path, flags: &HubFlags) -> Target {
+    resolve_target(cwd, flags.hub.as_deref(), std::env::var(brok_shard::hub::ENV_URL).ok().as_deref())
+}
+
 fn resolve_target(cwd: &std::path::Path, flag: Option<&str>, env: Option<&str>) -> Target {
     if let Some(url) = flag {
         return Target { url: url.to_owned(), source: UrlSource::Flag };
@@ -458,7 +463,7 @@ pub async fn info(name: &str, flags: &HubFlags) -> Result<()> {
     Ok(())
 }
 
-fn options(workspace: &Workspace, flags: &Flags, interactive: bool) -> HubInstallOptions {
+pub(super) fn options(workspace: &Workspace, flags: &Flags, interactive: bool) -> HubInstallOptions {
     HubInstallOptions {
         force: flags.force,
         allow_unverified: flags.allow_unverified,
@@ -534,16 +539,7 @@ async fn install_one(
             )
         })?;
     let record = done.outcome.shard.lock.as_ref().and_then(|l| l.hub.as_ref());
-    let extra = json!({ "hub": record.map(|r| json!({
-        "url": r.url,
-        "package": format!("{}/{}", r.namespace, r.package),
-        "artifact": r.artifact.digest,
-        "tree_hash": r.tree_hash,
-        "decision": r.verdict.decision,
-        "accepted_unverified": r.verdict.accepted_unverified,
-        "sandbox": r.sandbox.status,
-        "pinned": options_pinned,
-    })) });
+    let extra = activity_extra(record, options_pinned);
     super::shard::finish_install(workspace, activity, &done.outcome, approval, extra)?;
     if let Some(record) = record {
         ui::hint(&format!(
@@ -555,6 +551,20 @@ async fn install_one(
         ));
     }
     Ok(())
+}
+
+/// What the activity log records of a Hub install, besides what every install records.
+pub(super) fn activity_extra(record: Option<&HubRecord>, pinned: bool) -> Value {
+    json!({ "hub": record.map(|r| json!({
+        "url": r.url,
+        "package": format!("{}/{}", r.namespace, r.package),
+        "artifact": r.artifact.digest,
+        "tree_hash": r.tree_hash,
+        "decision": r.verdict.decision,
+        "accepted_unverified": r.verdict.accepted_unverified,
+        "sandbox": r.sandbox.status,
+        "pinned": pinned,
+    })) })
 }
 
 /// The Hub records of the installed shards, for `update` and `verify`.

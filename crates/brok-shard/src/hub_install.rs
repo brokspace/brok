@@ -23,6 +23,9 @@ use brok_sdk::ShardManifest;
 use sha2::{Digest, Sha256};
 
 use crate::archive::{ArchiveLimits, extract_archive, package_root};
+use crate::consent::{
+    DigestsConsent, EvidenceConsent, HubConsent, PublisherConsent, RefusalCode, VerdictConsent, ensure_or, refusal,
+};
 use crate::hub::{self, Coordinate, Gate, Hub, InstallInfo};
 use crate::hub_policy::{
     self, AnalysisVerdict, Decision, HubRuleset, PackageModeration, PolicyInput, VersionModeration,
@@ -58,6 +61,10 @@ pub struct HubInstallOptions {
     /// `--expect-digest`: install only if the Hub's version digest is this one (`sha256:` and 64 lower case hex
     /// digits), at the first lookup and again at the second. The coordinate must name a version.
     pub expect_digest: Option<String>,
+    /// Do not refuse a `warn` verdict or a widening of the permissions up front: the consent step is asked for them
+    /// (`Consent::decide` with `ConsentRequest::needs`) and the answer carries the choice. `allow_unverified` and
+    /// `allow_widening` are not read then. `deny`, moderation and every other refusal stay before the consent.
+    pub ask_approvals: bool,
 }
 
 impl Default for HubInstallOptions {
@@ -72,6 +79,7 @@ impl Default for HubInstallOptions {
             attest: crate::attestation::AttestOptions::default(),
             allow_unverified_publishers: Vec::new(),
             expect_digest: None,
+            ask_approvals: false,
         }
     }
 }
@@ -211,7 +219,7 @@ pub async fn install_from_hub(
     check_answer(&info, coordinate)?;
     // Refused here, before anything is downloaded.
     check_pin(&options, &info, PinStage::FirstLookup)?;
-    let first = hub::gate(&info, options.allow_unverified)?;
+    let first = hub::gate(&info, options.allow_unverified || options.ask_approvals)?;
     let source = hub::pick_source(&info.sources, &hub::platform_names())?.clone();
     // Also before anything is downloaded: whose package it is, when it comes from a third party registry.
     hub::gate_publisher(&info, &source, &options.allow_unverified_publishers)?;
@@ -221,16 +229,21 @@ pub async fn install_from_hub(
     std::fs::create_dir_all(&staging.0).with_context(|| format!("creating {}", staging.0.display()))?;
     let archive = staging.0.join("artifact");
     log(&format!("downloading {} ({})", source.reference, source.provider));
-    hub.download(&source.reference, &source.digest, options.limits.max_compressed, &archive).await?;
+    hub.download(&source.reference, &source.digest, options.limits.max_compressed, &archive)
+        .await
+        .map_err(download_refusal)?;
     // Computed from the file that was written, not from what the transport said.
     let actual = format!("sha256:{}", hex::encode(Sha256::digest(std::fs::read(&archive)?)));
-    ensure!(actual == format!("sha256:{expected}"), "the artifact does not match its digest");
+    ensure_or(actual == format!("sha256:{expected}"), RefusalCode::ArtifactRejected, || {
+        "the artifact does not match its digest".to_owned()
+    })?;
 
     let extracted = staging.0.join("extracted");
-    extract_archive(&archive, &extracted, &options.limits)?;
-    let root = package_root(&extracted)?;
+    let root = extract_archive(&archive, &extracted, &options.limits)
+        .and_then(|_| package_root(&extracted))
+        .map_err(|e| refusal(RefusalCode::ArtifactRejected, format!("{e:#}")))?;
     let tree_hash = treehash::hash_dir(&root, &Limits::default())
-        .map_err(|e| anyhow::anyhow!("the artifact cannot be hashed: {e}"))?
+        .map_err(|e| refusal(RefusalCode::ArtifactRejected, format!("the artifact cannot be hashed: {e}")))?
         .to_string();
 
     // The Hub once more, with the digest that was computed: a version that was changed after publication is refused,
@@ -239,17 +252,20 @@ pub async fn install_from_hub(
     let last = hub.install_info(&pinned, Some(&actual)).await?;
     check_answer(&last, &pinned)?;
     check_pin(&options, &last, PinStage::SecondLookup)?;
-    ensure!(
-        last.digest == info.digest && last.sources.contains(&source),
-        "the Hub's description of {coordinate} changed while it was being installed: nothing was installed"
-    );
-    let gated = hub::gate(&last, options.allow_unverified)?;
+    ensure_or(last.digest == info.digest && last.sources.contains(&source), RefusalCode::ArtifactRejected, || {
+        format!("the Hub's description of {coordinate} changed while it was being installed: nothing was installed")
+    })?;
+    let gated = hub::gate(&last, options.allow_unverified || options.ask_approvals)?;
     let publisher_gate = hub::gate_publisher(&last, &source, &options.allow_unverified_publishers)?;
-    let mut accepted = matches!(gated, Gate::AcceptedUnverified(_)) || matches!(first, Gate::AcceptedUnverified(_));
+    // With the approvals asked at the consent, nothing is accepted until the answer says so.
+    let mut accepted = !options.ask_approvals
+        && (matches!(gated, Gate::AcceptedUnverified(_)) || matches!(first, Gate::AcceptedUnverified(_)));
 
     // The signature and provenance, verified here when asked for; then the Hub's verdict reproduced from the public
     // ruleset. The stricter of the two wins: a local `deny` the Hub did not give refuses the install.
-    let attested = crate::attestation::check(&options.attest, &last, &source, &actual, &tree_hash).await?;
+    let attested = crate::attestation::check(&options.attest, &last, &source, &actual, &tree_hash)
+        .await
+        .map_err(|e| refusal(RefusalCode::ArtifactRejected, format!("{e:#}")))?;
     let local = local_verdict(&last, attested.as_ref());
     let mut local_record = None;
     let mut local_lines = Vec::new();
@@ -264,21 +280,26 @@ pub async fn install_from_hub(
             });
             let codes = || verdict.reasons.iter().map(|r| r.code.as_str()).collect::<Vec<_>>().join(", ");
             match (verdict.decision, hub_decision) {
-                (Decision::Deny, "allow" | "warn") => bail!(
-                    "the Hub says `{hub_decision}` but the public ruleset {} {} applied to the same evidence says `deny` ({}): \
-                     refused, nothing was installed",
-                    verdict.ruleset.id,
-                    verdict.ruleset.version,
-                    codes()
-                ),
-                (Decision::Warn, "allow") if !options.allow_unverified => bail!(
+                (Decision::Deny, "allow" | "warn") => {
+                    return Err(refusal(
+                        RefusalCode::Deny,
+                        format!(
+                            "the Hub says `{hub_decision}` but the public ruleset {} {} applied to the same evidence \
+                             says `deny` ({}): refused, nothing was installed",
+                            verdict.ruleset.id,
+                            verdict.ruleset.version,
+                            codes()
+                        ),
+                    ));
+                }
+                (Decision::Warn, "allow") if !options.allow_unverified && !options.ask_approvals => bail!(
                     "the Hub says `allow` but the public ruleset {} {} applied to the same evidence says `warn` ({}): \
                      install with --allow-unverified to accept that, nothing was installed",
                     verdict.ruleset.id,
                     verdict.ruleset.version,
                     codes()
                 ),
-                (Decision::Warn, "allow") => accepted = true,
+                (Decision::Warn, "allow") => accepted = !options.ask_approvals,
                 _ => {}
             }
             if !same {
@@ -320,7 +341,8 @@ pub async fn install_from_hub(
             format!("; the artifact comes from {}", source.provider)
         }
     ));
-    if first_in_workspace(registry, &last.namespace)? {
+    let first_in_workspace = first_in_workspace(registry, &last.namespace)?;
+    if first_in_workspace {
         report.push(format!(
             "                 first package of {} installed from the Hub in this workspace",
             last.namespace
@@ -334,10 +356,13 @@ pub async fn install_from_hub(
         )),
     }
     if let Gate::AcceptedUnverified(reasons) = &gated {
-        report.push(
+        report.push(if options.ask_approvals {
+            "warning: this package is NOT verified by the Hub's policy; installing it needs your separate approval"
+                .into()
+        } else {
             "warning: this package is NOT verified by the Hub's policy; you accepted that with --allow-unverified"
-                .into(),
-        );
+                .into()
+        });
         report.extend(reasons.iter().map(|r| format!("warning:   {} ({})", r.message, r.code)));
     }
     if let Some(attested) = &attested {
@@ -346,6 +371,35 @@ pub async fn install_from_hub(
     report.extend(local_lines);
     report.push("note: a verdict says which published rules the evidence meets, not that the package is safe".into());
 
+    let consent_facts = HubConsent {
+        url: hub.base_url(),
+        package: format!("{}/{}", last.namespace, last.name),
+        version: last.version.clone(),
+        publisher: PublisherConsent {
+            namespace: last.namespace.clone(),
+            verified: last.publisher.verified,
+            trusted: last.publisher.trusted,
+            official: last.official,
+            first_in_workspace,
+        },
+        pinned: options.expect_digest.is_some(),
+        digests: DigestsConsent { version: last.digest.clone(), artifact: actual.clone(), tree: tree_hash.clone() },
+        verdict: VerdictConsent {
+            // `deny` was refused above: what is left is `allow` or `warn`, and `warn` is the stricter.
+            decision: if last.policy.decision == "warn" || local.as_ref().is_some_and(|v| v.decision == Decision::Warn)
+            {
+                "warn".to_owned()
+            } else {
+                last.policy.decision.clone()
+            },
+            hub_decision: last.policy.decision.clone(),
+            local_decision: local.as_ref().map(|v| v.decision.as_str().to_owned()),
+            tier: last.policy.tier.clone(),
+            ruleset: Some(format!("{} {}", last.policy.ruleset.id, last.policy.ruleset.version)),
+            reasons: last.policy.reasons.iter().map(|r| (r.code.clone(), r.message.clone())).collect(),
+        },
+        evidence: evidence_consent(&last, attested.as_ref()),
+    };
     let previous = registry.get(&last.name)?.and_then(|shard| shard.lock?.hub.map(|h| h.declared_permissions));
     let record = HubRecord {
         url: hub.base_url(),
@@ -386,6 +440,8 @@ pub async fn install_from_hub(
         report,
         previous_declared: previous,
         allow_widening: options.allow_widening,
+        ask_approvals: options.ask_approvals,
+        consent: consent_facts,
         allow_build: options.allow_build,
         sandbox: options.sandbox,
         record,
@@ -399,6 +455,52 @@ pub async fn install_from_hub(
         install_from(registry, &staging, folder, InstallOptions { force: options.force }, consent, log, Some(context))
             .await?;
     Ok(HubOutcome { outcome, info: last })
+}
+
+/// A failed download is the Hub's server not answering, or an artifact that is too big or does not match.
+fn download_refusal(error: anyhow::Error) -> anyhow::Error {
+    let unreachable = error.chain().any(|cause| {
+        cause
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(|e| e.is_connect() || e.is_timeout() || e.is_request() || e.is_body() || e.is_decode())
+    });
+    let code = if unreachable { RefusalCode::HubUnreachable } else { RefusalCode::ArtifactRejected };
+    refusal(code, format!("{error:#}"))
+}
+
+/// The evidence the consent step shows. A signature or provenance is `verified` only when brok verified it here.
+fn evidence_consent(info: &InstallInfo, attested: Option<&crate::attestation::Checked>) -> Vec<EvidenceConsent> {
+    let e = &info.evidence;
+    let checker = match e.verdict.as_deref() {
+        Some("passed") => ("passed", true),
+        Some("failed" | "error") => ("failed", true),
+        _ => ("missing", false),
+    };
+    let signature = match attested {
+        Some(a) if a.signature_verified => ("verified", a.record.signer.clone()),
+        Some(a) if a.record.status == "failed" => ("failed", a.record.reason.clone()),
+        _ => ("not_verified", None),
+    };
+    let provenance = match attested {
+        Some(a) if a.provenance_verified => ("verified", a.record.commit.clone()),
+        Some(a) if a.record.status == "failed" => ("failed", a.record.reason.clone()),
+        _ => ("not_verified", None),
+    };
+    vec![
+        EvidenceConsent {
+            kind: "checker",
+            status: checker.0,
+            detail: checker.1.then(|| {
+                format!(
+                    "checker {} (ruleset {}), as the Hub reported it",
+                    e.checker_version.as_deref().unwrap_or("?"),
+                    e.ruleset_version.as_deref().unwrap_or("?")
+                )
+            }),
+        },
+        EvidenceConsent { kind: "signature", status: signature.0, detail: signature.1 },
+        EvidenceConsent { kind: "provenance", status: provenance.0, detail: provenance.1 },
+    ]
 }
 
 /// What the Hub's evidence says about the checker, as the Hub's word (not `verified`).

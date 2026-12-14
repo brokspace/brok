@@ -18,6 +18,7 @@ use futures::StreamExt;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
+use crate::consent::{ConsentDecision, ConsentRequest, HubConsent, Need, RefusalCode, ensure_or, refusal};
 use crate::launch::{capability_report, entrypoint_path, with_exe_suffix};
 use crate::manifest::Declared;
 use crate::registry::{InstalledShard, LockEntry, Registry, ShardSource};
@@ -59,6 +60,13 @@ pub struct InstallOptions {
 pub trait Consent {
     /// Returns `true` to proceed. `report` lists capabilities and actions.
     fn approve(&self, manifest: &ShardManifest, report: &[String]) -> bool;
+
+    /// The structured form of the same question: what the editor protocol shows (ADR 0041) and what it may answer.
+    /// The default asks [`Consent::approve`] and grants nothing else, which is what a terminal prompt and `--yes` do.
+    /// A consent step that is given [`ConsentRequest::needs`] must answer them here.
+    fn decide(&self, request: &ConsentRequest<'_>) -> ConsentDecision {
+        ConsentDecision { approve: self.approve(request.manifest, request.report), ..ConsentDecision::default() }
+    }
 }
 
 /// Approves everything (`--yes`).
@@ -158,6 +166,11 @@ pub(crate) struct HubContext {
     pub(crate) previous_declared: Option<Vec<String>>,
     /// The new version may ask for more than the one that was approved.
     pub(crate) allow_widening: bool,
+    /// A `warn` verdict and a widening are not refused up front: the consent step is asked for them
+    /// ([`ConsentRequest::needs`]).
+    pub(crate) ask_approvals: bool,
+    /// What the consent step is told about the package.
+    pub(crate) consent: HubConsent,
     /// A `build` command of the manifest may run.
     pub(crate) allow_build: bool,
     /// The sandbox mode, for the record.
@@ -202,12 +215,13 @@ pub(crate) async fn install_from(
         && existing.manifest.version >= manifest.version
         && !options.force
     {
-        bail!(
-            "{} {} is already installed (found {}); use --force to reinstall",
-            manifest.name,
-            existing.manifest.version,
-            manifest.version
-        );
+        return Err(refusal(
+            RefusalCode::AlreadyInstalled,
+            format!(
+                "{} {} is already installed (found {}); use --force to reinstall",
+                manifest.name, existing.manifest.version, manifest.version
+            ),
+        ));
     }
 
     if let (Some(hub), Some(existing)) = (&hub, &existing) {
@@ -216,12 +230,13 @@ pub(crate) async fn install_from(
             .lock
             .as_ref()
             .is_some_and(|lock| matches!(&lock.source, ShardSource::Hub { package, .. } if *package == wanted));
-        ensure!(
-            same || options.force,
-            "{} is already installed from {}: installing the Hub package over it needs --force",
-            manifest.name,
-            existing.lock.as_ref().map_or_else(|| "an unknown source".to_owned(), |lock| lock.source.to_string())
-        );
+        ensure_or(same || options.force, RefusalCode::OtherSource, || {
+            format!(
+                "{} is already installed from {}: installing the Hub package over it needs --force",
+                manifest.name,
+                existing.lock.as_ref().map_or_else(|| "an unknown source".to_owned(), |lock| lock.source.to_string())
+            )
+        })?;
     }
 
     for dir in &manifest.skills {
@@ -229,12 +244,13 @@ pub(crate) async fn install_from(
     }
     let plan = plan(&manifest, &runtime, &src);
     if let (Some(hub), Plan::Build(command)) = (&hub, &plan) {
-        ensure!(
-            hub.allow_build,
-            "this package ships no program for this platform and asks brok to build it with `{}`. brok does not run \
-             the build commands of Hub packages unless you pass --allow-build",
-            command.join(" ")
-        );
+        ensure_or(hub.allow_build, RefusalCode::BuildNeeded, || {
+            format!(
+                "this package ships no program for this platform and asks brok to build it with `{}`. brok does not \
+                 run the build commands of Hub packages unless you pass --allow-build",
+                command.join(" ")
+            )
+        })?;
     }
     match &plan {
         Plan::Prebuilt(path) => {
@@ -247,13 +263,15 @@ pub(crate) async fn install_from(
         _ => {}
     }
     let mut report = capability_report(&manifest, &runtime);
+    let mut widened = Vec::new();
+    let mut needs = Vec::new();
     if let Some(hub) = &hub {
-        let widened = hub
+        widened = hub
             .previous_declared
             .as_deref()
             .map(|old| crate::hub::permissions_widened(old, &manifest.capability_report()))
             .unwrap_or_default();
-        if !widened.is_empty() {
+        if !widened.is_empty() && !hub.ask_approvals {
             ensure!(
                 hub.allow_widening,
                 "{} {} asks for more than the version you approved ({}). Nothing was changed. Run the update in a \
@@ -262,6 +280,14 @@ pub(crate) async fn install_from(
                 manifest.version,
                 widened.join("; ")
             );
+        }
+        if hub.ask_approvals {
+            if hub.consent.verdict.decision == "warn" {
+                needs.push(Need::AllowUnverified);
+            }
+            if !widened.is_empty() {
+                needs.push(Need::AcceptPermissionChanges);
+            }
         }
         let mut lines = hub.report.clone();
         if !widened.is_empty() {
@@ -284,8 +310,30 @@ pub(crate) async fn install_from(
         Plan::SkillsOnly => format!("will copy:       skills from {}", src.display()),
         Plan::Missing => "no executable available for this platform".to_owned(),
     });
-    if !consent.approve(&manifest, &report) {
-        bail!("installation cancelled");
+    let request = ConsentRequest {
+        manifest: &manifest,
+        report: &report,
+        provenance: &provenance,
+        hub: hub.as_ref().map(|h| &h.consent),
+        installed: existing.as_ref().map(|e| &e.manifest.version),
+        widened: &widened,
+        needs: &needs,
+    };
+    let decision = consent.decide(&request);
+    if !decision.approve {
+        return Err(refusal(RefusalCode::Declined, "installation cancelled"));
+    }
+    if let Some(missing) = needs.iter().find(|need| !decision.grants(**need)) {
+        return Err(refusal(
+            RefusalCode::Declined,
+            format!("installation cancelled: the approval `{}` was not given", missing.as_str()),
+        ));
+    }
+    if let Some(hub) = hub.as_mut()
+        && needs.contains(&Need::AllowUnverified)
+    {
+        // The same record as `--allow-unverified`.
+        hub.record.verdict.accepted_unverified = true;
     }
 
     let prepared = staging.0.join("install");

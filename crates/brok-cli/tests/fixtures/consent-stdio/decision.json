@@ -1,0 +1,7 @@
+{
+  "acceptPermissionChanges": true,
+  "allowUnverified": true,
+  "approve": true,
+  "event": "decision",
+  "id": "<id>"
+}

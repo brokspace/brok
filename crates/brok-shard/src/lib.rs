@@ -20,6 +20,7 @@ pub mod archive;
 pub mod attest;
 pub mod attestation;
 pub mod confine;
+pub mod consent;
 pub mod hub;
 pub mod hub_install;
 pub mod hub_policy;
