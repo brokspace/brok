@@ -8,7 +8,9 @@ use brok_core::WorkspacePaths;
 use brok_core::resources::ShardSandbox;
 use brok_sdk::ShardManifest;
 use brok_shard::hub::{Coordinate, ENV_TOKEN, Hub};
-use brok_shard::hub_install::{HubInstallOptions, install_from_hub, newer_version, verify_installed};
+use brok_shard::hub_install::{
+    DigestMismatch, HubInstallOptions, PinStage, install_from_hub, newer_version, verify_installed,
+};
 use brok_shard::{AutoApprove, Consent, Registry, ShardSource};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -155,6 +157,9 @@ struct Version {
     provider: &'static str,
     /// What the Hub says about the publisher: `(verified, trusted)`; `None` leaves the field out.
     publisher: Option<(bool, bool)>,
+    /// The version digest the Hub lists once the caller holds the artifact (`observedDigest` given), to test a change
+    /// between the two lookups.
+    second_lookup: Option<String>,
 }
 
 impl Version {
@@ -170,6 +175,7 @@ impl Version {
             official: false,
             provider: "github_releases",
             publisher: None,
+            second_lookup: None,
         }
     }
 }
@@ -194,8 +200,12 @@ async fn hub(versions: Vec<Version>) -> Mock {
             return (404, json!({"error": {"code": "not_found", "message": "no such version", "requestId": "r2"}}).to_string().into_bytes());
         };
         let listed = v.listed.clone().unwrap_or_else(|| digest(&v.artifact));
+        let version_digest = match (&v.second_lookup, request.target.contains("observedDigest=")) {
+            (Some(moved), true) => moved.clone(),
+            _ => listed.clone(),
+        };
         let body = json!({
-            "namespace": "acme", "name": "demo-shard", "version": v.number, "digest": listed,
+            "namespace": "acme", "name": "demo-shard", "version": v.number, "digest": version_digest,
             "commitSha": "0123456789abcdef0123456789abcdef01234567", "official": v.official, "packageModeration": v.package_moderation, "versionModeration": v.version_moderation,
             "sources": [{
                 "provider": v.provider, "externalId": "acme/demo-shard",
@@ -1055,4 +1065,75 @@ async fn whoami_and_the_versions_the_hub_reports_are_read_with_the_token() {
     assert_eq!(anonymous.contract_version().await.unwrap().as_deref(), Some("1.2.3"));
     assert_eq!(anonymous.server_version().await.unwrap().as_deref(), Some("0.4.0"));
     assert_eq!(anonymous.site_url(), mock.url);
+}
+
+#[tokio::test]
+async fn a_pinned_digest_installs_only_that_version_and_is_said_in_the_report() {
+    let artifact = package("demo-shard", "1.0.0", json!({}));
+    let pin = digest(&artifact);
+    let mock = hub(vec![Version::new("1.0.0", artifact)]).await;
+    let (_ws, registry) = workspace();
+    let consent = Record(Mutex::default(), true);
+    let options = HubInstallOptions { expect_digest: Some(pin.clone()), ..Default::default() };
+    install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard@1.0.0"), options, &consent, QUIET)
+        .await
+        .unwrap();
+    let report = consent.0.lock().unwrap().join("\n");
+    assert!(report.contains("pinned:") && report.contains("the Hub lists the digest you gave"), "{report}");
+    assert!(report.contains(&pin), "{report}");
+    assert!(registry.get("demo-shard").unwrap().is_some());
+
+    // Without a pin, the line is not there.
+    let (_ws2, registry2) = workspace();
+    let consent = Record(Mutex::default(), true);
+    install_from_hub(
+        &registry2,
+        &client(&mock),
+        &coordinate("acme/demo-shard@1.0.0"),
+        Default::default(),
+        &consent,
+        QUIET,
+    )
+    .await
+    .unwrap();
+    assert!(!consent.0.lock().unwrap().join("\n").contains("pinned:"));
+}
+
+#[tokio::test]
+async fn another_digest_than_the_pinned_one_is_refused_before_anything_is_downloaded() {
+    let mock = hub(vec![Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})))]).await;
+    let (_ws, registry) = workspace();
+    let wrong = digest(b"what the page showed");
+    let options = HubInstallOptions { expect_digest: Some(wrong.clone()), ..Default::default() };
+    let err =
+        install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard@1.0.0"), options, &AutoApprove, QUIET)
+            .await
+            .unwrap_err();
+    let mismatch = err.downcast_ref::<DigestMismatch>().expect("a typed error");
+    assert_eq!((mismatch.expected.as_str(), mismatch.stage), (wrong.as_str(), PinStage::FirstLookup));
+    let text = format!("{err:#}");
+    assert!(text.contains(&wrong) && text.contains(&mismatch.listed), "both digests are named: {text}");
+    assert!(mock.requests("/artifact/").is_empty(), "downloaded");
+    assert_eq!(mock.requests("/api/v1/packages/").len(), 1, "one lookup, then stop");
+    assert!(registry.list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_digest_that_changes_between_the_two_lookups_is_refused() {
+    let artifact = package("demo-shard", "1.0.0", json!({}));
+    let pin = digest(&artifact);
+    let mut version = Version::new("1.0.0", artifact);
+    version.second_lookup = Some(digest(b"swapped after the first answer"));
+    let mock = hub(vec![version]).await;
+    let (ws, registry) = workspace();
+    let options = HubInstallOptions { expect_digest: Some(pin), ..Default::default() };
+    let err =
+        install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard@1.0.0"), options, &AutoApprove, QUIET)
+            .await
+            .unwrap_err();
+    let mismatch = err.downcast_ref::<DigestMismatch>().expect("a typed error");
+    assert_eq!(mismatch.stage, PinStage::SecondLookup);
+    assert!(format!("{err:#}").contains("changed while"), "{err:#}");
+    assert!(registry.list().unwrap().is_empty());
+    assert!(!WorkspacePaths::new(ws.path()).shards.join("shards.lock").exists(), "nothing recorded");
 }

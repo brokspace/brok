@@ -365,3 +365,80 @@ fn versions_lists_every_version_and_hub_commands_are_aliases_of_shard() {
     let status = brok(dir.path()).args(["hub", "status", "--hub", &hub.url]).output().unwrap();
     assert!(text(&status).0.contains("Hub:"), "{:?}", text(&status));
 }
+
+#[test]
+fn expect_digest_pins_the_version_in_a_terminal_too() {
+    let hub = hub("allow", "active");
+    let digest = format!("sha256:{}", hex::encode(Sha256::digest(artifact())));
+    let dir = workspace();
+
+    // Another digest: refused before the download, exit 1, both digests named.
+    let wrong = format!("sha256:{}", "0".repeat(64));
+    let out = brok(dir.path())
+        .args(["shard", "install", "acme/demo-shard@1.0.0", "--yes", "--expect-digest", &wrong, "--hub", &hub.url])
+        .output()
+        .unwrap();
+    let (_, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains(&wrong) && stderr.contains(&digest), "{stderr}");
+    assert!(hub.requests.lock().unwrap().iter().all(|r| r != "/artifact"), "downloaded");
+    assert!(text(&brok(dir.path()).args(["shard", "list"]).output().unwrap()).0.contains("No shards installed"));
+
+    // The right one installs and says so; `hub add` takes it too.
+    let out = brok(dir.path())
+        .args(["hub", "add", "acme/demo-shard@1.0.0", "--yes", "--expect-digest", &digest, "--hub", &hub.url])
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("Installed demo-shard 1.0.0"), "{stdout}");
+}
+
+#[test]
+fn a_pinned_install_is_recorded_as_pinned_in_the_activity_log() {
+    let hub = hub("allow", "active");
+    let digest = format!("sha256:{}", hex::encode(Sha256::digest(artifact())));
+    let dir = workspace();
+    let out = brok(dir.path()).args(["config", "set", "debug.shard_log", "true"]).output().unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    let out = brok(dir.path())
+        .args(["shard", "install", "acme/demo-shard@1.0.0", "--yes", "--expect-digest", &digest, "--hub", &hub.url])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    // The machine-local state of the workspace: under the Brokspace home the tests share (or the one `brok()` set).
+    let home = std::env::var_os("BROKSPACE_HOME").map_or_else(|| dir.path().join(".home"), Into::into);
+    let id = std::fs::read_to_string(dir.path().join(".brokspace/id")).unwrap();
+    let log = home.join("workspaces").join(id.trim()).join("audit/shards.jsonl");
+    let line = std::fs::read_to_string(log).unwrap();
+    let event: Value = serde_json::from_str(line.lines().next().unwrap()).unwrap();
+    assert_eq!((event["event"].as_str(), event["hub"]["pinned"].as_bool()), (Some("installed"), Some(true)), "{event}");
+}
+
+#[test]
+fn expect_digest_misuse_is_a_usage_error_with_exit_code_2() {
+    let hub = hub("allow", "active");
+    let dir = workspace();
+    std::fs::create_dir_all(dir.path().join("local")).unwrap();
+    let good = format!("sha256:{}", "a".repeat(64));
+    let upper = format!("sha256:{}", "A".repeat(64));
+    let short = format!("sha256:{}", "a".repeat(63));
+    let wrong_prefix = format!("sha512:{}", "a".repeat(64));
+    for args in [
+        vec!["acme/demo-shard", good.as_str()],
+        vec!["acme/demo-shard@latest", good.as_str()],
+        vec!["./local", good.as_str()],
+        vec!["https://github.com/acme/demo-shard", good.as_str()],
+        vec!["acme/demo-shard@1.0.0", upper.as_str()],
+        vec!["acme/demo-shard@1.0.0", short.as_str()],
+        vec!["acme/demo-shard@1.0.0", wrong_prefix.as_str()],
+    ] {
+        let out = brok(dir.path())
+            .args(["shard", "install", args[0], "--yes", "--expect-digest", args[1], "--hub", &hub.url])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {:?}", text(&out));
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+    assert!(hub.requests.lock().unwrap().is_empty(), "no request for a usage error");
+}

@@ -56,6 +56,19 @@ use anyhow::Result;
 use brok_core::Workspace;
 use brok_index::Embedder;
 
+/// A mistake in the command line that clap cannot see: exits with 2, like the ones it can, and prints no output on
+/// stdout.
+#[derive(Debug)]
+pub struct UsageError(pub String);
+
+impl std::fmt::Display for UsageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UsageError {}
+
 /// Opens the workspace containing `cwd`.
 pub fn workspace(cwd: &Path) -> Result<Workspace> {
     Ok(Workspace::discover(cwd)?)
