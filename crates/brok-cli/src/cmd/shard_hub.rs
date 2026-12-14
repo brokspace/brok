@@ -74,6 +74,8 @@ pub struct Flags {
     pub yes: bool,
     pub force: bool,
     pub allow_unverified: bool,
+    /// `--allow-quarantined` (install only, ADR 0042).
+    pub allow_quarantined: bool,
     pub allow_build: bool,
     pub accept_permission_changes: bool,
 }
@@ -450,10 +452,26 @@ pub async fn info(name: &str, flags: &HubFlags) -> Result<()> {
                 );
             }
             println!();
-            ui::hint(&format!(
-                "install: brok shard install {}/{}@{}",
-                install.namespace, install.name, install.version
-            ));
+            if brok_shard::hub::is_quarantined(&install) {
+                println!(
+                    "{}",
+                    style("QUARANTINED: the Hub's moderators are reviewing this and have not found it safe.")
+                        .yellow()
+                        .bold()
+                );
+                ui::hint(&format!(
+                    "refused by default. If you accept the risk: brok shard install {}/{}@{} --allow-quarantined (it asks you to confirm; see {})",
+                    install.namespace,
+                    install.name,
+                    install.version,
+                    brok_shard::hub::QUARANTINE_DOCS
+                ));
+            } else {
+                ui::hint(&format!(
+                    "install: brok shard install {}/{}@{}",
+                    install.namespace, install.name, install.version
+                ));
+            }
             ui::hint(
                 "The permissions are shown, from the downloaded files, when you install. A verdict says which published rules the evidence meets; it is not a claim that the package is safe.",
             );
@@ -469,6 +487,9 @@ pub(super) fn options(workspace: &Workspace, flags: &Flags, interactive: bool) -
         allow_unverified: flags.allow_unverified,
         allow_unverified_publishers: workspace.config().hub.allow_unverified_publishers.clone(),
         allow_build: flags.allow_build,
+        allow_quarantined: flags.allow_quarantined,
+        // `--yes --allow-quarantined`: no terminal question, and the report says so.
+        acknowledge_by_flags: flags.allow_quarantined && flags.yes,
         expect_digest: flags.expect_digest.clone(),
         // A person at the prompt reads the change; `--yes` does not approve it.
         allow_widening: flags.accept_permission_changes || (!flags.yes && interactive),
@@ -562,6 +583,7 @@ pub(super) fn activity_extra(record: Option<&HubRecord>, pinned: bool) -> Value 
         "tree_hash": r.tree_hash,
         "decision": r.verdict.decision,
         "accepted_unverified": r.verdict.accepted_unverified,
+        "quarantined_acknowledged": r.verdict.quarantined_acknowledged,
         "sandbox": r.sandbox.status,
         "pinned": pinned,
     })) })
@@ -738,6 +760,12 @@ pub fn print_record(hub: &HubRecord) {
         ui::printable(&hub.verdict.ruleset_version),
         if hub.verdict.accepted_unverified { ", installed with --allow-unverified" } else { "" }
     );
+    if let Some(at) = &hub.verdict.quarantined_acknowledged {
+        println!(
+            "         installed while quarantined on the Hub (under review, not found safe); acknowledged at {} with --allow-quarantined",
+            ui::printable(at)
+        );
+    }
     match &hub.attestation {
         Some(a) if a.status == "verified" => println!(
             "signed:  verified when installed: {} (commit {}){}",

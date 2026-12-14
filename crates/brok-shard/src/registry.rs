@@ -139,6 +139,10 @@ pub struct VerdictRecord {
     /// Whether the user installed it although the verdict was `warn`.
     #[serde(default)]
     pub accepted_unverified: bool,
+    /// When the person acknowledged that the Hub listed the package or version as quarantined (RFC 3339, UTC): the
+    /// install was made with `--allow-quarantined` (ADR 0042). `decision` and `reasons` stay what the Hub said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quarantined_acknowledged: Option<String>,
 }
 
 /// What was checked about the signature and provenance of the artifact, locally (ADR 0034). `status` is `verified`

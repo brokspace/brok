@@ -306,6 +306,8 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         yes: false,
         force: false,
         allow_unverified: false,
+        // Never from an editor: the flag is a usage error with `--consent-stdio` (ADR 0042).
+        allow_quarantined: false,
         allow_build: false,
         accept_permission_changes: false,
     };

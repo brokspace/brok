@@ -112,7 +112,9 @@ fn hub(decision: &'static str, version_moderation: &'static str) -> Hub {
                         "sources": [{ "provider": "github_releases", "externalId": "acme/demo-shard", "ref": format!("{base}/artifact"), "digest": digest }],
                         "evidence": { "verdict": "passed", "analyzedDigest": digest, "policyPassed": true, "checkerVersion": "0.1.0", "rulesetVersion": "1.0.0", "signatureVerified": false, "provenanceVerified": false },
                         "policy": { "ruleset": { "id": "hub-policy", "version": "1.0.0" }, "decision": decision, "tier": "community",
-                            "reasons": if decision == "allow" { json!([]) } else { json!([{ "code": "no_analysis", "severity": "warn", "message": "No analysis." }]) } },
+                            "reasons": if decision == "allow" { json!([]) }
+                                else if decision == "deny" && version_moderation == "quarantined" { json!([{ "code": "quarantined", "severity": "deny", "message": "Quarantined pending review." }]) }
+                                else { json!([{ "code": "no_analysis", "severity": "warn", "message": "No analysis." }]) } },
                         "installCommand": "brok shard install acme/demo-shard"
                     });
                     (200, info.to_string().into_bytes())
@@ -238,6 +240,93 @@ fn a_package_the_hub_denies_or_a_blocked_version_is_refused_with_every_flag() {
         let listed = text(&brok(dir.path()).args(["shard", "list"]).output().unwrap()).0;
         assert!(listed.contains("No shards installed"), "{listed}");
     }
+}
+
+#[test]
+fn a_quarantined_version_needs_the_flag_and_it_opens_nothing_else() {
+    // The Hub's real answer for a quarantined version: `deny`, for that one reason.
+    let hub = hub("deny", "quarantined");
+    let dir = workspace();
+    let downloaded = || hub.requests.lock().unwrap().iter().any(|r| r == "/artifact");
+
+    // Without the flag, even with every other: refused before any download, with what to do and where to read.
+    let out = brok(dir.path())
+        .args(["shard", "install", "acme/demo-shard", "--yes", "--allow-unverified", "--force", "--hub", &hub.url])
+        .output()
+        .unwrap();
+    let (_, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    for needle in ["quarantined", "--allow-quarantined", "docs/shards.md#quarantined-packages", "Nothing was installed"]
+    {
+        assert!(stderr.contains(needle), "{needle}: {stderr}");
+    }
+    assert!(!downloaded());
+
+    // The flag without `--yes` needs a terminal, as every install does, and downloads nothing.
+    let out = brok(dir.path())
+        .args(["shard", "install", "acme/demo-shard", "--allow-quarantined", "--hub", &hub.url])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).1.contains("not a terminal"), "{:?}", text(&out));
+    assert!(!downloaded());
+
+    // `info` says it too, and does not offer the plain command.
+    let out = brok(dir.path()).args(["shard", "info", "acme/demo-shard", "--hub", &hub.url]).output().unwrap();
+    let (stdout, _) = text(&out);
+    assert!(stdout.contains("QUARANTINED") && stdout.contains("--allow-quarantined"), "{stdout}");
+    assert!(!stdout.contains("install: brok shard install"), "{stdout}");
+
+    // `--yes` and the flag together: the person wrote both words.
+    let out = brok(dir.path())
+        .args(["shard", "install", "acme/demo-shard", "--yes", "--allow-quarantined", "--hub", &hub.url])
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("Installed demo-shard 1.0.0"), "{stdout}");
+
+    let info = text(&brok(dir.path()).args(["shard", "info", "demo-shard"]).output().unwrap()).0;
+    assert!(info.contains("verdict: deny") && info.contains("acknowledged at 20"), "{info}");
+    assert!(info.contains("--allow-quarantined"), "{info}");
+    let binary = info.lines().find_map(|l| l.strip_prefix("binary:  ")).expect("binary line");
+    let shards = Path::new(binary).parent().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
+    let lock: Value = serde_json::from_slice(&std::fs::read(shards.join("shards.lock")).unwrap()).unwrap();
+    let verdict = &lock["shards"]["demo-shard"]["hub"]["verdict"];
+    assert_eq!(verdict["decision"], "deny");
+    assert_eq!(verdict["reasons"], json!(["quarantined"]));
+    assert!(verdict["quarantined_acknowledged"].as_str().is_some_and(|at| at.ends_with('Z')), "{verdict}");
+
+    // Offline, `verify` notes it; online, it is a problem while the Hub still lists it as quarantined.
+    let out = brok(dir.path()).args(["shard", "verify", "demo-shard"]).output().unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    assert!(text(&out).0.contains("installed while the Hub listed it as quarantined"), "{:?}", text(&out));
+    let out = brok(dir.path()).args(["shard", "verify", "demo-shard", "--online", "--hub", &hub.url]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).0.contains("the Hub lists this version as quarantined"), "{:?}", text(&out));
+}
+
+#[test]
+fn the_quarantine_flag_does_not_open_a_blocked_version_or_another_deny_and_is_only_for_the_hub() {
+    for (decision, moderation) in [("deny", "active"), ("allow", "blocked")] {
+        let hub = hub(decision, moderation);
+        let dir = workspace();
+        let out = brok(dir.path())
+            .args(["shard", "install", "acme/demo-shard", "--yes", "--allow-quarantined", "--allow-unverified"])
+            .args(["--hub", &hub.url])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{decision} {moderation}");
+        assert!(hub.requests.lock().unwrap().iter().all(|r| r != "/artifact"), "{decision} {moderation}");
+    }
+    let dir = workspace();
+    std::fs::create_dir_all(dir.path().join("local")).unwrap();
+    let out = brok(dir.path()).args(["shard", "install", "./local", "--allow-quarantined", "--yes"]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).1.contains("packages of the Shard Hub"), "{:?}", text(&out));
+    // `update` has no such flag.
+    let out = brok(dir.path()).args(["shard", "update", "--allow-quarantined"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", text(&out));
 }
 
 #[test]
