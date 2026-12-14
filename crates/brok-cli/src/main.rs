@@ -226,6 +226,9 @@ fn main() -> ExitCode {
     match runtime.block_on(run(cli)) {
         Ok(code) => code,
         Err(e) => {
+            if e.downcast_ref::<cmd::Reported>().is_some() {
+                return ExitCode::FAILURE;
+            }
             let message = format!("{e:#}");
             metrics::recorder().record_error(command, &message);
             ui::error(&message);

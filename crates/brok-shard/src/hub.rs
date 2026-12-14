@@ -22,6 +22,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use crate::consent::{RefusalCode, refusal};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use futures::StreamExt;
 use reqwest::{Client, Url};
@@ -774,20 +775,23 @@ pub fn gate_publisher(info: &InstallInfo, source: &Source, allowed: &[String]) -
         return Ok(PublisherGate::AllowedByPolicy);
     }
     let word = |on: bool| if on { "yes" } else { "no" };
-    bail!(
-        "{}/{}@{} is refused: its artifact comes from {} and brok accepts packages from a registry other than GitHub \
-         Releases only from publishers the Hub lists as verified and trusted (publisher `{}`: verified {}, trusted {}). \
-         Nothing was installed. If you trust this publisher anyway, add `{}` to `hub.allow_unverified_publishers` in \
-         brok.yml",
-        info.namespace,
-        info.name,
-        info.version,
-        source.provider,
-        info.namespace,
-        word(info.publisher.verified),
-        word(info.publisher.trusted),
-        info.namespace
-    )
+    Err(crate::consent::refusal(
+        crate::consent::RefusalCode::PublisherNotAllowed,
+        format!(
+            "{}/{}@{} is refused: its artifact comes from {} and brok accepts packages from a registry other than \
+             GitHub Releases only from publishers the Hub lists as verified and trusted (publisher `{}`: verified {}, \
+             trusted {}). Nothing was installed. If you trust this publisher anyway, add `{}` to \
+             `hub.allow_unverified_publishers` in brok.yml",
+            info.namespace,
+            info.name,
+            info.version,
+            source.provider,
+            info.namespace,
+            word(info.publisher.verified),
+            word(info.publisher.trusted),
+            info.namespace
+        ),
+    ))
 }
 
 /// What brok does with the Hub's verdict before it asks anything.
@@ -807,10 +811,16 @@ pub fn gate(info: &InstallInfo, allow_unverified: bool) -> Result<Gate> {
         reasons.iter().map(|r| format!("{} ({})", r.message, r.code)).collect::<Vec<_>>().join("; ")
     };
     if info.package_moderation != "active" {
-        bail!("{name} is refused: the package is {} on the Hub", moderation_word(&info.package_moderation));
+        return Err(refusal(
+            RefusalCode::Moderated,
+            format!("{name} is refused: the package is {} on the Hub", moderation_word(&info.package_moderation)),
+        ));
     }
     if info.version_moderation != "active" {
-        bail!("{name} is refused: this version is {} on the Hub", moderation_word(&info.version_moderation));
+        return Err(refusal(
+            RefusalCode::Moderated,
+            format!("{name} is refused: this version is {} on the Hub", moderation_word(&info.version_moderation)),
+        ));
     }
     match info.policy.decision.as_str() {
         "allow" => Ok(Gate::Allowed),
@@ -824,7 +834,10 @@ pub fn gate(info: &InstallInfo, allow_unverified: bool) -> Result<Gate> {
             );
             Ok(Gate::AcceptedUnverified(info.policy.reasons.clone()))
         }
-        "deny" => bail!("{name} is refused by the Hub's install policy: {}", describe(&info.policy.reasons)),
+        "deny" => Err(refusal(
+            RefusalCode::Deny,
+            format!("{name} is refused by the Hub's install policy: {}", describe(&info.policy.reasons)),
+        )),
         other => {
             bail!("{name}: the Hub answered with a policy decision this brok does not know (`{other}`): update brok")
         }

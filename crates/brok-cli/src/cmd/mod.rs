@@ -5,6 +5,7 @@ pub mod bug;
 pub mod bus;
 pub mod chat;
 pub mod config;
+pub mod consent_stdio;
 pub mod decisions;
 pub mod doctor;
 pub mod export;
@@ -68,6 +69,19 @@ impl std::fmt::Display for UsageError {
 }
 
 impl std::error::Error for UsageError {}
+
+/// A failure that was already reported in the command's own way (the `error` event of `--consent-stdio`): exit with 1
+/// and print nothing more.
+#[derive(Debug)]
+pub struct Reported;
+
+impl std::fmt::Display for Reported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("failed")
+    }
+}
+
+impl std::error::Error for Reported {}
 
 /// Opens the workspace containing `cwd`.
 pub fn workspace(cwd: &Path) -> Result<Workspace> {

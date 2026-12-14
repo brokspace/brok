@@ -1,0 +1,75 @@
+{
+  "digests": null,
+  "display": [
+    "<display>"
+  ],
+  "event": "consent",
+  "evidence": [],
+  "hub": null,
+  "id": "<id>",
+  "installed": null,
+  "needs": [],
+  "permissions": [
+    {
+      "items": [],
+      "kind": "read files"
+    },
+    {
+      "items": [],
+      "kind": "write files"
+    },
+    {
+      "items": [
+        "no"
+      ],
+      "kind": "network access"
+    },
+    {
+      "items": [],
+      "kind": "run programs"
+    },
+    {
+      "items": [],
+      "kind": "env variables"
+    },
+    {
+      "items": [],
+      "kind": "subscribes to"
+    },
+    {
+      "items": [],
+      "kind": "publishes to"
+    },
+    {
+      "items": [
+        "skills/note"
+      ],
+      "kind": "agent skills"
+    },
+    {
+      "items": [
+        "no (skills only)"
+      ],
+      "kind": "runs a process"
+    }
+  ],
+  "pinned": false,
+  "publisher": null,
+  "sandbox": {
+    "detail": "<detail>",
+    "status": "<status>",
+    "system": "<system>"
+  },
+  "shard": {
+    "description": "A local one",
+    "name": "local-demo",
+    "repository": null,
+    "version": "0.1.0"
+  },
+  "source": {
+    "kind": "path",
+    "path": "<path>"
+  },
+  "verdict": null,
+  "widened": []
+}

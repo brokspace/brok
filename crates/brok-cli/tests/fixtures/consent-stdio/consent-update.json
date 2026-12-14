@@ -1,0 +1,159 @@
+{
+  "digests": {
+    "artifact": "<version-digest>",
+    "tree": "<tree-hash>",
+    "version": "<version-digest>"
+  },
+  "display": [
+    "Installing demo-shard 1.1.0",
+    "  Checks things",
+    "  hub package:     acme/demo-shard 1.1.0",
+    "  install verdict: warn (community, hub-policy 1.0.0)",
+    "  evidence:        checker 0.1.0 (ruleset 1.0.0): passed; signature not verified; provenance not verified",
+    "  artifact:        <version-digest> from <hub-origin>/artifact/1.1.0",
+    "  tree hash:       <tree-hash>",
+    "  publisher:       acme (not verified, not trusted, not official) on the Hub",
+    "  warning: this package is NOT verified by the Hub's policy; installing it needs your separate approval",
+    "  warning:   No analysis. (no_analysis)",
+    "  warning: this brok reproduced the verdict `allow` from the public ruleset, the Hub said `warn`",
+    "  note: a verdict says which published rules the evidence meets, not that the package is safe",
+    "  warning: this version asks for MORE than the one you approved:",
+    "  warning:   read files: + secrets/",
+    "  warning:   write files: + out/",
+    "  warning:   network access: + yes",
+    "  read files:      src/, secrets/",
+    "  write files:     out/",
+    "  network access:  yes",
+    "  run programs:    none",
+    "  env variables:   none",
+    "  subscribes to:   file:changed",
+    "  publishes to:    demo:found",
+    "  agent skills:    none",
+    "  runs a process:  yes",
+    "  will copy:       <path>",
+    "  <sandbox lines>"
+  ],
+  "event": "consent",
+  "evidence": [
+    {
+      "detail": "checker 0.1.0 (ruleset 1.0.0), as the Hub reported it",
+      "kind": "checker",
+      "status": "passed"
+    },
+    {
+      "detail": null,
+      "kind": "signature",
+      "status": "not_verified"
+    },
+    {
+      "detail": null,
+      "kind": "provenance",
+      "status": "not_verified"
+    }
+  ],
+  "hub": {
+    "url": "<hub-origin>/api/v1",
+    "urlSource": "flag"
+  },
+  "id": "<id>",
+  "installed": {
+    "version": "1.0.0"
+  },
+  "needs": [
+    "allow_unverified",
+    "accept_permission_changes"
+  ],
+  "permissions": [
+    {
+      "items": [
+        "src/",
+        "secrets/"
+      ],
+      "kind": "read files"
+    },
+    {
+      "items": [
+        "out/"
+      ],
+      "kind": "write files"
+    },
+    {
+      "items": [
+        "yes"
+      ],
+      "kind": "network access"
+    },
+    {
+      "items": [],
+      "kind": "run programs"
+    },
+    {
+      "items": [],
+      "kind": "env variables"
+    },
+    {
+      "items": [
+        "file:changed"
+      ],
+      "kind": "subscribes to"
+    },
+    {
+      "items": [
+        "demo:found"
+      ],
+      "kind": "publishes to"
+    },
+    {
+      "items": [],
+      "kind": "agent skills"
+    },
+    {
+      "items": [
+        "yes"
+      ],
+      "kind": "runs a process"
+    }
+  ],
+  "pinned": false,
+  "publisher": {
+    "firstInWorkspace": false,
+    "namespace": "acme",
+    "official": false,
+    "trusted": false,
+    "verified": false
+  },
+  "sandbox": {
+    "detail": "<detail>",
+    "status": "<status>",
+    "system": "<system>"
+  },
+  "shard": {
+    "description": "Checks things",
+    "name": "demo-shard",
+    "repository": "https://github.com/acme/demo-shard",
+    "version": "1.1.0"
+  },
+  "source": {
+    "kind": "hub",
+    "package": "acme/demo-shard",
+    "version": "1.1.0"
+  },
+  "verdict": {
+    "decision": "warn",
+    "hubDecision": "warn",
+    "localDecision": "allow",
+    "reasons": [
+      {
+        "code": "no_analysis",
+        "message": "No analysis."
+      }
+    ],
+    "ruleset": "hub-policy 1.0.0",
+    "tier": "community"
+  },
+  "widened": [
+    "read files: + secrets/",
+    "write files: + out/",
+    "network access: + yes"
+  ]
+}
