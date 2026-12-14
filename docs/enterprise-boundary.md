@@ -26,6 +26,7 @@ break it.
 | Checker report, SBOM and signed predicate | brok-shard-check report schemas, CycloneDX, `https://brokspace.org/shard-check/v1` | `schemaVersion` in the report, the predicate URL | ignore fields you do not know; the predicate URL changes with a breaking change |
 | Attestations | Sigstore bundles verified by `--attestation` and `--trusted-root` | the bundle's media type | a private Sigstore instance is supported by pinning its `trusted_root.json` |
 | PR review report | [report.schema.json](pr-intelligence/report.schema.json), [baseline.schema.json](pr-intelligence/baseline.schema.json) | `version` in the document | as above |
+| `brok shard install --consent-stdio` | [shards.md](shards.md#one-click-install-the-editor-protocol---consent-stdio), [ADR 0041](adr/0041-one-click-install-deep-link-and-editor-consent.md); golden events in `crates/brok-cli/tests/fixtures/consent-stdio/` | `schema` of the `start` event (1) | a client ignores unknown events and fields; additions inside a schema are additive and a breaking change bumps `schema`; a client treats an unknown error `code` as `failed`; exit code 2 (no events) means the flag is unknown or misused, so the client must upgrade brok |
 | `--json` outputs | `brok usage --json` (`schema: 1`), `brok shard verify --json`, `brok shard search --json` | `schema` where present | read the fields documented for the command, ignore others |
 | Local metrics and activity files | `metrics/*.jsonl`, `audit/shards.jsonl` ([shards.md](shards.md#activity-log-debugging), [troubleshooting.md](troubleshooting.md)) | none; one JSON object per line with `kind` | skip lines and fields you do not know; names and numbers only, never payloads |
 | Event bus and topics | [ADR 0003](adr/0003-local-event-bus-with-capability-acls.md), the SDK | the SDK's semver | topics are capabilities declared in `shard.json` |
@@ -33,9 +34,11 @@ break it.
 
 ## Extension points in the code today
 
-- **Consent.** `brok_shard::Consent` decides whether the capabilities of a shard are approved; the CLI's prompt and
-  `--yes` are two implementations. An organization policy is a third (for example one that approves only listed
-  permissions). It receives the manifest and the report shown to the user.
+- **Consent.** `brok_shard::Consent` decides whether the capabilities of a shard are approved; the CLI's prompt, `--yes`
+  and `--consent-stdio` (which asks a calling program, see the contract above) are three implementations. An
+  organization policy is another (for example one that approves only listed permissions). `approve` receives the manifest
+  and the report shown to the user; `decide` receives the same facts as data (verdict, evidence, digests, publisher,
+  what an update widens) and answers the extra approvals too.
 - **A registry of your own.** Point `--hub` or `BROK_HUB_URL` at a service that implements the Hub API. Artifacts are
   always verified by digest, and with `--require-attestation` against the trust root you pin, so a mirror cannot make an
   artifact trusted.

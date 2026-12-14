@@ -186,6 +186,19 @@ It registers a URI handler (`onUri` activation) and a command "Install from the 
 - A repository cannot make a link-driven install go through its own Hub: such an install is refused (`hub_not_default`) and the user is sent to the terminal command, which shows the Hub address and asks there.
 - Integrations are not installable from links ([hub#53](https://github.com/brokspace/hub/issues/53) keeps them copy-snippet). They need their own ADR (descriptor consent, where config is written, authentication).
 
+## Implementation notes
+
+Where the code differs from, or settles a point left open by, section 7 (the first release after 0.28.1, [#582](https://github.com/brokspace/brok/issues/582), [#583](https://github.com/brokspace/brok/issues/583), [#584](https://github.com/brokspace/brok/issues/584)):
+
+- `--expect-digest` accepts only `sha256:` and 64 lower case hex digits and exits 2 for a git or folder source, no version or `latest`. It is not a flag of `update`.
+- `hub_not_default` is written after `start` and before any Hub request; `urlSource` in `consent` is therefore `default`, `flag` or `env`.
+- A Hub decision this brok does not know ends in `error` with code `failed`, not `deny`.
+- A second line is detected when it arrives together with the first; a later line is never read. A line over 4096 bytes, an empty line and end of input decline.
+- `build_needed` applies to Hub packages. A git or folder shard whose manifest builds it keeps the existing consent: the build command is shown in `display` and approving runs it.
+- `evidence` is empty and `sandbox.status` is `not_enforced` for a shard without a process (skills only).
+- `BROK_CONSENT_STDIO_TIMEOUT_SECS` can shorten the 600 seconds, for tests; it cannot lengthen them.
+- A brok killed without a chance to clean up (SIGKILL) installs nothing but can leave its staging folder.
+
 ## Alternatives considered
 
 - **`brok shard install --plan --json`, then `--yes --expect-tree-hash`.** Two downloads and a gap between what was shown and what is installed.

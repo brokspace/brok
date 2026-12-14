@@ -97,8 +97,9 @@ other).
 and `install` send no credentials. Login is only for developers who publish (see [Signing in](#signing-in-brok-hub)).
 While the Hub is in Alpha, publishing accounts can be limited to invited developers.
 
-**Not available yet.** One-click install from the Hub's pages is planned ([brokspace/hub#53](https://github.com/brokspace/hub/issues/53));
-today you install with the command below.
+**Not available yet.** One-click install from the Hub's pages is planned ([brokspace/hub#53](https://github.com/brokspace/hub/issues/53)):
+brok's part exists ([below](#one-click-install-the-editor-protocol---consent-stdio)), the Hub's button and the editor
+extension's link handler have not shipped. Today you install with the command below.
 
 ```sh
 brok shard search lint --type shard           # packages, with the trust words the Hub has evidence for
@@ -188,6 +189,120 @@ older versions of brok refuse it instead of dropping the records ([ADR 0033](adr
 **Publishing** needs you signed in ([below](#signing-in-brok-hub)). On the Hub's website the publish wizard (`/publish`) walks you through type, source, details, checks and the first version, and `/how-to-publish` explains the flow and shows a release workflow to copy; the commands below do the same from a terminal. It sends the Hub where your artifact is (`github:owner/repo` release, `npm:package`, `crates:name`, `pypi:name`, `maven:group:artifact` or `go:module`) and your manifest;
 the Hub resolves and checks the artifact itself. The token needs the `publish` scope. `--dry-run` prints what would be
 sent and needs no token.
+
+### One-click install: the editor protocol (`--consent-stdio`)
+
+**What exists and what does not.** brok's part of one-click install is built: `--expect-digest` (above) and
+`--consent-stdio` (below). The Hub's "Open in VS Code" button and the extension's link handler have not shipped, and
+brok has no URL handler of its own: a link opens a screen in an app, never an install. The contract (links, consent
+rules, protocol) is [ADR 0041](adr/0041-one-click-install-deep-link-and-editor-consent.md).
+
+**What a link may and may not carry.** A link names one published version: `package` (`namespace/name`), an exact
+`version`, its version `digest` and an optional `type` hint, and nothing else. Unknown keys make it invalid. It never
+carries a token, a path, a command or flag (`--yes`, `--force`, `--allow-unverified`, ...), a Hub or artifact URL, a
+verdict or an "approved" marker, and never `latest`. The Hub is always the one brok is configured to use. The full
+grammar and test vectors are in the ADR.
+
+**What an editor shows, and what a digest pin means.** The editor starts `brok shard install namespace/name@X.Y.Z
+--expect-digest sha256:<hex> --consent-stdio` and shows a consent screen from brok's `consent` event: who published it,
+the verdict and evidence, the permissions, what an update adds, the digests and what the system enforces. Nothing
+installs without a click on that screen, `deny` has no override, an unverified (`warn`) version and a widening of the
+permissions each need their own button, and Cancel is the default. The pin proves that the Hub still lists the version
+the page showed. It does not prove that the publisher or the Hub is honest: the digest and the verdict come from the same
+Hub, and "verified" and "official" are the Hub's word about a publisher, not a claim that the package is safe. On macOS
+and Windows the permissions are shown for consent and not enforced ([ADR 0037](adr/0037-macos-and-windows-stay-unsupported-for-now.md)).
+
+**The machine interface (schema 1).** `brok shard install <source> --consent-stdio` works for every source (Hub, git,
+folder). It is a usage error (exit code 2, nothing on stdout) together with `--yes`, `--force`, `--allow-unverified`,
+`--allow-build` or `--accept-permission-changes`: the person decides those in the answer, so no flag can. It needs no
+terminal. Apart from where consent is asked, the install is the same one: the same gates, limits, hashes and
+`shards.lock`, and `warn` and `deny` mean the same.
+
+- **Streams.** stdout carries only events, one JSON object per line (UTF-8, `\n`, flushed after each line). stderr is free
+  text and not part of the contract. brok reads stdin only after it wrote `consent`: one line of at most 4096 bytes.
+  Every string that came from outside (manifest, Hub, report) has control and bidirectional override characters removed
+  and is cut at 4096 characters. A client ignores unknown events and unknown fields; a breaking change bumps `schema`.
+- **Sequence.** `start`, any number of `progress`, at most one `consent`, then exactly one of `installed` or `error`, then
+  the process exits (0 after `installed`, 1 after `error`). brok writes `consent` only after every refusal it can make
+  without the person: the gates, the digest pin, the download, the SHA-256 and tree hash, the second Hub lookup, the
+  reproduced verdict, an existing install, the build plan. Until the answer nothing is written outside the staging
+  folder, which is removed on every exit path. A client that closes stdin or kills brok before answering installs
+  nothing.
+- **The answer.** One line on stdin: `{"event":"decision","id":ID,"approve":true,"allowUnverified":bool,"acceptPermissionChanges":bool}`.
+  brok installs only if it is a JSON object with this `event` and the `id` of the `consent`, `approve` is exactly `true`,
+  and every entry of `needs` has its flag exactly `true` (a flag that is not needed is ignored). Anything else is a
+  decline, `error` with code `declined`: invalid JSON, a wrong `id`, `approve: false`, a second line (one that arrives
+  with the first), a line over 4096 bytes, end of input, or no answer within 600 seconds.
+  `BROK_CONSENT_STDIO_TIMEOUT_SECS` can only shorten that time (for tests).
+- **Hub address.** If the Hub address comes from `hub.url` in `brok.yml` (a file in the repository), brok writes `start`,
+  then `error` with code `hub_not_default`, before any request. The default Hub, `BROK_HUB_URL` and `--hub` are accepted
+  and reported in `consent.hub.urlSource` as `default`, `env` and `flag`. To install from a Hub that a repository
+  chose, use the terminal command, which shows the address and asks there.
+- **Approvals.** In this mode a `warn` verdict (the Hub's, or brok's own stricter one) and an update that asks for more
+  than the version you approved do not stop the install up front. They are listed in `needs` (`allow_unverified`, then
+  `accept_permission_changes`) and the answer carries the choice. `shards.lock` records them as it does for
+  `--allow-unverified`, and the activity log records the approval as `consent-stdio`. `deny`, moderation, an unknown
+  decision, a downgrade or the same version, another source, a package that needs `--allow-build` (Hub packages only; a
+  git or folder shard that builds shows its build command in `display`) and the rest are errors with no `consent`.
+
+`start`, `progress` and the terminal events:
+
+| Event | Fields |
+|---|---|
+| `start` | `schema` (1), `brok` (its version) |
+| `progress` | `message` |
+| `installed` | `package` (`namespace/name`, or the git URL or folder), `name`, `version`, `restartRequired` |
+| `error` | `code`, `message` (a client shows the message and treats an unknown code as `failed`) |
+
+Error codes: `digest_mismatch`, `not_found`, `moderated`, `deny`, `publisher_not_allowed`
+([ADR 0038](adr/0038-third-party-registries-need-verified-and-trusted-publishers.md)), `already_installed`,
+`other_source`, `build_needed`, `declined`, `hub_unreachable`, `hub_not_default`, `artifact_rejected` (SHA-256, tree
+hash, limits or attestation) and `failed` (anything else, including a Hub decision this brok does not know).
+
+`consent` fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string, 32 hex | random per request; the answer must carry it |
+| `source` | object | `{kind:"hub",package,version}`, `{kind:"git",url}` or `{kind:"path",path}` |
+| `shard` | object | `name`, `version`, `description`, `repository` (strings or null) from `shard.json`: the publisher's text |
+| `hub` | object or null | null for git and folders; `url` and `urlSource` (`default`, `flag`, `env`) |
+| `publisher` | object or null | null for git and folders; `namespace`, `verified`, `trusted`, `official` (a field the Hub left out is false), `firstInWorkspace` (no shard of this namespace is installed from a Hub here) |
+| `pinned` | boolean | `--expect-digest` was given and matched |
+| `digests` | object or null | `version`, `artifact`, `tree`, as recorded in `shards.lock` |
+| `verdict` | object or null | `decision` (the stricter of `hubDecision` and `localDecision`: `allow` or `warn`), `hubDecision`, `localDecision` (null when brok does not have the Hub's ruleset), `tier`, `ruleset` (`hub-policy 1.0.0`), `reasons[{code,message}]` |
+| `evidence` | array | `{kind: checker\|signature\|provenance, status: passed\|failed\|verified\|not_verified\|missing, detail}`; empty for git and folders. Signature and provenance are `verified` only when brok verified them itself |
+| `permissions` | array | `{kind, items[]}`: the capability report, `kind` being brok's own label (`read files`, `network access`, ...) |
+| `installed` | object or null | `{version}` of what an update replaces |
+| `widened` | array of string | what this version asks for beyond the one you approved |
+| `sandbox` | object | `status` (`enforced`, `partially_enforced`, `not_enforced`, `unsupported`), `system` (`linux`, `macos`, `windows`), `detail` |
+| `needs` | array | extra approvals required: `allow_unverified`, `accept_permission_changes` |
+| `display` | array of string | the lines the terminal prompt would show, as a plain text fallback |
+
+A transcript (the events of the integration test `approving_installs_the_package_and_every_line_is_an_event`; the
+golden files an editor's tests can use are in `crates/brok-cli/tests/fixtures/consent-stdio/`; the `consent` line is
+wrapped here and is one line on the wire, `<...>` stands for a value that differs by run):
+
+```text
+{"event":"start","schema":1,"brok":"<version>"}
+{"event":"progress","message":"asking the Hub about acme/demo-shard@1.0.0"}
+{"event":"progress","message":"downloading <hub-origin>/artifact/1.0.0 (github_releases)"}
+{"event":"consent","id":"<id>","source":{"kind":"hub","package":"acme/demo-shard","version":"1.0.0"},
+ "shard":{"name":"demo-shard","version":"1.0.0","description":"Checks things","repository":"https://github.com/acme/demo-shard"},
+ "hub":{"url":"<hub-origin>/api/v1","urlSource":"flag"},
+ "publisher":{"namespace":"acme","verified":false,"trusted":false,"official":false,"firstInWorkspace":true},
+ "pinned":false,"digests":{"version":"<version-digest>","artifact":"<version-digest>","tree":"<tree-hash>"},
+ "verdict":{"decision":"allow","hubDecision":"allow","localDecision":"allow","tier":"community","ruleset":"hub-policy 1.0.0","reasons":[]},
+ "evidence":[{"kind":"checker","status":"passed","detail":"checker 0.1.0 (ruleset 1.0.0), as the Hub reported it"},
+  {"kind":"signature","status":"not_verified","detail":null},{"kind":"provenance","status":"not_verified","detail":null}],
+ "permissions":[{"kind":"read files","items":["src/"]},{"kind":"network access","items":["no"]},"..."],
+ "installed":null,"widened":[],"sandbox":{"status":"<status>","system":"<system>","detail":"<detail>"},
+ "needs":[],"display":["Installing demo-shard 1.0.0","  Checks things","..."]}
+{"event":"decision","id":"<id>","approve":true,"allowUnverified":true,"acceptPermissionChanges":true}
+{"event":"installed","package":"acme/demo-shard","name":"demo-shard","version":"1.0.0","restartRequired":true}
+```
+
+This interface is listed with the public contracts in [enterprise-boundary.md](enterprise-boundary.md#the-contracts).
 
 ### Signing in: `brok hub`
 
