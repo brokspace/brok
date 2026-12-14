@@ -58,9 +58,13 @@ fn the_records_of_this_repository_are_all_read() {
     assert_eq!(records.adrs.len(), numbered);
     for adr in &records.adrs {
         assert_eq!(adr.warnings, Vec::<String>::new(), "{}", adr.id);
-        assert_eq!((adr.standing, adr.status), (Standing::Repository, Status::Active), "{}: {:?}", adr.id, adr.stated);
+        // A record still `Proposed` is a suggestion until the maintainer accepts it (ADR 0027); every other record
+        // of the repository is an accepted decision.
+        let proposed = adr.stated.as_deref().is_some_and(|s| s.starts_with("Proposed"));
+        let standing = if proposed { Standing::Suggestion } else { Standing::Repository };
+        assert_eq!((adr.standing, adr.status), (standing, Status::Active), "{}: {:?}", adr.id, adr.stated);
         assert!(!adr.date.is_empty() && !adr.title.starts_with(|c: char| c.is_ascii_digit()), "{adr:#?}");
-        assert!(adr.stated.as_deref().is_some_and(|s| s.starts_with("Accepted")), "{}", adr.id);
+        assert!(proposed || adr.stated.as_deref().is_some_and(|s| s.starts_with("Accepted")), "{}", adr.id);
     }
     let model = get(&records, "0027-engineering-knowledge-model");
     assert_eq!(model.number, Some(27));
