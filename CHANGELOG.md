@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-14
+
 ### Added
 
 - `brok shard install <source> --consent-stdio`: the consent step talks to the calling program instead of a terminal, so an editor can show the verdict, permissions, evidence, digests and publisher and install without `--yes`. stdout carries only events, one JSON object per line (`start`, `progress`, one `consent`, then `installed` or `error`), and the answer is one `decision` line on stdin; anything but an exact approval (invalid JSON, a wrong id, `approve: false`, a second line, end of input, no reply in 600 seconds) declines and installs nothing. A `warn` verdict and a widening of the permissions are asked for in the answer (`needs`), not refused up front; `deny`, moderation, a digest mismatch and the other refusals end in an `error` event with a stable code and no `consent`. A Hub address that comes from `hub.url` in `brok.yml` is refused with `hub_not_default` before any request. Not with `--yes`, `--force`, `--allow-unverified`, `--allow-build` or `--accept-permission-changes` (usage error, exit 2, no events). Golden event files are in `crates/brok-cli/tests/fixtures/consent-stdio/` ([#584](https://github.com/brokspace/brok/issues/584), [ADR 0041](docs/adr/0041-one-click-install-deep-link-and-editor-consent.md)).
