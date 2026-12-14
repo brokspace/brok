@@ -509,7 +509,9 @@ fn golden(name: &str, value: &Value) {
     }
     let stored = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("{}: {e} (UPDATE_GOLDEN=1 writes it)", path.display()));
-    assert_eq!(stored, text, "{name}: UPDATE_GOLDEN=1 rewrites {}", path.display());
+    // Compared as values: the order of the keys depends on the features serde_json is built with.
+    let stored: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(&stored, value, "{name}: UPDATE_GOLDEN=1 rewrites {}", path.display());
 }
 
 /// The consent event with what depends on the machine or the run replaced.
