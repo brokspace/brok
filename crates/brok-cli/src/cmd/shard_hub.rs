@@ -69,11 +69,40 @@ impl AttestFlags {
 #[derive(Debug, Clone)]
 pub struct Flags {
     pub attest: AttestFlags,
+    /// `--expect-digest` (install only).
+    pub expect_digest: Option<String>,
     pub yes: bool,
     pub force: bool,
     pub allow_unverified: bool,
     pub allow_build: bool,
     pub accept_permission_changes: bool,
+}
+
+/// `--expect-digest`: `sha256:` and 64 lower case hex digits, the Hub's own spelling of a version digest.
+pub fn parse_pin(text: &str) -> std::result::Result<String, String> {
+    match brok_shard::hub::parse_digest(text) {
+        Ok(_) if text.len() == "sha256:".len() + 64 => Ok(text.to_owned()),
+        _ => Err(format!("`{text}` is not a digest: write sha256: and 64 lower case hex digits")),
+    }
+}
+
+/// `--expect-digest` pins one published version: the source must be `namespace/name@X.Y.Z` of a Hub, not a path, a
+/// git URL or `latest`. A usage error (exit 2).
+pub fn check_pin_source(source: &str) -> Result<()> {
+    let is_hub = Coordinate::looks_like(source) && !std::path::Path::new(source).is_dir();
+    if !is_hub {
+        return Err(super::UsageError(
+            "--expect-digest is for packages of the Shard Hub (namespace/name@version), not for a git URL or a directory".into(),
+        )
+        .into());
+    }
+    if Coordinate::parse(source)?.version.is_none() {
+        return Err(super::UsageError(
+            "--expect-digest needs the version the digest belongs to: write namespace/name@X.Y.Z (not `latest`)".into(),
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// Where the Hub URL came from. It decides whether a token may go there.
@@ -437,6 +466,7 @@ fn options(workspace: &Workspace, flags: &Flags, interactive: bool) -> HubInstal
         allow_unverified: flags.allow_unverified,
         allow_unverified_publishers: workspace.config().hub.allow_unverified_publishers.clone(),
         allow_build: flags.allow_build,
+        expect_digest: flags.expect_digest.clone(),
         // A person at the prompt reads the change; `--yes` does not approve it.
         allow_widening: flags.accept_permission_changes || (!flags.yes && interactive),
         sandbox: workspace.config().runtime.shard_sandbox,
@@ -495,6 +525,7 @@ async fn install_one(
     consent: &dyn Consent,
     approval: &str,
 ) -> Result<()> {
+    let options_pinned = options.expect_digest.is_some();
     let done = hub_install::install_from_hub(registry, hub, coordinate, options, consent, &|line| ui::step(line))
         .await
         .inspect_err(|e| {
@@ -513,6 +544,7 @@ async fn install_one(
         "decision": r.verdict.decision,
         "accepted_unverified": r.verdict.accepted_unverified,
         "sandbox": r.sandbox.status,
+        "pinned": options_pinned,
     })) });
     super::shard::finish_install(workspace, activity, &done.outcome, approval, extra)?;
     if let Some(record) = record {

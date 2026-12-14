@@ -2,7 +2,8 @@
 //!
 //! Order of an install, and what stops it:
 //!
-//! 1. ask the Hub for the version, its sources and its verdict; refuse a package or version that is quarantined,
+//! 1. ask the Hub for the version, its sources and its verdict; refuse a version whose digest is not the one pinned
+//!    with `--expect-digest`; refuse a package or version that is quarantined,
 //!    suspended, delisted or blocked, and a `deny` verdict, whatever flag is given; refuse `warn` without
 //!    `--allow-unverified`; refuse an artifact from a registry other than GitHub Releases unless its publisher is
 //!    verified and trusted on the Hub (or named by `hub.allow_unverified_publishers`, ADR 0038);
@@ -10,7 +11,8 @@
 //!    one the Hub listed;
 //! 3. read it as an archive that can hold only plain files and folders (see [`crate::archive`]), and compute its
 //!    [tree hash](crate::treehash);
-//! 4. ask the Hub again with the digest that was computed (a digest that changed after publication is refused);
+//! 4. ask the Hub again with the digest that was computed (a digest that changed after publication is refused, and so
+//!    is one other than the pinned digest);
 //! 5. the checks of every install: `shard.json` valid, named like the package, compatible, no link, and the
 //!    capabilities shown with the verdict for approval. A `build` command is not run unless `--allow-build`;
 //!    `postinstall` and package scripts are never run (npm tarballs are only read, never installed with npm).
@@ -53,6 +55,9 @@ pub struct HubInstallOptions {
     /// Namespaces whose packages may come from a registry other than GitHub Releases without being verified and
     /// trusted on the Hub (`hub.allow_unverified_publishers`, ADR 0038). Empty unless the user's policy says so.
     pub allow_unverified_publishers: Vec<String>,
+    /// `--expect-digest`: install only if the Hub's version digest is this one (`sha256:` and 64 lower case hex
+    /// digits), at the first lookup and again at the second. The coordinate must name a version.
+    pub expect_digest: Option<String>,
 }
 
 impl Default for HubInstallOptions {
@@ -66,8 +71,55 @@ impl Default for HubInstallOptions {
             limits: ArchiveLimits::default(),
             attest: crate::attestation::AttestOptions::default(),
             allow_unverified_publishers: Vec::new(),
+            expect_digest: None,
         }
     }
+}
+
+/// Where a pinned digest was compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinStage {
+    /// The first lookup, before anything was downloaded.
+    FirstLookup,
+    /// The lookup every install makes once the artifact is downloaded and hashed.
+    SecondLookup,
+}
+
+/// The Hub lists another version digest than the one that was pinned with `--expect-digest`. Nothing was downloaded
+/// (first lookup) or installed. A caller that needs the cause downcasts the error to this type.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{package} is refused: the Hub lists the version digest {listed}, not the {expected} you pinned with \
+     --expect-digest{}. Nothing was installed. Look at the package page again, or install without --expect-digest",
+    match .stage {
+        PinStage::FirstLookup => "",
+        PinStage::SecondLookup => " (it changed while the package was being installed)",
+    }
+)]
+pub struct DigestMismatch {
+    /// `namespace/name@version`.
+    pub package: String,
+    /// The digest that was pinned.
+    pub expected: String,
+    /// The digest the Hub lists.
+    pub listed: String,
+    /// Which lookup noticed.
+    pub stage: PinStage,
+}
+
+/// Refuses `info` unless its version digest is the pinned one (when one was given).
+fn check_pin(options: &HubInstallOptions, info: &InstallInfo, stage: PinStage) -> Result<()> {
+    let Some(expected) = &options.expect_digest else { return Ok(()) };
+    if &info.digest == expected {
+        return Ok(());
+    }
+    Err(DigestMismatch {
+        package: format!("{}/{}@{}", info.namespace, info.name, info.version),
+        expected: expected.clone(),
+        listed: info.digest.clone(),
+        stage,
+    }
+    .into())
 }
 
 /// An install from the Hub and what the Hub said about it.
@@ -149,6 +201,7 @@ pub async fn install_from_hub(
     let info = hub.install_info(coordinate, None).await?;
     check_answer(&info, coordinate)?;
     // Refused here, before anything is downloaded.
+    check_pin(&options, &info, PinStage::FirstLookup)?;
     let first = hub::gate(&info, options.allow_unverified)?;
     let source = hub::pick_source(&info.sources, &hub::platform_names())?.clone();
     // Also before anything is downloaded: whose package it is, when it comes from a third party registry.
@@ -176,6 +229,7 @@ pub async fn install_from_hub(
     let pinned = Coordinate { version: Some(info.version.parse()?), ..coordinate.clone() };
     let last = hub.install_info(&pinned, Some(&actual)).await?;
     check_answer(&last, &pinned)?;
+    check_pin(&options, &last, PinStage::SecondLookup)?;
     ensure!(
         last.digest == info.digest && last.sources.contains(&source),
         "the Hub's description of {coordinate} changed while it was being installed: nothing was installed"
@@ -233,8 +287,11 @@ pub async fn install_from_hub(
         )),
     }
 
-    let mut report = vec![
-        format!("hub package:     {}/{} {}", last.namespace, last.name, last.version),
+    let mut report = vec![format!("hub package:     {}/{} {}", last.namespace, last.name, last.version)];
+    if options.expect_digest.is_some() {
+        report.push(format!("pinned:          the Hub lists the digest you gave ({})", last.digest));
+    }
+    report.extend([
         format!(
             "install verdict: {} ({}, {} {})",
             last.policy.decision, last.policy.tier, last.policy.ruleset.id, last.policy.ruleset.version
@@ -242,7 +299,7 @@ pub async fn install_from_hub(
         format!("evidence:        {}", evidence_line(&last)),
         format!("artifact:        {actual} from {}", source.reference),
         format!("tree hash:       {tree_hash}"),
-    ];
+    ]);
     match publisher_gate {
         hub::PublisherGate::NotRequired => {}
         hub::PublisherGate::VerifiedAndTrusted => report.push(format!(

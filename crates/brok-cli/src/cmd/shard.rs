@@ -62,6 +62,10 @@ pub enum Command {
         /// Hub only: with `--yes`, also approve a version that asks for more permissions than the one approved.
         #[arg(long)]
         accept_permission_changes: bool,
+        /// Hub only, with `namespace/name@X.Y.Z`: install only if the Hub lists exactly this version digest
+        /// (`sha256:` and 64 lower case hex digits), checked before the download and again before the install.
+        #[arg(long, value_name = "DIGEST", value_parser = shard_hub::parse_pin)]
+        expect_digest: Option<String>,
         #[command(flatten)]
         attest: shard_hub::AttestFlags,
     },
@@ -230,6 +234,10 @@ pub(super) fn sandbox_lines(manifest: &ShardManifest, mode: ShardSandbox) -> Vec
 }
 
 pub async fn run(cwd: &Path, command: Command) -> Result<()> {
+    // Before anything is read or written.
+    if let Command::Install { source, expect_digest: Some(_), .. } = &command {
+        shard_hub::check_pin_source(source)?;
+    }
     if let Command::New { name, skills_only, dir, description, json } = command {
         let target = dir.unwrap_or_else(|| cwd.join(&name));
         return new_shard(&name, &target, skills_only, description, json).await;
@@ -256,12 +264,21 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             allow_unverified,
             allow_build,
             accept_permission_changes,
+            expect_digest,
             attest,
         } => {
+            // `--expect-digest` was checked against the source before the workspace was opened.
             if brok_shard::hub::Coordinate::looks_like(&source) && !Path::new(&source).is_dir() {
                 ensure!(tag.is_none(), "--tag is for git sources; for the Hub write namespace/name@version");
-                let flags =
-                    shard_hub::Flags { yes, force, allow_unverified, allow_build, accept_permission_changes, attest };
+                let flags = shard_hub::Flags {
+                    yes,
+                    force,
+                    allow_unverified,
+                    allow_build,
+                    accept_permission_changes,
+                    expect_digest,
+                    attest,
+                };
                 return shard_hub::install(&workspace, &registry, &activity, &hub, &source, flags).await;
             }
             for (flag, given) in [
@@ -295,6 +312,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 allow_unverified,
                 allow_build,
                 accept_permission_changes,
+                expect_digest: None,
                 attest,
             };
             shard_hub::update(&workspace, &registry, &activity, &hub, name.as_deref(), check, flags).await?;

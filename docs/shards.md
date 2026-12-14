@@ -125,6 +125,14 @@ scripts, and it does not run the `build` command of a package that has no progra
 `--allow-build`. A package cannot replace brok's system agent, or a shard installed from elsewhere (without `--force`),
 and its `shard.json` must be named like the package.
 
+**Pinning a version (`--expect-digest`).** `brok shard install acme/license-check@1.2.0 --expect-digest sha256:<hex>`
+installs only if the Hub's **version digest** for that exact version is the one you give. brok compares it before it
+downloads anything and again at the second lookup that every install makes, and stops with both digests if they differ
+(exit 1, nothing installed). The approval report then says `pinned`, and the activity log records `pinned: true`. It
+needs a Hub package with a version (`@1.2.0`, not `latest`) and the digest in the Hub's spelling (`sha256:` and 64 lower
+case hex digits); anything else is a usage error (exit 2). It proves that the Hub still lists what you saw, not that the
+publisher or the Hub is honest: the digest and the verdict come from the same Hub. It is not a flag of `update`.
+
 **Packages from other registries.** A version can list its artifact at npm, crates.io, PyPI, Maven Central or the Go
 module proxy instead of a GitHub release. brok installs such a package only when the Hub lists its publisher as
 **verified and trusted** (`brok shard info` shows both). Otherwise it refuses before downloading anything and says so;

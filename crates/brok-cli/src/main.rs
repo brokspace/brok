@@ -229,7 +229,8 @@ fn main() -> ExitCode {
             let message = format!("{e:#}");
             metrics::recorder().record_error(command, &message);
             ui::error(&message);
-            ExitCode::FAILURE
+            // The same code as clap's own usage errors.
+            if e.downcast_ref::<cmd::UsageError>().is_some() { ExitCode::from(2) } else { ExitCode::FAILURE }
         }
     }
 }

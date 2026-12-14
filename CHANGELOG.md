@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `brok shard install namespace/name@X.Y.Z --expect-digest sha256:<hex>` (and `brok hub add`) installs only if the Hub's version digest for that version is the pinned one, checked before the download and again at the second lookup; the report says `pinned` and the activity log records it. A git or path source, no version, `@latest` or a digest that is not `sha256:` and 64 lower case hex digits is a usage error with exit code 2 ([#582](https://github.com/brokspace/brok/issues/582), [ADR 0041](docs/adr/0041-one-click-install-deep-link-and-editor-consent.md)).
+
 ### Changed
 
 - [ADR 0041](docs/adr/0041-one-click-install-deep-link-and-editor-consent.md) is Accepted (maintainer decision of 2026-12-14; not implemented yet, [#587](https://github.com/brokspace/brok/issues/587)): unknown link keys are rejected, the Desktop deep link adopts the `brokspace://install?v=1&...` format ([#390](https://github.com/brokspace/brok/issues/390)), and a link-driven install (`--consent-stdio`) is refused with the error code `hub_not_default` when the Hub address comes from `hub.url` in `brok.yml`. It records the contract of one-click install from the Hub: the `brokspace://install?v=1&package=...&version=...&digest=sha256:...` deep link and the `vscode://brokspace.brokspace/install?...` form for the VS Code extension (strict parsing, what a link never carries, no `latest`), the consent rules, and the editor consent protocol for brok (`--expect-digest`, `--consent-stdio` with NDJSON events). No behavior changes ([#580](https://github.com/brokspace/brok/issues/580)).
