@@ -1,0 +1,5 @@
+{
+  "code": "digest_mismatch",
+  "event": "error",
+  "message": "acme/demo-shard@1.0.0 is refused: the Hub lists the version digest <version-digest>, not the sha256:0000000000000000000000000000000000000000000000000000000000000000 you pinned with --expect-digest. Nothing was installed. Look at the package page again, or install without --expect-digest"
+}

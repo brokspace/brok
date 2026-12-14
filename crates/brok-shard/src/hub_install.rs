@@ -2,15 +2,18 @@
 //!
 //! Order of an install, and what stops it:
 //!
-//! 1. ask the Hub for the version, its sources and its verdict; refuse a package or version that is quarantined,
-//!    suspended, delisted or blocked, and a `deny` verdict, whatever flag is given; refuse `warn` without
+//! 1. ask the Hub for the version, its sources and its verdict; refuse a version whose digest is not the one pinned
+//!    with `--expect-digest`; refuse a package or version that is suspended, delisted or blocked, and a `deny`
+//!    verdict, whatever flag is given; refuse a quarantined one unless `--allow-quarantined` is given and the
+//!    quarantine is its only reason (ADR 0042: the person is then asked to confirm); refuse `warn` without
 //!    `--allow-unverified`; refuse an artifact from a registry other than GitHub Releases unless its publisher is
 //!    verified and trusted on the Hub (or named by `hub.allow_unverified_publishers`, ADR 0038);
 //! 2. download the artifact for this platform, outside the workspace's shards, and refuse it unless its SHA-256 is the
 //!    one the Hub listed;
 //! 3. read it as an archive that can hold only plain files and folders (see [`crate::archive`]), and compute its
 //!    [tree hash](crate::treehash);
-//! 4. ask the Hub again with the digest that was computed (a digest that changed after publication is refused);
+//! 4. ask the Hub again with the digest that was computed (a digest that changed after publication is refused, and so
+//!    is one other than the pinned digest);
 //! 5. the checks of every install: `shard.json` valid, named like the package, compatible, no link, and the
 //!    capabilities shown with the verdict for approval. A `build` command is not run unless `--allow-build`;
 //!    `postinstall` and package scripts are never run (npm tarballs are only read, never installed with npm).
@@ -21,6 +24,9 @@ use brok_sdk::ShardManifest;
 use sha2::{Digest, Sha256};
 
 use crate::archive::{ArchiveLimits, extract_archive, package_root};
+use crate::consent::{
+    DigestsConsent, EvidenceConsent, HubConsent, PublisherConsent, RefusalCode, VerdictConsent, ensure_or, refusal,
+};
 use crate::hub::{self, Coordinate, Gate, Hub, InstallInfo};
 use crate::hub_policy::{
     self, AnalysisVerdict, Decision, HubRuleset, PackageModeration, PolicyInput, VersionModeration,
@@ -53,6 +59,20 @@ pub struct HubInstallOptions {
     /// Namespaces whose packages may come from a registry other than GitHub Releases without being verified and
     /// trusted on the Hub (`hub.allow_unverified_publishers`, ADR 0038). Empty unless the user's policy says so.
     pub allow_unverified_publishers: Vec<String>,
+    /// `--expect-digest`: install only if the Hub's version digest is this one (`sha256:` and 64 lower case hex
+    /// digits), at the first lookup and again at the second. The coordinate must name a version.
+    pub expect_digest: Option<String>,
+    /// Do not refuse a `warn` verdict or a widening of the permissions up front: the consent step is asked for them
+    /// (`Consent::decide` with `ConsentRequest::needs`) and the answer carries the choice. `allow_unverified` and
+    /// `allow_widening` are not read then. `deny`, moderation and every other refusal stay before the consent.
+    pub ask_approvals: bool,
+    /// `--allow-quarantined`: a package or version the Hub lists as quarantined may be installed when that is the
+    /// only reason it is refused (ADR 0042). Ignored together with `ask_approvals`: the editor protocol has no such
+    /// confirmation. The consent step is told ([`HubConsent::quarantined`]) and must ask for it.
+    pub allow_quarantined: bool,
+    /// The quarantine is acknowledged by the flags alone (`--yes --allow-quarantined`), with no typed confirmation:
+    /// the report says so.
+    pub acknowledge_by_flags: bool,
 }
 
 impl Default for HubInstallOptions {
@@ -66,8 +86,58 @@ impl Default for HubInstallOptions {
             limits: ArchiveLimits::default(),
             attest: crate::attestation::AttestOptions::default(),
             allow_unverified_publishers: Vec::new(),
+            expect_digest: None,
+            ask_approvals: false,
+            allow_quarantined: false,
+            acknowledge_by_flags: false,
         }
     }
+}
+
+/// Where a pinned digest was compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinStage {
+    /// The first lookup, before anything was downloaded.
+    FirstLookup,
+    /// The lookup every install makes once the artifact is downloaded and hashed.
+    SecondLookup,
+}
+
+/// The Hub lists another version digest than the one that was pinned with `--expect-digest`. Nothing was downloaded
+/// (first lookup) or installed. A caller that needs the cause downcasts the error to this type.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{package} is refused: the Hub lists the version digest {listed}, not the {expected} you pinned with \
+     --expect-digest{}. Nothing was installed. Look at the package page again, or install without --expect-digest",
+    match .stage {
+        PinStage::FirstLookup => "",
+        PinStage::SecondLookup => " (it changed while the package was being installed)",
+    }
+)]
+pub struct DigestMismatch {
+    /// `namespace/name@version`.
+    pub package: String,
+    /// The digest that was pinned.
+    pub expected: String,
+    /// The digest the Hub lists.
+    pub listed: String,
+    /// Which lookup noticed.
+    pub stage: PinStage,
+}
+
+/// Refuses `info` unless its version digest is the pinned one (when one was given).
+fn check_pin(options: &HubInstallOptions, info: &InstallInfo, stage: PinStage) -> Result<()> {
+    let Some(expected) = &options.expect_digest else { return Ok(()) };
+    if &info.digest == expected {
+        return Ok(());
+    }
+    Err(DigestMismatch {
+        package: format!("{}/{}@{}", info.namespace, info.name, info.version),
+        expected: expected.clone(),
+        listed: info.digest.clone(),
+        stage,
+    }
+    .into())
 }
 
 /// An install from the Hub and what the Hub said about it.
@@ -124,7 +194,7 @@ fn evidence_line(info: &InstallInfo) -> String {
     format!("{checked}; {}; {}", flag(e.signature_verified, "signature"), flag(e.provenance_verified, "provenance"))
 }
 
-fn verdict_record(info: &InstallInfo, accepted_unverified: bool) -> VerdictRecord {
+fn verdict_record(info: &InstallInfo, accepted_unverified: bool, quarantined_acknowledged: bool) -> VerdictRecord {
     VerdictRecord {
         decision: info.policy.decision.clone(),
         tier: info.policy.tier.clone(),
@@ -133,7 +203,17 @@ fn verdict_record(info: &InstallInfo, accepted_unverified: bool) -> VerdictRecor
         reasons: info.policy.reasons.iter().map(|r| r.code.clone()).collect(),
         evidence: info.evidence.verdict.clone(),
         accepted_unverified,
+        quarantined_acknowledged: quarantined_acknowledged.then(brok_core::memory::now_rfc3339),
     }
+}
+
+/// Whether no shard of the Hub namespace `namespace` is installed from a Hub in this workspace yet: the first
+/// package of a publisher is the one a person has the least reason to know. A shard that came from git or a folder
+/// does not count.
+pub fn first_in_workspace(registry: &Registry, namespace: &str) -> Result<bool> {
+    Ok(!registry.list()?.iter().any(|shard| {
+        shard.lock.as_ref().and_then(|lock| lock.hub.as_ref()).is_some_and(|hub| hub.namespace == namespace)
+    }))
 }
 
 /// Installs `coordinate` from `hub`.
@@ -149,7 +229,9 @@ pub async fn install_from_hub(
     let info = hub.install_info(coordinate, None).await?;
     check_answer(&info, coordinate)?;
     // Refused here, before anything is downloaded.
-    let first = hub::gate(&info, options.allow_unverified)?;
+    check_pin(&options, &info, PinStage::FirstLookup)?;
+    let allow_quarantined = options.allow_quarantined && !options.ask_approvals;
+    let first = hub::gate(&info, options.allow_unverified || options.ask_approvals, allow_quarantined)?;
     let source = hub::pick_source(&info.sources, &hub::platform_names())?.clone();
     // Also before anything is downloaded: whose package it is, when it comes from a third party registry.
     hub::gate_publisher(&info, &source, &options.allow_unverified_publishers)?;
@@ -159,16 +241,21 @@ pub async fn install_from_hub(
     std::fs::create_dir_all(&staging.0).with_context(|| format!("creating {}", staging.0.display()))?;
     let archive = staging.0.join("artifact");
     log(&format!("downloading {} ({})", source.reference, source.provider));
-    hub.download(&source.reference, &source.digest, options.limits.max_compressed, &archive).await?;
+    hub.download(&source.reference, &source.digest, options.limits.max_compressed, &archive)
+        .await
+        .map_err(download_refusal)?;
     // Computed from the file that was written, not from what the transport said.
     let actual = format!("sha256:{}", hex::encode(Sha256::digest(std::fs::read(&archive)?)));
-    ensure!(actual == format!("sha256:{expected}"), "the artifact does not match its digest");
+    ensure_or(actual == format!("sha256:{expected}"), RefusalCode::ArtifactRejected, || {
+        "the artifact does not match its digest".to_owned()
+    })?;
 
     let extracted = staging.0.join("extracted");
-    extract_archive(&archive, &extracted, &options.limits)?;
-    let root = package_root(&extracted)?;
+    let root = extract_archive(&archive, &extracted, &options.limits)
+        .and_then(|_| package_root(&extracted))
+        .map_err(|e| refusal(RefusalCode::ArtifactRejected, format!("{e:#}")))?;
     let tree_hash = treehash::hash_dir(&root, &Limits::default())
-        .map_err(|e| anyhow::anyhow!("the artifact cannot be hashed: {e}"))?
+        .map_err(|e| refusal(RefusalCode::ArtifactRejected, format!("the artifact cannot be hashed: {e}")))?
         .to_string();
 
     // The Hub once more, with the digest that was computed: a version that was changed after publication is refused,
@@ -176,17 +263,23 @@ pub async fn install_from_hub(
     let pinned = Coordinate { version: Some(info.version.parse()?), ..coordinate.clone() };
     let last = hub.install_info(&pinned, Some(&actual)).await?;
     check_answer(&last, &pinned)?;
-    ensure!(
-        last.digest == info.digest && last.sources.contains(&source),
-        "the Hub's description of {coordinate} changed while it was being installed: nothing was installed"
-    );
-    let gated = hub::gate(&last, options.allow_unverified)?;
+    check_pin(&options, &last, PinStage::SecondLookup)?;
+    ensure_or(last.digest == info.digest && last.sources.contains(&source), RefusalCode::ArtifactRejected, || {
+        format!("the Hub's description of {coordinate} changed while it was being installed: nothing was installed")
+    })?;
+    let gated = hub::gate(&last, options.allow_unverified || options.ask_approvals, allow_quarantined)?;
+    // Decided on the second answer, the one the install is based on. The gate refused it unless it was acknowledged.
+    let quarantined = hub::is_quarantined(&last);
     let publisher_gate = hub::gate_publisher(&last, &source, &options.allow_unverified_publishers)?;
-    let mut accepted = matches!(gated, Gate::AcceptedUnverified(_)) || matches!(first, Gate::AcceptedUnverified(_));
+    // With the approvals asked at the consent, nothing is accepted until the answer says so.
+    let mut accepted = !options.ask_approvals
+        && (matches!(gated, Gate::AcceptedUnverified(_)) || matches!(first, Gate::AcceptedUnverified(_)));
 
     // The signature and provenance, verified here when asked for; then the Hub's verdict reproduced from the public
     // ruleset. The stricter of the two wins: a local `deny` the Hub did not give refuses the install.
-    let attested = crate::attestation::check(&options.attest, &last, &source, &actual, &tree_hash).await?;
+    let attested = crate::attestation::check(&options.attest, &last, &source, &actual, &tree_hash)
+        .await
+        .map_err(|e| refusal(RefusalCode::ArtifactRejected, format!("{e:#}")))?;
     let local = local_verdict(&last, attested.as_ref());
     let mut local_record = None;
     let mut local_lines = Vec::new();
@@ -200,22 +293,61 @@ pub async fn install_from_hub(
                 matches_hub: same,
             });
             let codes = || verdict.reasons.iter().map(|r| r.code.as_str()).collect::<Vec<_>>().join(", ");
-            match (verdict.decision, hub_decision) {
-                (Decision::Deny, "allow" | "warn") => bail!(
-                    "the Hub says `{hub_decision}` but the public ruleset {} {} applied to the same evidence says `deny` ({}): \
-                     refused, nothing was installed",
+            // With the quarantine acknowledged, the public ruleset may say `deny` for that reason alone. Another deny
+            // reason, or a warn the Hub did not give, is judged as always.
+            let local_other_deny = quarantined
+                && verdict.reasons.iter().any(|r| r.severity == Decision::Deny && r.code != "quarantined");
+            let local_warns = quarantined && verdict.reasons.iter().any(|r| r.severity == Decision::Warn);
+            let hub_warns = last.policy.reasons.iter().any(|r| r.severity == "warn");
+            if local_other_deny {
+                return Err(refusal(
+                    RefusalCode::Deny,
+                    format!(
+                        "the Hub lists {} as quarantined, but the public ruleset {} {} applied to the same evidence \
+                         also says `deny` for another reason ({}): --allow-quarantined opens only the quarantine, \
+                         nothing was installed",
+                        coordinate,
+                        verdict.ruleset.id,
+                        verdict.ruleset.version,
+                        codes()
+                    ),
+                ));
+            }
+            if local_warns && !hub_warns && !options.allow_unverified {
+                bail!(
+                    "the Hub lists {coordinate} as quarantined, and the public ruleset {} {} applied to the same \
+                     evidence also says `warn` ({}): install with --allow-unverified as well to accept that, nothing \
+                     was installed",
                     verdict.ruleset.id,
                     verdict.ruleset.version,
                     codes()
-                ),
-                (Decision::Warn, "allow") if !options.allow_unverified => bail!(
+                );
+            }
+            if local_warns {
+                accepted = true;
+            }
+            match (verdict.decision, hub_decision) {
+                (Decision::Deny, "deny") if quarantined => {}
+                (Decision::Deny, "allow" | "warn") => {
+                    return Err(refusal(
+                        RefusalCode::Deny,
+                        format!(
+                            "the Hub says `{hub_decision}` but the public ruleset {} {} applied to the same evidence \
+                             says `deny` ({}): refused, nothing was installed",
+                            verdict.ruleset.id,
+                            verdict.ruleset.version,
+                            codes()
+                        ),
+                    ));
+                }
+                (Decision::Warn, "allow") if !options.allow_unverified && !options.ask_approvals => bail!(
                     "the Hub says `allow` but the public ruleset {} {} applied to the same evidence says `warn` ({}): \
                      install with --allow-unverified to accept that, nothing was installed",
                     verdict.ruleset.id,
                     verdict.ruleset.version,
                     codes()
                 ),
-                (Decision::Warn, "allow") => accepted = true,
+                (Decision::Warn, "allow") => accepted = !options.ask_approvals,
                 _ => {}
             }
             if !same {
@@ -233,8 +365,15 @@ pub async fn install_from_hub(
         )),
     }
 
-    let mut report = vec![
-        format!("hub package:     {}/{} {}", last.namespace, last.name, last.version),
+    let mut report = Vec::new();
+    if quarantined {
+        report.extend(quarantine_lines(&last, options.acknowledge_by_flags));
+    }
+    report.push(format!("hub package:     {}/{} {}", last.namespace, last.name, last.version));
+    if options.expect_digest.is_some() {
+        report.push(format!("pinned:          the Hub lists the digest you gave ({})", last.digest));
+    }
+    report.extend([
         format!(
             "install verdict: {} ({}, {} {})",
             last.policy.decision, last.policy.tier, last.policy.ruleset.id, last.policy.ruleset.version
@@ -242,23 +381,40 @@ pub async fn install_from_hub(
         format!("evidence:        {}", evidence_line(&last)),
         format!("artifact:        {actual} from {}", source.reference),
         format!("tree hash:       {tree_hash}"),
-    ];
+    ]);
+    // Always said, whatever registry the artifact comes from: the Hub's word about the publisher, not a safety claim.
+    report.push(format!(
+        "publisher:       {} ({}) on the Hub{}",
+        last.namespace,
+        last.publisher_words(),
+        if publisher_gate == hub::PublisherGate::NotRequired {
+            String::new()
+        } else {
+            format!("; the artifact comes from {}", source.provider)
+        }
+    ));
+    let first_in_workspace = first_in_workspace(registry, &last.namespace)?;
+    if first_in_workspace {
+        report.push(format!(
+            "                 first package of {} installed from the Hub in this workspace",
+            last.namespace
+        ));
+    }
     match publisher_gate {
-        hub::PublisherGate::NotRequired => {}
-        hub::PublisherGate::VerifiedAndTrusted => report.push(format!(
-            "publisher:       {} is verified and trusted on the Hub (the artifact comes from {})",
-            last.namespace, source.provider
-        )),
+        hub::PublisherGate::NotRequired | hub::PublisherGate::VerifiedAndTrusted => {}
         hub::PublisherGate::AllowedByPolicy => report.push(format!(
             "warning: {} is NOT a verified and trusted publisher on the Hub; hub.allow_unverified_publishers in brok.yml lets its {} package through",
             last.namespace, source.provider
         )),
     }
     if let Gate::AcceptedUnverified(reasons) = &gated {
-        report.push(
+        report.push(if options.ask_approvals {
+            "warning: this package is NOT verified by the Hub's policy; installing it needs your separate approval"
+                .into()
+        } else {
             "warning: this package is NOT verified by the Hub's policy; you accepted that with --allow-unverified"
-                .into(),
-        );
+                .into()
+        });
         report.extend(reasons.iter().map(|r| format!("warning:   {} ({})", r.message, r.code)));
     }
     if let Some(attested) = &attested {
@@ -267,6 +423,40 @@ pub async fn install_from_hub(
     report.extend(local_lines);
     report.push("note: a verdict says which published rules the evidence meets, not that the package is safe".into());
 
+    let consent_facts = HubConsent {
+        url: hub.base_url(),
+        package: format!("{}/{}", last.namespace, last.name),
+        version: last.version.clone(),
+        publisher: PublisherConsent {
+            namespace: last.namespace.clone(),
+            verified: last.publisher.verified,
+            trusted: last.publisher.trusted,
+            official: last.official,
+            first_in_workspace,
+        },
+        pinned: options.expect_digest.is_some(),
+        quarantined,
+        digests: DigestsConsent { version: last.digest.clone(), artifact: actual.clone(), tree: tree_hash.clone() },
+        verdict: VerdictConsent {
+            // `deny` was refused above: what is left is `allow` or `warn`, and `warn` is the stricter.
+            decision: if quarantined {
+                // The quarantine is shown on its own; what is left of the verdict is `allow` or `warn`.
+                let warns = last.policy.reasons.iter().any(|r| r.severity == "warn")
+                    || local.as_ref().is_some_and(|v| v.reasons.iter().any(|r| r.severity == Decision::Warn));
+                if warns { "warn" } else { "allow" }.to_owned()
+            } else if last.policy.decision == "warn" || local.as_ref().is_some_and(|v| v.decision == Decision::Warn) {
+                "warn".to_owned()
+            } else {
+                last.policy.decision.clone()
+            },
+            hub_decision: last.policy.decision.clone(),
+            local_decision: local.as_ref().map(|v| v.decision.as_str().to_owned()),
+            tier: last.policy.tier.clone(),
+            ruleset: Some(format!("{} {}", last.policy.ruleset.id, last.policy.ruleset.version)),
+            reasons: last.policy.reasons.iter().map(|r| (r.code.clone(), r.message.clone())).collect(),
+        },
+        evidence: evidence_consent(&last, attested.as_ref()),
+    };
     let previous = registry.get(&last.name)?.and_then(|shard| shard.lock?.hub.map(|h| h.declared_permissions));
     let record = HubRecord {
         url: hub.base_url(),
@@ -290,7 +480,7 @@ pub async fn install_from_hub(
             process: String::new(),
             detail: String::new(),
         },
-        verdict: verdict_record(&last, accepted),
+        verdict: verdict_record(&last, accepted, quarantined),
         source_commit: last.commit_sha.clone().filter(|c| !c.is_empty()),
         checker: attested.as_ref().and_then(|a| a.checker.clone()).or_else(|| hub_checker(&last)),
         runtime: None,
@@ -307,6 +497,8 @@ pub async fn install_from_hub(
         report,
         previous_declared: previous,
         allow_widening: options.allow_widening,
+        ask_approvals: options.ask_approvals,
+        consent: consent_facts,
         allow_build: options.allow_build,
         sandbox: options.sandbox,
         record,
@@ -320,6 +512,77 @@ pub async fn install_from_hub(
         install_from(registry, &staging, folder, InstallOptions { force: options.force }, consent, log, Some(context))
             .await?;
     Ok(HubOutcome { outcome, info: last })
+}
+
+/// The warning a quarantined package is shown with, ahead of everything else in the report.
+fn quarantine_lines(info: &InstallInfo, flags_only: bool) -> Vec<String> {
+    let what = if info.package_moderation == "quarantined" { "package" } else { "version" };
+    let mut lines = vec![
+        format!(
+            "warning: QUARANTINED: the Hub's moderators are reviewing this {what} and have not found it safe. It may \
+             be removed or blocked after the review."
+        ),
+        "warning: you are installing it on your own responsibility; --allow-quarantined opens only this one refusal"
+            .to_owned(),
+    ];
+    lines.extend(
+        info.policy
+            .reasons
+            .iter()
+            .filter(|r| r.code == "quarantined")
+            .map(|r| format!("warning:   {} ({})", r.message, r.code)),
+    );
+    if flags_only {
+        lines.push("warning: acknowledged with --yes --allow-quarantined, without the typed confirmation".to_owned());
+    }
+    lines.push(format!("warning: see {}", hub::QUARANTINE_DOCS));
+    lines
+}
+
+/// A failed download is the Hub's server not answering, or an artifact that is too big or does not match.
+fn download_refusal(error: anyhow::Error) -> anyhow::Error {
+    let unreachable = error.chain().any(|cause| {
+        cause
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(|e| e.is_connect() || e.is_timeout() || e.is_request() || e.is_body() || e.is_decode())
+    });
+    let code = if unreachable { RefusalCode::HubUnreachable } else { RefusalCode::ArtifactRejected };
+    refusal(code, format!("{error:#}"))
+}
+
+/// The evidence the consent step shows. A signature or provenance is `verified` only when brok verified it here.
+fn evidence_consent(info: &InstallInfo, attested: Option<&crate::attestation::Checked>) -> Vec<EvidenceConsent> {
+    let e = &info.evidence;
+    let checker = match e.verdict.as_deref() {
+        Some("passed") => ("passed", true),
+        Some("failed" | "error") => ("failed", true),
+        _ => ("missing", false),
+    };
+    let signature = match attested {
+        Some(a) if a.signature_verified => ("verified", a.record.signer.clone()),
+        Some(a) if a.record.status == "failed" => ("failed", a.record.reason.clone()),
+        _ => ("not_verified", None),
+    };
+    let provenance = match attested {
+        Some(a) if a.provenance_verified => ("verified", a.record.commit.clone()),
+        Some(a) if a.record.status == "failed" => ("failed", a.record.reason.clone()),
+        _ => ("not_verified", None),
+    };
+    vec![
+        EvidenceConsent {
+            kind: "checker",
+            status: checker.0,
+            detail: checker.1.then(|| {
+                format!(
+                    "checker {} (ruleset {}), as the Hub reported it",
+                    e.checker_version.as_deref().unwrap_or("?"),
+                    e.ruleset_version.as_deref().unwrap_or("?")
+                )
+            }),
+        },
+        EvidenceConsent { kind: "signature", status: signature.0, detail: signature.1 },
+        EvidenceConsent { kind: "provenance", status: provenance.0, detail: provenance.1 },
+    ]
 }
 
 /// What the Hub's evidence says about the checker, as the Hub's word (not `verified`).
@@ -460,6 +723,15 @@ pub fn verify_installed(shard: &InstalledShard) -> Vec<Finding> {
     if hub.verdict.accepted_unverified {
         add(false, "it was installed with --allow-unverified: the Hub's policy had said `warn`".into());
     }
+    if let Some(at) = &hub.verdict.quarantined_acknowledged {
+        add(
+            false,
+            format!(
+                "it was installed while the Hub listed it as quarantined (reviewed by moderators, not found safe), \
+                 which you acknowledged with --allow-quarantined at {at}"
+            ),
+        );
+    }
     match &hub.attestation {
         Some(a) if a.status == "verified" => add(
             false,
@@ -495,7 +767,22 @@ pub async fn verify_online(hub: &Hub, shard: &InstalledShard) -> Result<Vec<Find
     };
     let info = hub.install_info(&coordinate, Some(&record.artifact.digest)).await?;
     let mut findings = Vec::new();
-    match hub::gate(&info, true) {
+    if hub::is_quarantined(&info) {
+        let acknowledged = record.verdict.quarantined_acknowledged.as_deref();
+        findings.push(Finding {
+            problem: true,
+            message: format!(
+                "the Hub lists this version as quarantined: its moderators are reviewing it and have not found it \
+                 safe{}. Remove it (brok shard remove) or wait for the review; see {}",
+                acknowledged
+                    .map(|at| format!(" (you acknowledged the quarantine at install time, {at})"))
+                    .unwrap_or_default(),
+                hub::QUARANTINE_DOCS
+            ),
+        });
+    }
+    match hub::gate(&info, true, true) {
+        Ok(_) if hub::is_quarantined(&info) => {}
         Ok(_) if info.policy.decision == "allow" => {
             findings.push(Finding { problem: false, message: "the Hub's policy still allows it".into() })
         }

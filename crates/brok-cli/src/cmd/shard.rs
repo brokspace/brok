@@ -7,6 +7,7 @@ use brok_core::activity::ActivityLog;
 use brok_core::config::{LlmConfig, shard_role};
 use brok_core::resources::ShardSandbox;
 use brok_sdk::{ShardManifest, Topic};
+use brok_shard::consent::{ConsentDecision, ConsentRequest};
 use brok_shard::os_sandbox::{self as sandbox, Support};
 use brok_shard::{AutoApprove, Consent, InstallMethod, InstallOptions, InstallSource, Registry, SYSTEM_AGENT};
 use brok_skills::check;
@@ -56,12 +57,33 @@ pub enum Command {
         /// Hub only: install although the Hub's policy says `warn` (the package is not verified).
         #[arg(long)]
         allow_unverified: bool,
+        /// Hub only: install a package or version the Hub lists as quarantined (its moderators are reviewing it).
+        /// brok asks you to type the package name to confirm; with `--yes` the flag must be given as well. It opens
+        /// the quarantine and nothing else: a blocked version or another `deny` reason stays refused. Not for
+        /// editors (`--consent-stdio`) or links. See docs/shards.md#quarantined-packages.
+        #[arg(long)]
+        allow_quarantined: bool,
         /// Hub only: let the `build` command of a package with no program for this platform run.
         #[arg(long)]
         allow_build: bool,
         /// Hub only: with `--yes`, also approve a version that asks for more permissions than the one approved.
         #[arg(long)]
         accept_permission_changes: bool,
+        /// Ask the calling program, not a terminal, for the consent: events as one JSON object per line on stdout
+        /// (`start`, `progress`, `consent`, then `installed` or `error`), the answer as one `decision` line on stdin.
+        /// For editors (ADR 0041); a terminal needs neither this nor `--yes`. Not with `--yes`, `--force`,
+        /// `--allow-unverified`, `--allow-quarantined`, `--allow-build` or `--accept-permission-changes`.
+        #[arg(
+            long,
+            conflicts_with_all = [
+                "yes", "force", "allow_unverified", "allow_build", "accept_permission_changes", "allow_quarantined"
+            ]
+        )]
+        consent_stdio: bool,
+        /// Hub only, with `namespace/name@X.Y.Z`: install only if the Hub lists exactly this version digest
+        /// (`sha256:` and 64 lower case hex digits), checked before the download and again before the install.
+        #[arg(long, value_name = "DIGEST", value_parser = shard_hub::parse_pin)]
+        expect_digest: Option<String>,
         #[command(flatten)]
         attest: shard_hub::AttestFlags,
     },
@@ -190,8 +212,9 @@ pub(super) struct Prompt {
     pub(super) mode: ShardSandbox,
 }
 
-impl Consent for Prompt {
-    fn approve(&self, manifest: &ShardManifest, report: &[String]) -> bool {
+impl Prompt {
+    /// The report, then the question the whole install is about.
+    fn show_and_ask(&self, manifest: &ShardManifest, report: &[String]) -> bool {
         for line in consent_lines(manifest, report).into_iter().chain(sandbox_lines(manifest, self.mode)) {
             println!("{line}");
         }
@@ -201,6 +224,50 @@ impl Consent for Prompt {
             .interact()
             .unwrap_or(false)
     }
+}
+
+impl Consent for Prompt {
+    fn approve(&self, manifest: &ShardManifest, report: &[String]) -> bool {
+        self.show_and_ask(manifest, report)
+    }
+
+    fn decide(&self, request: &ConsentRequest<'_>) -> ConsentDecision {
+        // A package the Hub lists as quarantined (`--allow-quarantined`, ADR 0042) is asked about first, on its own,
+        // in words that cannot be answered by habit: the person types the package name.
+        if let Some(hub) = request.hub.filter(|hub| hub.quarantined) {
+            for line in consent_lines(request.manifest, request.report)
+                .into_iter()
+                .chain(sandbox_lines(request.manifest, self.mode))
+            {
+                println!("{line}");
+            }
+            println!();
+            println!("{}", style("This version is QUARANTINED on the Hub: moderators are reviewing it.").red().bold());
+            let typed: String = dialoguer::Input::new()
+                .with_prompt(format!(
+                    "Type {} to install it anyway, anything else cancels",
+                    ui::printable(&hub.package)
+                ))
+                .allow_empty(true)
+                .interact_text()
+                .unwrap_or_default();
+            if !quarantine_confirmed(&typed, &hub.package) {
+                return ConsentDecision::default();
+            }
+            let approve = dialoguer::Confirm::new()
+                .with_prompt("Grant these capabilities and install?")
+                .default(false)
+                .interact()
+                .unwrap_or(false);
+            return ConsentDecision { approve, ..ConsentDecision::default() };
+        }
+        ConsentDecision { approve: self.approve(request.manifest, request.report), ..ConsentDecision::default() }
+    }
+}
+
+/// Whether what the person typed is the package name (`namespace/name`), ignoring surrounding spaces only.
+pub(super) fn quarantine_confirmed(typed: &str, package: &str) -> bool {
+    typed.trim() == package
 }
 
 /// What the user reads before approving. The description and the report quote
@@ -230,9 +297,17 @@ pub(super) fn sandbox_lines(manifest: &ShardManifest, mode: ShardSandbox) -> Vec
 }
 
 pub async fn run(cwd: &Path, command: Command) -> Result<()> {
+    // Before anything is read or written.
+    if let Command::Install { source, expect_digest: Some(_), .. } = &command {
+        shard_hub::check_pin_source(source)?;
+    }
     if let Command::New { name, skills_only, dir, description, json } = command {
         let target = dir.unwrap_or_else(|| cwd.join(&name));
         return new_shard(&name, &target, skills_only, description, json).await;
+    }
+    // Its own protocol, errors included: the workspace is looked for after the `start` event.
+    if matches!(&command, Command::Install { consent_stdio: true, .. }) {
+        return super::consent_stdio::run(cwd, command).await;
     }
     match &command {
         Command::Search { .. } => return shard_hub::search(command).await,
@@ -254,18 +329,31 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             force,
             hub,
             allow_unverified,
+            allow_quarantined,
             allow_build,
             accept_permission_changes,
+            expect_digest,
+            consent_stdio: _,
             attest,
         } => {
+            // `--expect-digest` was checked against the source before the workspace was opened.
             if brok_shard::hub::Coordinate::looks_like(&source) && !Path::new(&source).is_dir() {
                 ensure!(tag.is_none(), "--tag is for git sources; for the Hub write namespace/name@version");
-                let flags =
-                    shard_hub::Flags { yes, force, allow_unverified, allow_build, accept_permission_changes, attest };
+                let flags = shard_hub::Flags {
+                    yes,
+                    force,
+                    allow_unverified,
+                    allow_quarantined,
+                    allow_build,
+                    accept_permission_changes,
+                    expect_digest,
+                    attest,
+                };
                 return shard_hub::install(&workspace, &registry, &activity, &hub, &source, flags).await;
             }
             for (flag, given) in [
                 ("--allow-unverified", allow_unverified),
+                ("--allow-quarantined", allow_quarantined),
                 ("--allow-build", allow_build),
                 ("--accept-permission-changes", accept_permission_changes),
             ] {
@@ -293,8 +381,11 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 yes,
                 force: false,
                 allow_unverified,
+                // An update never installs a quarantined version (ADR 0042).
+                allow_quarantined: false,
                 allow_build,
                 accept_permission_changes,
+                expect_digest: None,
                 attest,
             };
             shard_hub::update(&workspace, &registry, &activity, &hub, name.as_deref(), check, flags).await?;
@@ -394,20 +485,8 @@ pub(super) fn finish_install(
     approval: &str,
     extra: serde_json::Value,
 ) -> Result<()> {
-    super::trust::approve_shard(workspace.root(), &outcome.shard)?;
+    record_install(workspace, activity, outcome, approval, extra)?;
     let manifest = &outcome.shard.manifest;
-    let mut detail = json!({
-        "version": manifest.version.to_string(),
-        "source": outcome.shard.lock.as_ref().map(|l| l.source.to_string()),
-        "approval": approval,
-        "permissions": manifest.capability_report(),
-        "runtime": outcome.shard.runtime,
-        "secrets": outcome.shard.secrets,
-    });
-    if let (Some(detail), serde_json::Value::Object(extra)) = (detail.as_object_mut(), extra) {
-        detail.extend(extra);
-    }
-    activity.record("installed", &manifest.name, detail);
     let how = match outcome.method {
         InstallMethod::Release => "verified release",
         InstallMethod::Build => "built from source",
@@ -425,6 +504,32 @@ pub(super) fn finish_install(
     if !manifest.skills.is_empty() {
         ui::hint("Its skills are available now: `brok skill list`; refresh your agents with `brok skill export`.");
     }
+    Ok(())
+}
+
+/// What an install leaves behind besides the shard: the approval of the user's trust file and the activity log. It
+/// prints nothing.
+pub(super) fn record_install(
+    workspace: &brok_core::Workspace,
+    activity: &ActivityLog,
+    outcome: &brok_shard::InstallOutcome,
+    approval: &str,
+    extra: serde_json::Value,
+) -> Result<()> {
+    super::trust::approve_shard(workspace.root(), &outcome.shard)?;
+    let manifest = &outcome.shard.manifest;
+    let mut detail = json!({
+        "version": manifest.version.to_string(),
+        "source": outcome.shard.lock.as_ref().map(|l| l.source.to_string()),
+        "approval": approval,
+        "permissions": manifest.capability_report(),
+        "runtime": outcome.shard.runtime,
+        "secrets": outcome.shard.secrets,
+    });
+    if let (Some(detail), serde_json::Value::Object(extra)) = (detail.as_object_mut(), extra) {
+        detail.extend(extra);
+    }
+    activity.record("installed", &manifest.name, detail);
     Ok(())
 }
 
@@ -709,6 +814,17 @@ mod tests {
         let expected = "# a\n\n## Build\n\nStart.\n";
         for eol in ["\n", "\r\n"] {
             assert_eq!(without_variant_docs(&readme.replace('\n', eol)), expected.replace('\n', eol));
+        }
+    }
+
+    #[test]
+    fn the_quarantine_question_is_answered_only_by_the_package_name() {
+        assert!(quarantine_confirmed("acme/demo-shard", "acme/demo-shard"));
+        assert!(quarantine_confirmed("  acme/demo-shard \n", "acme/demo-shard"));
+        for wrong in
+            ["", "y", "yes", "Y", "acme", "ACME/demo-shard", "acme/demo-shard2", "acme/demo-shard acme/demo-shard"]
+        {
+            assert!(!quarantine_confirmed(wrong, "acme/demo-shard"), "{wrong:?}");
         }
     }
 

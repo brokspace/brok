@@ -27,7 +27,9 @@ stored or printed, sent only to the Hub's own origin). Answers are parsed lenien
 ### Install verifies, shows, asks, records
 
 1. Refuse before any download: a package that is quarantined, suspended or delisted, a version that is quarantined or
-   blocked, a `deny` verdict, a verdict this brok does not know. No flag changes that. A `warn` verdict (a signal is
+   blocked, a `deny` verdict, a verdict this brok does not know. No flag changes that.
+   (Amended by [0042](0042-quarantined-packages-need-an-explicit-acknowledgement.md): `--allow-quarantined` opens the
+   quarantine, and only the quarantine, with its own confirmation.) A `warn` verdict (a signal is
    missing: "not verified", never "safe") needs `--allow-unverified`, and is recorded as accepted.
 2. Download from the listed place without the token, over https, and refuse unless the SHA-256 is the listed one.
 3. Read the `.tar.gz` ourselves: regular files and folders only; no links, devices, repeated or case-colliding names,

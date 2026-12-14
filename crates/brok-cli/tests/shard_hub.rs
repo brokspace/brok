@@ -112,7 +112,9 @@ fn hub(decision: &'static str, version_moderation: &'static str) -> Hub {
                         "sources": [{ "provider": "github_releases", "externalId": "acme/demo-shard", "ref": format!("{base}/artifact"), "digest": digest }],
                         "evidence": { "verdict": "passed", "analyzedDigest": digest, "policyPassed": true, "checkerVersion": "0.1.0", "rulesetVersion": "1.0.0", "signatureVerified": false, "provenanceVerified": false },
                         "policy": { "ruleset": { "id": "hub-policy", "version": "1.0.0" }, "decision": decision, "tier": "community",
-                            "reasons": if decision == "allow" { json!([]) } else { json!([{ "code": "no_analysis", "severity": "warn", "message": "No analysis." }]) } },
+                            "reasons": if decision == "allow" { json!([]) }
+                                else if decision == "deny" && version_moderation == "quarantined" { json!([{ "code": "quarantined", "severity": "deny", "message": "Quarantined pending review." }]) }
+                                else { json!([{ "code": "no_analysis", "severity": "warn", "message": "No analysis." }]) } },
                         "installCommand": "brok shard install acme/demo-shard"
                     });
                     (200, info.to_string().into_bytes())
@@ -153,8 +155,13 @@ fn search_and_info_show_the_hub_without_trusting_its_text() {
     let out = brok(dir.path()).args(["shard", "info", "acme/demo-shard", "--hub", &hub.url]).output().unwrap();
     let (stdout, stderr) = text(&out);
     assert!(out.status.success(), "{stderr}");
-    for needle in ["verdict:     allow", "hub-policy", "signature not verified", "not a claim that the package is safe"]
-    {
+    for needle in [
+        "verdict:     allow",
+        "hub-policy",
+        "signature not verified",
+        "acme (not verified, not trusted, not official)",
+        "not a claim that the package is safe",
+    ] {
         assert!(stdout.contains(needle), "{needle}: {stdout}");
     }
 }
@@ -233,6 +240,93 @@ fn a_package_the_hub_denies_or_a_blocked_version_is_refused_with_every_flag() {
         let listed = text(&brok(dir.path()).args(["shard", "list"]).output().unwrap()).0;
         assert!(listed.contains("No shards installed"), "{listed}");
     }
+}
+
+#[test]
+fn a_quarantined_version_needs_the_flag_and_it_opens_nothing_else() {
+    // The Hub's real answer for a quarantined version: `deny`, for that one reason.
+    let hub = hub("deny", "quarantined");
+    let dir = workspace();
+    let downloaded = || hub.requests.lock().unwrap().iter().any(|r| r == "/artifact");
+
+    // Without the flag, even with every other: refused before any download, with what to do and where to read.
+    let out = brok(dir.path())
+        .args(["shard", "install", "acme/demo-shard", "--yes", "--allow-unverified", "--force", "--hub", &hub.url])
+        .output()
+        .unwrap();
+    let (_, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    for needle in ["quarantined", "--allow-quarantined", "docs/shards.md#quarantined-packages", "Nothing was installed"]
+    {
+        assert!(stderr.contains(needle), "{needle}: {stderr}");
+    }
+    assert!(!downloaded());
+
+    // The flag without `--yes` needs a terminal, as every install does, and downloads nothing.
+    let out = brok(dir.path())
+        .args(["shard", "install", "acme/demo-shard", "--allow-quarantined", "--hub", &hub.url])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).1.contains("not a terminal"), "{:?}", text(&out));
+    assert!(!downloaded());
+
+    // `info` says it too, and does not offer the plain command.
+    let out = brok(dir.path()).args(["shard", "info", "acme/demo-shard", "--hub", &hub.url]).output().unwrap();
+    let (stdout, _) = text(&out);
+    assert!(stdout.contains("QUARANTINED") && stdout.contains("--allow-quarantined"), "{stdout}");
+    assert!(!stdout.contains("install: brok shard install"), "{stdout}");
+
+    // `--yes` and the flag together: the person wrote both words.
+    let out = brok(dir.path())
+        .args(["shard", "install", "acme/demo-shard", "--yes", "--allow-quarantined", "--hub", &hub.url])
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("Installed demo-shard 1.0.0"), "{stdout}");
+
+    let info = text(&brok(dir.path()).args(["shard", "info", "demo-shard"]).output().unwrap()).0;
+    assert!(info.contains("verdict: deny") && info.contains("acknowledged at 20"), "{info}");
+    assert!(info.contains("--allow-quarantined"), "{info}");
+    let binary = info.lines().find_map(|l| l.strip_prefix("binary:  ")).expect("binary line");
+    let shards = Path::new(binary).parent().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
+    let lock: Value = serde_json::from_slice(&std::fs::read(shards.join("shards.lock")).unwrap()).unwrap();
+    let verdict = &lock["shards"]["demo-shard"]["hub"]["verdict"];
+    assert_eq!(verdict["decision"], "deny");
+    assert_eq!(verdict["reasons"], json!(["quarantined"]));
+    assert!(verdict["quarantined_acknowledged"].as_str().is_some_and(|at| at.ends_with('Z')), "{verdict}");
+
+    // Offline, `verify` notes it; online, it is a problem while the Hub still lists it as quarantined.
+    let out = brok(dir.path()).args(["shard", "verify", "demo-shard"]).output().unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    assert!(text(&out).0.contains("installed while the Hub listed it as quarantined"), "{:?}", text(&out));
+    let out = brok(dir.path()).args(["shard", "verify", "demo-shard", "--online", "--hub", &hub.url]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).0.contains("the Hub lists this version as quarantined"), "{:?}", text(&out));
+}
+
+#[test]
+fn the_quarantine_flag_does_not_open_a_blocked_version_or_another_deny_and_is_only_for_the_hub() {
+    for (decision, moderation) in [("deny", "active"), ("allow", "blocked")] {
+        let hub = hub(decision, moderation);
+        let dir = workspace();
+        let out = brok(dir.path())
+            .args(["shard", "install", "acme/demo-shard", "--yes", "--allow-quarantined", "--allow-unverified"])
+            .args(["--hub", &hub.url])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{decision} {moderation}");
+        assert!(hub.requests.lock().unwrap().iter().all(|r| r != "/artifact"), "{decision} {moderation}");
+    }
+    let dir = workspace();
+    std::fs::create_dir_all(dir.path().join("local")).unwrap();
+    let out = brok(dir.path()).args(["shard", "install", "./local", "--allow-quarantined", "--yes"]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).1.contains("packages of the Shard Hub"), "{:?}", text(&out));
+    // `update` has no such flag.
+    let out = brok(dir.path()).args(["shard", "update", "--allow-quarantined"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", text(&out));
 }
 
 #[test]
@@ -364,4 +458,81 @@ fn versions_lists_every_version_and_hub_commands_are_aliases_of_shard() {
     // `brok hub login` and the rest are not rewritten.
     let status = brok(dir.path()).args(["hub", "status", "--hub", &hub.url]).output().unwrap();
     assert!(text(&status).0.contains("Hub:"), "{:?}", text(&status));
+}
+
+#[test]
+fn expect_digest_pins_the_version_in_a_terminal_too() {
+    let hub = hub("allow", "active");
+    let digest = format!("sha256:{}", hex::encode(Sha256::digest(artifact())));
+    let dir = workspace();
+
+    // Another digest: refused before the download, exit 1, both digests named.
+    let wrong = format!("sha256:{}", "0".repeat(64));
+    let out = brok(dir.path())
+        .args(["shard", "install", "acme/demo-shard@1.0.0", "--yes", "--expect-digest", &wrong, "--hub", &hub.url])
+        .output()
+        .unwrap();
+    let (_, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains(&wrong) && stderr.contains(&digest), "{stderr}");
+    assert!(hub.requests.lock().unwrap().iter().all(|r| r != "/artifact"), "downloaded");
+    assert!(text(&brok(dir.path()).args(["shard", "list"]).output().unwrap()).0.contains("No shards installed"));
+
+    // The right one installs and says so; `hub add` takes it too.
+    let out = brok(dir.path())
+        .args(["hub", "add", "acme/demo-shard@1.0.0", "--yes", "--expect-digest", &digest, "--hub", &hub.url])
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("Installed demo-shard 1.0.0"), "{stdout}");
+}
+
+#[test]
+fn a_pinned_install_is_recorded_as_pinned_in_the_activity_log() {
+    let hub = hub("allow", "active");
+    let digest = format!("sha256:{}", hex::encode(Sha256::digest(artifact())));
+    let dir = workspace();
+    let out = brok(dir.path()).args(["config", "set", "debug.shard_log", "true"]).output().unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    let out = brok(dir.path())
+        .args(["shard", "install", "acme/demo-shard@1.0.0", "--yes", "--expect-digest", &digest, "--hub", &hub.url])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    // The machine-local state of the workspace: under the Brokspace home the tests share (or the one `brok()` set).
+    let home = std::env::var_os("BROKSPACE_HOME").map_or_else(|| dir.path().join(".home"), Into::into);
+    let id = std::fs::read_to_string(dir.path().join(".brokspace/id")).unwrap();
+    let log = home.join("workspaces").join(id.trim()).join("audit/shards.jsonl");
+    let line = std::fs::read_to_string(log).unwrap();
+    let event: Value = serde_json::from_str(line.lines().next().unwrap()).unwrap();
+    assert_eq!((event["event"].as_str(), event["hub"]["pinned"].as_bool()), (Some("installed"), Some(true)), "{event}");
+}
+
+#[test]
+fn expect_digest_misuse_is_a_usage_error_with_exit_code_2() {
+    let hub = hub("allow", "active");
+    let dir = workspace();
+    std::fs::create_dir_all(dir.path().join("local")).unwrap();
+    let good = format!("sha256:{}", "a".repeat(64));
+    let upper = format!("sha256:{}", "A".repeat(64));
+    let short = format!("sha256:{}", "a".repeat(63));
+    let wrong_prefix = format!("sha512:{}", "a".repeat(64));
+    for args in [
+        vec!["acme/demo-shard", good.as_str()],
+        vec!["acme/demo-shard@latest", good.as_str()],
+        vec!["./local", good.as_str()],
+        vec!["https://github.com/acme/demo-shard", good.as_str()],
+        vec!["acme/demo-shard@1.0.0", upper.as_str()],
+        vec!["acme/demo-shard@1.0.0", short.as_str()],
+        vec!["acme/demo-shard@1.0.0", wrong_prefix.as_str()],
+    ] {
+        let out = brok(dir.path())
+            .args(["shard", "install", args[0], "--yes", "--expect-digest", args[1], "--hub", &hub.url])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {:?}", text(&out));
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+    assert!(hub.requests.lock().unwrap().is_empty(), "no request for a usage error");
 }

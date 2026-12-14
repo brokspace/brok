@@ -69,11 +69,42 @@ impl AttestFlags {
 #[derive(Debug, Clone)]
 pub struct Flags {
     pub attest: AttestFlags,
+    /// `--expect-digest` (install only).
+    pub expect_digest: Option<String>,
     pub yes: bool,
     pub force: bool,
     pub allow_unverified: bool,
+    /// `--allow-quarantined` (install only, ADR 0042).
+    pub allow_quarantined: bool,
     pub allow_build: bool,
     pub accept_permission_changes: bool,
+}
+
+/// `--expect-digest`: `sha256:` and 64 lower case hex digits, the Hub's own spelling of a version digest.
+pub fn parse_pin(text: &str) -> std::result::Result<String, String> {
+    match brok_shard::hub::parse_digest(text) {
+        Ok(_) if text.len() == "sha256:".len() + 64 => Ok(text.to_owned()),
+        _ => Err(format!("`{text}` is not a digest: write sha256: and 64 lower case hex digits")),
+    }
+}
+
+/// `--expect-digest` pins one published version: the source must be `namespace/name@X.Y.Z` of a Hub, not a path, a
+/// git URL or `latest`. A usage error (exit 2).
+pub fn check_pin_source(source: &str) -> Result<()> {
+    let is_hub = Coordinate::looks_like(source) && !std::path::Path::new(source).is_dir();
+    if !is_hub {
+        return Err(super::UsageError(
+            "--expect-digest is for packages of the Shard Hub (namespace/name@version), not for a git URL or a directory".into(),
+        )
+        .into());
+    }
+    if Coordinate::parse(source)?.version.is_none() {
+        return Err(super::UsageError(
+            "--expect-digest needs the version the digest belongs to: write namespace/name@X.Y.Z (not `latest`)".into(),
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// Where the Hub URL came from. It decides whether a token may go there.
@@ -112,6 +143,11 @@ pub struct Target {
 pub fn target(flags: &HubFlags) -> Target {
     let cwd = std::env::current_dir().unwrap_or_default();
     resolve_target(&cwd, flags.hub.as_deref(), std::env::var(brok_shard::hub::ENV_URL).ok().as_deref())
+}
+
+/// [`target`] for the workspace at `cwd` (what `-C` selected), not the process's current directory.
+pub fn target_in(cwd: &std::path::Path, flags: &HubFlags) -> Target {
+    resolve_target(cwd, flags.hub.as_deref(), std::env::var(brok_shard::hub::ENV_URL).ok().as_deref())
 }
 
 fn resolve_target(cwd: &std::path::Path, flag: Option<&str>, env: Option<&str>) -> Target {
@@ -314,12 +350,10 @@ fn print_verdict(info: &InstallInfo) {
         if e.signature_verified { "verified" } else { "not verified" },
         if e.provenance_verified { "verified" } else { "not verified" },
     );
-    let (verified, trusted) = (info.publisher.verified, info.publisher.trusted);
     println!(
-        "publisher:   {} ({}, {})",
+        "publisher:   {} ({}): the Hub's word about who published it, not a claim that it is safe",
         ui::printable(&info.namespace),
-        if verified { "verified" } else { "not verified" },
-        if trusted { "trusted" } else { "not trusted" }
+        ui::printable(&info.publisher_words())
     );
     println!(
         "moderation:  package {}, version {}",
@@ -418,10 +452,26 @@ pub async fn info(name: &str, flags: &HubFlags) -> Result<()> {
                 );
             }
             println!();
-            ui::hint(&format!(
-                "install: brok shard install {}/{}@{}",
-                install.namespace, install.name, install.version
-            ));
+            if brok_shard::hub::is_quarantined(&install) {
+                println!(
+                    "{}",
+                    style("QUARANTINED: the Hub's moderators are reviewing this and have not found it safe.")
+                        .yellow()
+                        .bold()
+                );
+                ui::hint(&format!(
+                    "refused by default. If you accept the risk: brok shard install {}/{}@{} --allow-quarantined (it asks you to confirm; see {})",
+                    install.namespace,
+                    install.name,
+                    install.version,
+                    brok_shard::hub::QUARANTINE_DOCS
+                ));
+            } else {
+                ui::hint(&format!(
+                    "install: brok shard install {}/{}@{}",
+                    install.namespace, install.name, install.version
+                ));
+            }
             ui::hint(
                 "The permissions are shown, from the downloaded files, when you install. A verdict says which published rules the evidence meets; it is not a claim that the package is safe.",
             );
@@ -431,12 +481,16 @@ pub async fn info(name: &str, flags: &HubFlags) -> Result<()> {
     Ok(())
 }
 
-fn options(workspace: &Workspace, flags: &Flags, interactive: bool) -> HubInstallOptions {
+pub(super) fn options(workspace: &Workspace, flags: &Flags, interactive: bool) -> HubInstallOptions {
     HubInstallOptions {
         force: flags.force,
         allow_unverified: flags.allow_unverified,
         allow_unverified_publishers: workspace.config().hub.allow_unverified_publishers.clone(),
         allow_build: flags.allow_build,
+        allow_quarantined: flags.allow_quarantined,
+        // `--yes --allow-quarantined`: no terminal question, and the report says so.
+        acknowledge_by_flags: flags.allow_quarantined && flags.yes,
+        expect_digest: flags.expect_digest.clone(),
         // A person at the prompt reads the change; `--yes` does not approve it.
         allow_widening: flags.accept_permission_changes || (!flags.yes && interactive),
         sandbox: workspace.config().runtime.shard_sandbox,
@@ -495,6 +549,7 @@ async fn install_one(
     consent: &dyn Consent,
     approval: &str,
 ) -> Result<()> {
+    let options_pinned = options.expect_digest.is_some();
     let done = hub_install::install_from_hub(registry, hub, coordinate, options, consent, &|line| ui::step(line))
         .await
         .inspect_err(|e| {
@@ -505,15 +560,7 @@ async fn install_one(
             )
         })?;
     let record = done.outcome.shard.lock.as_ref().and_then(|l| l.hub.as_ref());
-    let extra = json!({ "hub": record.map(|r| json!({
-        "url": r.url,
-        "package": format!("{}/{}", r.namespace, r.package),
-        "artifact": r.artifact.digest,
-        "tree_hash": r.tree_hash,
-        "decision": r.verdict.decision,
-        "accepted_unverified": r.verdict.accepted_unverified,
-        "sandbox": r.sandbox.status,
-    })) });
+    let extra = activity_extra(record, options_pinned);
     super::shard::finish_install(workspace, activity, &done.outcome, approval, extra)?;
     if let Some(record) = record {
         ui::hint(&format!(
@@ -525,6 +572,21 @@ async fn install_one(
         ));
     }
     Ok(())
+}
+
+/// What the activity log records of a Hub install, besides what every install records.
+pub(super) fn activity_extra(record: Option<&HubRecord>, pinned: bool) -> Value {
+    json!({ "hub": record.map(|r| json!({
+        "url": r.url,
+        "package": format!("{}/{}", r.namespace, r.package),
+        "artifact": r.artifact.digest,
+        "tree_hash": r.tree_hash,
+        "decision": r.verdict.decision,
+        "accepted_unverified": r.verdict.accepted_unverified,
+        "quarantined_acknowledged": r.verdict.quarantined_acknowledged,
+        "sandbox": r.sandbox.status,
+        "pinned": pinned,
+    })) })
 }
 
 /// The Hub records of the installed shards, for `update` and `verify`.
@@ -698,6 +760,12 @@ pub fn print_record(hub: &HubRecord) {
         ui::printable(&hub.verdict.ruleset_version),
         if hub.verdict.accepted_unverified { ", installed with --allow-unverified" } else { "" }
     );
+    if let Some(at) = &hub.verdict.quarantined_acknowledged {
+        println!(
+            "         installed while quarantined on the Hub (under review, not found safe); acknowledged at {} with --allow-quarantined",
+            ui::printable(at)
+        );
+    }
     match &hub.attestation {
         Some(a) if a.status == "verified" => println!(
             "signed:  verified when installed: {} (commit {}){}",

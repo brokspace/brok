@@ -1,0 +1,7 @@
+{
+  "event": "installed",
+  "name": "demo-shard",
+  "package": "acme/demo-shard",
+  "restartRequired": true,
+  "version": "1.0.0"
+}

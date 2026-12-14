@@ -22,6 +22,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use crate::consent::{RefusalCode, refusal};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use futures::StreamExt;
 use reqwest::{Client, Url};
@@ -350,6 +351,21 @@ pub struct PublisherInfo {
     pub verified: bool,
     /// The publisher is on the Hub's list of trusted publishers, set by Hub staff.
     pub trusted: bool,
+}
+
+impl InstallInfo {
+    /// What the Hub lists about the publisher, in words: `verified, not trusted, not official`. A field the Hub left
+    /// out is `false`: unknown is never read as true. It is the Hub's word about who published the package, not a
+    /// claim that the package is safe.
+    pub fn publisher_words(&self) -> String {
+        let word = |on: bool, yes: &'static str, no: &'static str| if on { yes } else { no };
+        format!(
+            "{}, {}, {}",
+            word(self.publisher.verified, "verified", "not verified"),
+            word(self.publisher.trusted, "trusted", "not trusted"),
+            word(self.official, "official", "not official")
+        )
+    }
 }
 
 /// Everything the Hub says about installing one version.
@@ -759,20 +775,23 @@ pub fn gate_publisher(info: &InstallInfo, source: &Source, allowed: &[String]) -
         return Ok(PublisherGate::AllowedByPolicy);
     }
     let word = |on: bool| if on { "yes" } else { "no" };
-    bail!(
-        "{}/{}@{} is refused: its artifact comes from {} and brok accepts packages from a registry other than GitHub \
-         Releases only from publishers the Hub lists as verified and trusted (publisher `{}`: verified {}, trusted {}). \
-         Nothing was installed. If you trust this publisher anyway, add `{}` to `hub.allow_unverified_publishers` in \
-         brok.yml",
-        info.namespace,
-        info.name,
-        info.version,
-        source.provider,
-        info.namespace,
-        word(info.publisher.verified),
-        word(info.publisher.trusted),
-        info.namespace
-    )
+    Err(crate::consent::refusal(
+        crate::consent::RefusalCode::PublisherNotAllowed,
+        format!(
+            "{}/{}@{} is refused: its artifact comes from {} and brok accepts packages from a registry other than \
+             GitHub Releases only from publishers the Hub lists as verified and trusted (publisher `{}`: verified {}, \
+             trusted {}). Nothing was installed. If you trust this publisher anyway, add `{}` to \
+             `hub.allow_unverified_publishers` in brok.yml",
+            info.namespace,
+            info.name,
+            info.version,
+            source.provider,
+            info.namespace,
+            word(info.publisher.verified),
+            word(info.publisher.trusted),
+            info.namespace
+        ),
+    ))
 }
 
 /// What brok does with the Hub's verdict before it asks anything.
@@ -785,20 +804,98 @@ pub enum Gate {
     AcceptedUnverified(Vec<Reason>),
 }
 
-/// Applies the install verdict. A quarantined or blocked package, version or verdict is refused whatever flag is given.
-pub fn gate(info: &InstallInfo, allow_unverified: bool) -> Result<Gate> {
+/// Where the documentation of quarantined packages is, for the messages that refuse one.
+pub const QUARANTINE_DOCS: &str = "https://github.com/brokspace/brok/blob/main/docs/shards.md#quarantined-packages";
+
+/// Whether the Hub lists the package or the version as quarantined (moderators are reviewing it).
+pub fn is_quarantined(info: &InstallInfo) -> bool {
+    info.package_moderation == "quarantined" || info.version_moderation == "quarantined"
+}
+
+/// Whether quarantine is the **only** thing that refuses this version (ADR 0042): the package and the version are
+/// `active` or `quarantined`, and the Hub's verdict is `deny` for no reason but `quarantined`. Anything else (a
+/// blocked version, a suspended or delisted package, another `deny` reason, a word this brok does not know) is not
+/// open to `--allow-quarantined`.
+pub fn only_quarantined(info: &InstallInfo) -> bool {
+    let open = |status: &str| matches!(status, "active" | "quarantined");
+    if !(open(&info.package_moderation) && open(&info.version_moderation) && is_quarantined(info)) {
+        return false;
+    }
+    match info.policy.decision.as_str() {
+        "deny" => {
+            let mut denies = info.policy.reasons.iter().filter(|r| r.severity == "deny").peekable();
+            denies.peek().is_some() && denies.all(|r| r.code == "quarantined")
+        }
+        // The Hub never answers `allow` or `warn` for a quarantined version; if it did, the rest of the gate decides.
+        "allow" | "warn" => true,
+        _ => false,
+    }
+}
+
+/// Applies the install verdict. A blocked package or version, any `deny` verdict and a quarantined package or version
+/// are refused whatever flag is given, except that `allow_quarantined` opens the one refusal whose only reason is the
+/// quarantine ([`only_quarantined`], ADR 0042): the caller must still ask the person to confirm it.
+pub fn gate(info: &InstallInfo, allow_unverified: bool, allow_quarantined: bool) -> Result<Gate> {
     let name = format!("{}/{}@{}", info.namespace, info.name, info.version);
     let describe = |reasons: &[Reason]| {
         reasons.iter().map(|r| format!("{} ({})", r.message, r.code)).collect::<Vec<_>>().join("; ")
     };
-    if info.package_moderation != "active" {
-        bail!("{name} is refused: the package is {} on the Hub", moderation_word(&info.package_moderation));
+    // What can never be opened comes first, so the message does not suggest a flag that would not help.
+    if !matches!(info.package_moderation.as_str(), "active" | "quarantined") {
+        return Err(refusal(
+            RefusalCode::Moderated,
+            format!("{name} is refused: the package is {} on the Hub", moderation_word(&info.package_moderation)),
+        ));
     }
-    if info.version_moderation != "active" {
-        bail!("{name} is refused: this version is {} on the Hub", moderation_word(&info.version_moderation));
+    if !matches!(info.version_moderation.as_str(), "active" | "quarantined") {
+        return Err(refusal(
+            RefusalCode::Moderated,
+            format!("{name} is refused: this version is {} on the Hub", moderation_word(&info.version_moderation)),
+        ));
     }
+    let quarantined = is_quarantined(info);
+    if quarantined {
+        let what = if info.package_moderation == "quarantined" { "the package is" } else { "this version is" };
+        if !allow_quarantined {
+            return Err(refusal(
+                RefusalCode::Moderated,
+                format!(
+                    "{name} is refused: {what} quarantined on the Hub. Its moderators are reviewing it and have not \
+                     found it safe. Nothing was installed. If you have read the reasons on the package page and accept \
+                     the risk, install it in a terminal with --allow-quarantined (brok asks you to confirm). See {QUARANTINE_DOCS}"
+                ),
+            ));
+        }
+        if !only_quarantined(info) {
+            return Err(refusal(
+                RefusalCode::Deny,
+                format!(
+                    "{name} is quarantined on the Hub and also refused for another reason ({}): --allow-quarantined \
+                     opens only the quarantine. Nothing was installed. See {QUARANTINE_DOCS}",
+                    describe(&info.policy.reasons)
+                ),
+            ));
+        }
+    }
+    // With the quarantine acknowledged, its own reason is not judged again: the others are.
+    let remaining: Vec<Reason> = if quarantined {
+        info.policy.reasons.iter().filter(|r| r.code != "quarantined").cloned().collect()
+    } else {
+        info.policy.reasons.clone()
+    };
     match info.policy.decision.as_str() {
         "allow" => Ok(Gate::Allowed),
+        "warn" | "deny" if quarantined && !remaining.iter().any(|r| r.severity == "warn") => Ok(Gate::Allowed),
+        "warn" | "deny" if quarantined => {
+            ensure!(
+                allow_unverified,
+                "{name} is not verified: the Hub's policy {} also says `warn`: {}. Nothing was installed. If you trust the \
+                 publisher anyway, install it with --allow-unverified as well",
+                info.policy.ruleset.version,
+                describe(&remaining)
+            );
+            Ok(Gate::AcceptedUnverified(remaining))
+        }
         "warn" => {
             ensure!(
                 allow_unverified,
@@ -809,7 +906,10 @@ pub fn gate(info: &InstallInfo, allow_unverified: bool) -> Result<Gate> {
             );
             Ok(Gate::AcceptedUnverified(info.policy.reasons.clone()))
         }
-        "deny" => bail!("{name} is refused by the Hub's install policy: {}", describe(&info.policy.reasons)),
+        "deny" => Err(refusal(
+            RefusalCode::Deny,
+            format!("{name} is refused by the Hub's install policy: {}", describe(&info.policy.reasons)),
+        )),
         other => {
             bail!("{name}: the Hub answered with a policy decision this brok does not know (`{other}`): update brok")
         }
@@ -965,10 +1065,15 @@ mod tests {
 
     #[test]
     fn the_gate_refuses_what_must_be_refused() {
-        assert_eq!(gate(&info("allow", "active", "active"), false).unwrap(), Gate::Allowed);
-        assert!(gate(&info("warn", "active", "active"), false).unwrap_err().to_string().contains("--allow-unverified"));
+        assert_eq!(gate(&info("allow", "active", "active"), false, false).unwrap(), Gate::Allowed);
         assert!(
-            matches!(gate(&info("warn", "active", "active"), true).unwrap(), Gate::AcceptedUnverified(r) if r.len() == 1)
+            gate(&info("warn", "active", "active"), false, false)
+                .unwrap_err()
+                .to_string()
+                .contains("--allow-unverified")
+        );
+        assert!(
+            matches!(gate(&info("warn", "active", "active"), true, false).unwrap(), Gate::AcceptedUnverified(r) if r.len() == 1)
         );
         for (decision, package, version) in [
             ("deny", "active", "active"),
@@ -981,8 +1086,70 @@ mod tests {
             ("surprise", "active", "active"),
             ("", "active", "active"),
         ] {
-            // Not even the flag opens these.
-            assert!(gate(&info(decision, package, version), true).is_err(), "{decision} {package} {version}");
+            // Not even the flag opens these (`--allow-quarantined` is not given here).
+            assert!(gate(&info(decision, package, version), true, false).is_err(), "{decision} {package} {version}");
+        }
+    }
+
+    fn quarantined(package: &str, version: &str, reasons: &[(&str, &str)]) -> InstallInfo {
+        let mut info = info("deny", package, version);
+        info.policy.reasons = reasons
+            .iter()
+            .map(|(code, severity)| Reason {
+                code: (*code).into(),
+                severity: (*severity).into(),
+                message: format!("{code}."),
+            })
+            .collect();
+        info
+    }
+
+    #[test]
+    fn the_quarantine_alone_is_the_only_refusal_the_flag_opens() {
+        let only = quarantined("active", "quarantined", &[("quarantined", "deny")]);
+        let refused = gate(&only, true, false).unwrap_err();
+        assert_eq!(crate::consent::code_of(&refused), crate::consent::RefusalCode::Moderated);
+        let words = refused.to_string();
+        assert!(words.contains("--allow-quarantined") && words.contains("quarantined-packages"), "{words}");
+        assert!(only_quarantined(&only));
+        // Package or version: both are opened; the quarantine reason itself is not judged again.
+        assert_eq!(gate(&only, false, true).unwrap(), Gate::Allowed);
+        let package = quarantined("quarantined", "active", &[("quarantined", "deny")]);
+        assert_eq!(gate(&package, false, true).unwrap(), Gate::Allowed);
+        // A warn that is left still needs its own flag.
+        let warned = quarantined("active", "quarantined", &[("quarantined", "deny"), ("no_analysis", "warn")]);
+        assert!(gate(&warned, false, true).unwrap_err().to_string().contains("--allow-unverified"));
+        assert!(
+            matches!(gate(&warned, true, true).unwrap(), Gate::AcceptedUnverified(r) if r.len() == 1 && r[0].code == "no_analysis")
+        );
+    }
+
+    #[test]
+    fn the_flag_opens_nothing_but_the_quarantine() {
+        let refused = [
+            // Another deny reason next to the quarantine.
+            quarantined("active", "quarantined", &[("quarantined", "deny"), ("missing_signature", "deny")]),
+            quarantined("active", "quarantined", &[("quarantined", "deny"), ("digest_changed", "deny")]),
+            // A deny with no reason that says why.
+            quarantined("active", "quarantined", &[]),
+            // Another moderation state, with or without a quarantine.
+            quarantined("suspended", "quarantined", &[("quarantined", "deny")]),
+            quarantined("delisted", "active", &[("delisted", "deny")]),
+            quarantined("quarantined", "blocked", &[("quarantined", "deny"), ("blocked", "deny")]),
+            quarantined("active", "blocked", &[("blocked", "deny")]),
+            quarantined("", "quarantined", &[("quarantined", "deny")]),
+            // A decision this brok does not know.
+            {
+                let mut odd = quarantined("active", "quarantined", &[("quarantined", "deny")]);
+                odd.policy.decision = "surprise".into();
+                odd
+            },
+            // A deny that is not about quarantine at all.
+            quarantined("active", "active", &[("missing_signature", "deny")]),
+        ];
+        for (n, info) in refused.iter().enumerate() {
+            assert!(!only_quarantined(info) || !is_quarantined(info), "case {n}");
+            assert!(gate(info, true, true).is_err(), "case {n} was let through");
         }
     }
 
