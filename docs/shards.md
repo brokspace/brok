@@ -125,6 +125,12 @@ scripts, and it does not run the `build` command of a package that has no progra
 `--allow-build`. A package cannot replace brok's system agent, or a shard installed from elsewhere (without `--force`),
 and its `shard.json` must be named like the package.
 
+**Who published it.** The install report and `brok shard info` always say whether the Hub lists the publisher's
+namespace as verified, trusted and official (`publisher: acme (verified, not trusted, not official) on the Hub`; a field
+the Hub leaves out counts as "not"), and the report adds a line when this is the first package of that namespace
+installed from the Hub in this workspace. This is the Hub's word about who published the package, not a claim that the
+package is safe, and it changes nothing about what is allowed: the rule for other registries below is the same.
+
 **Pinning a version (`--expect-digest`).** `brok shard install acme/license-check@1.2.0 --expect-digest sha256:<hex>`
 installs only if the Hub's **version digest** for that exact version is the one you give. brok compares it before it
 downloads anything and again at the second lookup that every install makes, and stops with both digests if they differ

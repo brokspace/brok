@@ -352,6 +352,21 @@ pub struct PublisherInfo {
     pub trusted: bool,
 }
 
+impl InstallInfo {
+    /// What the Hub lists about the publisher, in words: `verified, not trusted, not official`. A field the Hub left
+    /// out is `false`: unknown is never read as true. It is the Hub's word about who published the package, not a
+    /// claim that the package is safe.
+    pub fn publisher_words(&self) -> String {
+        let word = |on: bool, yes: &'static str, no: &'static str| if on { yes } else { no };
+        format!(
+            "{}, {}, {}",
+            word(self.publisher.verified, "verified", "not verified"),
+            word(self.publisher.trusted, "trusted", "not trusted"),
+            word(self.official, "official", "not official")
+        )
+    }
+}
+
 /// Everything the Hub says about installing one version.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
