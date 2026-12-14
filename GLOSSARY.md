@@ -123,6 +123,10 @@ _Avoid_: mode, collaboration mode (the 0.21.0 name), role
 **MCP server**:
 `brok mcp`, the stdio Model Context Protocol server that exposes **Hybrid search** and workspace status to coding agents as tools.
 
+**Brokspace Hub**:
+The catalog of what extends Brokspace, an **Alpha** version. It has two areas: **Shards** (Agent Skills, Agent Profile, Agent Tools and, coming soon, Pocket Context) and **Integrations** (Connectors: official remote MCP servers). Browsing and installing need no login; login is for developers who publish. See [docs/shards.md](docs/shards.md#brokspace-hub).
+_Avoid_: "Shard Hub" for the product (older ADR titles keep the name)
+
 ### Memory
 
 **Evidence**:
@@ -167,5 +171,6 @@ An architecture decision record: a Markdown file in the project (`docs/adr/NNNN-
 - "agent" means three different things in the wild: the **System shard** (`brok-agent`), a coding agent (Claude Code, Codex, Cursor, Copilot) and an LLM. Resolved: say **System shard**, "coding agent" or **Provider** / model explicitly.
 - "plugin" is avoided: Brokspace extensions are **Shards** (processes) or **Skills** (instructions), and the distinction matters for security and installation.
 - "mode" was the 0.21.0 name (junior, pleno, senior, specialist) for what is now a **Level**. Resolved: say **Level**; `brok mode` and `--mode` remain hidden aliases.
-- "connector" is avoided for a link to an outside tool. Resolved: say **Integration**.
+- "connector" is avoided for a link to an outside tool. Resolved: say **Integration**. The one exception is the **Brokspace Hub**, whose Integrations area lists **Connectors**: official remote MCP servers.
+- In the **Brokspace Hub**, "Shards" is an area that holds skills, agent profiles and tools, and only the "Agent Tools" type is a **Shard** in the sense above (a process on the **Bus**). Say "Hub area" or "Hub type" when you mean the catalog.
 - "semantic search" is only the vector half of **Hybrid search**; use "hybrid search" for what `brok search` does.

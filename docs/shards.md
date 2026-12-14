@@ -67,12 +67,38 @@ shards:
     enabled: false
 ```
 
-## The Shard Hub
+## Brokspace Hub
 
-`brok shard search`, `info`, `install`, `update`, `verify` and `publish` (and `brok hub`, below) talk to the Shard Hub, an index of shards with
-the evidence the Hub has about them. **The Hub service is not live yet**: the default address
-(`https://hub.brokspace.org/api/v1`) does not answer until it is, and `--hub <url>` or `BROK_HUB_URL` points brok at
-another one. Everything below is about the client; installing from a git repository or a folder works as before.
+Brokspace Hub (the Hub) is the catalog of what extends Brokspace: an index with the evidence the Hub has about each
+package. `brok shard search`, `info`, `install`, `update`, `verify` and `publish` (and `brok hub`, below) talk to it.
+
+**The Hub is an Alpha version.** Expect changes: listings, categories, labels and trust signals can change, packages may
+be re-categorised or removed, and there is no stability promise yet. Published versions stay immutable. The catalog is
+still being filled, so expect few packages for now. The default address is `https://hub.brokspace.org/api/v1`;
+`--hub <url>` or `BROK_HUB_URL` points brok at another Hub. Everything below is about the client; installing from a git
+repository or a folder works as before.
+
+The Hub has two areas:
+
+| Area | Type (stored value) | What it is |
+|---|---|---|
+| Shards | **Agent Skills** (`skill`) | Skill packages or bundles that work with Brokspace along a workflow the package defines. A single skill can be published too, and used from [Quick Skills](skills.md) in the Brokspace apps, including the VS Code and VSX extensions. |
+| Shards | **Agent Profile** (`agent`) | The agent's identity, tone and expertise, or a complete package that defines who the agent is and what it can do. |
+| Shards | **Agent Tools** (`shard`) | Tools and programs integrated into Brokspace to work with the agents in the workspace, for example [brok-agent](https://github.com/brokspace/brok-agent) and [brok-api-watch](https://github.com/brokspace/brok-api-watch). |
+| Shards | **Pocket Context** | Coming soon: small contexts that users create or train, integrated within the workspace scope. Work in progress, not publishable yet. |
+| Integrations | **Connectors** (`integration`) | One-click access to official remote MCP servers such as Notion, Linear and Stripe, with no local installation, integrated with the workspace through Brokspace. |
+
+The stored values (`skill`, `agent`, `shard`, `integration`) are what the `--type` filter of `brok shard search` and the
+API use; the names in the first column are what the Hub shows. Packages are also filed in categories, 18 in all (development, quality, security, devops, observability, databases, data-ai, web-research, browser-automation,
+web-scraping, knowledge, memory-rag, productivity, project-management, communication, source-control, files-storage and
+other).
+
+**Who needs to sign in.** Browsing, searching, installing and using a package need no login: `brok shard search`, `info`
+and `install` send no credentials. Login is only for developers who publish (see [Signing in](#signing-in-brok-hub)).
+While the Hub is in Alpha, publishing accounts can be limited to invited developers.
+
+**Not available yet.** One-click install from the Hub's pages is planned ([brokspace/hub#53](https://github.com/brokspace/hub/issues/53));
+today you install with the command below.
 
 ```sh
 brok shard search lint --type shard           # packages, with the trust words the Hub has evidence for
@@ -145,7 +171,7 @@ range the shard asks for and the version that installed it, the signature and pr
 verification (`not checked` when you did not ask) and the verdict brok reproduced. The lock is `version: 2` only while it holds such a record;
 older versions of brok refuse it instead of dropping the records ([ADR 0033](adr/0033-shard-hub-client-and-lock-version-2.md)).
 
-**Publishing** needs you signed in ([below](#signing-in-brok-hub)). It sends the Hub where your artifact is (`github:owner/repo` release, `npm:package`, `crates:name`, `pypi:name`, `maven:group:artifact` or `go:module`) and your manifest;
+**Publishing** needs you signed in ([below](#signing-in-brok-hub)). On the Hub's website the publish wizard (`/publish`) walks you through type, source, details, checks and the first version, and `/how-to-publish` explains the flow and shows a release workflow to copy; the commands below do the same from a terminal. It sends the Hub where your artifact is (`github:owner/repo` release, `npm:package`, `crates:name`, `pypi:name`, `maven:group:artifact` or `go:module`) and your manifest;
 the Hub resolves and checks the artifact itself. The token needs the `publish` scope. `--dry-run` prints what would be
 sent and needs no token.
 

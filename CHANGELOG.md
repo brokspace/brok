@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Documentation states the Brokspace Hub concept ([#577](https://github.com/brokspace/brok/issues/577)): [shards.md](docs/shards.md#brokspace-hub) says what the Hub is (two areas, Shards and Integrations, the types Agent Skills, Agent Profile, Agent Tools, Pocket Context as coming soon and Connectors, the 18 categories), that browsing and installing need no login (only publishing does), and that the Hub is an Alpha version with no stability promise yet; it no longer says the Hub is not live. The README, the glossary, the configuration reference and the enterprise boundary page use "Brokspace Hub" instead of "Shard Hub" (ADR titles and text are unchanged). One-click install is described as planned, not available.
+
 ## [0.28.1] - 2026-12-13
 
 ### Changed
