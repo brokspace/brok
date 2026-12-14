@@ -1,14 +1,21 @@
 # 0041. One-click install: the `brokspace://` deep link and the editor consent protocol
 
-- **Status**: Proposed (written by an agent; it becomes Accepted only if the maintainer accepts it)
+- **Status**: Accepted (maintainer decision of 2026-12-14)
 - **Date**: 2026-12-14
-- Issue: brokspace/brok#580. Counterpart of brokspace/hub#53. Builds on [0033](0033-shard-hub-client-and-lock-version-2.md), [0034](0034-local-verification-of-hub-attestations.md), [0037](0037-macos-and-windows-stay-unsupported-for-now.md), [0038](0038-third-party-registries-need-verified-and-trusted-publishers.md) and [0040](0040-hub-access-tokens-in-the-keyring.md). Changes no behavior: nothing below is implemented, and no user document may describe it as available until it is.
+- Issue: brokspace/brok#580. Counterpart of brokspace/hub#53. Builds on [0033](0033-shard-hub-client-and-lock-version-2.md), [0034](0034-local-verification-of-hub-attestations.md), [0037](0037-macos-and-windows-stay-unsupported-for-now.md), [0038](0038-third-party-registries-need-verified-and-trusted-publishers.md) and [0040](0040-hub-access-tokens-in-the-keyring.md). Changes no behavior by itself: a part is implemented only once its pull request merges, and no user document may describe a part as available before then.
 
 ## Context
 
 The Hub's package page should offer "Install in my editor". Today `brok shard install namespace/name[@version]` already does the hard part of consent (it refuses `deny`, checks the digest, hashes the files, shows permissions, verdict and evidence, then asks), but the asking is a terminal prompt or `--yes`. An editor has no terminal, and the extension's current `brok shard install --yes` shows a generic modal and then approves everything. A link must never become that.
 
 Three programs must agree on one contract, written by different people in different languages: brok (Rust), the VS Code extension (TypeScript) and the Hub's link builder (TypeScript). The CLI has no OS URL handler and should not get one: a handler has no workspace and no terminal, installs are per workspace, and macOS needs an app bundle (Brokspace Desktop). The extension can handle `vscode://` links of its own.
+
+## Maintainer decisions of 2026-12-14
+
+1. This record is **Accepted** as written, with the points below.
+2. **Unknown query keys are rejected** (section 3), not ignored.
+3. The Desktop issue brokspace/brok#390 moves to this link format: `brokspace://install?v=1&...`, with `install` as the one action that only opens a consent screen. It adopts `?v=` and drops the `brokspace://v1/<action>` shape for `install`.
+4. **A link-driven install never uses a Hub address that a repository chose.** `--consent-stdio` is refused with the error code `hub_not_default` when the Hub address comes from `hub.url` in `brok.yml` (`urlSource` `config`), before any Hub request (after the `start` event, as the only other event). The default Hub, `BROK_HUB_URL` and `--hub` (the person's own settings; the extension passes no `--hub`) are accepted. The Hub's copyable command stays the way to install from a custom Hub in a terminal. The `consent` event keeps `hub{url,urlSource}`.
 
 ## Decision
 
@@ -98,7 +105,7 @@ The package page's Connect or integration panel stays copy-snippet only for now.
 6. **Widened permissions need their own approval.** An update that asks for more than the version the user approved shows the added items highlighted and needs a second, separate confirmation, which sets `acceptPermissionChanges`. A package that needs both approvals shows two steps.
 7. **No downgrade, reinstall or replacement from a link.** If the same or a newer version is installed, or the name is installed from another source, brok refuses and the app says to use a terminal. The app never passes `--force`.
 8. **No `--allow-build`.** A package that needs a build command to get a program is refused in this mode.
-9. **Say where it goes.** The screen names the workspace folder (asked when several are open, never the home folder), and the Hub host when it is not the default Hub, with where the address came from (`flag`, `env`, `config`). `config` means a file in the repository chose it.
+9. **Say where it goes.** The screen names the workspace folder (asked when several are open, never the home folder), and the Hub host when it is not the default Hub, with where the address came from (`flag` or `env`). A `config` source never reaches the screen: brok refuses it with `hub_not_default` (section 7).
 10. **Say what the pin means.** `--expect-digest` proves "the Hub still lists what the page showed", not that the publisher or the Hub is honest. Verified and official are the Hub's word about a publisher, not a safety claim. On macOS and Windows permissions are shown for consent and not enforced ([0037](0037-macos-and-windows-stay-unsupported-for-now.md)).
 
 ### 7. The editor consent protocol (`brok shard install`)
@@ -142,7 +149,7 @@ On the wire every event is one line; the `consent` line is wrapped above for rea
 | `id` | string, 32 hex | random per request; the reply must carry it |
 | `source` | object | `{kind:"hub",package,version}`, `{kind:"git",url}` or `{kind:"path",path}` |
 | `shard` | object | `name`, `version`, `description` and `repository` (strings or null) from the downloaded `shard.json`: publisher text |
-| `hub` | object or null | null for git and path; `url`, and `urlSource` in `default`, `flag`, `env`, `config` |
+| `hub` | object or null | null for git and path; `url`, and `urlSource` in `default`, `flag`, `env` (`config` is refused before consent: `hub_not_default`) |
 | `publisher` | object or null | null for git and path; `namespace`, `verified`, `trusted`, `official` (booleans; a field the Hub left out is false) and `firstInWorkspace` (no shard of this namespace is installed from the Hub here) |
 | `pinned` | boolean | `--expect-digest` was given and matched |
 | `digests` | object or null | `version`, `artifact`, `tree`: as brok records them in `shards.lock` |
@@ -157,7 +164,9 @@ On the wire every event is one line; the `consent` line is wrapped above for rea
 
 **Reply.** One line on stdin: `{"event":"decision","id":ID,"approve":true,"allowUnverified":bool,"acceptPermissionChanges":bool}`. brok proceeds only when it is a JSON object with this `event` and `id`, `approve` is exactly `true`, and every entry of `needs` has its flag exactly `true`. A flag that is not needed is ignored. The flags are the same switches as `--allow-unverified` and `--accept-permission-changes`, and `shards.lock` records them the same way. Anything else is a decline: invalid JSON, a wrong `id`, `approve: false`, a second line, end of input, or no reply in 600 seconds. A decline is `error` with code `declined`.
 
-**`error` codes** (`{"event":"error","code":C,"message":M}`; a client shows `message` and treats an unknown code as `failed`): `digest_mismatch`, `not_found`, `moderated`, `deny`, `publisher_not_allowed` ([0038](0038-third-party-registries-need-verified-and-trusted-publishers.md)), `already_installed`, `other_source`, `build_needed`, `declined`, `hub_unreachable`, `artifact_rejected` (SHA-256, tree hash, limits or attestation), `failed`.
+**`error` codes** (`{"event":"error","code":C,"message":M}`; a client shows `message` and treats an unknown code as `failed`): `digest_mismatch`, `not_found`, `moderated`, `deny`, `publisher_not_allowed` ([0038](0038-third-party-registries-need-verified-and-trusted-publishers.md)), `already_installed`, `other_source`, `build_needed`, `declined`, `hub_unreachable`, `hub_not_default`, `artifact_rejected` (SHA-256, tree hash, limits or attestation), `failed`.
+
+**Hub address.** With `--consent-stdio` and a Hub source, brok resolves the Hub address as always (`--hub`, `BROK_HUB_URL`, `hub.url`, default). When it comes from `hub.url` in `brok.yml`, brok writes `start`, then `error` with code `hub_not_default` (the message says to install from that Hub in a terminal with the copyable command), and exits 1, before contacting any Hub. `brok.yml` is a file in a repository: whoever controls it must not be able to make a one-click link vouch through a server of their choice (the same reasoning as [0040](0040-hub-access-tokens-in-the-keyring.md) for tokens). Git and path sources have no Hub and are not affected. The `consent` event reports `hub.urlSource` as `default`, `flag` or `env`; `config` is listed for the terminal flow only.
 
 **Exit codes.** 0 after `installed`; 1 after any `error`; 2 for a usage error, with no events (an older brok also answers 2 to the unknown flag, which is how a client learns it must upgrade brok).
 
@@ -173,7 +182,8 @@ It registers a URI handler (`onUri` activation) and a command "Install from the 
 - The same `--expect-digest` gives terminal users the "what you saw is what you get" guarantee, with a longer copyable command.
 - brok gets a public, versioned machine interface (schema 1). It must be documented when built, and added to the list of public contracts in [enterprise-boundary.md](../enterprise-boundary.md).
 - Any web page can open the install screen, so the screen, not the link, is the security boundary. The digest in the link comes from the same Hub as the verdict: it prevents a swapped version, not a dishonest Hub or publisher, and docs must say so.
-- `brokspace://` has no handler until Brokspace Desktop ships one; the CLI gets none. The Desktop issue #390 puts a version in the path (`brokspace://v1/<action>`) and allows no write on a link: before Desktop registers the scheme, either `install` is accepted there as the one action that opens a consent screen, or #390 adopts `?v=`.
+- `brokspace://` has no handler until Brokspace Desktop ships one; the CLI gets none. The Desktop issue #390 adopts this format (`brokspace://install?v=1&...`, decided 2026-12-14), with `install` as the one action that only opens a consent screen.
+- A repository cannot make a link-driven install go through its own Hub: such an install is refused (`hub_not_default`) and the user is sent to the terminal command, which shows the Hub address and asks there.
 - Integrations are not installable from links ([hub#53](https://github.com/brokspace/hub/issues/53) keeps them copy-snippet). They need their own ADR (descriptor consent, where config is written, authentication).
 
 ## Alternatives considered
