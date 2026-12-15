@@ -835,7 +835,34 @@ pub fn only_quarantined(info: &InstallInfo) -> bool {
 /// Applies the install verdict. A blocked package or version, any `deny` verdict and a quarantined package or version
 /// are refused whatever flag is given, except that `allow_quarantined` opens the one refusal whose only reason is the
 /// quarantine ([`only_quarantined`], ADR 0042): the caller must still ask the person to confirm it.
+///
+/// This is [`gate_with`] for a caller with no terminal question: the refusals name the flags of a script.
 pub fn gate(info: &InstallInfo, allow_unverified: bool, allow_quarantined: bool) -> Result<Gate> {
+    gate_with(info, allow_unverified, allow_quarantined, false)
+}
+
+/// The `warn` reasons that are left once the quarantine is set aside: what a person acknowledges together with it.
+pub fn warnings_beside_quarantine(info: &InstallInfo) -> Vec<Reason> {
+    info.policy.reasons.iter().filter(|r| r.code != "quarantined" && r.severity == "warn").cloned().collect()
+}
+
+/// The command line that installs a quarantined `info` from a script, with exactly the flags it needs (one line, to
+/// copy): `--yes --allow-quarantined`, and `--allow-unverified` when `warn` reasons are left (ADR 0042).
+pub fn quarantine_script_command(info: &InstallInfo) -> String {
+    format!(
+        "brok shard install {}/{}@{} --yes --allow-quarantined{}",
+        info.namespace,
+        info.name,
+        info.version,
+        if warnings_beside_quarantine(info).is_empty() { "" } else { " --allow-unverified" }
+    )
+}
+
+/// [`gate`], told whether a person at a terminal will be asked the one typed question (`guided`: the answer covers
+/// the quarantine and the `warn` reasons beside it, and the caller passes `allow_unverified` for them). It only
+/// changes the words of a refusal: a terminal is told to run the command with `--allow-quarantined` and answer once,
+/// a script is given the one line with every flag it needs.
+pub fn gate_with(info: &InstallInfo, allow_unverified: bool, allow_quarantined: bool, guided: bool) -> Result<Gate> {
     let name = format!("{}/{}@{}", info.namespace, info.name, info.version);
     let describe = |reasons: &[Reason]| {
         reasons.iter().map(|r| format!("{} ({})", r.message, r.code)).collect::<Vec<_>>().join("; ")
@@ -856,13 +883,31 @@ pub fn gate(info: &InstallInfo, allow_unverified: bool, allow_quarantined: bool)
     let quarantined = is_quarantined(info);
     if quarantined {
         let what = if info.package_moderation == "quarantined" { "the package is" } else { "this version is" };
+        let warnings = warnings_beside_quarantine(info);
         if !allow_quarantined {
+            let also = if warnings.is_empty() {
+                String::new()
+            } else {
+                format!(" It is also not verified, the Hub's policy warns: {}.", describe(&warnings))
+            };
+            let next = if guided {
+                format!(
+                    "Next step: read the reasons on the package page, then run this in a terminal. brok shows the \
+                     quarantine{} together and asks you once to type the package name:\n  brok shard install {name} --allow-quarantined",
+                    if warnings.is_empty() { "" } else { " and the warnings" }
+                )
+            } else {
+                format!(
+                    "Next step: read the reasons on the package page. To approve it from a script, pass exactly \
+                     these flags:\n  {}",
+                    quarantine_script_command(info)
+                )
+            };
             return Err(refusal(
                 RefusalCode::Moderated,
                 format!(
                     "{name} is refused: {what} quarantined on the Hub. Its moderators are reviewing it and have not \
-                     found it safe. Nothing was installed. If you have read the reasons on the package page and accept \
-                     the risk, install it in a terminal with --allow-quarantined (brok asks you to confirm). See {QUARANTINE_DOCS}"
+                     found it safe.{also} Nothing was installed. Documentation: {QUARANTINE_DOCS}\n{next}"
                 ),
             ));
         }
@@ -871,7 +916,8 @@ pub fn gate(info: &InstallInfo, allow_unverified: bool, allow_quarantined: bool)
                 RefusalCode::Deny,
                 format!(
                     "{name} is quarantined on the Hub and also refused for another reason ({}): --allow-quarantined \
-                     opens only the quarantine. Nothing was installed. See {QUARANTINE_DOCS}",
+                     opens only the quarantine. Nothing was installed. Next step: none from your side, the \
+                     moderators or the publisher have to resolve that reason first. Documentation: {QUARANTINE_DOCS}",
                     describe(&info.policy.reasons)
                 ),
             ));
@@ -889,10 +935,12 @@ pub fn gate(info: &InstallInfo, allow_unverified: bool, allow_quarantined: bool)
         "warn" | "deny" if quarantined => {
             ensure!(
                 allow_unverified,
-                "{name} is not verified: the Hub's policy {} also says `warn`: {}. Nothing was installed. If you trust the \
-                 publisher anyway, install it with --allow-unverified as well",
+                "{name} is quarantined and not verified: --allow-quarantined accepts the quarantine only, and the \
+                 Hub's policy {} also says `warn`: {}. Nothing was installed. Next step: accept the warnings \
+                 too by adding --allow-unverified, or run it in a terminal without --yes to be asked once about both:\n  {}",
                 info.policy.ruleset.version,
-                describe(&remaining)
+                describe(&remaining),
+                quarantine_script_command(info)
             );
             Ok(Gate::AcceptedUnverified(remaining))
         }
@@ -1119,6 +1167,24 @@ mod tests {
         // A warn that is left still needs its own flag.
         let warned = quarantined("active", "quarantined", &[("quarantined", "deny"), ("no_analysis", "warn")]);
         assert!(gate(&warned, false, true).unwrap_err().to_string().contains("--allow-unverified"));
+        // The refusal for a script names exactly the flags that are needed, on one line; a terminal is not told to
+        // script it.
+        let script = gate_with(&warned, false, false, false).unwrap_err().to_string();
+        assert!(
+            script
+                .lines()
+                .any(|l| l.trim() == "brok shard install acme/tool@1.0.0 --yes --allow-quarantined --allow-unverified"),
+            "{script}"
+        );
+        let terminal = gate_with(&warned, false, false, true).unwrap_err().to_string();
+        assert!(
+            terminal.lines().any(|l| l.trim() == "brok shard install acme/tool@1.0.0 --allow-quarantined"),
+            "{terminal}"
+        );
+        assert!(!terminal.contains("--yes"), "{terminal}");
+        assert_eq!(quarantine_script_command(&only), "brok shard install acme/tool@1.0.0 --yes --allow-quarantined");
+        // With the typed answer covering the warning, the gate lets it through.
+        assert!(matches!(gate_with(&warned, true, true, true).unwrap(), Gate::AcceptedUnverified(_)));
         assert!(
             matches!(gate(&warned, true, true).unwrap(), Gate::AcceptedUnverified(r) if r.len() == 1 && r[0].code == "no_analysis")
         );

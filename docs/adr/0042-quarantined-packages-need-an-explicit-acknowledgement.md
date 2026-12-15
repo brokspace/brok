@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (maintainer decision of 2026-12-14, brokspace/hub#74)
 - **Date**: 2026-12-14
-- Issue: brokspace/brok#598. Counterpart of brokspace/hub#74. Builds on [0033](0033-shard-hub-client-and-lock-version-2.md), [0034](0034-local-verification-of-hub-attestations.md), [0038](0038-third-party-registries-need-verified-and-trusted-publishers.md) and [0041](0041-one-click-install-deep-link-and-editor-consent.md). A part is implemented only once its pull request merges, and no user document may describe a part as available before then.
+- Issue: brokspace/brok#598. Counterpart of brokspace/hub#74. Builds on [0033](0033-shard-hub-client-and-lock-version-2.md), [0034](0034-local-verification-of-hub-attestations.md), [0038](0038-third-party-registries-need-verified-and-trusted-publishers.md) and [0041](0041-one-click-install-deep-link-and-editor-consent.md). A part is implemented only once its pull request merges (section 2a: brokspace/brok#602), and no user document may describe a part as available before then.
 
 ## Context
 
@@ -22,7 +22,7 @@ Today two things disagree. brok refuses a quarantined package or version before 
 `brok shard install namespace/name[@version] --allow-quarantined` (and `brok hub add`, the alias).
 
 1. **What it opens, and nothing more.** It opens exactly one refusal: the package or the version is `quarantined` and **every** reason of the Hub's `deny` verdict has the code `quarantined`. The same holds for the verdict brok reproduces locally from the public ruleset ([0034](0034-local-verification-of-hub-attestations.md)): a local `deny` for another reason refuses.
-2. **It is a separate approval.** The remaining reasons are judged as always: a `warn` still needs `--allow-unverified` (or its own step in a terminal). `--allow-quarantined` never implies `--allow-unverified`, `--allow-build`, `--accept-permission-changes` or `--force`, and none of them implies it.
+2. **It is a separate approval, except in the one guided question of a terminal (section 2a).** The remaining reasons are judged as always. With `--yes`, a `warn` that is left still needs `--allow-unverified` written out. `--allow-quarantined` never implies `--allow-build`, `--accept-permission-changes` or `--force`, and none of them implies it; it implies `--allow-unverified` only through the typed answer of section 2a.
 3. **The confirmation.**
    - In a terminal, brok prints the quarantine warning (what quarantine means, the reasons the Hub gave, the digests) and asks the person to **type the package name** (`namespace/name`). Anything else cancels. The usual capability prompt follows, default no.
    - `--yes` approves the usual prompt and does **not** replace the typed question's flag: without `--allow-quarantined` a quarantined package is refused even with `--yes`. `--yes --allow-quarantined` together is the explicit, non-interactive form (the person wrote both words); it skips the typed question and says in the report that the acknowledgement came from the flags.
@@ -30,6 +30,19 @@ Today two things disagree. brok refuses a quarantined package or version before 
 4. **Not from the editor, not from a link.** `--consent-stdio` and `--allow-quarantined` together are a usage error (exit 2, no events), so the extension cannot pass it and a one-click link cannot carry it ([0041](0041-one-click-install-deep-link-and-editor-consent.md) sections 4 and 6). A quarantined version in the editor flow ends in `error` with the code `moderated`, as today, and the message says to use a terminal. Giving the editor its own confirmation screen needs a new ADR.
 5. **Not for updates.** `brok shard update` never installs a quarantined version, and has no such flag. To move to one, install it by name and version with the flag.
 6. **`--expect-digest` works with it** (the Hub's command uses both), and nothing else about the install changes: digests, limits, attestation, the second lookup and the permission prompt are the same.
+
+### 2a. Amendment (2026-12-14, brokspace/brok#602): one guided confirmation in a terminal
+
+Maintainer feedback on the first implementation: a quarantined version that also has a leftover `warn` made a person discover two flags, one refusal after the other. Quarantine and the warnings beside it are one decision for the person, so in a terminal they are **one question**. Nothing changes for scripts.
+
+1. **The answer.** In a terminal without `--yes`, `--allow-quarantined` prints one block: the quarantine explanation and the Hub's reasons for it, then the `warn` reasons that are left (the Hub's, and any the public ruleset adds, [0034](0034-local-verification-of-hub-attestations.md)), then the permissions. It asks the person to type `namespace/name` **once**. The answer acknowledges the quarantine **and** the listed `warn` reasons. The capability prompt follows (default no). Anything else cancels and nothing is installed.
+2. **What the answer never covers.** A `deny` reason other than `quarantined`, a blocked version, a suspended or delisted package, a moderation word this brok does not know, a digest mismatch, and the `warn` of a package that is **not** quarantined (that still needs `--allow-unverified`). The gate is the same code as before; only the `warn` that sits beside a quarantine is decided by the typed answer instead of a second flag.
+3. **`--yes` keeps both flags explicit.** Non-interactive installs need `--allow-quarantined` and, when `warn` reasons are present, `--allow-unverified`. `--yes --allow-quarantined` alone does not accept the warnings: it is refused, and the message names the flag that is missing.
+4. **Refusals say the next step in plain words, with one copy-pasteable line.** Without `--allow-quarantined`: in a terminal, the command with `--allow-quarantined` and what brok will ask; from a script, the exact line, for example `brok shard install acme/tool@1.0.0 --yes --allow-quarantined --allow-unverified` (`--allow-unverified` only when a `warn` is present). The line is the last of the message, alone, so it can be copied as it is. The editor protocol gets the terminal form: it cannot carry the answer.
+5. **The lock records both, additively.** `quarantined_acknowledged` (time) as before, and `accepted_unverified: true` for the warnings, which is the field `--allow-unverified` already sets. No new field and no lock `version` change; `reasons` keeps every code, so the warnings acknowledged are the ones listed. `brok shard info` and `verify` say "warnings accepted together with the quarantine".
+6. **Not from the editor, not from a link.** Unchanged: `--consent-stdio` and `--allow-quarantined` are a usage error, and a quarantined version there ends in `moderated`. The typed answer exists only in the terminal consent step; the library option (`HubInstallOptions::guided_quarantine`) is never combined with the editor protocol (`ask_approvals`) or with `acknowledge_by_flags`.
+
+Alternative considered and not taken: letting a bare `brok shard install` in a terminal start the question without `--allow-quarantined`. The flag is the deliberate act that section 1 relies on (a copied command from a page cannot skip it), and the refusal now tells the person exactly what to run, so the extra step is one copy.
 
 ### 3. What stays refused, with no flag
 

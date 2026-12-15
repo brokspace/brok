@@ -805,6 +805,12 @@ fn refusals_that_need_no_person_end_in_an_error_event_without_a_consent_event() 
         moderated.version_moderation = version;
         let (hub, events, ..) = run(vec![moderated], SOURCE, &[]);
         assert_eq!(code(&events), "moderated", "{package} {version}");
+        if version == "quarantined" {
+            // The editor cannot carry the acknowledgement: it names the next step, in a terminal (ADR 0042).
+            let message = last(&events)["message"].as_str().unwrap().to_owned();
+            assert!(message.contains("brok shard install acme/demo-shard@1.0.0 --allow-quarantined"), "{message}");
+            assert!(!message.contains("--yes") && message.contains("terminal"), "{message}");
+        }
         assert_eq!(hub.downloads(), 0);
     }
 

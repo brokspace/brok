@@ -6,9 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-15
+
 ### Added
 
 - `brok shard install namespace/name@X.Y.Z --allow-quarantined` (and `brok hub add`): the one opt-in for a package or version the Hub lists as quarantined (its moderators are reviewing it), which brok refused with no way forward. It opens the quarantine and nothing else: a blocked version, a suspended or delisted package and a `deny` for any other reason stay refused, and a `warn` that is left still needs `--allow-unverified`. In a terminal brok shows the warning and asks you to type the package name; without a terminal `--yes --allow-quarantined` (both written out) is the explicit form, and `--yes` alone never installs a quarantined package. It is a usage error with `--consent-stdio`, `brok shard update` never installs a quarantined version, and a one-click link cannot carry it. `shards.lock` records `quarantined_acknowledged` (UTC time) while the verdict stays `deny`; `brok shard info` and `brok shard verify` say so, and `verify --online` reports a problem while the Hub still lists the version as quarantined. The refusal now says what quarantine means, how to go on and where to read ([#598](https://github.com/brokspace/brok/issues/598), [ADR 0042](docs/adr/0042-quarantined-packages-need-an-explicit-acknowledgement.md), counterpart of brokspace/hub#74). Needs a release of brok to be available; an older brok answers the flag with a usage error and installs nothing.
+
+### Changed
+
+- A quarantined version that also has a `warn` is now one guided confirmation in a terminal: `brok shard install ns/name@X.Y.Z --allow-quarantined` prints the quarantine explanation and the warnings together and asks you once to type `namespace/name`, and that answer acknowledges the quarantine and the listed `warn` reasons (no second `--allow-unverified` to discover). It never covers another `deny` reason, a blocked, suspended or delisted version, or the `warn` of a package that is not quarantined. `shards.lock` records both (`quarantined_acknowledged` and `accepted_unverified`), and `info` and `verify` say so. With `--yes` both flags stay explicit, and a refusal now says the next step in plain words and ends with the one copy-pasteable command line that has exactly the flags it needs, for example `brok shard install acme/tool@1.0.0 --yes --allow-quarantined --allow-unverified`. The editor protocol (`--consent-stdio`) and one-click links still cannot carry the acknowledgement ([#602](https://github.com/brokspace/brok/issues/602), amends [ADR 0042](docs/adr/0042-quarantined-packages-need-an-explicit-acknowledgement.md)).
 
 ## [0.29.0] - 2026-12-14
 

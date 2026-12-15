@@ -65,6 +65,7 @@ fn artifact() -> Vec<u8> {
 }
 
 /// A Hub on this machine. `decision` and `moderation` are what it says about version 1.0.0; requests are logged.
+/// The decision `deny+warn` is a quarantined version whose evidence is also missing (two reasons).
 struct Hub {
     url: String,
     requests: Arc<Mutex<Vec<String>>>,
@@ -111,8 +112,9 @@ fn hub(decision: &'static str, version_moderation: &'static str) -> Hub {
                         "packageModeration": "active", "versionModeration": version_moderation,
                         "sources": [{ "provider": "github_releases", "externalId": "acme/demo-shard", "ref": format!("{base}/artifact"), "digest": digest }],
                         "evidence": { "verdict": "passed", "analyzedDigest": digest, "policyPassed": true, "checkerVersion": "0.1.0", "rulesetVersion": "1.0.0", "signatureVerified": false, "provenanceVerified": false },
-                        "policy": { "ruleset": { "id": "hub-policy", "version": "1.0.0" }, "decision": decision, "tier": "community",
+                        "policy": { "ruleset": { "id": "hub-policy", "version": "1.0.0" }, "decision": if decision == "deny+warn" { "deny" } else { decision }, "tier": "community",
                             "reasons": if decision == "allow" { json!([]) }
+                                else if decision == "deny+warn" { json!([{ "code": "quarantined", "severity": "deny", "message": "Quarantined pending review." }, { "code": "no_analysis", "severity": "warn", "message": "No analysis." }]) }
                                 else if decision == "deny" && version_moderation == "quarantined" { json!([{ "code": "quarantined", "severity": "deny", "message": "Quarantined pending review." }]) }
                                 else { json!([{ "code": "no_analysis", "severity": "warn", "message": "No analysis." }]) } },
                         "installCommand": "brok shard install acme/demo-shard"
@@ -304,6 +306,195 @@ fn a_quarantined_version_needs_the_flag_and_it_opens_nothing_else() {
     let out = brok(dir.path()).args(["shard", "verify", "demo-shard", "--online", "--hub", &hub.url]).output().unwrap();
     assert!(!out.status.success());
     assert!(text(&out).0.contains("the Hub lists this version as quarantined"), "{:?}", text(&out));
+}
+
+/// The Hub's answer for a quarantined version whose evidence is also missing: `deny` for `quarantined` and a `warn`.
+fn quarantined_and_warned() -> Hub {
+    hub("deny+warn", "quarantined")
+}
+
+#[test]
+fn scripts_name_exactly_the_flags_a_quarantined_version_with_warnings_needs() {
+    let hub = quarantined_and_warned();
+    let dir = workspace();
+    let downloaded = || hub.requests.lock().unwrap().iter().any(|r| r == "/artifact");
+    let both = "brok shard install acme/demo-shard@1.0.0 --yes --allow-quarantined --allow-unverified";
+
+    // Nothing given: the refusal shows the quarantine and the warning, and the one line to copy.
+    let out =
+        brok(dir.path()).args(["shard", "install", "acme/demo-shard", "--yes", "--hub", &hub.url]).output().unwrap();
+    let (_, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("quarantined") && stderr.contains("(no_analysis)"), "{stderr}");
+    assert!(stderr.lines().any(|l| l.trim() == both), "{stderr}");
+    assert!(!downloaded());
+
+    // The quarantine flag alone is a separate approval from the warnings: the same line, nothing installed.
+    let out = brok(dir.path())
+        .args(["shard", "install", "acme/demo-shard", "--yes", "--allow-quarantined", "--hub", &hub.url])
+        .output()
+        .unwrap();
+    let (_, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.lines().any(|l| l.trim() == both), "{stderr}");
+    assert!(!downloaded());
+
+    // Without a terminal and without `--yes`, nothing is asked and nothing is installed.
+    let out = brok(dir.path())
+        .args(["shard", "install", "acme/demo-shard", "--allow-quarantined", "--hub", &hub.url])
+        .output()
+        .unwrap();
+    assert!(!out.status.success() && text(&out).1.contains("not a terminal"), "{:?}", text(&out));
+
+    // Both flags written out: installed, and the lock records both acknowledgements.
+    let out = brok(dir.path())
+        .args(["shard", "install", "acme/demo-shard", "--yes", "--allow-quarantined", "--allow-unverified"])
+        .args(["--hub", &hub.url])
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    let info = text(&brok(dir.path()).args(["shard", "info", "demo-shard"]).output().unwrap()).0;
+    assert!(
+        info.contains("warnings accepted together with the quarantine") && info.contains("acknowledged at 20"),
+        "{info}"
+    );
+}
+
+/// Answers a person gives at a terminal, driven through a pseudo terminal by Python's `pty` module: `(waits for,
+/// types)` pairs, then the rest of the output and the exit code. `None` when there is no `python3`.
+#[cfg(target_os = "linux")]
+fn at_a_terminal(dir: &Path, answers: &[(&str, &str)], args: &[&str]) -> Option<(String, i32)> {
+    const DRIVER: &str = r#"
+import fcntl, json, os, pty, re, select, struct, sys, termios, time
+steps, argv = json.loads(sys.argv[1]), sys.argv[2:]
+try:
+    pid, fd = pty.fork()
+except OSError:
+    sys.exit(77)
+if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 220, 0, 0))
+    os.execv(argv[0], argv)
+buf, pos, deadline = b"", 0, time.time() + 90
+def pump():
+    global buf
+    if time.time() > deadline:
+        raise SystemExit("timeout; transcript so far:\n" + buf.decode(errors="replace"))
+    ready, _, _ = select.select([fd], [], [], 1)
+    if not ready:
+        return True
+    try:
+        data = os.read(fd, 65536)
+    except OSError:
+        return False
+    if not data:
+        return False
+    buf += data
+    return True
+for expect, send in steps:
+    needle = expect.encode()
+    while needle not in buf[pos:]:
+        if not pump():
+            raise SystemExit("ended before %r; transcript:\n%s" % (expect, buf.decode(errors="replace")))
+    pos = buf.index(needle, pos) + len(needle)
+    time.sleep(0.2)
+    os.write(fd, send.encode())
+while pump():
+    pass
+_, status = os.waitpid(pid, 0)
+out = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", buf.decode(errors="replace")).replace("\r", "")
+print(out)
+print("EXIT:%d" % os.waitstatus_to_exitcode(status))
+"#;
+    let mut command = Command::new("python3");
+    command.current_dir(dir).arg("-I").arg("-c").arg(DRIVER).arg(serde_json::to_string(answers).unwrap());
+    command.arg(env!("CARGO_BIN_EXE_brok")).args(args);
+    for (key, value) in brok(dir).get_envs() {
+        match value {
+            Some(value) => command.env(key, value),
+            None => command.env_remove(key),
+        };
+    }
+    // No `python3`: skipped.
+    let Ok(out) = command.output() else { return None };
+    if out.status.code() == Some(77) {
+        // No usable pseudo terminal here (a sandbox, a minimal container): the tests of `brok-shard` cover the flow.
+        eprintln!("skipped: no pseudo terminal");
+        return None;
+    }
+    assert!(
+        out.status.success(),
+        "the terminal driver failed: {}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let transcript = String::from_utf8_lossy(&out.stdout).into_owned();
+    let (body, code) = transcript.trim_end().rsplit_once("EXIT:")?;
+    Some((body.to_owned(), code.trim().parse().ok()?))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_gets_one_guided_confirmation_for_the_quarantine_and_its_warnings() {
+    let hub = quarantined_and_warned();
+    let dir = workspace();
+    let downloaded = || hub.requests.lock().unwrap().iter().any(|r| r == "/artifact");
+    let args = ["shard", "install", "acme/demo-shard@1.0.0", "--allow-quarantined", "--hub", hub.url.as_str()];
+
+    // A wrong answer cancels, and nothing is installed.
+    let Some((transcript, code)) = at_a_terminal(dir.path(), &[("anything else cancels", "no\r")], &args) else {
+        return;
+    };
+    assert_ne!(code, 0, "{transcript}");
+    assert!(transcript.contains("QUARANTINED") && transcript.contains("(no_analysis)"), "{transcript}");
+    assert!(text(&brok(dir.path()).args(["shard", "list"]).output().unwrap()).0.contains("No shards installed"));
+
+    // The package name is typed once and covers both; the capability question follows. No --allow-unverified.
+    let answers = [("anything else cancels", "acme/demo-shard\r"), ("Grant these capabilities and install?", "y\r")];
+    let (transcript, code) = at_a_terminal(dir.path(), &answers, &args).expect("a terminal worked a moment ago");
+    assert_eq!(code, 0, "{transcript}");
+    // One block with the explanation and the warnings together, then ONE question that says what it covers.
+    let quarantine = transcript.find("QUARANTINED: the Hub's moderators").expect("the explanation");
+    let warning = transcript.find("no_analysis").expect("the warning");
+    let question = transcript
+        .find("Type acme/demo-shard to acknowledge the quarantine and the warnings above")
+        .expect("the question");
+    assert!(quarantine < warning && warning < question, "{transcript}");
+    // (The terminal echoes and redraws the line, so the question is not counted; the other wording must be absent.)
+    assert!(!transcript.contains("to install it anyway"), "{transcript}");
+    assert!(!transcript.contains("Type acme/demo-shard to acknowledge the quarantine and the warnings above and continue, anything else cancels: acme/demo-shard\nType"), "{transcript}");
+    assert!(!transcript.contains("--allow-unverified"), "no second flag to discover: {transcript}");
+    assert!(transcript.contains("Installed demo-shard 1.0.0"), "{transcript}");
+    assert!(downloaded());
+
+    let info = text(&brok(dir.path()).args(["shard", "info", "demo-shard"]).output().unwrap()).0;
+    assert!(
+        info.contains("warnings accepted together with the quarantine") && info.contains("acknowledged at 20"),
+        "{info}"
+    );
+    let binary = info.lines().find_map(|l| l.strip_prefix("binary:  ")).expect("binary line");
+    let shards = Path::new(binary).parent().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
+    let lock: Value = serde_json::from_slice(&std::fs::read(shards.join("shards.lock")).unwrap()).unwrap();
+    let verdict = &lock["shards"]["demo-shard"]["hub"]["verdict"];
+    assert_eq!(verdict["accepted_unverified"], json!(true), "{verdict}");
+    assert!(verdict["quarantined_acknowledged"].as_str().is_some(), "{verdict}");
+    assert_eq!(verdict["reasons"], json!(["quarantined", "no_analysis"]));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_without_the_flag_is_told_what_to_run_and_never_asked_to_type() {
+    let hub = quarantined_and_warned();
+    let dir = workspace();
+    let args = ["shard", "install", "acme/demo-shard", "--hub", hub.url.as_str()];
+    let Some((transcript, code)) = at_a_terminal(dir.path(), &[], &args) else { return };
+    assert_eq!(code, 1, "{transcript}");
+    assert!(
+        transcript.lines().any(|l| l.trim() == "brok shard install acme/demo-shard@1.0.0 --allow-quarantined"),
+        "{transcript}"
+    );
+    assert!(!transcript.contains("Type acme/demo-shard"), "{transcript}");
+    assert!(hub.requests.lock().unwrap().iter().all(|r| r != "/artifact"));
 }
 
 #[test]
