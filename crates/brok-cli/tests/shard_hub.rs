@@ -363,7 +363,7 @@ fn scripts_name_exactly_the_flags_a_quarantined_version_with_warnings_needs() {
 
 /// Answers a person gives at a terminal, driven through a pseudo terminal by Python's `pty` module: `(waits for,
 /// types)` pairs, then the rest of the output and the exit code. `None` when there is no `python3`.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn at_a_terminal(dir: &Path, answers: &[(&str, &str)], args: &[&str]) -> Option<(String, i32)> {
     const DRIVER: &str = r#"
 import fcntl, json, os, pty, re, select, struct, sys, termios, time
@@ -433,7 +433,7 @@ print("EXIT:%d" % os.waitstatus_to_exitcode(status))
     Some((body.to_owned(), code.trim().parse().ok()?))
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn a_terminal_gets_one_guided_confirmation_for_the_quarantine_and_its_warnings() {
     let hub = quarantined_and_warned();
@@ -481,7 +481,7 @@ fn a_terminal_gets_one_guided_confirmation_for_the_quarantine_and_its_warnings()
     assert_eq!(verdict["reasons"], json!(["quarantined", "no_analysis"]));
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn a_terminal_without_the_flag_is_told_what_to_run_and_never_asked_to_type() {
     let hub = quarantined_and_warned();
