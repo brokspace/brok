@@ -118,7 +118,7 @@ aliases that run the command of the same name (`add` is `install`), with the sam
 brok refuses a package or version that is suspended, delisted or blocked, and a `deny` verdict, whatever flag you pass,
 before it downloads anything. A **quarantined** package or version is refused too, unless you accept the risk on purpose
 with `--allow-quarantined` ([below](#quarantined-packages)). A `warn` verdict means a signal is missing ("not verified", never "safe"):
-it needs `--allow-unverified`, and the lock remembers you did. It then downloads the artifact (without sending your
+it needs `--allow-unverified`, and the lock remembers you did (for a quarantined version in a terminal, the one typed confirmation covers it). It then downloads the artifact (without sending your
 token), refuses it unless its digest is the listed one, reads it as a `.tar.gz` or a `.zip` (told apart by the first bytes, not
 by the name) that can hold only plain files (no links, devices, encrypted entries or paths that leave the folder, size
 and file count limits, no zip bomb: entries that share bytes are refused), and shows the permissions together with the verdict,
@@ -145,21 +145,30 @@ publisher or the Hub is honest: the digest and the verdict come from the same Hu
 version stays listed, with a warning on its page, and the Hub's verdict for it is `deny` with the reason `quarantined`. It
 means "under review, not found safe". It does not mean the package is malicious, and it does not mean it is safe.
 
-- Without a flag, `brok shard install` refuses it before any download, and says so, with the way forward and this section.
-  `--yes`, `--allow-unverified` and `--force` do not change that.
-- `brok shard install acme/license-check@1.2.0 --allow-quarantined` is the one opt-in. In a terminal brok shows the
-  quarantine warning first, then asks you to **type the package name** (`acme/license-check`); anything else cancels.
-  The usual permission prompt follows. Without a terminal, `--yes --allow-quarantined` (both, written out) is the
-  explicit form: it skips the typed question and the report says so. `--yes` alone never installs a quarantined package.
-- It opens the quarantine and **nothing else**. A blocked version, a suspended or delisted package, and a `deny` for any
-  other reason (for example an official package without its signature, no source, or a changed digest) stay refused. A
-  `warn` that is left needs `--allow-unverified` as well, and the permission widening of an update still needs its own
-  approval.
+- Without a flag, `brok shard install` refuses it before any download, and says in plain words what to do next: in a
+  terminal, the command with `--allow-quarantined`; from a script, **one line with exactly the flags it needs** (for
+  example `brok shard install acme/license-check@1.2.0 --yes --allow-quarantined`, plus `--allow-unverified` when the
+  version also has a `warn`), ready to copy. `--yes`, `--allow-unverified` and `--force` alone never install it.
+- **In a terminal it is one guided confirmation.** `brok shard install acme/license-check@1.2.0 --allow-quarantined`
+  shows the quarantine explanation and the Hub's reasons, then the `warn` reasons that are left (a missing signal, no
+  analysis, and so on) **in the same block**, and asks you **once** to type the package name (`acme/license-check`);
+  anything else cancels. That answer acknowledges the quarantine **and** the listed `warn` reasons; there is no second flag
+  to discover. The usual permission prompt follows, default no.
+- **From a script** there is no question, so both approvals stay written out: `--yes --allow-quarantined` for the
+  quarantine and, when the version has a `warn`, `--allow-unverified` as well. `--yes` alone never installs a
+  quarantined package, and `--allow-quarantined` alone with `--yes` does not accept the warnings: the refusal names the
+  missing flag. A script that writes both words is readable in review.
+- It opens the quarantine, and the `warn` reasons listed beside it, and **nothing else**. A blocked version, a suspended
+  or delisted package, and a `deny` for any other reason (for example an official package without its signature, no
+  source, or a changed digest) stay refused, with or without the typed answer. The typed answer does not cover the `warn`
+  of a package that is not quarantined, and the permission widening of an update still needs its own approval.
 - It is for the terminal. `--consent-stdio` (editors) together with `--allow-quarantined` is a usage error, a
   quarantined version in the editor flow ends in the error `moderated`, `brok shard update` never installs one, and a
   one-click link never carries it.
-- `shards.lock` records `quarantined_acknowledged` (UTC time) next to the verdict, which stays `deny` with its reason, so
-  the record is not made to look clean. `brok shard info` says it, `brok shard verify` notes it, and `brok shard verify
+- `shards.lock` records `quarantined_acknowledged` (UTC time) next to the verdict, which stays `deny` with its reasons, so
+  the record is not made to look clean. When `warn` reasons were acknowledged with it (by the typed answer or by
+  `--allow-unverified`), `accepted_unverified` is `true` as well: both acknowledgements are in the lock, and the reasons
+  stay listed. `brok shard info` says it, `brok shard verify` notes it, and `brok shard verify
   --online` reports a **problem** while the Hub still lists the version as quarantined. The activity log of the install
   has the same field.
 

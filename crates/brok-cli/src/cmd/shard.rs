@@ -242,12 +242,9 @@ impl Consent for Prompt {
                 println!("{line}");
             }
             println!();
-            println!("{}", style("This version is QUARANTINED on the Hub: moderators are reviewing it.").red().bold());
+            println!("{}", style(quarantine_banner(hub.acknowledges_warnings)).red().bold());
             let typed: String = dialoguer::Input::new()
-                .with_prompt(format!(
-                    "Type {} to install it anyway, anything else cancels",
-                    ui::printable(&hub.package)
-                ))
+                .with_prompt(quarantine_question(&hub.package, hub.acknowledges_warnings))
                 .allow_empty(true)
                 .interact_text()
                 .unwrap_or_default();
@@ -262,6 +259,27 @@ impl Consent for Prompt {
             return ConsentDecision { approve, ..ConsentDecision::default() };
         }
         ConsentDecision { approve: self.approve(request.manifest, request.report), ..ConsentDecision::default() }
+    }
+}
+
+/// The line that sets the quarantine question apart from the report above it.
+pub(super) fn quarantine_banner(with_warnings: bool) -> &'static str {
+    if with_warnings {
+        "This version is QUARANTINED on the Hub (moderators are reviewing it) and NOT verified (see the warnings above)."
+    } else {
+        "This version is QUARANTINED on the Hub: moderators are reviewing it."
+    }
+}
+
+/// The one typed question. With warnings beside the quarantine, the same answer covers them, and it says so.
+pub(super) fn quarantine_question(package: &str, with_warnings: bool) -> String {
+    let package = ui::printable(package);
+    if with_warnings {
+        format!(
+            "Type {package} to acknowledge the quarantine and the warnings above and continue, anything else cancels"
+        )
+    } else {
+        format!("Type {package} to install it anyway, anything else cancels")
     }
 }
 

@@ -395,6 +395,8 @@ async fn quarantined_blocked_and_denied_are_refused_even_with_every_flag() {
 /// A consent step that records the facts it was given and answers as told.
 struct Facts {
     seen: Mutex<Vec<(bool, String)>>,
+    /// `HubConsent::acknowledges_warnings` of each question.
+    covers: Mutex<Vec<bool>>,
     approve: bool,
 }
 
@@ -406,6 +408,7 @@ impl Consent for Facts {
     fn decide(&self, request: &brok_shard::consent::ConsentRequest<'_>) -> brok_shard::consent::ConsentDecision {
         let hub = request.hub.expect("a Hub install");
         self.seen.lock().unwrap().push((hub.quarantined, request.report.join("\n")));
+        self.covers.lock().unwrap().push(hub.acknowledges_warnings);
         brok_shard::consent::ConsentDecision { approve: self.approve, ..Default::default() }
     }
 }
@@ -435,6 +438,11 @@ async fn a_quarantined_version_is_refused_without_the_flag_and_says_how_to_go_on
     assert_eq!(brok_shard::consent::code_of(&err), brok_shard::consent::RefusalCode::Moderated);
     let words = format!("{err:#}");
     assert!(words.contains("--allow-quarantined") && words.contains("docs/shards.md#quarantined-packages"), "{words}");
+    // A script is given the one line with exactly the flags it needs (no warning here, so no --allow-unverified).
+    assert!(
+        words.lines().any(|l| l.trim() == "brok shard install acme/demo-shard@1.0.0 --yes --allow-quarantined"),
+        "{words}"
+    );
     assert!(mock.requests("/artifact/").is_empty(), "nothing is downloaded");
     assert!(registry.list().unwrap().is_empty());
 }
@@ -461,7 +469,7 @@ async fn an_acknowledged_quarantine_is_confirmed_installed_and_recorded() {
         }
         let mock = hub(vec![version]).await;
         let (ws, registry) = workspace();
-        let consent = Facts { seen: Mutex::default(), approve: true };
+        let consent = Facts { seen: Mutex::default(), covers: Mutex::default(), approve: true };
         let options = HubInstallOptions { allow_quarantined: true, ..Default::default() };
         let before = brok_core::memory::now_rfc3339();
         let done =
@@ -498,7 +506,7 @@ async fn an_acknowledged_quarantine_is_confirmed_installed_and_recorded() {
 async fn declining_the_quarantine_confirmation_installs_nothing() {
     let mock = hub(vec![quarantined_version(&[("quarantined", "deny")])]).await;
     let (_ws, registry) = workspace();
-    let consent = Facts { seen: Mutex::default(), approve: false };
+    let consent = Facts { seen: Mutex::default(), covers: Mutex::default(), approve: false };
     let options = HubInstallOptions { allow_quarantined: true, ..Default::default() };
     let err = install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &consent, QUIET)
         .await
@@ -511,7 +519,7 @@ async fn declining_the_quarantine_confirmation_installs_nothing() {
 async fn flags_alone_are_said_in_the_report() {
     let mock = hub(vec![quarantined_version(&[("quarantined", "deny")])]).await;
     let (_ws, registry) = workspace();
-    let consent = Facts { seen: Mutex::default(), approve: true };
+    let consent = Facts { seen: Mutex::default(), covers: Mutex::default(), approve: true };
     let options = HubInstallOptions { allow_quarantined: true, acknowledge_by_flags: true, ..Default::default() };
     install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &consent, QUIET)
         .await
@@ -540,20 +548,30 @@ async fn the_quarantine_flag_opens_nothing_else() {
     for (what, version) in cases {
         let mock = hub(vec![version]).await;
         let (_ws, registry) = workspace();
-        let options = HubInstallOptions {
-            allow_quarantined: true,
-            allow_unverified: true,
-            force: true,
-            allow_build: true,
-            allow_widening: true,
-            ..Default::default()
-        };
-        let result =
-            install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &AutoApprove, QUIET)
-                .await;
-        assert!(result.is_err(), "{what}");
-        assert!(mock.requests("/artifact/").is_empty(), "{what}: downloaded");
-        assert!(registry.list().unwrap().is_empty(), "{what}");
+        // With the flags of a script, and as a person at a terminal (the one typed question).
+        for guided_quarantine in [false, true] {
+            let options = HubInstallOptions {
+                allow_quarantined: true,
+                allow_unverified: true,
+                guided_quarantine,
+                force: true,
+                allow_build: true,
+                allow_widening: true,
+                ..Default::default()
+            };
+            let result = install_from_hub(
+                &registry,
+                &client(&mock),
+                &coordinate("acme/demo-shard"),
+                options,
+                &AutoApprove,
+                QUIET,
+            )
+            .await;
+            assert!(result.is_err(), "{what} {guided_quarantine}");
+            assert!(mock.requests("/artifact/").is_empty(), "{what}: downloaded");
+            assert!(registry.list().unwrap().is_empty(), "{what}");
+        }
     }
 }
 
@@ -573,8 +591,34 @@ async fn a_warning_next_to_the_quarantine_needs_its_own_flag() {
     )
     .await
     .unwrap_err();
-    assert!(format!("{err:#}").contains("--allow-unverified"), "{err:#}");
+    let words = format!("{err:#}");
+    assert!(
+        words.lines().any(
+            |l| l.trim() == "brok shard install acme/demo-shard@1.0.0 --yes --allow-quarantined --allow-unverified"
+        ),
+        "the refusal names exactly the flags needed, in one line: {words}"
+    );
     assert!(registry.list().unwrap().is_empty());
+
+    // Without --allow-quarantined, the first refusal already lists both flags, and the warning.
+    let err = install_from_hub(
+        &registry,
+        &client(&mock),
+        &coordinate("acme/demo-shard"),
+        HubInstallOptions::default(),
+        &AutoApprove,
+        QUIET,
+    )
+    .await
+    .unwrap_err();
+    let words = format!("{err:#}");
+    assert!(words.contains("(no_analysis)") && words.contains("also not verified"), "{words}");
+    assert!(
+        words.lines().any(
+            |l| l.trim() == "brok shard install acme/demo-shard@1.0.0 --yes --allow-quarantined --allow-unverified"
+        ),
+        "{words}"
+    );
 
     let both = HubInstallOptions { allow_quarantined: true, allow_unverified: true, ..Default::default() };
     let done = install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), both, &AutoApprove, QUIET)
@@ -588,7 +632,7 @@ async fn a_warning_next_to_the_quarantine_needs_its_own_flag() {
 async fn the_flag_is_harmless_for_a_package_that_is_not_quarantined() {
     let mock = hub(vec![Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})))]).await;
     let (_ws, registry) = workspace();
-    let consent = Facts { seen: Mutex::default(), approve: true };
+    let consent = Facts { seen: Mutex::default(), covers: Mutex::default(), approve: true };
     let options = HubInstallOptions { allow_quarantined: true, ..Default::default() };
     let done = install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &consent, QUIET)
         .await
@@ -1430,4 +1474,137 @@ async fn the_report_says_when_it_is_the_first_package_of_the_publisher_in_this_w
         .await
         .unwrap();
     assert!(!consent.0.lock().unwrap().iter().any(|l| l.contains("first package")), "{:?}", consent.0);
+}
+
+/// ADR 0042, amended: at a terminal the one typed answer covers the quarantine and the `warn` reasons beside it.
+#[tokio::test]
+async fn one_typed_answer_acknowledges_the_quarantine_and_the_warnings_beside_it() {
+    let mock = hub(vec![quarantined_version(&[("quarantined", "deny"), ("no_analysis", "warn")])]).await;
+    let (ws, registry) = workspace();
+    let consent = Facts { seen: Mutex::default(), covers: Mutex::default(), approve: true };
+    // No `allow_unverified`: that is the point.
+    let options = HubInstallOptions { allow_quarantined: true, guided_quarantine: true, ..Default::default() };
+    let done = install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &consent, QUIET)
+        .await
+        .unwrap();
+    let record = done.outcome.shard.lock.unwrap().hub.unwrap();
+    // Both acknowledgements are recorded, and the verdict is not rewritten.
+    assert!(record.verdict.accepted_unverified);
+    assert!(record.verdict.quarantined_acknowledged.is_some());
+    assert_eq!(record.verdict.decision, "deny");
+    assert_eq!(record.verdict.reasons, vec!["quarantined".to_owned(), "no_analysis".to_owned()]);
+    // The consent step was told, and the report has both in one block, before everything else.
+    assert_eq!(*consent.covers.lock().unwrap(), vec![true]);
+    let seen = consent.seen.lock().unwrap();
+    let report = &seen[0].1;
+    assert!(report.starts_with("warning: QUARANTINED"), "{report}");
+    let quarantined = report.find("(quarantined)").expect("the quarantine reason");
+    let warned = report.find("(no_analysis)").expect("the warning is listed");
+    let answer = report.find("the one answer below").expect("the report says what the answer covers");
+    assert!(quarantined < warned && warned < answer, "{report}");
+    assert!(!report.contains("you accepted that with --allow-unverified"), "no second approval: {report}");
+    assert_eq!(report.matches("(no_analysis)").count(), 1, "{report}");
+    // And the lock on disk carries both.
+    let lock = std::fs::read_to_string(WorkspacePaths::new(ws.path()).shards.join("shards.lock")).unwrap();
+    assert!(lock.contains("quarantined_acknowledged") && lock.contains("\"accepted_unverified\": true"), "{lock}");
+}
+
+#[tokio::test]
+async fn the_guided_answer_covers_warnings_only_beside_a_quarantine() {
+    // Declining the one question installs nothing.
+    let mock = hub(vec![quarantined_version(&[("quarantined", "deny"), ("no_analysis", "warn")])]).await;
+    let (_ws, registry) = workspace();
+    let consent = Facts { seen: Mutex::default(), covers: Mutex::default(), approve: false };
+    let options = HubInstallOptions { allow_quarantined: true, guided_quarantine: true, ..Default::default() };
+    let err = install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &consent, QUIET)
+        .await
+        .unwrap_err();
+    assert_eq!(brok_shard::consent::code_of(&err), brok_shard::consent::RefusalCode::Declined);
+    assert!(registry.list().unwrap().is_empty());
+
+    // A `warn` on a package that is not quarantined is still its own approval, whatever else was given.
+    let mut plain = Version::new("1.0.0", package("demo-shard", "1.0.0", json!({})));
+    plain.decision = "warn";
+    let mock = hub(vec![plain]).await;
+    let options = HubInstallOptions { allow_quarantined: true, guided_quarantine: true, ..Default::default() };
+    let err = install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &AutoApprove, QUIET)
+        .await
+        .unwrap_err();
+    assert!(format!("{err:#}").contains("--allow-unverified"), "{err:#}");
+    assert!(registry.list().unwrap().is_empty());
+
+    // The editor protocol and the flags-only form do not get the shortcut.
+    let mock = hub(vec![quarantined_version(&[("quarantined", "deny"), ("no_analysis", "warn")])]).await;
+    for options in [
+        HubInstallOptions {
+            allow_quarantined: true,
+            guided_quarantine: true,
+            ask_approvals: true,
+            ..Default::default()
+        },
+        HubInstallOptions {
+            allow_quarantined: true,
+            guided_quarantine: true,
+            acknowledge_by_flags: true,
+            ..Default::default()
+        },
+    ] {
+        let result =
+            install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &AutoApprove, QUIET)
+                .await;
+        assert!(result.is_err());
+        assert!(registry.list().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_terminal_without_the_flag_is_told_the_next_step_in_plain_words() {
+    let mock = hub(vec![quarantined_version(&[("quarantined", "deny"), ("no_analysis", "warn")])]).await;
+    let (_ws, registry) = workspace();
+    let options = HubInstallOptions { guided_quarantine: true, ..Default::default() };
+    let err = install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), options, &AutoApprove, QUIET)
+        .await
+        .unwrap_err();
+    let words = format!("{err:#}");
+    assert!(words.contains("asks you once to type the package name"), "{words}");
+    assert!(
+        words.lines().any(|l| l.trim() == "brok shard install acme/demo-shard@1.0.0 --allow-quarantined"),
+        "{words}"
+    );
+    assert!(!words.contains("--yes"), "a terminal is not told to script it: {words}");
+    assert!(mock.requests("/artifact/").is_empty());
+}
+
+/// A warning only the public ruleset finds (the Hub's reasons are the quarantine alone) is covered by the typed answer
+/// too, listed in the same block, and still needs its own flag from a script.
+#[tokio::test]
+async fn a_warning_only_the_local_ruleset_finds_is_listed_and_covered_by_the_one_answer() {
+    let mut version = quarantined_version(&[("quarantined", "deny")]);
+    version.evidence = "not_run";
+    let mock = hub(vec![version]).await;
+    let (_ws, registry) = workspace();
+
+    let script = HubInstallOptions { allow_quarantined: true, ..Default::default() };
+    let err = install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), script, &AutoApprove, QUIET)
+        .await
+        .unwrap_err();
+    let words = format!("{err:#}");
+    assert!(
+        words.lines().any(
+            |l| l.trim() == "brok shard install acme/demo-shard@1.0.0 --yes --allow-quarantined --allow-unverified"
+        ),
+        "{words}"
+    );
+    assert!(registry.list().unwrap().is_empty());
+
+    let consent = Facts { seen: Mutex::default(), covers: Mutex::default(), approve: true };
+    let guided = HubInstallOptions { allow_quarantined: true, guided_quarantine: true, ..Default::default() };
+    let done = install_from_hub(&registry, &client(&mock), &coordinate("acme/demo-shard"), guided, &consent, QUIET)
+        .await
+        .unwrap();
+    let record = done.outcome.shard.lock.unwrap().hub.unwrap();
+    assert!(record.verdict.accepted_unverified && record.verdict.quarantined_acknowledged.is_some());
+    assert_eq!(*consent.covers.lock().unwrap(), vec![true]);
+    let report = consent.seen.lock().unwrap()[0].1.clone();
+    assert!(report.contains("(no_analysis)") && report.contains("the one answer below"), "{report}");
 }
