@@ -460,7 +460,7 @@ pub async fn info(name: &str, flags: &HubFlags) -> Result<()> {
                         .bold()
                 );
                 ui::hint(&format!(
-                    "refused by default. If you accept the risk: brok shard install {}/{}@{} --allow-quarantined (it asks you to confirm; see {})",
+                    "refused by default. If you accept the risk, run this in a terminal: brok shard install {}/{}@{} --allow-quarantined (it asks you once to type the package name, which also acknowledges any warnings it lists; see {})",
                     install.namespace,
                     install.name,
                     install.version,
@@ -490,6 +490,9 @@ pub(super) fn options(workspace: &Workspace, flags: &Flags, interactive: bool) -
         allow_quarantined: flags.allow_quarantined,
         // `--yes --allow-quarantined`: no terminal question, and the report says so.
         acknowledge_by_flags: flags.allow_quarantined && flags.yes,
+        // In a terminal with no `--yes` (with `--allow-quarantined`), the typed question also acknowledges the warnings beside the quarantine
+        // (ADR 0042, amended): one question, no second flag. `--yes` keeps both flags explicit.
+        guided_quarantine: !flags.yes && interactive,
         expect_digest: flags.expect_digest.clone(),
         // A person at the prompt reads the change; `--yes` does not approve it.
         allow_widening: flags.accept_permission_changes || (!flags.yes && interactive),
@@ -758,7 +761,11 @@ pub fn print_record(hub: &HubRecord) {
         ui::printable(&hub.verdict.tier),
         ui::printable(&hub.verdict.ruleset),
         ui::printable(&hub.verdict.ruleset_version),
-        if hub.verdict.accepted_unverified { ", installed with --allow-unverified" } else { "" }
+        match (hub.verdict.accepted_unverified, hub.verdict.quarantined_acknowledged.is_some()) {
+            (true, true) => ", warnings accepted together with the quarantine",
+            (true, false) => ", installed with --allow-unverified",
+            _ => "",
+        }
     );
     if let Some(at) = &hub.verdict.quarantined_acknowledged {
         println!(

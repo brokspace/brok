@@ -176,6 +176,9 @@ pub struct HubConsent {
     /// The Hub lists the package or version as quarantined and the person passed `--allow-quarantined` (ADR 0042).
     /// The consent step of a terminal asks for its own confirmation; the editor protocol never gets here.
     pub quarantined: bool,
+    /// The answer to the quarantine question also acknowledges the `warn` reasons listed beside it
+    /// (`HubInstallOptions::guided_quarantine`, ADR 0042 amended): the terminal says so in its question.
+    pub acknowledges_warnings: bool,
     /// The digests brok records in `shards.lock`.
     pub digests: DigestsConsent,
     /// The verdict.
