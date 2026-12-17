@@ -1549,6 +1549,12 @@ fn assert_golden(dir: &Path, golden: &str) {
     let (found, wanted) = (tree(dir), tree(&expected));
     assert_eq!(found.keys().collect::<Vec<_>>(), wanted.keys().collect::<Vec<_>>(), "files of {golden}");
     for (path, bytes) in &wanted {
+        // Key order in JSON follows serde_json's `preserve_order`, which another feature set (lancedb) turns on.
+        if path.ends_with(".json") {
+            let parse = |b: &[u8]| serde_json::from_slice::<Value>(b).unwrap();
+            assert_eq!(parse(&found[path]), parse(bytes), "{golden}/{path} differs");
+            continue;
+        }
         assert!(found[path] == *bytes, "{golden}/{path} differs:\n{}", String::from_utf8_lossy(&found[path]));
     }
 }

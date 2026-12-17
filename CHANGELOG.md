@@ -12,6 +12,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 - `brok shard new --template <id>` and `brok shard templates [--json]`: versioned, deterministic templates for new shards. `rust` (the default, cloned from brok-shard-template) and `skills` (same as `--skills-only`) are what `brok shard new` already wrote, kept byte-identical by golden tests. The new `rust-minimal` is rendered offline from named slots only (`--description`, `--subscribe`, `--publish`): one handler, a typed payload per published topic, tests, `brok-sdk` 0.6, and no filesystem, network or process permission. `--dry-run` previews its files ([#625](https://github.com/brokspace/brok/issues/625)).
 
+### Fixed
+
+- The `brok shard new` golden tests compare `shard.json` by value, so they also pass with the `lancedb` feature, which orders JSON keys as written ([#625](https://github.com/brokspace/brok/issues/625)).
+
 ## [0.31.0] - 2026-12-17
 
 ### Added
