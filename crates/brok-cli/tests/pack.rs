@@ -273,6 +273,28 @@ fn a_pack_is_the_same_every_time() {
     assert_eq!(setup.run(&["pack", TASK]), text(&pack));
 }
 
+/// The whole `--json` output of a pack, as the release before Pocket Contexts made it: with no pocket installed, a
+/// pack stays byte-identical (WB-06). `BROK_UPDATE_GOLDEN=1` writes the file again.
+#[test]
+fn without_pockets_the_pack_json_is_byte_identical() {
+    let setup = Setup::new();
+    setup.project();
+    let output = setup.brok(&["pack", TASK, "--json"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let id = std::fs::read_to_string(setup.ws.join(".brokspace/id")).unwrap();
+    let dir = serde_json::to_string(&setup.dir.path().display().to_string()).unwrap();
+    let shown = without_hashes(&String::from_utf8(output.stdout).unwrap())
+        .replace(dir.trim_matches('"'), "<dir>")
+        .replace(id.trim(), "<id>");
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pack-golden/no-pockets.json");
+    if std::env::var_os("BROK_UPDATE_GOLDEN").is_some() {
+        std::fs::create_dir_all(golden.parent().unwrap()).unwrap();
+        std::fs::write(&golden, &shown).unwrap();
+    }
+    let expected = std::fs::read_to_string(&golden).unwrap().replace("\r\n", "\n");
+    assert!(shown == expected, "the pack JSON changed:\n{shown}");
+}
+
 #[test]
 fn every_item_says_where_it_comes_from_and_how_far_to_rely_on_it() {
     let setup = Setup::new();
