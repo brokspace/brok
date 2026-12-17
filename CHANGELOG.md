@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-17
+
 ### Added
 
 - Proposed ADRs for the next retrieval and token work, docs only: [0044](docs/adr/0044-context-engine-for-packs.md) an opt-in context engine for Context Packs ([#618](https://github.com/brokspace/brok/issues/618)), [0045](docs/adr/0045-pocket-context-format-and-scope.md) the Pocket Context format and workspace scope ([#614](https://github.com/brokspace/brok/issues/614)), and [0046](docs/adr/0046-token-efficiency-routing.md) token-efficiency routing: local retrieval first, an optional worker second, and usage a provider does not report recorded as `null`, never 0 ([#622](https://github.com/brokspace/brok/issues/622)). Nothing changes in behaviour.
