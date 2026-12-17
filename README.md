@@ -193,7 +193,8 @@ your workspaces, so `brok init` in the next project takes seconds.
 | `brok sync push \| pull \| status \| plan \| history \| restore` | Share the index through S3, R2 or MinIO (manual; see [integrations](docs/integrations.md#sharing-the-index-brok-sync)) |
 | `brok skill list \| show \| run \| new \| export` | Agent skills |
 | `brok shard new \| install \| list \| info \| remove` | Shards |
-| `brok hub login \| logout \| whoami \| status` | Sign in to Brokspace Hub, to publish, with an access token kept in the keyring (see [Brokspace Hub](docs/shards.md#signing-in-brok-hub)) |
+| `brok shard submit <github-url>` | List a public GitHub repository on Brokspace Hub as a Community package: no account, no login, no token (see [Publishing](docs/shards.md#publishing)) |
+| `brok hub login \| logout \| whoami \| status` | Sign in to Brokspace Hub, to publish from an account (`brok shard publish`), with an access token kept in the keyring (see [Brokspace Hub](docs/shards.md#signing-in-brok-hub)) |
 | `brok recommend [--json]` | Skills and shards that fit this workspace, worked out locally; installs nothing |
 | `brok mcp` | MCP server for coding agents (started by them) |
 | `brok completions <shell>` | Shell completions (bash, zsh, fish, powershell) |

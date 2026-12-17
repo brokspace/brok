@@ -1,4 +1,4 @@
-//! `brok shard search | info | install | update | verify | publish` for the Shard Hub.
+//! `brok shard search | info | install | update | verify | publish` for the Shard Hub (`submit` is in `shard_submit`).
 //!
 //! The Hub is an index and a source of trust evidence. Nothing it says is taken as proof: brok downloads the artifact
 //! from the place the Hub lists, checks its digest, reads it as an archive of plain files, shows the permissions with
@@ -899,8 +899,12 @@ pub async fn publish(command: Command) -> Result<()> {
     let mut version = json!({
         "version": manifest.version.to_string(),
         "source": { "provider": provider, "externalId": external_id },
-        "meta": { "manifest": raw, "permissions": raw.get("permissions").cloned().unwrap_or(Value::Null) },
+        "meta": { "manifest": raw },
     });
+    // A shard without permissions (skills only) sends no `permissions` key: the Hub accepts an absent key, not null.
+    if let Some(permissions) = raw.get("permissions").filter(|p| !p.is_null()) {
+        version["meta"]["permissions"] = permissions.clone();
+    }
     if !tags.is_empty() {
         version["tags"] = json!(tags);
     }
@@ -933,7 +937,16 @@ pub async fn publish(command: Command) -> Result<()> {
             ui::printable_json(&serde_json::to_string_pretty(&version)?)
         );
         println!("\n--dry-run: nothing was sent.");
+        ui::hint(
+            "A real publish needs a Hub access token with the `publish` scope (`brok hub login`). To list a public GitHub repository without an account, use `brok shard submit <github-url>`.",
+        );
         return Ok(());
+    }
+    if !hub.has_token() {
+        // Said before the confirmation, with the way that needs no account. The request would fail the same way.
+        ui::hint(
+            "Publishing as an account needs a Hub access token: run `brok hub login`, or set BROK_HUB_TOKEN for a script. No account? List a public GitHub repository as a Community package with `brok shard submit <github-url>`.",
+        );
     }
     if !yes {
         ensure!(ui::interactive(), "not a terminal: pass --yes to publish");

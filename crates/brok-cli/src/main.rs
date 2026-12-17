@@ -47,6 +47,8 @@ enum Command {
     Search(cmd::search::Args),
     /// A Context Pack for a task: code, decisions, conventions, risks and recent changes, within a size limit.
     Pack(cmd::pack::Args),
+    /// Advice for coding agents on taking context: `read-policy` says whether to read a file in full (advisory).
+    Context(cmd::context::Args),
     /// How the project evolved: decisions, knowledge and the commits and pull requests behind them, newest first.
     Timeline(cmd::timeline::Args),
     /// What has no recorded knowledge: hints you turn on, dismiss, save or turn into memories.
@@ -141,7 +143,7 @@ enum Command {
     /// Your account on the Shard Hub: sign in with an access token, who you are, whether the Hub answers.
     #[command(
         subcommand,
-        after_help = "Aliases of `brok shard`: `brok hub search | info | install (add) | update | verify | publish | versions` run the command of the same name."
+        after_help = "Aliases of `brok shard`: `brok hub search | info | install (add) | update | verify | publish | submit | versions` run the command of the same name."
     )]
     Hub(cmd::hub::Command),
     /// Manage the local embedding model.
@@ -178,7 +180,7 @@ fn quiet_on_closed_pipe() {
     }));
 }
 
-/// `brok hub search | info | install | add | update | verify | publish | versions` are aliases of the `brok shard`
+/// `brok hub search | info | install | add | update | verify | publish | submit | versions` are aliases of the `brok shard`
 /// commands of the same name (`add` of `install`), kept as one implementation: the arguments are rewritten before
 /// parsing, so flags, help, exit codes and output are exactly those of `brok shard`. Only the first words are read, so
 /// a global flag before the command still works.
@@ -190,7 +192,9 @@ fn hub_aliases(args: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::ffi::
         return args;
     }
     let target = match args.get(at + 1).and_then(|a| a.to_str()) {
-        Some(word @ ("search" | "info" | "install" | "update" | "verify" | "publish" | "versions")) => word.to_owned(),
+        Some(word @ ("search" | "info" | "install" | "update" | "verify" | "publish" | "submit" | "versions")) => {
+            word.to_owned()
+        }
         Some("add") => "install".to_owned(),
         _ => return args,
     };
@@ -245,7 +249,8 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     };
     // A review report writes nothing but the report, and `review baseline` nothing but the
     // baseline: no state moved, no .gitignore repaired, no metrics.
-    let read_only = matches!(&cli.command, Command::Review(args) if args.is_read_only());
+    let read_only = matches!(&cli.command, Command::Review(args) if args.is_read_only())
+        || matches!(cli.command, Command::Context(_));
     // A workspace of an older brok moves its state out of the project before anything uses it.
     if !read_only && !matches!(cli.command, Command::Migrate(_) | Command::Completions { .. }) {
         cmd::migrate::auto(&cwd);
@@ -259,6 +264,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Init(args) => cmd::init::run(&cwd, args).await,
         Command::Index(args) => cmd::index::run(&cwd, args).await,
         Command::Search(args) => cmd::search::run(&cwd, args).await,
+        Command::Context(args) => cmd::context::run(&cwd, args),
         Command::Pack(args) => cmd::pack::run(&cwd, args).await,
         Command::Timeline(args) => cmd::timeline::run(&cwd, args),
         Command::Insights(args) => cmd::insights::run(&cwd, args).await,
@@ -323,6 +329,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Init(_) => "init",
         Command::Index(_) => "index",
         Command::Search(_) => "search",
+        Command::Context(_) => "context",
         Command::Pack(_) => "pack",
         Command::Timeline(_) => "timeline",
         Command::Insights(_) => "insights",
@@ -430,6 +437,10 @@ mod alias_tests {
         assert_eq!(rewritten(&["brok", "hub", "search", "x"]), ["brok", "shard", "search", "x"]);
         assert_eq!(rewritten(&["brok", "hub", "add", "a/b"]), ["brok", "shard", "install", "a/b"]);
         assert_eq!(rewritten(&["brok", "-v", "hub", "versions", "a/b"]), ["brok", "-v", "shard", "versions", "a/b"]);
+        assert_eq!(
+            rewritten(&["brok", "hub", "submit", "https://github.com/o/r"]),
+            ["brok", "shard", "submit", "https://github.com/o/r"]
+        );
     }
 
     #[test]

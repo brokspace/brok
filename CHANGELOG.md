@@ -6,6 +6,26 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `brok context read-policy` tells a coding agent whether to read a file in full or take a targeted read, `brok search` or a Context Pack instead: `allow`, `suggest_targeted_read` or `suggest_bulk_read`, with a reason code, the reason in words and a next step (`--json`, schema 1; the request as flags or as JSON on standard input with `--stdin`). It reads metadata only (size, line count, file type, requested range), sends nothing and writes nothing. Reads with an offset or a limit, `--mode edit` reads and files within 64 KiB and 800 lines are allowed; the thresholds are `--max-bytes` and `--max-lines`, and `BROK_READ_POLICY=off` turns it off. Missing or unreadable paths, directories, paths that resolve (also through a symlink) outside the workspace and malformed input fail open as `allow`. Advisory only: no hook enforces it yet ([#623](https://github.com/brokspace/brok/issues/623), [ADR 0046](docs/adr/0046-token-efficiency-routing.md)).
+
+## [0.31.0] - 2026-12-17
+
+### Added
+
+- Proposed ADRs for the next retrieval and token work, docs only: [0044](docs/adr/0044-context-engine-for-packs.md) an opt-in context engine for Context Packs ([#618](https://github.com/brokspace/brok/issues/618)), [0045](docs/adr/0045-pocket-context-format-and-scope.md) the Pocket Context format and workspace scope ([#614](https://github.com/brokspace/brok/issues/614)), and [0046](docs/adr/0046-token-efficiency-routing.md) token-efficiency routing: local retrieval first, an optional worker second, and usage a provider does not report recorded as `null`, never 0 ([#622](https://github.com/brokspace/brok/issues/622)). Nothing changes in behaviour.
+
+- `brok shard submit <github-repository-url>` (alias `brok hub submit`) lists a public GitHub repository on the Hub as a Community package with no account: it checks the address locally (only `https://github.com/<owner>/<repository>`, as strict as the Hub), sends it anonymously to `POST /community/submissions`, and prints the public status page (`<hub>/publish/status/<id>`), the state, the reason code in words and the Hub's exact next step. `--wait` polls with a growing pause until the Hub is done (`--timeout`, default 300 s; Ctrl-C stops waiting, not the submission), `--json` prints the record (schema 1), `--dry-run` only validates the address and prints what would be sent, and `--hub` picks the Hub. It never reads, sends, prints or logs `BROK_HUB_TOKEN` or a stored token and adds no `Authorization` header; a Hub that answers `404` (the feature is off there) gets a message that points to `brok shard publish`. `brok hub status` now says whether the Hub takes community submissions (`Community:` line, `community_submissions` in `--json`) ([#607](https://github.com/brokspace/brok/issues/607), [ADR 0043](docs/adr/0043-community-submission-from-the-cli.md), part of brokspace/hub#90). Needs a Hub with community submissions switched on.
+
+### Changed
+
+- `brok shard publish` is unchanged for signed-in publishers, but its help, its dry run, its error without a token and [shards.md](docs/shards.md#publishing) now say when an account is required (a token with the `publish` scope, for publishing as your publisher or from a source other than a GitHub release) and point community authors to `brok shard submit`. The signing-in section says tokens are for publishing, not for browsing, installing or submitting ([#607](https://github.com/brokspace/brok/issues/607)).
+
+### Fixed
+
+- `brok shard publish` no longer sends `"meta": {"permissions": null}` for a shard that declares no permissions (a skills-only shard): the key is left out, which the Hub accepts, instead of being refused with `400 Invalid request` ([#610](https://github.com/brokspace/brok/issues/610)).
+
 ## [0.30.0] - 2026-12-15
 
 ### Added
