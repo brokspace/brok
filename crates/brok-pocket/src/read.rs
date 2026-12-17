@@ -199,7 +199,7 @@ pub fn check_dir(dir: &Path) -> Report {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
         let (files, mut problems) = read_pocket(&path);
         let model = match crate::compile(&name, &files) {
-            Ok(model) => Some(model).filter(|_| problems.is_empty()),
+            Ok(model) => problems.is_empty().then_some(model),
             Err(found) => {
                 problems.extend(found);
                 None
