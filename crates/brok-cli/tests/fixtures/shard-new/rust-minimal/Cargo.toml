@@ -1,0 +1,17 @@
+[package]
+name = "my-shard"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Watches the build"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+anyhow = "1.0"
+brok-sdk = "0.6"
+serde = { version = "1.0", features = ["derive"] }
+tokio = { version = "1.47", features = ["macros", "rt-multi-thread", "signal"] }
+
+[lints.rust]
+unsafe_code = "forbid"

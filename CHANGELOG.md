@@ -10,6 +10,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 - `brok context read-policy` tells a coding agent whether to read a file in full or take a targeted read, `brok search` or a Context Pack instead: `allow`, `suggest_targeted_read` or `suggest_bulk_read`, with a reason code, the reason in words and a next step (`--json`, schema 1; the request as flags or as JSON on standard input with `--stdin`). It reads metadata only (size, line count, file type, requested range), sends nothing and writes nothing. Reads with an offset or a limit, `--mode edit` reads and files within 64 KiB and 800 lines are allowed; the thresholds are `--max-bytes` and `--max-lines`, and `BROK_READ_POLICY=off` turns it off. Missing or unreadable paths, directories, paths that resolve (also through a symlink) outside the workspace and malformed input fail open as `allow`. Advisory only: no hook enforces it yet ([#623](https://github.com/brokspace/brok/issues/623), [ADR 0046](docs/adr/0046-token-efficiency-routing.md)).
 
+- `brok shard new --template <id>` and `brok shard templates [--json]`: versioned, deterministic templates for new shards. `rust` (the default, cloned from brok-shard-template) and `skills` (same as `--skills-only`) are what `brok shard new` already wrote, kept byte-identical by golden tests. The new `rust-minimal` is rendered offline from named slots only (`--description`, `--subscribe`, `--publish`): one handler, a typed payload per published topic, tests, `brok-sdk` 0.6, and no filesystem, network or process permission. `--dry-run` previews its files ([#625](https://github.com/brokspace/brok/issues/625)).
+
 ## [0.31.0] - 2026-12-17
 
 ### Added

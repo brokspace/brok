@@ -25,6 +25,7 @@ repository is the quickest starting point.
 ```sh
 brok shard new my-shard                  # project from brok-shard-template
 brok shard new my-skills --skills-only   # a skill shard: shard.json + skills/
+brok shard templates                     # the templates --template takes, with their versions
 brok shard install ./my-shard            # local directory (development)
 brok shard install ./my-shard --force    # reinstall the same version after a change
 brok shard install https://github.com/acme/brok-license-check --tag v1.0.0
@@ -39,6 +40,24 @@ then checks what it created, without running anything from it: `shard.json` matc
 A failed check names the next step and ends with a non-zero exit status; the files stay, ready to edit. Without a
 terminal, pass `--description`. `--json` prints `{name, dir, validation: {ok, checks: [{id, ok, detail,
 next_step?}]}}`.
+
+### Templates
+
+`brok shard new --template <id>` picks a versioned template; `brok shard templates [--json]` lists them. Without
+`--template`, nothing changes: `rust` clones brok-shard-template and `--skills-only` is the `skills` template (both are
+golden-tested to stay byte-identical).
+
+| Template | Writes |
+| --- | --- |
+| `rust` (default) | the brok-shard-template project, without its language variants (needs git and the network) |
+| `skills` | `shard.json`, `README.md` and `skills/example/` |
+| `rust-minimal` | the smallest Rust shard on `brok-sdk`: one `handle` function, a typed payload per published topic, a unit test and a test that `shard.json` matches `Cargo.toml` |
+
+`rust-minimal` is rendered offline by brok itself, the same bytes on every run, from named slots only:
+`--description` (required), `--subscribe <pattern>` (repeatable, default `file:changed`) and `--publish <topic>`
+(repeatable). It asks for no permissions (no filesystem, network or process access); add what the shard needs to
+`shard.json`. `--dry-run` prints the files instead of writing them (`--json`: `{name, template, files: [{path,
+content}]}`). No LLM is involved; if you let a coding agent fill in `handle`, the rest stays as generated.
 
 To trigger your shard by hand, publish the event it listens to:
 `brok bus emit file:changed '{"changed":["src/main.rs"],"deleted":[]}'`.

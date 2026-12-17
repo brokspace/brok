@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::ui;
 
-use super::shard_hub;
+use super::{shard_hub, shard_template};
 
 /// `brok shard` subcommands.
 #[derive(Debug, clap::Subcommand)]
@@ -27,8 +27,20 @@ pub enum Command {
         /// Shard name (lowercase, digits and dashes).
         name: String,
         /// A skill shard: only `shard.json` and `skills/`, no code to build.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "template")]
         skills_only: bool,
+        /// Template to start from (see `brok shard templates`). Default: `rust`, cloned from brok-shard-template.
+        #[arg(long)]
+        template: Option<String>,
+        /// Topic pattern the shard subscribes to (repeatable; embedded Rust templates; default `file:changed`).
+        #[arg(long = "subscribe", value_name = "PATTERN")]
+        subscribes: Vec<String>,
+        /// Topic the shard publishes, with a typed payload (repeatable; embedded Rust templates).
+        #[arg(long = "publish", value_name = "TOPIC")]
+        publishes: Vec<String>,
+        /// Print the files an embedded template would write, and write nothing.
+        #[arg(long)]
+        dry_run: bool,
         /// Directory to create (default: ./<name>).
         #[arg(long)]
         dir: Option<std::path::PathBuf>,
@@ -36,6 +48,12 @@ pub enum Command {
         #[arg(long)]
         description: Option<String>,
         /// Print the result, with the checks, as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the templates `brok shard new --template` accepts, with their versions.
+    Templates {
+        /// Print them as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -347,9 +365,15 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
     if let Command::Install { source, expect_digest: Some(_), .. } = &command {
         shard_hub::check_pin_source(source)?;
     }
-    if let Command::New { name, skills_only, dir, description, json } = command {
+    if let Command::New { name, skills_only, template, subscribes, publishes, dry_run, dir, description, json } =
+        command
+    {
         let target = dir.unwrap_or_else(|| cwd.join(&name));
-        return new_shard(&name, &target, skills_only, description, json).await;
+        let options = NewOptions { skills_only, template, subscribes, publishes, dry_run };
+        return new_shard(&name, &target, options, description, json).await;
+    }
+    if let Command::Templates { json } = command {
+        return list_templates(json);
     }
     // Its own protocol, errors included: the workspace is looked for after the `start` event.
     if matches!(&command, Command::Install { consent_stdio: true, .. }) {
@@ -508,7 +532,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                 println!("skills:  {}", ui::printable(&dir.display().to_string()));
             }
         }
-        Command::New { .. } => unreachable!("handled above"),
+        Command::New { .. } | Command::Templates { .. } => unreachable!("handled above"),
         Command::Remove { name } => {
             if registry.remove(&name)? {
                 activity.record("removed", &name, json!({}));
@@ -637,9 +661,52 @@ fn check_new_target(name: &str, target: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The `brok shard new` flags that pick and fill a template.
+struct NewOptions {
+    skills_only: bool,
+    template: Option<String>,
+    subscribes: Vec<String>,
+    publishes: Vec<String>,
+    dry_run: bool,
+}
+
+fn list_templates(json: bool) -> Result<()> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(shard_template::TEMPLATES)?);
+        return Ok(());
+    }
+    for t in shard_template::TEMPLATES {
+        println!("{:<14} v{}  {}", t.id, t.version, t.description);
+    }
+    Ok(())
+}
+
 /// Creates a shard, then checks what was created (brokspace/brok#417).
-async fn new_shard(name: &str, target: &Path, skills_only: bool, given: Option<String>, json: bool) -> Result<()> {
-    check_new_target(name, target)?;
+async fn new_shard(name: &str, target: &Path, options: NewOptions, given: Option<String>, json: bool) -> Result<()> {
+    let template = match (&options.template, options.skills_only) {
+        (Some(id), _) => shard_template::find(id)?,
+        (None, true) => shard_template::find("skills")?,
+        (None, false) => &shard_template::TEMPLATES[0],
+    };
+    let minimal = template.id == "rust-minimal";
+    if !minimal && (!options.subscribes.is_empty() || !options.publishes.is_empty()) {
+        bail!(
+            "--subscribe and --publish fill the `rust-minimal` template; `{}` declares its topics itself",
+            template.id
+        );
+    }
+    if options.dry_run && !minimal {
+        bail!("--dry-run previews `rust-minimal`; for `{}`, create it in a scratch folder instead", template.id);
+    }
+    if !options.dry_run {
+        check_new_target(name, target)?;
+    } else if !brok_sdk::manifest::is_valid_name(name) {
+        bail!("`{name}` is not a valid shard name (lowercase letters, digits and dashes, 2 to 64 chars)");
+    }
+    if minimal {
+        return new_minimal_shard(name, target, options, given, json);
+    }
+    let skills_only = template.id == "skills";
     let description = match given {
         Some(text) => {
             if let Some(why) = check::description_problem(&text, name, None) {
@@ -683,6 +750,51 @@ async fn new_shard(name: &str, target: &Path, skills_only: bool, given: Option<S
             ui::hint("Implement your handler in src/main.rs, declare topics and permissions in shard.json, then:");
             ui::hint(&format!("brok shard install {}   &&   brok restart   &&   brok bus tail", target.display()));
         }
+    }
+    Ok(())
+}
+
+/// The `rust-minimal` template: rendered offline from named slots only.
+fn new_minimal_shard(name: &str, target: &Path, options: NewOptions, given: Option<String>, json: bool) -> Result<()> {
+    let Some(description) = given.map(|d| d.trim().to_owned()) else {
+        bail!("pass --description with one line saying what `{name}` does");
+    };
+    if let Some(why) = check::description_problem(&description, name, None) {
+        bail!("{why}: pass --description with one line saying what `{name}` does");
+    }
+    let subscribes = if options.subscribes.is_empty() {
+        vec![brok_sdk::payload::topics::FILE_CHANGED.to_owned()]
+    } else {
+        options.subscribes
+    };
+    let slots = shard_template::Slots { name: name.to_owned(), description, subscribes, publishes: options.publishes };
+    let files = shard_template::rust_minimal(&slots)?;
+    if options.dry_run {
+        if json {
+            let result = json!({ "name": name, "template": "rust-minimal", "files": files });
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        } else {
+            for file in &files {
+                println!("==> {} <==\n{}", file.path, file.content);
+            }
+        }
+        return Ok(());
+    }
+    shard_template::write(target, &files)?;
+    let report = check::shard(target, None);
+    if json {
+        let result = json!({ "name": name, "dir": target, "template": "rust-minimal", "validation": report });
+        println!("{}", serde_json::to_string_pretty(&result)?);
+    } else {
+        ui::success(&format!("Created shard {}", target.display()));
+        ui::validation("the new shard", &report);
+    }
+    if !report.ok {
+        bail!("{} was created but did not pass its checks", target.display());
+    }
+    if !json {
+        ui::hint("Write your handler in src/main.rs (`handle`), then:");
+        ui::hint(&format!("cargo test   &&   brok shard install {}", target.display()));
     }
     Ok(())
 }
