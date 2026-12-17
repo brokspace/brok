@@ -220,6 +220,26 @@ brok-bench run --brok target/release/brok --only pack-recall --recall-repo ~/src
 
 The repository is only read (`git ls-tree`, `git cat-file`, `git log`).
 
+The [graph engine](memory.md#context-packs) reads history, which the default
+workspace (one commit) does not have. `--recall-history` gives the workspace
+the history of the split and nothing after it (`git fetch` of the split
+commit); compare engines with it on both sides:
+
+```sh
+brok-bench run --only pack-recall --recall-history --out lexical.json
+brok-bench run --only pack-recall --recall-history --set pack.engine=graph --out graph.json
+```
+
+Measured with brok 0.31 (lean release build, Linux x86_64, 100 tasks per real
+repository, 24 on the synthetic one), lexical against graph, both with history:
+
+| Repository | Recall@10 | Recall@20 | MRR | nDCG@10 | pack tokens | ms per task |
+|---|---|---|---|---|---|---|
+| synthetic (CI) | 0.694 → 0.778 | 0.694 → 0.813 | 0.521 → 0.488 | 0.502 → 0.527 | 1159 → 1951 | 9 → 12 |
+| sharkdp/hyperfine | 0.644 → 0.725 | 0.644 → 0.727 | 0.528 → 0.489 | 0.517 → 0.515 | 2552 → 3747 | 14 → 19 |
+| spf13/cobra | 0.733 → 0.821 | 0.743 → 0.823 | 0.651 → 0.714 | 0.614 → 0.676 | 3140 → 4130 | 17 → 21 |
+| pallets/click | 0.556 → 0.635 | 0.556 → 0.637 | 0.538 → 0.574 | 0.475 → 0.527 | 3102 → 3968 | 19 → 25 |
+
 ## Baseline (text mode, brok 0.4.1)
 
 Measured on Linux x86_64, Intel i9-10900KF (20 logical CPUs), 32 GB RAM, lean

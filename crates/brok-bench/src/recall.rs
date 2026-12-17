@@ -193,6 +193,17 @@ pub fn snapshot(repo: &Path, split: &str, dest: &Path) -> Result<BTreeSet<String
     Ok(paths)
 }
 
+/// Makes `ws` (a [`snapshot`]) a repository whose history is the history of
+/// `split` and nothing after it, for engines that read history (ADR 0044):
+/// fetching one commit brings its ancestors only.
+pub fn with_history(repo: &Path, split: &str, ws: &Path) -> Result<()> {
+    let repo = repo.canonicalize().with_context(|| format!("read {}", repo.display()))?;
+    git(ws, &["init", "-q", "-b", "main"])?;
+    git(ws, &["fetch", "-q", "--no-tags", &repo.to_string_lossy(), split])?;
+    git(ws, &["reset", "-q", split])?;
+    Ok(())
+}
+
 /// Tasks from the commits after `split`, oldest first, with answers limited
 /// to `existing` (the files of the split).
 pub fn tasks(repo: &Path, split: &str, existing: &BTreeSet<String>) -> Result<Vec<Task>> {
@@ -476,6 +487,12 @@ mod tests {
         assert!(tasks.iter().all(|t| !t.truth.iter().any(|p| p == LATE_FILE)));
         assert!(tasks.iter().any(|t| t.text.contains("ledger of invoice refunds")), "kept, without the new file");
         assert!(tasks.iter().all(|t| !t.text.contains("bump") && !t.text.starts_with("Revert")));
+
+        // With its history: the split's commits, none after.
+        with_history(&repo, &split, &ws).unwrap();
+        assert_eq!(git(&ws, &["rev-list", "--count", "HEAD"]).unwrap().trim(), chain.trim());
+        assert!(git(&ws, &["status", "--porcelain"]).unwrap().trim().is_empty(), "the files are the split's");
+        assert!(!git(&ws, &["log", "--format=%s"]).unwrap().contains("ledger"));
 
         // Same seed, same repository: the hashes, and so everything after, match.
         let again = tmp.path().join("again.git");

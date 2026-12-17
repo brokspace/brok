@@ -59,6 +59,9 @@ pub struct Options {
     /// A real repository for `pack-recall` instead of the synthetic one
     /// (manual runs only: large repositories are not for CI).
     pub recall_repo: Option<PathBuf>,
+    /// Give the `pack-recall` workspace the history up to the split (for
+    /// `pack.engine: graph`), instead of one commit.
+    pub recall_history: bool,
 }
 
 struct Ctx<'a> {
@@ -454,7 +457,11 @@ fn pack_recall(ctx: &Ctx<'_>, base: &Path) -> Result<Scenario> {
     if tasks.is_empty() {
         return Ok(Scenario::skipped(NAME, "no usable commits after the split"));
     }
-    fixture::git_init(&ws)?;
+    if ctx.opts.recall_history {
+        recall::with_history(&repo, &split, &ws)?;
+    } else {
+        fixture::git_init(&ws)?;
+    }
     ctx.setup(&ws)?;
     ctx.run_ok(&ws, &["index"])?;
     let budget = recall::PACK_TOKENS.to_string();
