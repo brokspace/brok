@@ -899,8 +899,12 @@ pub async fn publish(command: Command) -> Result<()> {
     let mut version = json!({
         "version": manifest.version.to_string(),
         "source": { "provider": provider, "externalId": external_id },
-        "meta": { "manifest": raw, "permissions": raw.get("permissions").cloned().unwrap_or(Value::Null) },
+        "meta": { "manifest": raw },
     });
+    // A shard without permissions (skills only) sends no `permissions` key: the Hub accepts an absent key, not null.
+    if let Some(permissions) = raw.get("permissions").filter(|p| !p.is_null()) {
+        version["meta"]["permissions"] = permissions.clone();
+    }
     if !tags.is_empty() {
         version["tags"] = json!(tags);
     }

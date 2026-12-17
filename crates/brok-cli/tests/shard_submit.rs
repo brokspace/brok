@@ -455,6 +455,48 @@ fn publish_keeps_working_for_an_authenticated_publisher_and_points_others_to_sub
 }
 
 #[test]
+fn publish_omits_permissions_a_shard_does_not_declare_and_sends_those_it_does() {
+    // Like the Hub: `meta.permissions` may be absent or an object, never null.
+    let hub = mock(|method, path, _| {
+        if method == "POST" && path == "/api/v1/packages/acme/my-shard/versions" {
+            (201, vec![], json!({ "digest": "sha256:abc", "warnings": [] }).to_string())
+        } else {
+            (404, vec![], json!({ "error": { "code": "not_found", "message": "no" } }).to_string())
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let shard = dir.path().join("my-shard");
+    std::fs::create_dir_all(shard.join("skills/hello")).unwrap();
+    std::fs::write(
+        shard.join("skills/hello/SKILL.md"),
+        "---\nname: hello\ndescription: Says hello\n---\n\nSay hello.\n",
+    )
+    .unwrap();
+    let write = |manifest: Value| std::fs::write(shard.join("shard.json"), manifest.to_string()).unwrap();
+    write(
+        json!({ "name": "my-shard", "version": "0.1.0", "description": "Skills only", "license": "MIT", "skills": ["skills"] }),
+    );
+    let args =
+        ["shard", "publish", "my-shard", "--namespace", "acme", "--source", "github:acme/my-shard", "--yes", "--hub"];
+    let body = |raw: &str| -> Value { serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap() };
+
+    let out = brok(dir.path()).args(args).arg(&hub.api).env("BROK_HUB_TOKEN", TOKEN).output().unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    let sent = body(&requests(&hub)[0]);
+    assert!(sent["meta"].get("permissions").is_none(), "{sent}");
+    assert!(sent["meta"]["manifest"].is_object());
+
+    std::fs::create_dir_all(shard.join("bin")).unwrap();
+    std::fs::write(shard.join("bin/my-shard"), b"x").unwrap();
+    let permissions = json!({ "filesystem": { "read": ["src/"] } });
+    write(json!({ "name": "my-shard", "version": "0.1.1", "description": "A process", "license": "MIT",
+        "entrypoint": "bin/my-shard", "permissions": permissions }));
+    let out = brok(dir.path()).args(args).arg(&hub.api).env("BROK_HUB_TOKEN", TOKEN).output().unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    assert_eq!(body(&requests(&hub)[1])["meta"]["permissions"], permissions);
+}
+
+#[test]
 fn help_says_when_an_account_is_needed() {
     let dir = tempfile::tempdir().unwrap();
     let out = brok(dir.path()).args(["shard", "publish", "--help"]).output().unwrap();

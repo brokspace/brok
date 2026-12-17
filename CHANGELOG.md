@@ -14,6 +14,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 - `brok shard publish` is unchanged for signed-in publishers, but its help, its dry run, its error without a token and [shards.md](docs/shards.md#publishing) now say when an account is required (a token with the `publish` scope, for publishing as your publisher or from a source other than a GitHub release) and point community authors to `brok shard submit`. The signing-in section says tokens are for publishing, not for browsing, installing or submitting ([#607](https://github.com/brokspace/brok/issues/607)).
 
+### Fixed
+
+- `brok shard publish` no longer sends `"meta": {"permissions": null}` for a shard that declares no permissions (a skills-only shard): the key is left out, which the Hub accepts, instead of being refused with `400 Invalid request` ([#610](https://github.com/brokspace/brok/issues/610)).
+
 ## [0.30.0] - 2026-12-15
 
 ### Added
