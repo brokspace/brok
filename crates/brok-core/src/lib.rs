@@ -21,6 +21,7 @@ pub mod memory;
 pub mod metrics;
 pub mod partition;
 pub mod provider;
+pub mod read_policy;
 pub mod resources;
 pub mod review;
 pub mod secrets;

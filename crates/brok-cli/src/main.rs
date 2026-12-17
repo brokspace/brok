@@ -47,6 +47,8 @@ enum Command {
     Search(cmd::search::Args),
     /// A Context Pack for a task: code, decisions, conventions, risks and recent changes, within a size limit.
     Pack(cmd::pack::Args),
+    /// Advice for coding agents on taking context: `read-policy` says whether to read a file in full (advisory).
+    Context(cmd::context::Args),
     /// How the project evolved: decisions, knowledge and the commits and pull requests behind them, newest first.
     Timeline(cmd::timeline::Args),
     /// What has no recorded knowledge: hints you turn on, dismiss, save or turn into memories.
@@ -247,7 +249,8 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     };
     // A review report writes nothing but the report, and `review baseline` nothing but the
     // baseline: no state moved, no .gitignore repaired, no metrics.
-    let read_only = matches!(&cli.command, Command::Review(args) if args.is_read_only());
+    let read_only = matches!(&cli.command, Command::Review(args) if args.is_read_only())
+        || matches!(cli.command, Command::Context(_));
     // A workspace of an older brok moves its state out of the project before anything uses it.
     if !read_only && !matches!(cli.command, Command::Migrate(_) | Command::Completions { .. }) {
         cmd::migrate::auto(&cwd);
@@ -261,6 +264,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Init(args) => cmd::init::run(&cwd, args).await,
         Command::Index(args) => cmd::index::run(&cwd, args).await,
         Command::Search(args) => cmd::search::run(&cwd, args).await,
+        Command::Context(args) => cmd::context::run(&cwd, args),
         Command::Pack(args) => cmd::pack::run(&cwd, args).await,
         Command::Timeline(args) => cmd::timeline::run(&cwd, args),
         Command::Insights(args) => cmd::insights::run(&cwd, args).await,
@@ -325,6 +329,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Init(_) => "init",
         Command::Index(_) => "index",
         Command::Search(_) => "search",
+        Command::Context(_) => "context",
         Command::Pack(_) => "pack",
         Command::Timeline(_) => "timeline",
         Command::Insights(_) => "insights",

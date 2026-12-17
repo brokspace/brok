@@ -2129,3 +2129,29 @@ fn a_memory_with_invalid_front_matter_is_reported_and_not_rewritten() {
     assert_eq!(check["status"], "warn");
     assert!(check["detail"].as_str().unwrap().contains("item.md"), "{check}");
 }
+
+#[test]
+fn context_read_policy_json_is_advisory_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("big file.rs"), "x\n".repeat(900)).unwrap();
+    let out = brok(dir.path(), &["context", "read-policy", "--json", "--path", "big file.rs"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["schema"], 1);
+    assert_eq!(v["decision"], "suggest_targeted_read");
+    assert_eq!(v["advisory"], true);
+    assert_eq!(v["lines"], 900);
+    let ranged = brok(
+        dir.path(),
+        &["context", "read-policy", "--json", "--path", "big file.rs", "--offset", "1", "--limit", "50"],
+    );
+    let v: Value = serde_json::from_slice(&ranged.stdout).unwrap();
+    assert_eq!((v["decision"].as_str(), v["reason"].as_str()), (Some("allow"), Some("targeted_read")));
+    let missing = brok(dir.path(), &["context", "read-policy", "--json", "--path", "nope.rs"]);
+    assert!(missing.status.success());
+    let v: Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(v["reason"], "unreadable");
+    // Nothing was written: no .brokspace, no metrics.
+    let entries: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+    assert_eq!(entries.len(), 1);
+}
