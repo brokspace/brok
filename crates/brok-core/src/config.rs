@@ -661,6 +661,9 @@ pub struct PackConfig {
     /// the file graph of the repository (imports, test pairs, files changed
     /// together) and how often files changed lately, from local git history.
     pub engine: PackEngine,
+    /// Installed Pocket Contexts (ADR 0045). Absent while none is turned off.
+    #[serde(skip_serializing_if = "PackPocketsConfig::is_default")]
+    pub pockets: PackPocketsConfig,
 }
 
 impl PackConfig {
@@ -687,6 +690,22 @@ impl PackEngine {
             Self::Lexical => "lexical",
             Self::Graph => "graph",
         }
+    }
+}
+
+/// `pack.pockets:` section.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct PackPocketsConfig {
+    /// Installed pockets that never enter a pack or a search, as `<shard>/<pocket>`. An installed pocket is used
+    /// otherwise whenever its `applies_to` matches the workspace.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub disabled: Vec<String>,
+}
+
+impl PackPocketsConfig {
+    fn is_default(&self) -> bool {
+        self.disabled.is_empty()
     }
 }
 

@@ -90,6 +90,9 @@ const LOG_COMMITS: usize = 300;
 const MAX_REPOSITORIES: usize = 4;
 /// Left out items and stale files listed by name.
 const LISTED: usize = 30;
+/// Items of the pocket section, and the share of the pack's tokens it may take (ADR 0045).
+const POCKET_ITEMS: usize = 8;
+const POCKET_SHARE: usize = 4;
 /// Bytes of the task and of a note in the text.
 const TASK_BYTES: usize = 300;
 const NOTE_BYTES: usize = 240;
@@ -228,6 +231,8 @@ pub enum Section {
     Code,
     /// Recent commits to the files involved.
     Changes,
+    /// Items of the Pocket Contexts installed in the workspace (ADR 0045).
+    Pockets,
 }
 
 impl Section {
@@ -238,6 +243,7 @@ impl Section {
             Self::Risks | Self::Changes => 6,
             Self::Conventions => 4,
             Self::Code => 12,
+            Self::Pockets => POCKET_ITEMS,
         }
     }
 
@@ -248,6 +254,7 @@ impl Section {
             Self::Conventions => "Conventions",
             Self::Code => "Code and documentation",
             Self::Changes => "Recent changes",
+            Self::Pockets => "Pocket contexts",
         }
     }
 }
@@ -419,6 +426,26 @@ pub struct PackItem {
     pub truncated: bool,
     /// Of its part of `text`.
     pub estimated_tokens: usize,
+    /// The pocket it comes from, `<shard>/<pocket>@<version>`: only pocket items have it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pocket: Option<String>,
+}
+
+/// What a pack took of one installed pocket that applies to the workspace.
+#[derive(Debug, Clone, Serialize)]
+pub struct PocketUse {
+    /// The shard it was installed with.
+    pub shard: String,
+    /// The pocket name.
+    pub pocket: String,
+    /// The version of the shard.
+    pub version: String,
+    /// `tree-v1` digest of its sources.
+    pub digest: String,
+    /// Its items in the pack.
+    pub items_used: usize,
+    /// Its items that matched the task and are not in the pack.
+    pub items_left_out: usize,
 }
 
 /// A Context Pack.
@@ -442,6 +469,9 @@ pub struct ContextPack {
     pub bytes: usize,
     /// What is in it, in the order of `text`.
     pub items: Vec<PackItem>,
+    /// The installed pockets that apply to the workspace. Absent when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pockets: Vec<PocketUse>,
     /// What matched and is not in it.
     pub omitted: Omitted,
     /// What could not be done.
@@ -627,6 +657,16 @@ pub async fn context_pack(workspace: &Workspace, request: &PackRequest) -> Resul
 
     let involved = involved(&root, &given, &code_items, &knowledge);
     let changes = if request.focus { Vec::new() } else { changes(&root, &involved, &mut build) };
+    // Up to half the places of the pocket section are held for the user's own items: when the user has matching
+    // knowledge, pockets get the other half only.
+    let yours = knowledge.iter().any(|candidate| candidate.item.standing == Standing::Confirmed);
+    let pocket_view = indexed.then(|| crate::pockets::view(parts.iter().flat_map(|part| part.files().keys())));
+    // Focus mode reads the given code only.
+    let (pocket_items, pocket_uses) = if request.focus {
+        (Vec::new(), Vec::new())
+    } else {
+        pockets(workspace, pocket_view.as_ref(), &words, &mut build)
+    };
 
     // Is the index what is on disk, for what the pack is about?
     if indexed {
@@ -640,13 +680,17 @@ pub async fn context_pack(workspace: &Workspace, request: &PackRequest) -> Resul
     }
 
     let mut queues: BTreeMap<Section, Vec<Candidate>> = BTreeMap::new();
-    for candidate in knowledge.into_iter().chain(code_items).chain(changes) {
+    for candidate in knowledge.into_iter().chain(code_items).chain(changes).chain(pocket_items) {
         queues.entry(candidate.item.section).or_default().push(candidate);
     }
     let queues = queues
         .into_iter()
         .map(|(section, candidates)| {
-            let limit = if request.focus && section == Section::Code { FOCUS_CODE_ITEMS } else { section.limit() };
+            let limit = match section {
+                Section::Code if request.focus => FOCUS_CODE_ITEMS,
+                Section::Pockets if yours => section.limit() / 2,
+                _ => section.limit(),
+            };
             (section, capped(section, limit, candidates, &mut build.omitted))
         })
         .collect();
@@ -669,7 +713,75 @@ pub async fn context_pack(workspace: &Workspace, request: &PackRequest) -> Resul
     let mut pack = assemble(task, given, symbols, index, limits, queues, build);
     pack.focus = request.focus;
     pack.engine = report;
+    for (label, mut used) in pocket_uses {
+        let kept = pack.items.iter().filter(|item| item.pocket.as_deref() == Some(label.as_str())).count();
+        used.items_left_out = used.items_used.saturating_sub(kept);
+        used.items_used = kept;
+        pack.pockets.push(used);
+    }
     Ok(pack)
+}
+
+/// The candidates of the pocket section: the items of each installed pocket that applies to the workspace, ranked
+/// by BM25 over the task and kept within the pocket's `budget_tokens`. With each pocket that applies, under its
+/// label, how many of its items matched (in `items_used`, until the pack is assembled).
+fn pockets(
+    workspace: &Workspace,
+    view: Option<&brok_pocket::WorkspaceView>,
+    words: &[String],
+    build: &mut Build,
+) -> (Vec<Candidate>, Vec<(String, PocketUse)>) {
+    let (installed, notes) = crate::pockets::installed(workspace.paths());
+    for note in notes {
+        build.note(note);
+    }
+    let disabled = &workspace.config().pack.pockets.disabled;
+    let task = words.join(" ");
+    let (mut candidates, mut uses) = (Vec::new(), Vec::new());
+    for pocket in installed {
+        if disabled.contains(&pocket.name()) {
+            continue;
+        }
+        let mut model = pocket.model.clone();
+        model.budget_tokens = pocket.budget();
+        let preview = brok_pocket::preview(&model, view, &task);
+        // Without an index, only a pocket that applies everywhere can be said to apply.
+        let at = &model.applies_to;
+        let everywhere = at.languages.is_empty() && at.files.is_empty() && at.paths.is_empty();
+        if !preview.active.unwrap_or(everywhere) {
+            continue;
+        }
+        let label = pocket.label();
+        // Those over the budget of the pocket matched too, and are left out.
+        let matched = model.items.iter().filter(|item| words.iter().any(|word| item.terms.contains_key(word))).count();
+        for picked in &preview.items {
+            let Some(found) = model.items.iter().find(|item| item.id == picked.id) else { continue };
+            let reference = format!("pocket:{}/{}", pocket.name(), found.id);
+            let mut item = PackItem::new(Section::Pockets, &found.kind, reference, &found.title);
+            item.scope = Some("pocket".into());
+            item.id = Some(found.id.clone());
+            item.standing = Standing::Suggestion;
+            item.pocket = Some(label.clone());
+            let terms: Vec<&str> = words.iter().map(String::as_str).filter(|w| found.terms.contains_key(*w)).collect();
+            if !terms.is_empty() {
+                item.because(format!("matches: {}", terms.join(", ")));
+            }
+            item.content = block(&mask_secrets(&found.body));
+            candidates.push(Candidate { score: picked.score as f32, item });
+        }
+        uses.push((
+            label,
+            PocketUse {
+                shard: pocket.shard.clone(),
+                pocket: model.name.clone(),
+                version: pocket.version.clone(),
+                digest: model.source_digest.clone(),
+                items_used: matched,
+                items_left_out: 0,
+            },
+        ));
+    }
+    (candidates, uses)
 }
 
 fn limits_of(request: &PackRequest) -> Result<PackLimits, String> {
@@ -809,6 +921,7 @@ impl PackItem {
             content: String::new(),
             truncated: false,
             estimated_tokens: 0,
+            pocket: None,
         }
     }
 
@@ -1695,11 +1808,30 @@ fn assemble(
         shown += 1;
     }
     // Code first: what the task names must not be what does not fit.
-    let order = [Section::Code, Section::Decisions, Section::Risks, Section::Conventions, Section::Changes];
+    // Pockets last: what the workspace says comes before what was installed in it.
+    let order =
+        [Section::Code, Section::Decisions, Section::Risks, Section::Conventions, Section::Changes, Section::Pockets];
+    // The pocket section takes at most a quarter of the pack.
+    let pocket_cap = limits.max_tokens / POCKET_SHARE;
+    let mut pocket_tokens = 0;
     while queues.values().any(|queue| !queue.is_empty()) {
         for section in order {
             let Some(mut item) = queues.get_mut(&section).and_then(VecDeque::pop_front) else { continue };
             let first = !items.iter().any(|kept| kept.section == section);
+            if section == Section::Pockets {
+                item.estimated_tokens = estimate_tokens(&render_item(&item));
+                if pocket_tokens + item.estimated_tokens > pocket_cap {
+                    omitted.add(&item.reference, section, Reason::Size);
+                    continue;
+                }
+                items.push(item);
+                if fits(&render(&task, &notes[..shown], &items, &index, &omitted)) {
+                    pocket_tokens += items.last().map_or(0, |kept| kept.estimated_tokens);
+                } else if let Some(back) = items.pop() {
+                    omitted.add(&back.reference, section, Reason::Size);
+                }
+                continue;
+            }
             loop {
                 item.estimated_tokens = estimate_tokens(&render_item(&item));
                 items.push(item);
@@ -1739,6 +1871,7 @@ fn assemble(
         estimated_tokens: estimate_tokens(&text),
         bytes: text.len(),
         items,
+        pockets: Vec::new(),
         omitted,
         notes,
         focus: false,
@@ -1825,6 +1958,9 @@ fn render_item(item: &PackItem) -> String {
     }
     if let Some(link) = &item.link {
         marks.push(format!("linked {}", line(link)));
+    }
+    if let Some(pocket) = &item.pocket {
+        marks.push(format!("pocket {}", line(pocket)));
     }
     let mut text = format!("### [{}] {}\n", marks.join(", "), squeezed(&item.reference));
     if !item.why.is_empty() {
