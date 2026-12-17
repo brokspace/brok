@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `brok shard submit <github-repository-url>` (alias `brok hub submit`) lists a public GitHub repository on the Hub as a Community package with no account: it checks the address locally (only `https://github.com/<owner>/<repository>`, as strict as the Hub), sends it anonymously to `POST /community/submissions`, and prints the public status page (`<hub>/publish/status/<id>`), the state, the reason code in words and the Hub's exact next step. `--wait` polls with a growing pause until the Hub is done (`--timeout`, default 300 s; Ctrl-C stops waiting, not the submission), `--json` prints the record (schema 1), `--dry-run` only validates the address and prints what would be sent, and `--hub` picks the Hub. It never reads, sends, prints or logs `BROK_HUB_TOKEN` or a stored token and adds no `Authorization` header; a Hub that answers `404` (the feature is off there) gets a message that points to `brok shard publish`. `brok hub status` now says whether the Hub takes community submissions (`Community:` line, `community_submissions` in `--json`) ([#607](https://github.com/brokspace/brok/issues/607), [ADR 0043](docs/adr/0043-community-submission-from-the-cli.md), part of brokspace/hub#90). Needs a Hub with community submissions switched on.
+
+### Changed
+
+- `brok shard publish` is unchanged for signed-in publishers, but its help, its dry run, its error without a token and [shards.md](docs/shards.md#publishing) now say when an account is required (a token with the `publish` scope, for publishing as your publisher or from a source other than a GitHub release) and point community authors to `brok shard submit`. The signing-in section says tokens are for publishing, not for browsing, installing or submitting ([#607](https://github.com/brokspace/brok/issues/607)).
+
 ## [0.30.0] - 2026-12-15
 
 ### Added

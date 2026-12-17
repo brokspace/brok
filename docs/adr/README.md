@@ -47,3 +47,4 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0040](0040-hub-access-tokens-in-the-keyring.md) | Hub access tokens: keyring storage per Hub, never an argument, never sent where a repository points | Accepted |
 | [0041](0041-one-click-install-deep-link-and-editor-consent.md) | One-click install: the `brokspace://` deep link and the editor consent protocol | Accepted |
 | [0042](0042-quarantined-packages-need-an-explicit-acknowledgement.md) | Quarantined packages need an explicit, recorded acknowledgement (`--allow-quarantined`) | Accepted |
+| [0043](0043-community-submission-from-the-cli.md) | Community submission from the CLI: `brok shard submit` is anonymous by construction, `publish` stays the authenticated path | Accepted |

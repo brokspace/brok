@@ -37,6 +37,7 @@ pub mod setup;
 pub mod shard;
 pub mod shard_hub;
 pub mod shard_metrics;
+pub mod shard_submit;
 pub mod skill;
 pub mod stats;
 pub mod status;

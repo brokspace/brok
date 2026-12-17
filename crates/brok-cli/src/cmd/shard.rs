@@ -152,7 +152,35 @@ pub enum Command {
         #[command(flatten)]
         hub: shard_hub::HubFlags,
     },
-    /// Publish a version of a shard to the Shard Hub. The Hub resolves and verifies the artifact from the source you name.
+    /// List a public GitHub repository on the Hub as a Community package. No account, no login, no token.
+    ///
+    /// The Hub reads the repository itself (it needs the `brokspace-shard` or `brokspace-skill` topic, a manifest
+    /// and a GitHub release), checks it and lists it as Community: unverified, not trusted, not official. Only the
+    /// repository address is sent. This command never reads or sends a Hub token, not even `BROK_HUB_TOKEN`. To
+    /// publish as a verified publisher, with an account, use `brok shard publish`.
+    Submit {
+        /// The repository: `https://github.com/<owner>/<repository>` (a public repository on github.com).
+        repository: String,
+        /// Wait until the Hub has listed the repository or says why not (Ctrl-C stops waiting, not the submission).
+        #[arg(long)]
+        wait: bool,
+        /// With `--wait`: give up waiting after this many seconds.
+        #[arg(long, value_name = "SECONDS", default_value_t = 300, requires = "wait", value_parser = clap::value_parser!(u64).range(5..=3600))]
+        timeout: u64,
+        /// Print the Hub's record as JSON (schema 1).
+        #[arg(long)]
+        json: bool,
+        /// Check the address and print what would be sent, without sending anything.
+        #[arg(long)]
+        dry_run: bool,
+        #[command(flatten)]
+        hub: shard_hub::HubFlags,
+    },
+    /// Publish a version of a shard to the Shard Hub as a signed-in publisher (needs `brok hub login` and the
+    /// `publish` scope). The Hub resolves and verifies the artifact from the source you name.
+    ///
+    /// For a verified, trusted or official publisher, and for sources other than a GitHub release. To list a public
+    /// GitHub repository as a Community package without an account, use `brok shard submit <github-url>`.
     Publish {
         /// The shard folder.
         #[arg(default_value = ".")]
@@ -330,6 +358,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
     match &command {
         Command::Search { .. } => return shard_hub::search(command).await,
         Command::Publish { .. } => return shard_hub::publish(command).await,
+        Command::Submit { .. } => return super::shard_submit::submit(command).await,
         Command::Versions { name, json, hub } => return shard_hub::versions(name, *json, hub).await,
         Command::Info { name, hub } if brok_shard::hub::Coordinate::looks_like(name) => {
             return shard_hub::info(name, hub).await;
@@ -412,7 +441,9 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             shard_hub::verify(&registry, &hub, name.as_deref(), online, json).await?;
         }
         Command::Metrics { days, json } => super::shard_metrics::run(&workspace, days, json)?,
-        Command::Search { .. } | Command::Publish { .. } | Command::Versions { .. } => unreachable!("handled above"),
+        Command::Search { .. } | Command::Publish { .. } | Command::Submit { .. } | Command::Versions { .. } => {
+            unreachable!("handled above")
+        }
         Command::List => {
             let shards = registry.list()?;
             if shards.is_empty() {
