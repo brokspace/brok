@@ -1,0 +1,3 @@
+interface:
+  display_name: "Bulk Read"
+  short_description: "Answer questions about large files from cited excerpts"

@@ -28,6 +28,7 @@ brok that has no `pack`, use the tools below.
 | Need | Use |
 |---|---|
 | What bears on a task before changing code | `brok pack "<task>"` or the `brok_pack` tool |
+| A question about large files or a folder, without reading them whole | `brok pack "<question>" --focus --path <file>`, see the `bulk-read` skill |
 | A concept or behavior ("where are tokens validated") | `brok search "<question>"` or the `brok_search` tool |
 | Why it is this way (decisions, ADRs) | `brok memory decisions search "<topic>"`, `--evidence <path>`, or the `brok_decisions` tool |
 | How it got this way (what changed when, and why) | `brok timeline --path <path>`, or the `brok_timeline` tool |

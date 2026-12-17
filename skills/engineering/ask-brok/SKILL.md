@@ -48,6 +48,7 @@ Each step is optional; enter wherever the work already is.
 | "Write the PR description" | the `pr` skill |
 | "Where is X handled in this codebase?" | the `brok-context` skill, or `brok search "X"` |
 | "What should I know before changing this?" | `brok pack "<the task>"` |
+| "Explain this huge file" / "How does this folder handle X?" | the `bulk-read` skill, or `brok pack "<question>" --focus --path <file>` |
 | "How did this get this way?" | `brok timeline`, with `--path` or `--since` |
 | "What have we not written down?" | `brok insights` (off until the user runs `brok insights enable`; they dismiss or convert, not you) |
 | "I need to stop and continue later" | `/handoff` |
