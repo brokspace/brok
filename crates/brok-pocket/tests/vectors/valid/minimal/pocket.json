@@ -1,0 +1,45 @@
+{
+  "applies_to": {
+    "files": [],
+    "languages": [],
+    "paths": []
+  },
+  "budget_tokens": 1200,
+  "compiler": "brok-pocket/1",
+  "description": "Test pocket.",
+  "items": [
+    {
+      "body": "Retries need an idempotency key.",
+      "id": "first",
+      "kind": "note",
+      "relates_to": {
+        "items": [],
+        "paths": [],
+        "symbols": []
+      },
+      "tags": [],
+      "terms": {
+        "idempotency": 1,
+        "item": 1,
+        "key": 1,
+        "need": 1,
+        "retries": 1
+      },
+      "title": "An item",
+      "tokens": 14
+    }
+  ],
+  "links": [],
+  "name": "minimal",
+  "schema": 1,
+  "source_digest": "tree-v1:sha256:6feed005fb902602604edc798c95297ceeb1ae5dafb1fa28cef6bed7bfbf3477",
+  "stats": {
+    "items": 1,
+    "source_bytes": 152,
+    "tokens": 14
+  },
+  "summary": "A short summary.",
+  "topics": [
+    "testing"
+  ]
+}

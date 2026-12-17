@@ -55,7 +55,8 @@ pub use pack::{
     PackItem, PackLimits, PackRequest, Reason, Section, context_pack, estimate_tokens,
 };
 pub use partition_index::{
-    StoredPartition, check_partition, lancedb_supported, needs_conversion, stored_partition, supports_format,
+    StoredPartition, check_partition, indexed_files, lancedb_supported, needs_conversion, stored_partition,
+    supports_format,
 };
 pub use search::SearchQuery;
 pub use signals::{

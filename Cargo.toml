@@ -19,6 +19,7 @@ brok-sdk = "0.6"
 brok-core = { version = "0.31.0", path = "crates/brok-core" }
 brok-bus = { version = "0.31.0", path = "crates/brok-bus" }
 brok-index = { version = "0.31.0", path = "crates/brok-index", default-features = false }
+brok-pocket = { version = "0.31.0", path = "crates/brok-pocket" }
 brok-shard = { version = "0.31.0", path = "crates/brok-shard" }
 brok-skills = { version = "0.31.0", path = "crates/brok-skills" }
 brok-sync = { version = "0.31.0", path = "crates/brok-sync" }

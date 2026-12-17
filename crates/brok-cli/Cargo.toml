@@ -44,6 +44,7 @@ brok-bus.workspace = true
 brok-core.workspace = true
 brok-index.workspace = true
 brok-sdk.workspace = true
+brok-pocket.workspace = true
 brok-shard.workspace = true
 brok-skills.workspace = true
 brok-sync.workspace = true

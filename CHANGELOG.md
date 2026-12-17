@@ -15,6 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - The `brok shard new` golden tests compare `shard.json` by value, so they also pass with the `lancedb` feature, which orders JSON keys as written ([#625](https://github.com/brokspace/brok/issues/625)).
+- Pocket Context, format and authoring tools: a new pure-Rust crate `brok-pocket` and `brok pocket new | check | build | preview` ([#614](https://github.com/brokspace/brok/issues/614), [ADR 0045](docs/adr/0045-pocket-context-format-and-scope.md)). `check` reports every problem at once with a stable code (`--json`); `build` compiles each pocket into a deterministic `pocket.json` (schema 1: items with estimated tokens, BM25 terms, links, the `tree-v1` digest of the sources; `\r\n` sources give the same bytes) and writes nothing when a problem is found; `preview` ranks the items for a task and says whether `applies_to` matches the workspace, reading the index manifest only, and says when there is no index. The limits that keep a pocket curated (4 KiB `POCKET.md`, 8 KiB items with at most 1500 characters of body, 50 items, 64 KiB of sources, `budget_tokens` 1200 by default and at most 4000, 10 pockets per shard, closed kinds, no `brok_` keys, no links that leave the pocket, no secret-like strings) are pinned by shared test vectors in `crates/brok-pocket/tests/vectors/` for brok-shard-check and the Hub. Guide: [docs/pocket-context.md](docs/pocket-context.md). Installing and reading pockets come later (#612); no existing command changes.
 
 ## [0.31.0] - 2026-12-17
 
