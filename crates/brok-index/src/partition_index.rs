@@ -374,6 +374,17 @@ pub fn stored_partition(dir: &Path) -> Result<StoredPartition> {
     Ok(StoredPartition { version: manifest.version, backend: manifest.backend, embedding: manifest.embedding })
 }
 
+/// The workspace relative paths of the files indexed in the partition kept in `dir`, read from its manifest only
+/// (read only: nothing is opened for writing). An error when there is no index there or this brok cannot read it.
+pub fn indexed_files(dir: &Path) -> Result<Vec<String>> {
+    stored_partition(dir)?;
+    let path = dir.join(MANIFEST_FILE);
+    let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let manifest: Manifest = serde_json::from_slice(&bytes)
+        .with_context(|| format!("{} is not a valid partition manifest", path.display()))?;
+    Ok(manifest.files.into_keys().collect())
+}
+
 /// Checks that the store of the partition in `dir` is complete: for the
 /// built-in store, that the live generation and every segment it names exist
 /// (an approximate index graph that is missing does not count: search is exact without it).

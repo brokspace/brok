@@ -56,6 +56,13 @@ const LANGUAGES: [(&str, &[&str]); 13] = [
     ("TypeScript", &["ts", "tsx", "mts", "cts"]),
 ];
 
+/// The language of a file, by its extension, named as `brok recommend` names it (`Rust`, `TypeScript`, ...).
+pub fn language_of(path: &str) -> Option<&'static str> {
+    let name = path.rsplit('/').next()?.to_ascii_lowercase();
+    let (_, extension) = name.rsplit_once('.')?;
+    LANGUAGES.iter().find(|(_, extensions)| extensions.contains(&extension)).map(|(language, _)| *language)
+}
+
 /// The shards brok can suggest, with the repository each installs from.
 const BROK_AGENT: (&str, &str) = (brok_shard::SYSTEM_AGENT, "https://github.com/brokspace/brok-agent");
 const BROK_DOCK: (&str, &str) = ("brok-dock", "https://github.com/brokspace/brok-dock");

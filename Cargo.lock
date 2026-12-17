@@ -883,6 +883,7 @@ dependencies = [
  "brok-bus",
  "brok-core",
  "brok-index",
+ "brok-pocket",
  "brok-sdk",
  "brok-shard",
  "brok-skills",
@@ -986,6 +987,21 @@ dependencies = [
  "tree-sitter-typescript",
  "url",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "brok-pocket"
+version = "0.31.0"
+dependencies = [
+ "brok-core",
+ "globset",
+ "hex",
+ "regex",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.11.3",
+ "tempfile",
 ]
 
 [[package]]

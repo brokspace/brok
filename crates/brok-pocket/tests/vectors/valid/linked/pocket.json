@@ -1,0 +1,153 @@
+{
+  "applies_to": {
+    "files": [
+      "Cargo.toml"
+    ],
+    "languages": [
+      "Rust",
+      "Go"
+    ],
+    "paths": [
+      "src/**"
+    ]
+  },
+  "budget_tokens": 800,
+  "compiler": "brok-pocket/1",
+  "description": "Services that are safe to retry.",
+  "items": [
+    {
+      "body": "POST endpoints accept an `Idempotency-Key` header and return the stored response on a repeat.\nSee [the outbox](outbox.yml) and [RFC](https://example.org/rfc).",
+      "id": "idempotency",
+      "kind": "fact",
+      "relates_to": {
+        "items": [
+          "outbox"
+        ],
+        "paths": [
+          "src/api/**"
+        ],
+        "symbols": [
+          "create_order"
+        ]
+      },
+      "tags": [
+        "constraint",
+        "api"
+      ],
+      "terms": {
+        "accept": 1,
+        "api": 1,
+        "constraint": 1,
+        "endpoints": 1,
+        "example": 1,
+        "header": 1,
+        "https": 1,
+        "idempotency": 2,
+        "key": 2,
+        "org": 1,
+        "outbox": 2,
+        "post": 1,
+        "repeat": 1,
+        "response": 1,
+        "return": 1,
+        "rfc": 2,
+        "see": 1,
+        "stored": 1,
+        "take": 1,
+        "writes": 1,
+        "yml": 1
+      },
+      "title": "Writes take an idempotency key",
+      "tokens": 64
+    },
+    {
+      "body": "Write the event to an outbox table in the same transaction as the change; a relay publishes it.",
+      "id": "outbox",
+      "kind": "decision",
+      "relates_to": {
+        "items": [
+          "idempotency",
+          "pagination"
+        ],
+        "paths": [],
+        "symbols": []
+      },
+      "tags": [
+        "convention",
+        "events"
+      ],
+      "terms": {
+        "change": 1,
+        "convention": 1,
+        "event": 1,
+        "events": 2,
+        "leave": 1,
+        "outbox": 2,
+        "publishes": 1,
+        "relay": 1,
+        "same": 1,
+        "table": 1,
+        "through": 1,
+        "transaction": 1,
+        "write": 1
+      },
+      "title": "Events leave through an outbox",
+      "tokens": 43
+    },
+    {
+      "body": "Never offset pagination on large tables: use an opaque cursor.",
+      "id": "pagination",
+      "kind": "note",
+      "relates_to": {
+        "items": [],
+        "paths": [],
+        "symbols": []
+      },
+      "tags": [
+        "api"
+      ],
+      "terms": {
+        "api": 1,
+        "cursor": 2,
+        "large": 1,
+        "lists": 1,
+        "never": 1,
+        "offset": 1,
+        "opaque": 1,
+        "paginated": 1,
+        "pagination": 1,
+        "tables": 1,
+        "use": 1
+      },
+      "title": "Lists are paginated with a cursor",
+      "tokens": 33
+    }
+  ],
+  "links": [
+    {
+      "from": "idempotency",
+      "to": "outbox"
+    },
+    {
+      "from": "outbox",
+      "to": "idempotency"
+    },
+    {
+      "from": "outbox",
+      "to": "pagination"
+    }
+  ],
+  "name": "linked",
+  "schema": 1,
+  "source_digest": "tree-v1:sha256:d31f46078e526124a6106a925dadd7030c9a18e73864f07e02b0fba9a87d86a4",
+  "stats": {
+    "items": 3,
+    "source_bytes": 935,
+    "tokens": 140
+  },
+  "summary": "Rules for endpoints.\nSee [the outbox](items/outbox.yml).",
+  "topics": [
+    "backend",
+    "api"
+  ]
+}
