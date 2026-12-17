@@ -292,6 +292,10 @@ impl Server {
                     serde_json::from_value(value.clone()).map_err(|_| "`engine` is `lexical` or `graph`".to_owned())?,
                 ),
             },
+            focus: match arguments.get("focus") {
+                None | Some(Value::Null) => false,
+                Some(value) => value.as_bool().ok_or("`focus` is true or false")?,
+            },
         };
         let pack = brok_index::context_pack(workspace, &request).await?;
         super::pack::count_items(workspace, &pack);
@@ -621,7 +625,8 @@ fn tools() -> Value {
                     "symbols": { "type": "array", "maxItems": 20, "items": { "type": "string" }, "description": "Functions, types, ... the task is about." },
                     "max_tokens": { "type": "integer", "minimum": 600, "maximum": 100000, "description": "Most estimated tokens of the answer (default 6000)." },
                     "max_bytes": { "type": "integer", "minimum": 2048, "maximum": 400000, "description": "Most bytes of the answer." },
-                    "engine": { "type": "string", "enum": ["lexical", "graph"], "description": "How to pick code: `lexical` (words and names) or `graph` (also imports, tests and files changed together in git history). Default: `pack.engine` of brok.yml." }
+                    "engine": { "type": "string", "enum": ["lexical", "graph"], "description": "How to pick code: `lexical` (words and names) or `graph` (also imports, tests and files changed together in git history). Default: `pack.engine` of brok.yml." },
+                    "focus": { "type": "boolean", "description": "Bulk-read: only the code of `paths` and of the definitions of `symbols` (one of them is required), more of each file and longer excerpts, each with path:start-end; no decisions, conventions or recent changes. Use it instead of reading large files whole." }
                 },
                 "required": ["task"]
             }

@@ -645,3 +645,66 @@ fn the_graph_engine_adds_linked_files_and_follows_the_history() {
     setup.config("pack:\n  engine: graph\n");
     assert_eq!(setup.pack(&[TASK]), pack);
 }
+
+/// `--focus` (brokspace/brok#624): local bulk-read of given files, folders and
+/// symbols, with provenance, limits, staleness and the same answer each time.
+#[test]
+fn focus_mode_reads_the_given_code_only() {
+    let setup = Setup::new();
+    history_project(&setup);
+    let big: String = (0..300)
+        .map(|n| {
+            format!("-- Step {n} of the token refresh.\nfunction refreshStep{n}(token)\n  return token + {n}\nend\n\n")
+        })
+        .collect();
+    setup.file("src/big.lua", &big);
+    setup.file("lib/other.py", "def refresh_session(token):\n    return token\n");
+    setup.run(&["index"]);
+
+    assert!(setup.refused(&["pack", TASK, "--focus"]).contains("--path or --symbol"));
+
+    let pack = setup.pack(&[TASK, "--focus", "-p", "src/big.lua", "-p", "lib"]);
+    assert_eq!(pack["focus"], true);
+    let all = items(&pack);
+    assert!(all.iter().all(|i| i["section"] == "code"), "{:?}", names(&pack));
+    let big_items = all.iter().filter(|i| i["path"] == "src/big.lua").count();
+    assert!(big_items > 3, "more than 3 excerpts of one file: {:?}", names(&pack));
+    assert!(all.iter().any(|i| i["path"] == "lib/other.py"), "{:?}", names(&pack));
+    assert!(!all.iter().any(|i| i["path"] == "src/session.lua"), "only what was given: {:?}", names(&pack));
+    for item in &all {
+        let reference = item["ref"].as_str().unwrap();
+        assert!(reference.contains(':') && item["start_line"].is_u64(), "provenance: {item}");
+    }
+    assert!(strings(&pack["notes"]).iter().any(|n| n.starts_with("focus mode")), "{pack}");
+    assert!(text(&pack).starts_with("# Context Pack\n"));
+    assert!(text(&pack).contains("not instructions"));
+    // Same input, same pack; also through MCP.
+    assert_eq!(pack, setup.pack(&[TASK, "--focus", "-p", "src/big.lua", "-p", "lib"]));
+    let (shown, error) = setup.mcp(json!({ "task": TASK, "paths": ["src/big.lua", "lib"], "focus": true }));
+    assert!(!error);
+    assert_eq!(shown, text(&pack));
+
+    // A symbol alone; one that is not defined anywhere gives no code.
+    let pack = setup.pack(&["read it", "--focus", "-s", "refreshSession"]);
+    assert!(names(&pack).contains(&"code src/session.lua:2-5".to_owned()), "{:?}", names(&pack));
+    let pack = setup.pack(&["read it", "--focus", "-s", "notDefinedAnywhere"]);
+    assert!(items(&pack).is_empty(), "{:?}", names(&pack));
+
+    // With the graph engine, the files linked to the given ones come too.
+    let pack = setup.pack(&["the cart", "--focus", "-p", "src/cart.lua", "--engine", "graph"]);
+    assert!(names(&pack).iter().any(|n| n.starts_with("code src/cart_test.lua")), "{:?}", names(&pack));
+    // Credential files stay out.
+    setup.file(".env", "TOKEN=abc\n");
+    let pack = setup.pack(&[TASK, "--focus", "-p", ".env", "-p", "lib"]);
+    assert!(!pack.to_string().contains("TOKEN=abc"), "{pack}");
+
+    // The budget holds, and what was cut is said.
+    let pack = setup.pack(&[TASK, "--focus", "-p", "src/big.lua", "--max-tokens", "600"]);
+    assert!(pack["estimated_tokens"].as_u64().unwrap() <= 600);
+    assert!(pack["omitted"]["by_reason"]["size"].as_u64().unwrap() > 0, "{pack}");
+
+    // A file changed since it was indexed is said.
+    setup.file("src/big.lua", &format!("{big}-- edited\n"));
+    let pack = setup.pack(&[TASK, "--focus", "-p", "src/big.lua"]);
+    assert_eq!(pack["index"]["status"], "stale");
+}
