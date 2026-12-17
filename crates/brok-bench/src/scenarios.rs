@@ -13,10 +13,12 @@ use anyhow::{Context, Result, bail};
 
 use crate::fixture::{self, Fixture, Size};
 use crate::measure::{self, Measured, Sandbox, dir_size};
-use crate::report::{Environment, FixtureInfo, Report, SCHEMA_VERSION, Scenario, Status};
+use crate::provider::{Role, StubProvider};
+use crate::recall;
+use crate::report::{Environment, FixtureInfo, Quality, Report, SCHEMA_VERSION, Scenario, ScenarioKind, Status};
 
 /// Scenario names, in execution order.
-pub const ALL: [&str; 13] = [
+pub const ALL: [&str; 14] = [
     "init",
     "index-initial",
     "index-noop",
@@ -29,6 +31,7 @@ pub const ALL: [&str; 13] = [
     "multi-repo",
     "multi-workspace-idle",
     "model-cache",
+    "pack-recall",
     "llm-answer",
 ];
 
@@ -53,6 +56,9 @@ pub struct Options {
     pub only: Vec<String>,
     /// Shared model cache.
     pub models_dir: PathBuf,
+    /// A real repository for `pack-recall` instead of the synthetic one
+    /// (manual runs only: large repositories are not for CI).
+    pub recall_repo: Option<PathBuf>,
 }
 
 struct Ctx<'a> {
@@ -209,6 +215,9 @@ pub fn run(opts: &Options) -> Result<Report> {
     }
     if wanted(opts, "model-cache") {
         scenarios.push(if init_ok { model_cache(&ctx, &ws)? } else { skip_rest("model-cache") });
+    }
+    if wanted(opts, "pack-recall") {
+        scenarios.push(pack_recall(&ctx, base.path())?);
     }
     if wanted(opts, "llm-answer") {
         scenarios.push(if !opts.llm {
@@ -420,6 +429,71 @@ fn insights(ctx: &Ctx<'_>, ws: &Path) -> Result<Scenario> {
     s.extra.insert("p50_ms".into(), percentile(&times, 50) as f64);
     s.extra.insert("p95_ms".into(), percentile(&times, 95) as f64);
     s.reason = failed.then(|| "an insights run exited with an error".to_owned());
+    Ok(s)
+}
+
+/// `pack-recall`: a workspace made from a repository at a split commit,
+/// indexed, then one `brok pack --json` per task taken from the commits after
+/// it; the code files of each pack are scored against the files the commit
+/// changed (see [`recall`]). A quality scenario: the scores are gated, the
+/// time is shown.
+fn pack_recall(ctx: &Ctx<'_>, base: &Path) -> Result<Scenario> {
+    const NAME: &str = "pack-recall";
+    let repo = match &ctx.opts.recall_repo {
+        Some(repo) => repo.clone(),
+        None => {
+            let repo = base.join("recall.git");
+            recall::synthetic_repo(&repo)?;
+            repo
+        }
+    };
+    let split = recall::default_split(&repo)?;
+    let ws = base.join("recall");
+    let existing = recall::snapshot(&repo, &split, &ws)?;
+    let tasks = recall::tasks(&repo, &split, &existing)?;
+    if tasks.is_empty() {
+        return Ok(Scenario::skipped(NAME, "no usable commits after the split"));
+    }
+    fixture::git_init(&ws)?;
+    ctx.setup(&ws)?;
+    ctx.run_ok(&ws, &["index"])?;
+    let budget = recall::PACK_TOKENS.to_string();
+    let stub = StubProvider::default();
+    let before = ctx.sandbox.git_calls();
+    let (mut wall, mut cpu, mut peak) = (0, 0, 0);
+    let mut failed = 0;
+    let mut scores: Vec<Quality> = Vec::new();
+    for task in &tasks {
+        let mut cmd = ctx.brok(&ws, &["pack", "--json", "--max-tokens", &budget, "--", &task.text]);
+        let output = base.join("pack.json");
+        let m = measure::run_to_completion_into(&mut cmd, Some(&output))?;
+        wall += m.wall.as_millis() as u64;
+        cpu += m.cpu_ms;
+        peak = peak.max(m.peak_rss);
+        let json = std::fs::read_to_string(&output).unwrap_or_default();
+        let _ = std::fs::remove_file(&output);
+        let (files, text) = match (m.success, recall::pack_files(&json)) {
+            (true, Ok(found)) => found,
+            _ => {
+                failed += 1;
+                (Vec::new(), String::new())
+            }
+        };
+        let mut score = recall::score(&files, &task.truth);
+        score.pack_tokens = stub.complete(Role::Primary, &text).input_tokens as f64;
+        scores.push(score);
+    }
+    let mut s = Scenario::new(NAME, if failed == 0 { Status::Passed } else { Status::Failed });
+    if failed > 0 {
+        s.reason = Some(format!("{failed} `brok pack` runs failed"));
+    }
+    s.kind = Some(ScenarioKind::Quality);
+    s.quality = Some(recall::mean(&scores));
+    s.wall_ms = Some(wall);
+    s.cpu_ms = Some(cpu);
+    s.peak_rss_bytes = Some(peak);
+    s.git_subprocesses = ctx.sandbox.git_calls().zip(before).map(|(a, b)| a - b);
+    s.extra.insert("files".into(), existing.len() as f64);
     Ok(s)
 }
 
