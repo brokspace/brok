@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use brok_core::adr::{self, Adr};
+use brok_core::config::PackEngine;
 use brok_core::fsutil::is_credential_file;
 use brok_core::knowledge::{Evidence, Standing, Status, Within, locate_within, parse_reference};
 use brok_core::memory::{Kind, Scope, mask_secrets};
@@ -36,6 +37,7 @@ use crate::bm25::{Bm25Index, tokenize};
 use crate::chunk::Chunk;
 use crate::context::{DEFINITION_LINES, MIN_NAME, View, excerpt_of, is_inside, mentions, open_partitions};
 use crate::decisions::touches;
+use crate::engine::{self, EngineReport};
 use crate::evidence::{Budget, Resolver, known};
 use crate::index::FileFilter;
 use crate::links::LinkedIndex;
@@ -197,6 +199,8 @@ pub struct PackRequest {
     pub max_tokens: Option<usize>,
     /// At most this many bytes.
     pub max_bytes: Option<usize>,
+    /// How to pick code; `None`: `pack.engine` of `brok.yml`.
+    pub engine: Option<PackEngine>,
 }
 
 /// The part of a pack an item is in, in the order of the text.
@@ -431,6 +435,9 @@ pub struct ContextPack {
     pub omitted: Omitted,
     /// What could not be done.
     pub notes: Vec<String>,
+    /// The graph engine and its constants, when it picked the code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine: Option<EngineReport>,
     /// The pack as text for a prompt, within the limits.
     pub text: String,
 }
@@ -537,6 +544,19 @@ pub async fn context_pack(workspace: &Workspace, request: &PackRequest) -> Resul
         build.partial = true;
         build.note(format!("the index could not be read: {e:#}"));
     }
+    let mut report = None;
+    if indexed && request.engine.unwrap_or(config.pack.engine) == PackEngine::Graph {
+        match code.walk(&view, &workspace.paths().databases).await {
+            Ok((walked, notes)) => {
+                report = Some(walked);
+                notes.into_iter().for_each(|note| build.note(note));
+            }
+            Err(e) => {
+                build.partial = true;
+                build.note(format!("the graph engine could not read the index: {e:#}"));
+            }
+        }
+    }
     let mut links = LinkedIndex::all(workspace);
     for link in &mut links {
         link.refresh(config).await;
@@ -614,7 +634,9 @@ pub async fn context_pack(workspace: &Workspace, request: &PackRequest) -> Resul
         .filter(|(name, how)| *how != Named::Word || code_symbols.contains(name))
         .map(|(name, _)| name)
         .collect();
-    Ok(assemble(task, given, symbols, index, limits, queues, build))
+    let mut pack = assemble(task, given, symbols, index, limits, queues, build);
+    pack.engine = report;
+    Ok(pack)
 }
 
 fn limits_of(request: &PackRequest) -> Result<PackLimits, String> {
@@ -935,6 +957,61 @@ impl Code {
             }
         }
         Ok(())
+    }
+
+    /// The graph engine (ADR 0044): ranks the files of this workspace again
+    /// with the file graph and history, and adds the best files the words
+    /// did not find, each with its first chunk.
+    async fn walk(&mut self, view: &View<'_>, databases: &Path) -> anyhow::Result<(EngineReport, Vec<String>)> {
+        let mut lexical: BTreeMap<String, f32> = BTreeMap::new();
+        for ((link, _), found) in &self.found {
+            if link.is_none() {
+                let best = lexical.entry(found.path.clone()).or_default();
+                *best = best.max(found.score);
+            }
+        }
+        let mut files: BTreeMap<String, String> = BTreeMap::new();
+        for part in view.parts {
+            for (path, record) in part.files() {
+                if view.usable(path) {
+                    files.entry(path.clone()).or_insert_with(|| record.hash.clone());
+                }
+            }
+        }
+        let top = lexical.values().copied().fold(0.0f32, f32::max);
+        let ranking = engine::rank(databases, &view.root, &files, &lexical, view.max_file_bytes);
+        let scores: BTreeMap<&str, &engine::Ranked> = ranking.files.iter().map(|r| (r.path.as_str(), r)).collect();
+        // Chunks keep their order inside a file; files take the engine's.
+        for ((link, _), found) in &mut self.found {
+            if link.is_some() {
+                continue;
+            }
+            let (Some(ranked), Some(best)) = (scores.get(found.path.as_str()), lexical.get(&found.path)) else {
+                continue;
+            };
+            found.score = top * ranked.score * (found.score / best.max(f32::EPSILON));
+            found.why.extend(ranked.why.iter().cloned());
+        }
+        let mut added = 0;
+        for ranked in &ranking.files {
+            if added == engine::MAX_ADDED {
+                break;
+            }
+            if lexical.contains_key(&ranked.path) {
+                continue;
+            }
+            let Some(part) = view.parts.iter().find(|part| part.files().contains_key(&ranked.path)) else { continue };
+            let mut chunks = part.store.get(&part.bm25.of_path(&ranked.path)).await?;
+            chunks.sort_by(|a, b| (a.start_line, &a.id).cmp(&(b.start_line, &b.id)));
+            let Some(first) = chunks.into_iter().next() else { continue };
+            let why = ranked.why.first().cloned().unwrap_or_else(|| "linked to the files the task is about".into());
+            self.chunk(view, None, first, top * ranked.score, why);
+            if let Some(found) = self.found.values_mut().find(|f| f.link.is_none() && f.path == ranked.path) {
+                found.why.extend(ranked.why.iter().skip(1).cloned());
+            }
+            added += 1;
+        }
+        Ok((ranking.report, ranking.notes))
     }
 
     fn chunk(&mut self, view: &View<'_>, from: Option<(&str, &str)>, chunk: Chunk, score: f32, why: String) {
@@ -1589,6 +1666,7 @@ fn assemble(
         items,
         omitted,
         notes,
+        engine: None,
         text,
     }
 }

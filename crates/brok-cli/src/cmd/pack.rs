@@ -4,9 +4,17 @@
 use std::path::Path;
 
 use anyhow::Result;
+use brok_core::config::PackEngine;
 use brok_index::{DEFAULT_PACK_TOKENS, PackRequest, Reason};
 
 use crate::ui;
+
+/// `--engine`.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum Engine {
+    Lexical,
+    Graph,
+}
 
 /// Arguments of `brok pack`.
 #[derive(Debug, clap::Args)]
@@ -26,6 +34,11 @@ pub struct Args {
     /// Most bytes of the pack.
     #[arg(long, value_name = "N")]
     max_bytes: Option<usize>,
+    /// How to pick code: `lexical` (words and names) or `graph` (also
+    /// imports, tests and files changed together in git history). Default:
+    /// `pack.engine` of brok.yml.
+    #[arg(long, value_name = "ENGINE")]
+    engine: Option<Engine>,
     /// Print JSON.
     #[arg(long)]
     json: bool,
@@ -39,6 +52,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         symbols: args.symbols,
         max_tokens: args.max_tokens,
         max_bytes: args.max_bytes,
+        engine: args.engine.map(|engine| match engine {
+            Engine::Lexical => PackEngine::Lexical,
+            Engine::Graph => PackEngine::Graph,
+        }),
     };
     let pack = brok_index::context_pack(&workspace, &request).await.map_err(anyhow::Error::msg)?;
     count_items(&workspace, &pack);

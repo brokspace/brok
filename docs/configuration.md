@@ -160,6 +160,12 @@ levels reads a user configuration holding one as unreadable and ignores it.
 | `cold_weight` | `0.85` | Score multiplier for partitions other than the one you run the command from. |
 | `link_weight` | `0.8` | Score multiplier for results from linked workspaces. |
 
+## `pack`
+
+| Key | Default | Description |
+|---|---|---|
+| `engine` | `lexical` | How `brok pack` and `brok_pack` pick code. `lexical`: the words and names of the task. `graph`: also a walk over imports, test pairs and files changed together in the local git history, with recent changes counted more ([Context Packs](memory.md#context-packs), [ADR 0044](adr/0044-context-engine-for-packs.md)). `--engine` overrides it for one pack. |
+
 ## `memory`
 
 | Key | Default | Description |

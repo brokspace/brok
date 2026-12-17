@@ -607,3 +607,39 @@ fn the_lexical_pack_matches_its_golden_file() {
     let expected = std::fs::read_to_string(&golden).unwrap().replace("\r\n", "\n");
     assert_eq!(shown, expected);
 }
+
+/// `--engine graph` (brokspace/brok#618): files linked to what the words
+/// found join the pack with the reason, the constants are in the JSON, the
+/// pack is the same every time, and the stored graph follows new commits.
+#[test]
+fn the_graph_engine_adds_linked_files_and_follows_the_history() {
+    let setup = Setup::new();
+    history_project(&setup);
+    let lexical = setup.pack(&[TASK, "--engine", "lexical"]);
+    assert!(lexical.get("engine").is_none(), "{lexical}");
+    assert_eq!(lexical, setup.pack(&[TASK]));
+
+    let pack = setup.pack(&[TASK, "--engine", "graph"]);
+    assert_eq!(pack["engine"]["name"], "graph");
+    assert_eq!(pack["engine"]["params"]["seeds"], 26);
+    assert_eq!(pack["engine"]["history_commits"], 3, "{pack}");
+    assert_eq!(pack, setup.pack(&[TASK, "--engine", "graph"]));
+    let test = item(&pack, "src/cart_test.lua:1-4");
+    assert!(strings(&test["why"]).iter().any(|w| w.contains("test pair of `src/cart.lua`")), "{test}");
+
+    // A new commit is read on the next pack, and only it.
+    setup.file(
+        "src/invoice.lua",
+        "-- Invoices of an order.\nfunction invoiceOrder(order, token)\n  return order\nend\n",
+    );
+    setup.file("src/session.lua", &format!("{SESSION}-- invoices too\n"));
+    setup.git(&["add", "-A"]);
+    setup.git(&["commit", "-q", "-m", "feat: invoices keep the session"]);
+    setup.run(&["index"]);
+    let pack = setup.pack(&[TASK, "--engine", "graph"]);
+    assert_eq!(pack["engine"]["history_commits"], 4, "{pack}");
+
+    // From brok.yml too.
+    setup.config("pack:\n  engine: graph\n");
+    assert_eq!(setup.pack(&[TASK]), pack);
+}
