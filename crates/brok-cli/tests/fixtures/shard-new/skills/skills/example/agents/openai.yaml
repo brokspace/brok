@@ -1,0 +1,3 @@
+interface:
+  display_name: "Example"
+  short_description: "Describe example in a few words"

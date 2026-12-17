@@ -1492,12 +1492,136 @@ fn shard_new_leaves_the_templates_language_variants_out() {
     assert!(shard.join(".github/workflows/ci.yml").is_file());
     assert_eq!(read("README.md"), "# my-shard\n\n## Build\n\nStart here.\n\n| File | Change |\n");
     assert_eq!(read("AGENTS.md"), "shard.json     manifest\ncargo test\n");
+    let explicit = Command::new(env!("CARGO_BIN_EXE_brok"))
+        .args(["shard", "new", "my-shard", "--template", "rust", "--description", "Watches the build", "--json"])
+        .args(["--dir", "explicit/my-shard"])
+        .current_dir(root.path())
+        .env("HOME", &home_dir)
+        .env("BROKSPACE_HOME", home())
+        .env("BROK_CONFIG_DIR", root.path().join(".config"))
+        .output()
+        .expect("brok runs");
+    assert!(explicit.status.success(), "{explicit:?}");
+    let without_git = |dir: &Path| tree(dir).into_iter().filter(|(p, _)| !p.starts_with(".git/")).collect::<Vec<_>>();
+    assert_eq!(
+        without_git(&shard),
+        without_git(&root.path().join("explicit/my-shard")),
+        "--template rust is the default"
+    );
 
     // A directory that is already there is refused and left as it is.
     std::fs::create_dir(shard.join("variants")).unwrap();
     std::fs::write(shard.join("variants/mine.txt"), "mine").unwrap();
     assert!(!shard_new().status.success());
     assert_eq!(read("variants/mine.txt"), "mine");
+}
+
+/// Every file under `dir`, relative path to bytes, in a stable order.
+fn tree(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(next) = stack.pop() {
+        for entry in std::fs::read_dir(&next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let relative = path.strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/");
+                files.insert(relative, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    files
+}
+
+/// Compares `dir` with the golden copy in `tests/fixtures/shard-new/<golden>`.
+/// `BROK_UPDATE_GOLDEN=1` rewrites the copy instead.
+fn assert_golden(dir: &Path, golden: &str) {
+    let expected = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/shard-new").join(golden);
+    if std::env::var_os("BROK_UPDATE_GOLDEN").is_some() {
+        let _ = std::fs::remove_dir_all(&expected);
+        for (path, bytes) in tree(dir) {
+            let to = expected.join(&path);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::write(to, bytes).unwrap();
+        }
+    }
+    let (found, wanted) = (tree(dir), tree(&expected));
+    assert_eq!(found.keys().collect::<Vec<_>>(), wanted.keys().collect::<Vec<_>>(), "files of {golden}");
+    for (path, bytes) in &wanted {
+        assert!(found[path] == *bytes, "{golden}/{path} differs:\n{}", String::from_utf8_lossy(&found[path]));
+    }
+}
+
+#[test]
+fn shard_new_skill_shards_stay_byte_identical() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ["shard", "new", "notes-pack", "--description", "Tidies meeting notes", "--json"];
+    for (folder, extra) in [("old", "--skills-only"), ("new", "--template=skills")] {
+        let target = dir.path().join(folder);
+        let target = target.to_str().unwrap();
+        let output = brok(dir.path(), &[&base[..], &[extra, "--dir", target]].concat());
+        assert!(output.status.success(), "{output:?}");
+    }
+    assert_golden(&dir.path().join("old"), "skills");
+    assert_eq!(tree(&dir.path().join("old")), tree(&dir.path().join("new")));
+}
+
+#[test]
+fn shard_new_rust_minimal_is_offline_deterministic_and_least_privilege() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = |name: &'static str| {
+        [
+            "shard",
+            "new",
+            name,
+            "--template",
+            "rust-minimal",
+            "--description",
+            "Watches the build",
+            "--publish",
+            "todo:found",
+            "--json",
+        ]
+    };
+    let result = json(&brok(dir.path(), &args("my-shard")));
+    assert_eq!(result["validation"]["ok"], true, "{result}");
+    assert_golden(&dir.path().join("my-shard"), "rust-minimal");
+
+    // The preview writes nothing and shows the same bytes.
+    let preview = json(&brok(dir.path(), &[&args("other-shard")[..], &["--dry-run"]].concat()));
+    assert!(!dir.path().join("other-shard").exists());
+    let shown = preview["files"].as_array().unwrap();
+    let manifest = shown.iter().find(|f| f["path"] == "shard.json").unwrap()["content"].as_str().unwrap();
+    let parsed: Value = serde_json::from_str(manifest).unwrap();
+    assert_eq!(
+        parsed["permissions"],
+        serde_json::json!({ "filesystem": { "read": [], "write": [] }, "network": false })
+    );
+    assert_eq!(parsed["subscribes_to"], serde_json::json!(["file:changed"]));
+
+    // Slots only fill rust-minimal, and bad topics are refused before anything is written.
+    let refused = brok(dir.path(), &["shard", "new", "x-pack", "--skills-only", "--publish", "a:b"]);
+    assert!(!refused.status.success());
+    let bad = brok(
+        dir.path(),
+        &[
+            "shard",
+            "new",
+            "bad-shard",
+            "--template",
+            "rust-minimal",
+            "--description",
+            "Does x",
+            "--subscribe",
+            "no topic",
+        ],
+    );
+    assert!(!bad.status.success() && !dir.path().join("bad-shard").exists(), "{bad:?}");
+
+    let listed = json(&brok(dir.path(), &["shard", "templates", "--json"]));
+    let ids: Vec<_> = listed.as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["rust", "skills", "rust-minimal"]);
 }
 
 #[test]

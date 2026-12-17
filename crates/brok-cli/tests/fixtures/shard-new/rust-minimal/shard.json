@@ -1,0 +1,31 @@
+{
+  "$schema": "https://raw.githubusercontent.com/brokspace/brok-sdk/main/shard.schema.json",
+  "brok": ">=0.8.0, <1.0.0",
+  "build": {
+    "artifact": "target/release/my-shard",
+    "command": [
+      "cargo",
+      "build",
+      "--release"
+    ]
+  },
+  "description": "Watches the build",
+  "entrypoint": "bin/my-shard",
+  "license": "MIT OR Apache-2.0",
+  "name": "my-shard",
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "network": false
+  },
+  "publishes_to": [
+    "todo:found"
+  ],
+  "runtime": "native",
+  "subscribes_to": [
+    "file:changed"
+  ],
+  "version": "0.1.0"
+}
