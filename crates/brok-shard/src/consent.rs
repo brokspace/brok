@@ -271,8 +271,14 @@ mod tests {
     fn the_code_is_found_under_context_and_for_the_hub_errors() {
         let error = refusal(RefusalCode::Deny, "no").context("while installing");
         assert_eq!(code_of(&error), RefusalCode::Deny);
-        let missing: anyhow::Error =
-            HubError::Api { status: 404, code: "not_found".into(), message: "x".into(), request: None }.into();
+        let missing: anyhow::Error = HubError::Api {
+            status: 404,
+            code: "not_found".into(),
+            message: "x".into(),
+            request: None,
+            retry_after: None,
+        }
+        .into();
         assert_eq!(code_of(&missing.context("asking")), RefusalCode::NotFound);
         let down: anyhow::Error = HubError::Unreachable { url: "u".into(), reason: "r".into() }.into();
         assert_eq!(code_of(&down), RefusalCode::HubUnreachable);

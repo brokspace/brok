@@ -70,7 +70,7 @@ shards:
 ## Brokspace Hub
 
 Brokspace Hub (the Hub) is the catalog of what extends Brokspace: an index with the evidence the Hub has about each
-package. `brok shard search`, `info`, `install`, `update`, `verify` and `publish` (and `brok hub`, below) talk to it.
+package. `brok shard search`, `info`, `install`, `update`, `verify`, `submit` and `publish` (and `brok hub`, below) talk to it.
 
 **The Hub is an Alpha version.** Expect changes: listings, categories, labels and trust signals can change, packages may
 be re-categorised or removed, and there is no stability promise yet. Published versions stay immutable. The catalog is
@@ -94,8 +94,10 @@ web-scraping, knowledge, memory-rag, productivity, project-management, communica
 other).
 
 **Who needs to sign in.** Browsing, searching, installing and using a package need no login: `brok shard search`, `info`
-and `install` send no credentials. Login is only for developers who publish (see [Signing in](#signing-in-brok-hub)).
-While the Hub is in Alpha, publishing accounts can be limited to invited developers.
+and `install` send no credentials. Listing a public GitHub repository as a Community package needs no login either:
+`brok shard submit <github-url>` sends the repository address and nothing else ([Publishing](#publishing)). Login is for
+developers who publish from an account (see [Signing in](#signing-in-brok-hub)). While the Hub is in Alpha, publishing
+accounts can be limited to invited developers.
 
 **Not available yet.** One-click install from the Hub's pages is planned ([brokspace/hub#53](https://github.com/brokspace/hub/issues/53)):
 brok's part exists ([below](#one-click-install-the-editor-protocol---consent-stdio)), the Hub's button and the editor
@@ -107,11 +109,12 @@ brok shard info acme/license-check            # versions, verdict, evidence, whe
 brok shard install acme/license-check         # newest version; acme/license-check@1.2.0 for one
 brok shard update                             # every shard installed from the Hub (--check only lists)
 brok shard verify --online                    # files against shards.lock, and the Hub's current verdict
-brok shard publish ./my-shard --namespace acme --source github:acme/license-check --create
+brok shard submit https://github.com/acme/license-check --wait   # list a public repository, no account (Community)
+brok shard publish ./my-shard --namespace acme --source github:acme/license-check --create   # as a signed-in publisher
 brok shard versions acme/license-check        # every version, newest first (--json)
 ```
 
-`brok shard` is the canonical name. `brok hub search | info | install | add | update | verify | publish | versions` are
+`brok shard` is the canonical name. `brok hub search | info | install | add | update | verify | publish | submit | versions` are
 aliases that run the command of the same name (`add` is `install`), with the same flags, output and exit codes.
 
 **What install does.** The Hub does not host files: a version lists where its artifact is and the SHA-256 it must have.
@@ -221,9 +224,70 @@ range the shard asks for and the version that installed it, the signature and pr
 verification (`not checked` when you did not ask) and the verdict brok reproduced, and `quarantined_acknowledged` when you installed a quarantined version on purpose. The lock is `version: 2` only while it holds such a record;
 older versions of brok refuse it instead of dropping the records ([ADR 0033](adr/0033-shard-hub-client-and-lock-version-2.md)).
 
-**Publishing** needs you signed in ([below](#signing-in-brok-hub)). On the Hub's website the publish wizard (`/publish`) walks you through type, source, details, checks and the first version, and `/how-to-publish` explains the flow and shows a release workflow to copy; the commands below do the same from a terminal. It sends the Hub where your artifact is (`github:owner/repo` release, `npm:package`, `crates:name`, `pypi:name`, `maven:group:artifact` or `go:module`) and your manifest;
-the Hub resolves and checks the artifact itself. The token needs the `publish` scope. `--dry-run` prints what would be
-sent and needs no token.
+### Publishing
+
+There are two ways in. They differ in who you are on the Hub, not in how strictly the package is checked.
+
+| | `brok shard submit <github-url>` | `brok shard publish` |
+|---|---|---|
+| Account, `brok hub login`, token | **None.** It never reads or sends `BROK_HUB_TOKEN` or a stored token | **Required**, a token with the `publish` scope for your publisher |
+| What you give | The address of a public repository on github.com | The shard folder, your namespace and where the artifact is |
+| Who reads the repository | The Hub, itself, from GitHub | You send the manifest; the Hub resolves the artifact |
+| Result | A **Community** package: listed, not verified, not trusted, not official | A package of your publisher, with the publisher's labels (verified, trusted or official only when the Hub granted them) |
+| Sources | A GitHub release of the repository | `github:`, `npm:`, `crates:`, `pypi:`, `maven:` or `go:` (outside GitHub an install needs a publisher the Hub lists as verified and trusted) |
+| `--dry-run` | Checks the address, prints what would be sent, sends nothing | Prints what would be sent, needs no token, sends nothing |
+
+A Community listing says the repository passed the automated checks. It does not say who you are, that the code was
+reviewed or that it is safe, and installing it still shows the permissions and asks (see [What install does](#brokspace-hub)).
+
+**Submit a public repository (no login).**
+
+```sh
+brok shard submit https://github.com/acme/license-check          # prints the public status page and what to do next
+brok shard submit https://github.com/acme/license-check --wait   # poll until it is listed or the Hub says why not
+brok shard submit https://github.com/acme/license-check --dry-run   # only check the address
+brok shard submit https://github.com/acme/license-check --json   # the Hub's record, schema 1, for scripts
+```
+
+The repository needs the `brokspace-shard` or `brokspace-skill` topic (the opt-in), a `shard.json` (or a `SKILL.md`)
+and a GitHub release with one `.tar.gz` asset. The Hub fetches and checks them; nothing from the repository is run.
+Only `https://github.com/<owner>/<repository>` is accepted (a trailing `/` or `.git` is dropped): other hosts, ports,
+credentials, queries, fragments and extra path parts are refused by brok before anything is sent, with the Hub's
+reason code (`url_host`, `url_path`, ...), exit code 2.
+
+- **The output** is the public status page (`<hub site>/publish/status/<id>`, open to anyone), the state in words
+  (queued, being checked, listed, not listed), the reason code with a sentence when it failed, and the Hub's exact next
+  step, with the commands it says are safe to paste. Text that came from GitHub is escaped before it is printed.
+- **`--wait`** asks again with a growing pause (2 seconds, at most 15) until the Hub is done. `--timeout SECONDS`
+  (default 300) ends the wait; the submission keeps going on the Hub, and the message says where to look. Ctrl-C stops
+  waiting, never the submission. Exit codes: `0` queued, or listed with `--wait`; `1` the Hub says it cannot list the
+  repository (the reason and next step are printed), the wait timed out, or the Hub could not be asked; `2` a usage
+  error such as an address that is not a canonical GitHub repository.
+- **Submitting the same repository again** returns its record: a failed one is re-queued after a minute, a published
+  one is refreshed after ten minutes. Fix the topic, manifest or release, then run the command again.
+- **Limits** the Hub applies: a few submissions a minute and an hour per address (the message says how long to wait),
+  and a cap on the queue (`submissions_busy`).
+- **`--hub URL`**, `BROK_HUB_URL` and `hub.url` in `brok.yml` choose the Hub as for the other commands. A Hub that comes
+  from `brok.yml` is named on stderr before anything is sent. Nothing secret can travel there, because nothing secret is
+  ever sent: the request carries the repository address only, with no `Authorization` header, whatever is in your
+  environment or keyring.
+- **A Hub that answers `404`** does not take community submissions (the feature is off there, or it is older). The
+  message says so and points to `brok shard publish`. `brok hub status` tells you in advance (`Community:` line and
+  `community_submissions` in `--json`).
+- `brok hub submit` is an alias of `brok shard submit`.
+
+**Publish from an account (`brok shard publish`).** Needs you signed in ([below](#signing-in-brok-hub)) with a token that
+has the `publish` scope. Use it when you publish as a publisher the Hub knows (it may become verified, trusted or
+official through the Hub's own process, never through this command), when the artifact is not a GitHub release, or in
+CI with `BROK_HUB_TOKEN`. On the Hub's website the publish wizard (`/publish`) walks you through type, source, details,
+checks and the first version, and `/how-to-publish` explains the flow and shows a release workflow to copy; the
+commands do the same from a terminal. It sends the Hub where your artifact is (`github:owner/repo` release,
+`npm:package`, `crates:name`, `pypi:name`, `maven:group:artifact` or `go:module`) and your manifest; the Hub resolves
+and checks the artifact itself. `--dry-run` prints what would be sent and needs no token. Nothing about
+`brok shard publish` changed: scripts and CI that publish keep working as they are. Without a token it stops with the
+way to get one and the pointer to `submit`.
+
+Decision record: [ADR 0043](adr/0043-community-submission-from-the-cli.md).
 
 ### One-click install: the editor protocol (`--consent-stdio`)
 
@@ -342,7 +406,9 @@ This interface is listed with the public contracts in [enterprise-boundary.md](e
 
 ### Signing in: `brok hub`
 
-An access token is how brok acts as you on the Hub. Create one on the Hub's **Access tokens** page (signed in with your
+An access token is how brok acts as you on the Hub, for what needs an account: publishing from your publisher
+(`brok shard publish`) and reading who you are. You do **not** need one to browse, search or install, or to list a public
+GitHub repository with `brok shard submit` ([Publishing](#publishing)), which never reads or sends a token. Create one on the Hub's **Access tokens** page (signed in with your
 browser: `<hub site>/dashboard/tokens`; `brok hub status` prints the address). A token has the scope `read` (see who you
 are) or `publish` (create packages and publish versions for the publishers you belong to, and read), and it always
 expires (30, 90 or 365 days). The Hub shows it once. You can revoke it on the same page and it stops working at once.
@@ -352,7 +418,7 @@ brok hub login                      # hidden prompt, then the Hub checks the tok
 brok hub login --with-token < file  # one line from standard input, for scripts
 brok hub login --token-env MY_VAR   # from the environment variable MY_VAR
 brok hub whoami                     # account, publishers, token name, scopes, expiry
-brok hub status                     # which Hub, does it answer, versions, are you signed in
+brok hub status                     # which Hub, does it answer, versions, are you signed in, does it take community submissions
 brok hub logout                     # forget the stored token (revoke it on the Hub to end it)
 ```
 

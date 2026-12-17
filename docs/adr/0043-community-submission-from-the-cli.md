@@ -1,0 +1,30 @@
+# 0043. Community submission from the CLI: `brok shard submit` is anonymous by construction
+
+- **Status**: Accepted (2026-12-17)
+- **Date**: 2026-12-17
+- Issue: brokspace/brok#607, part of the Hub Publishing 2.0 epic brokspace/hub#90. Builds on [0040](0040-hub-access-tokens-in-the-keyring.md) and [0041](0041-one-click-install-deep-link-and-editor-consent.md); the Hub side is hub ADR 0028 (lifecycle and trust states), 0029 (anonymous intake) and 0031 (ingestion).
+
+Nothing changes for anyone who uses `brok shard publish`, `brok hub login` or the catalog commands.
+
+## Context
+
+The Hub now takes anonymous community submissions: `POST /api/v1/community/submissions` with `{ "repository": "https://github.com/<owner>/<repository>" }`, and `GET /api/v1/community/submissions/{id}` for the status page's data. No login, cookie or token is needed (the Hub ignores them). The routes answer `404` while the Hub's `HUB_COMMUNITY_SUBMISSIONS` switch is off. The CLI had one way to publish, `brok shard publish`, which needs a token with the `publish` scope and a namespace, so the lowest-friction path existed only on the website, and the docs implied that publishing means signing in.
+
+## Decision
+
+1. **A separate command, `brok shard submit <github-url>`** (alias `brok hub submit`), not a mode of `publish`. The two differ in who you are (nobody, or a publisher), in what is sent (an address, or a manifest and an artifact location) and in what comes out (a Community package, or a package of your publisher). A flag would make "does this need a token?" depend on an argument; a command makes it depend on the command name, which a reader of a script can see. `publish` is unchanged for scripts and CI.
+2. **Anonymous by construction, not by configuration.** The submit code never calls `credential`, never opens the secret store and never reads `BROK_HUB_TOKEN`. It builds a client that holds no token, and the two calls (`submit_community`, `community_submission`) use the client that has no credentials even when the `Hub` they run on was given a token. No `Authorization` header is sent and no token is printed or logged. Tests assert this at the wire (a mock Hub logs whole requests with `BROK_HUB_TOKEN` set) and in the client (a `Hub` built with a token). ADR 0040 is untouched: tokens still live in the keyring, per Hub, and go only to requests that need them.
+3. **The default-Hub-only rule does not apply.** ADR 0041 refuses a link-driven install when the Hub address comes from `hub.url` in `brok.yml`, because that flow carries consent and an install. A submission carries only a public repository address and no credential, so a repository that points brok at another Hub can at most learn a public address the user typed. brok names such a Hub on stderr before sending, and the printed status URL is built from the Hub that was used, so it cannot pass for the default one.
+4. **Same strictness as the Hub, before any request.** The address is parsed by hand (as the Hub does): exactly `https://github.com/<owner>/<repository>`, with a trailing `/` or `.git` dropped; other schemes and hosts, credentials, ports, fragments, queries, extra path parts, percent-encoding, backslashes and control characters are refused with the Hub's reason codes (`url_host`, `url_path`, ...) and exit code 2. This saves a round trip and gives a clear message; the Hub remains the gate.
+5. **Output is the Hub's contract, in words.** The public page `<hub site>/publish/status/<id>`, the state (`status` and `stage`), the reason code with a sentence for the known codes, and the Hub's `nextAction` message, commands (printed, never run) and docs path. Codes that brok does not know are printed as they are: the Hub may add codes. All Hub text is escaped for the terminal, because repository data is somebody else's.
+6. **`--wait` polls the status route** with a pause that starts at 2 seconds and grows to 15 (the Hub caches an answer for 15 seconds and allows 60 reads a minute), obeys `Retry-After` on `429`, forgives three failures to reach the Hub in a row, and ends at `--timeout` (default 300 s, 5 to 3600). Ctrl-C stops waiting and says where to look: the submission is never cancelled, because the Hub owns it. Exit codes: `0` accepted (or listed, with `--wait`), `1` the Hub says it cannot list it, the wait timed out or the Hub could not be asked, `2` usage.
+7. **`--dry-run` stays credential free**: for `submit` it validates the address and prints the request it would send (`credentials: none` in JSON), and makes no request at all. For `publish` it is unchanged.
+8. **A `404` on the POST means the switch is off** (or an older Hub): the message says nothing was submitted and points to `brok shard publish`. `brok hub status` asks the Hub anonymously beforehand: a request for the status of an id that cannot exist answers `400` when the routes are on and `404` when they are off. The answer is `available`, `unavailable` or `unknown` (the `community_submissions` field of the schema 1 JSON, an additive field).
+9. **`publish` says when it needs an account.** Its help, its dry run, its refusal without a token and the docs now say a token with the `publish` scope is required and point community authors to `submit`. The refusal text and the order of events are as before (no token, no request).
+
+## Consequences
+
+- A developer can list a public repository with `brok shard submit` on a machine that never ran `brok hub login`.
+- A Community listing is not verified, trusted or official, and the command says so when it reports `published`; install-time checks and consent are unchanged.
+- The client depends on the Hub's wire shape for submissions (field names, reason codes). Records are parsed leniently (unknown fields are ignored), so additive Hub changes do not break brok, and a state brok does not know is shown as such with a pointer to the status page.
+- Not decided here: submission of agents and integrations (the Hub reviews them separately), `brok shard submit` for non-GitHub hosts (the Hub accepts only github.com), and submitting from a local folder (the Hub never takes uploads on this path).

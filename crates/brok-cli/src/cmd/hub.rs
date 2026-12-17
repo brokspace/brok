@@ -19,6 +19,7 @@ use console::style;
 use serde_json::{Value, json};
 
 use super::shard_hub::{self, Credential, HubFlags, Target};
+use super::shard_submit;
 use crate::ui;
 
 /// `brok hub` subcommands.
@@ -58,7 +59,8 @@ pub enum Command {
         #[command(flatten)]
         hub: HubFlags,
     },
-    /// Show which Hub brok uses, whether it answers, its version and whether you are signed in.
+    /// Show which Hub brok uses, whether it answers, its version, whether you are signed in and whether it takes
+    /// community submissions (`brok shard submit`, no account needed).
     Status {
         /// Print the report as JSON (schema 1).
         #[arg(long)]
@@ -241,6 +243,9 @@ async fn status(json: bool, flags: &HubFlags) -> Result<ExitCode> {
     };
     let server = server.ok().flatten();
     let contract = contract.ok().flatten();
+    // Can anyone list a public repository here without signing in? Asked anonymously, only of a Hub that answers.
+    let community = if reachable { hub.community_available().await } else { None };
+    let (community_words, community_json) = shard_submit::availability_words(community);
 
     // Signed in? Only asked when there is a token for this Hub and the Hub answered.
     let mut auth = json!({ "state": "signed_out", "source": Value::Null });
@@ -299,6 +304,7 @@ async fn status(json: bool, flags: &HubFlags) -> Result<ExitCode> {
                 "contract_version": contract,
                 "error": unreachable_reason,
                 "auth": auth,
+                "community_submissions": community_json,
             }))?)
         );
     } else {
@@ -316,6 +322,12 @@ async fn status(json: bool, flags: &HubFlags) -> Result<ExitCode> {
             );
         }
         println!("Signed in:   {words}");
+        if reachable {
+            println!("Community:   {community_words}");
+        }
+        ui::hint(
+            "no account is needed to list a public GitHub repository (`brok shard submit <github-url>`); signing in is for publishers who publish from an account (`brok shard publish`)",
+        );
     }
     Ok(if healthy { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

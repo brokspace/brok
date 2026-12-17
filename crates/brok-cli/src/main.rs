@@ -141,7 +141,7 @@ enum Command {
     /// Your account on the Shard Hub: sign in with an access token, who you are, whether the Hub answers.
     #[command(
         subcommand,
-        after_help = "Aliases of `brok shard`: `brok hub search | info | install (add) | update | verify | publish | versions` run the command of the same name."
+        after_help = "Aliases of `brok shard`: `brok hub search | info | install (add) | update | verify | publish | submit | versions` run the command of the same name."
     )]
     Hub(cmd::hub::Command),
     /// Manage the local embedding model.
@@ -178,7 +178,7 @@ fn quiet_on_closed_pipe() {
     }));
 }
 
-/// `brok hub search | info | install | add | update | verify | publish | versions` are aliases of the `brok shard`
+/// `brok hub search | info | install | add | update | verify | publish | submit | versions` are aliases of the `brok shard`
 /// commands of the same name (`add` of `install`), kept as one implementation: the arguments are rewritten before
 /// parsing, so flags, help, exit codes and output are exactly those of `brok shard`. Only the first words are read, so
 /// a global flag before the command still works.
@@ -190,7 +190,9 @@ fn hub_aliases(args: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::ffi::
         return args;
     }
     let target = match args.get(at + 1).and_then(|a| a.to_str()) {
-        Some(word @ ("search" | "info" | "install" | "update" | "verify" | "publish" | "versions")) => word.to_owned(),
+        Some(word @ ("search" | "info" | "install" | "update" | "verify" | "publish" | "submit" | "versions")) => {
+            word.to_owned()
+        }
         Some("add") => "install".to_owned(),
         _ => return args,
     };
@@ -430,6 +432,10 @@ mod alias_tests {
         assert_eq!(rewritten(&["brok", "hub", "search", "x"]), ["brok", "shard", "search", "x"]);
         assert_eq!(rewritten(&["brok", "hub", "add", "a/b"]), ["brok", "shard", "install", "a/b"]);
         assert_eq!(rewritten(&["brok", "-v", "hub", "versions", "a/b"]), ["brok", "-v", "shard", "versions", "a/b"]);
+        assert_eq!(
+            rewritten(&["brok", "hub", "submit", "https://github.com/o/r"]),
+            ["brok", "shard", "submit", "https://github.com/o/r"]
+        );
     }
 
     #[test]

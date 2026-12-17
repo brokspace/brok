@@ -31,6 +31,12 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
+mod community;
+pub use community::{
+    NextAction, Repository, Submission, SubmissionPackage, SubmissionRepository, UrlProblem,
+    parse_github_repository_url,
+};
+
 /// The Hub's public API. **Not live yet**: it is where the Hub is meant to be served, so a brok built today fails
 /// with "cannot reach the Hub" until it is. Point `BROK_HUB_URL` (or `--hub`) at another one, for example a local one.
 pub const DEFAULT_URL: &str = "https://hub.brokspace.org/api/v1";
@@ -117,6 +123,8 @@ pub enum HubError {
         message: String,
         /// `X-Request-Id`, to quote in a bug report.
         request: Option<String>,
+        /// `Retry-After` in seconds, when the Hub sent one (a `429` or `503` always does).
+        retry_after: Option<u64>,
     },
     /// A request that carries a token was answered with a redirect. The token is not sent anywhere else.
     #[error(
@@ -522,6 +530,8 @@ impl Hub {
             return Err(HubError::Redirected { url: self.base_url(), status: status.as_u16() }.into());
         }
         let request_id = response.headers().get("x-request-id").and_then(|v| v.to_str().ok()).map(str::to_owned);
+        let retry_after =
+            response.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());
         let mut body = Vec::new();
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
@@ -541,6 +551,7 @@ impl Hub {
             code: field("code").unwrap_or_else(|| format!("http_{}", status.as_u16())),
             message: field("message").unwrap_or_else(|| status.to_string()),
             request: field("requestId").or(request_id),
+            retry_after,
         }
         .into())
     }
