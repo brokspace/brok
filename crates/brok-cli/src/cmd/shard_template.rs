@@ -49,6 +49,12 @@ pub const TEMPLATES: &[Template] = &[
         description: "Smallest Rust shard on brok-sdk: one handler, typed payloads, tests, no permissions",
         embedded: true,
     },
+    Template {
+        id: "contexts",
+        version: 1,
+        description: "Contexts shard: shard.json and one Pocket Context, nothing to build (same as --contexts-only)",
+        embedded: true,
+    },
 ];
 
 /// The template called `id`, or an error listing the known ones.
@@ -101,6 +107,43 @@ impl Slots {
 pub struct File {
     pub path: String,
     pub content: String,
+}
+
+/// Writes the `contexts` template into `target` (which must not exist): a `shard.json` with `contexts`, a README and
+/// the pocket `contexts/example` from `brok pocket new`, with its `pocket.json` built. Nothing to build or run.
+pub fn contexts(name: &str, target: &Path, description: Option<&str>) -> Result<()> {
+    let description = description.map_or_else(
+        || format!("Pocket Contexts of {name}: curated notes, decisions and facts for coding agents"),
+        str::to_owned,
+    );
+    let manifest = serde_json::json!({
+        "$schema": "https://raw.githubusercontent.com/brokspace/brok-sdk/main/shard.schema.json",
+        "name": name,
+        "version": "0.1.0",
+        "description": description,
+        "license": "MIT",
+        "contexts": ["contexts"],
+    });
+    let manifest = serde_json::to_string_pretty(&manifest)? + "\n";
+    brok_sdk::ShardManifest::from_json(&manifest).context("the rendered shard.json is not valid")?;
+    std::fs::create_dir_all(target).with_context(|| format!("creating {}", target.display()))?;
+    std::fs::write(target.join("shard.json"), manifest)?;
+    std::fs::write(
+        target.join("README.md"),
+        format!(
+            "# {name}\n\nPocket Contexts for [Brokspace](https://github.com/brokspace/brok): small, curated notes an agent \
+             reads in the workspace they are installed in.\n\n## Develop\n\n```sh\nbrok pocket new my-pocket   # add a \
+             pocket in contexts/\nbrok pocket check .         # limits and format\nbrok pocket build .         # writes \
+             each pocket.json\nbrok shard install ./ --force\n```\n\nFormat: \
+             https://github.com/brokspace/brok/blob/main/docs/shards.md#context-shards\n"
+        ),
+    )?;
+    brok_pocket::scaffold(target, "example").map_err(|e| anyhow::anyhow!("{e}"))?;
+    let report = brok_pocket::build_dir(target)?;
+    if !report.is_ok() {
+        bail!("the example pocket does not pass its checks: this is a bug in brok, please report it");
+    }
+    Ok(())
 }
 
 /// Renders the `rust-minimal` template. Deterministic: the same slots give

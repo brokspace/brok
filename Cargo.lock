@@ -1006,9 +1006,9 @@ dependencies = [
 
 [[package]]
 name = "brok-sdk"
-version = "0.6.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e00887dd8d86c74c0cf2ff9d53d4ceca12d3515462853c5f0cfcdfe341b3633"
+checksum = "8ff36d8a7dfa70d387f2b68ff1dad731c4121674a017306b05207d8a03529ccc"
 dependencies = [
  "bytes",
  "futures-util",
@@ -1029,6 +1029,7 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "brok-core",
+ "brok-pocket",
  "brok-sdk",
  "dirs 7.0.0",
  "flate2",
@@ -7850,7 +7851,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.5",
  "windows-sys 0.61.2",
@@ -9983,7 +9984,7 @@ dependencies = [
  "indexmap 2.14.2",
  "libc",
  "memchr",
- "nix 0.31.3",
+ "nix 0.32.0",
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",

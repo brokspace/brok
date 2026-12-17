@@ -1574,6 +1574,40 @@ fn shard_new_skill_shards_stay_byte_identical() {
 }
 
 #[test]
+fn shard_new_contexts_only_installs_lists_and_verifies() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ["shard", "new", "acme-backend", "--description", "Conventions of the Acme backend", "--json"];
+    for (folder, extra) in [("old", "--contexts-only"), ("new", "--template=contexts")] {
+        let target = dir.path().join(folder);
+        let result = json(&brok(dir.path(), &[&base[..], &[extra, "--dir", target.to_str().unwrap()]].concat()));
+        assert_eq!(result["validation"]["ok"], true, "{result}");
+    }
+    let shard = dir.path().join("old");
+    assert_eq!(tree(&shard), tree(&dir.path().join("new")));
+    assert!(shard.join("contexts/example/POCKET.md").is_file());
+    assert!(shard.join("contexts/example/pocket.json").is_file());
+
+    let ws = dir.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let init =
+        brok(&ws, &["init", "--yes", "--no-agent", "--skip-model", "--no-llm", "--no-integrations", "--no-index"]);
+    assert!(init.status.success(), "{}", String::from_utf8_lossy(&init.stderr));
+    let installed = brok(&ws, &["shard", "install", shard.to_str().unwrap(), "--yes"]);
+    assert!(installed.status.success(), "{}", String::from_utf8_lossy(&installed.stderr));
+    let shown = String::from_utf8_lossy(&installed.stdout).into_owned() + &String::from_utf8_lossy(&installed.stderr);
+    assert!(shown.contains("pocket contexts"), "{shown}");
+
+    let list = brok(&ws, &["shard", "list"]);
+    assert!(String::from_utf8_lossy(&list.stdout).contains("contexts only, 1 pocket(s)"), "{list:?}");
+    let info = brok(&ws, &["shard", "info", "acme-backend"]);
+    let info = String::from_utf8_lossy(&info.stdout).into_owned();
+    assert!(info.contains("pocket:  example"), "{info}");
+    assert!(info.contains("applies to:"), "{info}");
+    let verify = json(&brok(&ws, &["shard", "verify", "acme-backend", "--json"]));
+    assert_eq!(verify[0]["ok"], true, "{verify}");
+}
+
+#[test]
 fn shard_new_rust_minimal_is_offline_deterministic_and_least_privilege() {
     let dir = tempfile::tempdir().unwrap();
     let args = |name: &'static str| {
@@ -1627,7 +1661,7 @@ fn shard_new_rust_minimal_is_offline_deterministic_and_least_privilege() {
 
     let listed = json(&brok(dir.path(), &["shard", "templates", "--json"]));
     let ids: Vec<_> = listed.as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["rust", "skills", "rust-minimal"]);
+    assert_eq!(ids, ["rust", "skills", "rust-minimal", "contexts"]);
 }
 
 #[test]
