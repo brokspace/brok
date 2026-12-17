@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `brok context read-policy` tells a coding agent whether to read a file in full or take a targeted read, `brok search` or a Context Pack instead: `allow`, `suggest_targeted_read` or `suggest_bulk_read`, with a reason code, the reason in words and a next step (`--json`, schema 1; the request as flags or as JSON on standard input with `--stdin`). It reads metadata only (size, line count, file type, requested range), sends nothing and writes nothing. Reads with an offset or a limit, `--mode edit` reads and files within 64 KiB and 800 lines are allowed; the thresholds are `--max-bytes` and `--max-lines`, and `BROK_READ_POLICY=off` turns it off. Missing or unreadable paths, directories, paths that resolve (also through a symlink) outside the workspace and malformed input fail open as `allow`. Advisory only: no hook enforces it yet ([#623](https://github.com/brokspace/brok/issues/623), [ADR 0046](docs/adr/0046-token-efficiency-routing.md)).
+
 ## [0.31.0] - 2026-12-17
 
 ### Added
