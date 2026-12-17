@@ -113,21 +113,21 @@ const VERBS: [&str; 16] = [
 ];
 
 /// Deterministic xorshift64* generator: no dependency, stable across platforms.
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
         self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
-    fn pick<'a>(&mut self, items: &'a [&'a str]) -> &'a str {
+    pub(crate) fn pick<'a>(&mut self, items: &'a [&'a str]) -> &'a str {
         items[(self.next() % items.len() as u64) as usize]
     }
 
-    fn below(&mut self, n: u64) -> u64 {
+    pub(crate) fn below(&mut self, n: u64) -> u64 {
         self.next() % n
     }
 }
@@ -340,7 +340,7 @@ fn doc_file(rng: &mut Rng, prefix: &str, i: usize) -> String {
     )
 }
 
-fn git_init(dir: &Path) -> Result<()> {
+pub(crate) fn git_init(dir: &Path) -> Result<()> {
     git(dir, &["init", "-q", "-b", "main"])?;
     git(dir, &["add", "-A"])?;
     git(dir, &["commit", "-q", "-m", "initial commit"])

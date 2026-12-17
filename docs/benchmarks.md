@@ -35,6 +35,7 @@ workspace** in a temporary directory, with its own user configuration (your
 | `multi-repo` | the first index of a workspace with 3 nested repositories and 1 submodule |
 | `multi-workspace-idle` | 3 workspaces running their daemons at once |
 | `model-cache` | size of the embedding model cache shared by all workspaces, as `brok storage` reports it |
+| `pack-recall` | a **quality** scenario: how often `brok pack` finds the files a task touches, replayed from git history (see [Pack recall](#pack-recall)) |
 | `llm-answer` | one `brok ask --json` with a fixed question; `input_tokens` and `output_tokens` are the counts the provider reported. Runs only with `--llm` (skipped otherwise, as in CI) |
 
 The default mode is **text only** (`embeddings.enabled: false`): it is
@@ -178,6 +179,46 @@ First CI baselines, brok 0.21.0, `small` fixture, Bench run 47597450229 on
 
 Every scenario passed on all three (`llm-answer` skipped). The search times
 include process startup, which costs more on macOS and Windows runners.
+
+## Pack recall
+
+`pack-recall` scores retrieval instead of cost. A repository is read at a
+**split** commit through git objects (no checkout, no history copied): its files
+become a fresh workspace, which brok indexes. Every later commit with one
+parent, a subject of at least 10 characters, not a revert, bump or release, and
+at most 15 indexable files changed is a **task**: its message is the task, the
+files it changed that existed at the split are the answer (lockfiles and
+changelogs excluded). The default split is a quarter of the first-parent
+history back, at most 150 commits. Each task runs `brok pack --json
+--max-tokens 6000`, and the code files of the pack, in order, are scored.
+
+A file added after the split never reaches the workspace or an answer; a test
+pins that rule.
+
+The report entry has `kind: "quality"` and a `quality` object with counts and
+ratios only (means over `tasks`, rounded to 4 decimals): `recall_5`,
+`recall_10`, `recall_20`, `precision_10`, `mrr`, `ndcg_10`, `hit_10`, and
+`pack_tokens`, the mean estimated tokens of the pack text as a primary model
+would receive it (a stub provider's estimate, never a provider-reported count).
+No path, task text or source goes into the report. `compare` gates the scores:
+a different number of tasks, or any drop of a score, fails; `pack_tokens` and
+the time are informational.
+
+In CI it runs on a **synthetic repository** (10 modules of 4 files, 120
+commits from a fixed seed with fixed dates, including noise: cross-module
+changes, vague subjects, bumps, a revert, a file added after the split), so the
+split, the tasks and the numbers are the same on Linux, macOS and Windows. The
+**Bench** workflow runs it on all three and compares with
+`crates/brok-bench/baselines/pack-recall.json`. A gain is not a failure: commit
+the new report with the change that made it.
+
+Large repositories are manual only (they take minutes and are not for CI):
+
+```sh
+brok-bench run --brok target/release/brok --only pack-recall --recall-repo ~/src/some-repo --out recall.json
+```
+
+The repository is only read (`git ls-tree`, `git cat-file`, `git log`).
 
 ## Baseline (text mode, brok 0.4.1)
 
