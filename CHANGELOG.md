@@ -22,6 +22,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Documentation
 
+- Embedding model comparison (`scripts/embedding-eval/`, docs/benchmarks.md): qwen3 vs nomic Recall@5 0.84 vs 0.69 in English and 0.75 to 0.83 vs 0.33 to 0.58 in Portuguese, Spanish and Chinese, at 81 vs 14 ms per query and 1.2 vs 0.4 GB. README, architecture, configuration and offline install updated for the new default ([#682](https://github.com/brokspace/brok/issues/682)).
+
 - Devin Desktop (formerly Windsurf) and Kiro in the editor lists of `getting-started.md`, `integrations.md`, `publishing.md` and the ecosystem map; `getting-started.md` links the site's guided CLI path and shows `--contexts-only` and `--global` shards ([#683](https://github.com/brokspace/brok/issues/683)).
 - Architecture pages in `docs/architecture/` with Mermaid diagrams: the ecosystem map, brok internals, the main flows (init and index, search and packs, `brok ask`, shard install, sync, publish) and the Pocket Context and context engine design ([#663](https://github.com/brokspace/brok/issues/663)).
 

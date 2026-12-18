@@ -39,11 +39,26 @@ The download grows from about 140 MB to about 625 MB, and the model's resident m
 
 ## Evaluation
 
-Measured with brok-bench in CI (#682), not on developer machines (the model is 614 MB). Numbers are recorded in that PR and in docs/benchmarks.md.
+`scripts/embedding-eval/` (docs/benchmarks.md, #682): 600 Rust functions of this repository, English queries from
+their doc comments and 24 hand translations per language, both models through the same pipeline as brok.
+
+| | nomic | qwen3 |
+|---|---|---|
+| Recall@5 English (600) | 0.69 | 0.84 |
+| Recall@5 Portuguese / Spanish / Chinese (24) | 0.46 / 0.58 / 0.33 | 0.75 / 0.75 / 0.83 |
+| Query latency, CPU 4 threads | 14 ms | 81 ms |
+| Indexing | 7.5 chunks/s | 2.4 chunks/s |
+| Peak RSS | 0.4 GB | 1.2 GB |
+
+Scores are fused by rank (RRF) and pack floors are relative, so the lower raw cosines of Qwen3 need no calibration.
+A brok-bench scenario with the model was not added: the runners would download 614 MB per cache miss, and the
+`qwen3 model (onnx)` CI job already runs the model end to end.
 
 ## Open questions (maintainer)
 
-- Flip the `brok init` default only once the #682 numbers confirm a recall gain worth 4.5x the download.
+- The default flips for new workspaces in #681 on the numbers above: +15 points English Recall@5, +29 to +50 points
+  for the other languages, against 4.5x the download, 3x the memory, about 6x the query latency and a third of the
+  indexing speed on CPU. Reverting is one line of the `brok.yml` template.
 - Mirror the two qwen3 files under a Brokspace-controlled Hugging Face repository, so a third-party conversion cannot disappear (the commit pin and checksums already stop it from changing).
 
 ## Consequences

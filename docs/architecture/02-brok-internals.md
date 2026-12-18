@@ -40,7 +40,7 @@ flowchart TB
 | Crate | Owns | Notable modules |
 |---|---|---|
 | `brok-core` | Workspace model and everything on disk that is not the index | `workspace.rs`, `config.rs`, `partition.rs`, `memory.rs`, `knowledge.rs`, `adr.rs`, `verify/`, `review/`, `secrets.rs`, `state.rs` |
-| `brok-index` | Retrieval | `chunk/` (tree-sitter AST, text, OpenAPI, SQL), `bm25.rs`, `embed/` (nomic via ONNX), `store/` (Arrow, LanceDB, ANN), `qdrant.rs`, `search.rs`, `pack.rs`, `context.rs`, `memory.rs`, `timeline.rs` |
+| `brok-index` | Retrieval | `chunk/` (tree-sitter AST, text, OpenAPI, SQL), `bm25.rs`, `embed/` (Qwen3-Embedding or nomic via ONNX), `store/` (Arrow, LanceDB, ANN), `qdrant.rs`, `search.rs`, `pack.rs`, `context.rs`, `memory.rs`, `timeline.rs` |
 | `brok-bus` | The local event broker hosted by `brok run` | `router.rs`, `session.rs`, `auth.rs` |
 | `brok-shard` | Shard lifecycle and trust | `manifest.rs`, `install.rs`, `hub.rs`, `hub_install.rs`, `hub_policy.rs`, `attest/`, `registry.rs`, `supervisor.rs`, `sandbox.rs`, `os_sandbox.rs`, `confine/`, `treehash.rs`, `telemetry.rs` |
 | `brok-skills` | Agent Skills shipped in the binary and from skill shards | `import.rs`, `check.rs`, `recommend.rs` |
@@ -93,7 +93,7 @@ flowchart LR
     chunk["Chunker<br/>tree-sitter AST, Markdown,<br/>OpenAPI, SQL, text"]:::core
     parts[("Partitions<br/>cold: root repository<br/>hot: each submodule")]:::store
     bm25[("BM25")]:::store
-    vec[("Vectors<br/>nomic embeddings, quantized;<br/>ANN above 100 000 chunks")]:::store
+    vec[("Vectors<br/>768-dim embeddings, int8 models;<br/>ANN above 100 000 chunks")]:::store
     qd[("Qdrant replica<br/>optional")]:::store
     rrf["Hybrid search<br/>Reciprocal Rank Fusion"]:::core
     pack["Context Pack<br/>words and names, no model,<br/>bounded, cited"]:::core
