@@ -13,6 +13,7 @@ Daily code work. Promoted: embedded in the `brok` binary and exported by
 - **[implement](implement/SKILL.md)**: Build a spec or tickets test-first at agreed seams, closing with a review and a commit.
 - **[work](work/SKILL.md)**: Take one task from request to a validated, reviewed change: understand, inspect, specify, plan, implement, validate (`brok verify`), review, summarize.
 - **[triage](triage/SKILL.md)**: Move issues and external pull requests through the triage state machine and write agent-ready briefs.
+- **[train-pocket](train-pocket/SKILL.md)**: Curate a Pocket Context (a small, reusable topic context) from what this workspace knows, then check and preview it.
 - **[retro](retro/SKILL.md)**: After a session, suggest improvements to the agent's environment, most severe first.
 
 ## Model-invoked

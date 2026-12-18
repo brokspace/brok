@@ -54,6 +54,7 @@ Each step is optional; enter wherever the work already is.
 | "I need to stop and continue later" | `/handoff` |
 | "I want to automate something on file changes" | the `write-shard` skill, then `brok shard new <name>` |
 | "Explain more as you go" / "Check with me at each step" / "Just get on with it" | `brok level set guided\|copilot\|autonomous` (add `--focus security` to go deep on a domain; the `level` skill follows it) |
+| "Package what we learned about X for other repositories" / "Make a pocket context" | `/train-pocket <topic>` |
 | "Our team does this the same way every time" | the `write-skill` skill, then `brok skill new <name>` |
 
 ## Brokspace commands worth knowing
