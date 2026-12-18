@@ -596,13 +596,27 @@ async fn install_one(
 /// Turns off install reports to the Hub when set to `0`, `false`, `no` or `off`.
 pub const ENV_REPORT: &str = "BROK_HUB_REPORT_INSTALLS";
 
+/// Why install reports are off, if they are: the first of `BROK_HUB_REPORT_INSTALLS`, the user configuration
+/// (`brok hub reports off`) and `hub.report_installs` in `brok.yml` that turns them off. Any off wins; there is no
+/// way for one of them to turn on what another turned off (brokspace/brok#600).
+pub(super) fn reports_off_by(workspace_config: Option<&brok_core::BrokConfig>) -> Option<&'static str> {
+    let env_off = std::env::var(ENV_REPORT)
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"));
+    if env_off {
+        return Some("env");
+    }
+    let user = brok_core::user::UserConfig::load();
+    if user.hub.and_then(|hub| hub.report_installs) == Some(false) {
+        return Some("user");
+    }
+    workspace_config.filter(|config| config.hub.report_installs == Some(false)).map(|_| "brok.yml")
+}
+
 /// Whether an install from `target` is reported to it (Hub ADR 0025, brokspace/brok#600): not when the Hub comes
 /// from `hub.url` in `brok.yml` (a repository does not choose where brok reports, as for one-click installs, ADR
-/// 0041), nor when `hub.report_installs: false` or [`ENV_REPORT`] turns it off.
+/// 0041), nor when [`ENV_REPORT`], the user configuration or `hub.report_installs: false` turns it off.
 pub(super) fn reporting(workspace: &Workspace, target: &Target) -> bool {
-    let off = std::env::var(ENV_REPORT)
-        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"));
-    target.source != UrlSource::Config && workspace.config().hub.report_installs != Some(false) && !off
+    target.source != UrlSource::Config && reports_off_by(Some(workspace.config())).is_none()
 }
 
 /// The Hub to report an update to: `url`, when it is the Hub brok would use anyway without `brok.yml` choosing it.

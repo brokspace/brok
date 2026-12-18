@@ -153,6 +153,13 @@ The same file keeps your default [level](levels.md) under `level`
 git-ignored `.brokspace/local.yml`, never in `brok.yml`). A brok older than
 levels reads a user configuration holding one as unreadable and ignores it.
 
+`brok hub reports off` writes `hub: {report_installs: false}` there: no install
+is reported to the Shard Hub from any workspace of yours, whatever `brok.yml`
+says ([Install counts and votes](shards.md#install-counts-and-votes)). `brok hub
+reports on` removes it, and `brok hub reports` shows the effective setting. A
+brok older than this key reads the file as unreadable and ignores it (your LLM
+and level defaults too), as for `level`.
+
 ## `search`
 
 | Key | Default | Description |
@@ -646,7 +653,7 @@ whose `embeddings` and `index.store` settings match the ones it was built with.
 |---|---|
 | `url` | Default unset (the built-in Hub address). The Hub API brok talks to, for example `https://hub.example.com/api/v1`; https only, or http for this machine. `--hub` and `BROK_HUB_URL` win over it. A Hub named here is used to read the catalog and install, and **never receives `BROK_HUB_TOKEN`**: a file in a repository must not be able to send your credentials elsewhere (pass `--hub <url>` to say you mean it). A token stored by `brok hub login` is kept per Hub and goes only to that Hub. Never put a token here. See [Brokspace Hub](shards.md#signing-in-brok-hub) and [ADR 0040](adr/0040-hub-access-tokens-in-the-keyring.md). A brok older than this key stops on it. |
 | `allow_unverified_publishers` | Default `[]`. Publisher namespaces whose packages may be installed from a registry other than GitHub Releases (npm, crates.io, PyPI, Maven Central, Go) although the Hub does not list them as verified and trusted. There is no wildcard and no flag for it. A package that comes through it is shown with a warning before you approve it and is recorded in `shards.lock`. See [Brokspace Hub](shards.md#brokspace-hub) and [ADR 0038](adr/0038-third-party-registries-need-verified-and-trusted-publishers.md). A brok older than this key stops on it. |
-| `report_installs` | Default on. `false` stops `brok shard install` from telling the Hub about a verified install (package, exact version and client kind only), which also means no receipt to vote with. `BROK_HUB_REPORT_INSTALLS=0` does the same for you alone. Never sent to a Hub named by `url` here. See [Install counts and votes](shards.md#install-counts-and-votes). A brok older than this key stops on it. |
+| `report_installs` | Default on. `false` stops `brok shard install` from telling the Hub about a verified install (package, exact version and client kind only), which also means no receipt to vote with. `BROK_HUB_REPORT_INSTALLS=0` and `brok hub reports off` (your user configuration) do the same for you alone; any of the three set to off wins, and `true` here cannot turn on what you turned off. Never sent to a Hub named by `url` here. See [Install counts and votes](shards.md#install-counts-and-votes). A brok older than this key stops on it. |
 
 ## `shards`
 
@@ -669,4 +676,5 @@ Each shard documents its own `settings`. For `brok-agent` see its
 | `NO_COLOR` | CLI | Disable colors. |
 | `BROK_MODELS_DIR` | CLI | Embedding model cache (default: the OS cache directory). |
 | `BROK_CONFIG_DIR` | CLI | User defaults directory (default: the OS config directory). |
+| `BROK_HUB_REPORT_INSTALLS` | CLI | `0`, `false`, `no` or `off`: no install is reported to the Shard Hub. Any off wins over `hub.report_installs` and `brok hub reports`. |
 | `BROK_*` (others) | shards | Set by `brok run` for shard processes; reserved. |

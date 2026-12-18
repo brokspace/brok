@@ -285,12 +285,23 @@ store (keyring or encrypted file), never in `shards.lock` or the activity log, a
 $ brok shard vote acme/demo-shard@1.0.0 up     # or down, or none to take the vote back
 ```
 
-To turn the reports off, set `BROK_HUB_REPORT_INSTALLS=0`, or in `brok.yml`:
+To turn the reports off for yourself, in every workspace:
+
+```console
+$ brok hub reports off      # kept in your user configuration; `on` undoes it, `brok hub reports` shows the setting
+```
+
+For one shell or CI job, set `BROK_HUB_REPORT_INSTALLS=0`. For everyone who uses a workspace, in its `brok.yml`:
 
 ```yaml
 hub:
   report_installs: false
 ```
+
+Any of the three set to off wins: `report_installs: true` in a repository's `brok.yml` cannot turn on what you turned
+off, and `brok hub reports on` cannot turn on what the environment or `brok.yml` turned off (`brok hub reports` says
+which one did, `--json` gives `offBy`: `env`, `user` or `brok.yml`). A one-click install from the editor follows the
+same settings.
 
 What the Hub keeps and shows (counts only, nothing that names a person) is in the Hub's ADR 0025 and its Privacy page.
 

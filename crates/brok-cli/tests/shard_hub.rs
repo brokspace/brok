@@ -964,6 +964,48 @@ fn no_report_when_turned_off_or_to_a_hub_from_brok_yml() {
     assert_eq!(reported(), 0, "reported to a Hub that brok.yml chose");
 }
 
+/// `brok hub reports off` is the person's own switch, for every workspace: it wins over `brok.yml`, and any off
+/// (environment, user, `brok.yml`) wins over an on (brokspace/brok#600).
+#[test]
+fn the_user_setting_turns_reports_off_and_any_off_wins() {
+    let hub = hub("allow", "active");
+    let reported = || hub.requests.lock().unwrap().iter().filter(|r| r.ends_with("/installs")).count();
+    let dir = workspace();
+    let status = |dir: &Path, env: Option<&str>| {
+        let mut command = brok(dir);
+        command.args(["hub", "reports", "--json"]);
+        if let Some(value) = env {
+            command.env("BROK_HUB_REPORT_INSTALLS", value);
+        }
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{:?}", text(&out));
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(status(dir.path(), None), json!({ "schema": 1, "reports": true, "offBy": null }));
+
+    let off = brok(dir.path()).args(["hub", "reports", "off"]).output().unwrap();
+    assert!(off.status.success(), "{:?}", text(&off));
+    let set = brok(dir.path()).args(["config", "set", "hub.report_installs", "true"]).output().unwrap();
+    assert!(set.status.success(), "{:?}", text(&set));
+    assert_eq!(status(dir.path(), None)["offBy"], "user");
+    let out =
+        brok(dir.path()).args(["shard", "install", "acme/demo-shard", "--yes", "--hub", &hub.url]).output().unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    assert_eq!(reported(), 0, "brok.yml cannot turn on what the user turned off");
+    let config = std::fs::read_to_string(dir.path().join(".config").join("config.yml")).unwrap();
+    assert!(config.contains("report_installs: false"), "{config}");
+
+    let on = brok(dir.path()).args(["hub", "reports", "on"]).output().unwrap();
+    assert!(on.status.success(), "{:?}", text(&on));
+    assert_eq!(status(dir.path(), Some("0"))["offBy"], "env");
+    assert_eq!(status(dir.path(), None)["reports"], true);
+    let set = brok(dir.path()).args(["config", "set", "hub.report_installs", "false"]).output().unwrap();
+    assert!(set.status.success(), "{:?}", text(&set));
+    let on = brok(dir.path()).args(["hub", "reports", "on"]).output().unwrap();
+    assert!(on.status.success() && text(&on).1.contains("any off wins"), "{:?}", text(&on));
+    assert_eq!(status(dir.path(), None)["offBy"], "brok.yml");
+}
+
 /// Every file under `dir`, with its text (lossy).
 fn files_with(dir: &Path) -> Vec<(std::path::PathBuf, String)> {
     let mut found = Vec::new();

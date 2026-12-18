@@ -1,4 +1,5 @@
-//! `brok hub login | logout | whoami | status`: who you are on the Shard Hub.
+//! `brok hub login | logout | whoami | status`: who you are on the Shard Hub. `brok hub reports`: whether installs are
+//! reported to it.
 //!
 //! The token is an access token created on the Hub's own Access tokens page (scopes `read` and `publish`, always
 //! with an expiry, revocable). It is read from a hidden prompt, from standard input or from a named environment
@@ -68,6 +69,17 @@ pub enum Command {
         #[command(flatten)]
         hub: HubFlags,
     },
+    /// Turn install reports to the Hub on or off for you, in every workspace (your user configuration), or show
+    /// whether they are on. Off here, in `brok.yml` (`hub.report_installs: false`) or with
+    /// `BROK_HUB_REPORT_INSTALLS=0`: any off wins.
+    Reports {
+        /// `on` or `off`; without it, show the setting.
+        #[arg(value_parser = ["on", "off"])]
+        state: Option<String>,
+        /// Print the result as JSON (schema 1).
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub async fn run(command: Command) -> Result<ExitCode> {
@@ -76,6 +88,52 @@ pub async fn run(command: Command) -> Result<ExitCode> {
         Command::Logout { json, hub } => logout(json, &hub),
         Command::Whoami { json, hub } => whoami(json, &hub).await,
         Command::Status { json, hub } => status(json, &hub).await,
+        Command::Reports { state, json } => reports(state.as_deref(), json),
+    }
+}
+
+/// `brok hub reports [on|off]`: the user's own switch for install reports (brokspace/brok#600).
+fn reports(state: Option<&str>, json: bool) -> Result<ExitCode> {
+    use brok_core::user::{UserConfig, UserHubConfig};
+    if let Some(state) = state {
+        let mut user = UserConfig::load();
+        // `on` removes the key: unset and `true` mean the same, and the file stays as small as it was.
+        let hub = user.hub.get_or_insert_with(UserHubConfig::default);
+        hub.report_installs = (state == "off").then_some(false);
+        if user.hub.as_ref().is_some_and(|hub| *hub == UserHubConfig::default()) {
+            user.hub = None;
+        }
+        user.save()?;
+    }
+    let cwd = std::env::current_dir().ok();
+    let workspace = cwd.and_then(|cwd| super::workspace(&cwd).ok());
+    let off_by = shard_hub::reports_off_by(workspace.as_ref().map(|w| w.config()));
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({ "schema": 1, "reports": off_by.is_none(), "offBy": off_by }))?
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+    match (state, off_by) {
+        (_, None) => ui::success(
+            "install reports are on: after a verified install brok tells the Hub the package, the exact version and \
+             `cli` or `editor`, nothing else (`brok hub reports off` turns them off)",
+        ),
+        (_, Some("user")) => ui::success("install reports are off for you, in every workspace (`brok hub reports on`)"),
+        (Some("on"), Some(by)) => ui::note(&format!(
+            "your own setting is on, but install reports stay off: {} turns them off, and any off wins",
+            describe(by)
+        )),
+        (_, Some(by)) => ui::success(&format!("install reports are off: {}", describe(by))),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn describe(by: &str) -> &'static str {
+    match by {
+        "env" => "BROK_HUB_REPORT_INSTALLS is set to off",
+        _ => "`hub.report_installs: false` in this workspace's brok.yml",
     }
 }
 
