@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The `train-pocket` skill (user-invoked, `/train-pocket <topic>`): curate a Pocket Context from what the workspace knows (decisions, pack, search, timeline), generalised (no hostnames, people, repository paths or secrets) and cut to its token budget, then `brok pocket check`, `build` and `preview`. Installing and publishing stay the user's action. Listed in the engineering README and `ask-brok` ([#620](https://github.com/brokspace/brok/issues/620), [ADR 0045](docs/adr/0045-pocket-context-format-and-scope.md)).
+
 - Search finds Pocket Context items: `brok search`, `brok memory search`, `brok_search` and `brok_memory_search` return the items of the installed pockets that apply, after the memories and never scored above them, marked `pocket <shard>/<pocket>@<version>` and `suggestion` (`--json` adds `scope: "pocket"` and `pocket`). They are read only: `brok memory confirm` and `forget` refuse them and `brok_memory_save` cannot supersede one, with a hint to copy it with `brok memory add`. A new brok-bench scenario `pack-pockets` measures `brok pack` with 0 and 10 installed pockets ([#616](https://github.com/brokspace/brok/issues/616), [ADR 0045](docs/adr/0045-pocket-context-format-and-scope.md)).
 
 - The `bulk-read` skill (model-invoked): answer questions about large files or many files with `brok pack --focus` and cited excerpts instead of reading them whole, with when not to (edits, small files, decisions where a missed line matters) and how to check staleness. Listed in the engineering README, `ask-brok` and `brok-context` ([#626](https://github.com/brokspace/brok/issues/626)).
