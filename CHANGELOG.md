@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-18
+
 ### Added
 
 - `brok-bench` `pack-recall` gains a `pocket-recall` case: a curated pocket whose expected items share no word with their tasks, packed with both engines; `pocket_recall_lexical` and `pocket_recall_graph` in `extra` (0.0 and 0.9 on the synthetic repository) ([#619](https://github.com/brokspace/brok/issues/619)).
