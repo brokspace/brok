@@ -78,6 +78,67 @@ pub struct Slots {
     pub subscribes: Vec<String>,
     /// Topics the shard publishes; each gets a typed payload.
     pub publishes: Vec<String>,
+    /// Permissions asked for by name. Empty: none at all.
+    pub grants: Grants,
+}
+
+/// The permissions a `rust-minimal` shard asks for, each given on purpose. Broad grants (the whole workspace, paths
+/// outside it, every variable) are refused: write them in `shard.json` by hand if a shard really needs them.
+#[derive(Debug, Clone, Default, clap::Args)]
+pub struct Grants {
+    /// Workspace-relative path the shard may read (repeatable).
+    #[arg(long = "read", value_name = "PATH")]
+    pub read: Vec<String>,
+    /// Workspace-relative path the shard may write (repeatable).
+    #[arg(long = "write", value_name = "PATH")]
+    pub write: Vec<String>,
+    /// Let the shard open network connections.
+    #[arg(long)]
+    pub network: bool,
+    /// Executable the shard may spawn, by name, e.g. `git` (repeatable).
+    #[arg(long = "process", value_name = "PROGRAM")]
+    pub process: Vec<String>,
+    /// Environment variable passed to the shard (repeatable; `PREFIX_*` allowed, `*` alone is not).
+    #[arg(long = "env", value_name = "VAR")]
+    pub env: Vec<String>,
+}
+
+impl Grants {
+    /// Whether nothing is granted.
+    pub fn is_empty(&self) -> bool {
+        self.read.is_empty() && self.write.is_empty() && !self.network && self.process.is_empty() && self.env.is_empty()
+    }
+
+    fn validate(&self) -> Result<()> {
+        for (flag, paths) in [("--read", &self.read), ("--write", &self.write)] {
+            for path in paths {
+                let p = Path::new(path);
+                let broad = path.is_empty()
+                    || matches!(path.trim_end_matches('/'), "" | "." | "*" | "**")
+                    || p.is_absolute()
+                    || path.starts_with('/')
+                    || path.starts_with('~')
+                    || p.components().any(|c| matches!(c, std::path::Component::ParentDir));
+                if broad {
+                    bail!("{flag} `{path}`: give a path inside the workspace, not the whole of it or one outside");
+                }
+            }
+        }
+        for program in &self.process {
+            if program.is_empty() || program.contains(['/', '\\', ' ']) {
+                bail!("--process `{program}`: give the program's name, as found on PATH (e.g. `git`)");
+            }
+        }
+        for var in &self.env {
+            let name = var.trim_start_matches('*').trim_end_matches('*');
+            let both_ends = var.starts_with('*') && var.ends_with('*');
+            let ok = !(name.is_empty() || both_ends) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !ok {
+                bail!("--env `{var}`: give a variable name, or one prefix or suffix wildcard (`ACME_*`)");
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Slots {
@@ -98,7 +159,7 @@ impl Slots {
             }
             types.push(ty);
         }
-        Ok(())
+        self.grants.validate()
     }
 }
 
@@ -161,7 +222,7 @@ pub fn rust_minimal(slots: &Slots) -> Result<Vec<File>> {
         "entrypoint": format!("bin/{name}"),
         "runtime": "native",
         // Least privilege: ask for more in shard.json when the shard needs it.
-        "permissions": { "filesystem": { "read": [], "write": [] }, "network": false },
+        "permissions": permissions(&slots.grants),
         "subscribes_to": slots.subscribes,
         "publishes_to": slots.publishes,
         "build": {
@@ -203,6 +264,28 @@ pub fn rust_minimal(slots: &Slots) -> Result<Vec<File>> {
         File { path: "src/payload.rs".into(), content: payload_rs(slots) },
         File { path: "tests/manifest.rs".into(), content: manifest_test(slots) },
     ])
+}
+
+/// The `permissions` of `shard.json`: what `grants` names, sorted and once each. With no grant, exactly the
+/// least-privilege block of template version 1, so its output does not change.
+fn permissions(grants: &Grants) -> serde_json::Value {
+    let sorted = |list: &[String]| -> Vec<String> {
+        let mut list = list.to_vec();
+        list.sort();
+        list.dedup();
+        list
+    };
+    let mut value = serde_json::json!({
+        "filesystem": { "read": sorted(&grants.read), "write": sorted(&grants.write) },
+        "network": grants.network,
+    });
+    if !grants.process.is_empty() {
+        value["process"] = serde_json::json!(sorted(&grants.process));
+    }
+    if !grants.env.is_empty() {
+        value["env"] = serde_json::json!(sorted(&grants.env));
+    }
+    value
 }
 
 /// Writes `files` under `target`, which must not exist yet.
@@ -442,6 +525,42 @@ mod tests {
             description: "Watches the build".into(),
             subscribes: subscribes.iter().map(|s| (*s).to_owned()).collect(),
             publishes: publishes.iter().map(|s| (*s).to_owned()).collect(),
+            grants: Grants::default(),
+        }
+    }
+
+    #[test]
+    fn grants_are_named_and_never_broad() {
+        let mut s = slots(&["file:changed"], &[]);
+        s.grants = Grants {
+            read: vec!["src".into(), "docs/notes.md".into(), "src".into()],
+            write: vec!["reports".into()],
+            network: true,
+            process: vec!["git".into()],
+            env: vec!["ACME_*".into()],
+        };
+        let files = rust_minimal(&s).unwrap();
+        let manifest = &files.iter().find(|f| f.path == "shard.json").unwrap().content;
+        let parsed = brok_sdk::ShardManifest::from_json(manifest).unwrap();
+        assert_eq!(parsed.permissions.filesystem.read, ["docs/notes.md", "src"]);
+        assert_eq!(parsed.permissions.filesystem.write, ["reports"]);
+        assert!(parsed.permissions.network);
+        assert_eq!(parsed.permissions.process, ["git"]);
+        assert_eq!(parsed.permissions.env, ["ACME_*"]);
+        assert_eq!(files, rust_minimal(&s).unwrap(), "deterministic");
+
+        for bad in [
+            Grants { read: vec![".".into()], ..Grants::default() },
+            Grants { read: vec!["/etc".into()], ..Grants::default() },
+            Grants { write: vec!["../x".into()], ..Grants::default() },
+            Grants { write: vec!["~/.ssh".into()], ..Grants::default() },
+            Grants { process: vec!["/bin/sh".into()], ..Grants::default() },
+            Grants { env: vec!["*".into()], ..Grants::default() },
+            Grants { env: vec!["*KEY*".into()], ..Grants::default() },
+        ] {
+            let mut s = slots(&["file:changed"], &[]);
+            s.grants = bad.clone();
+            assert!(rust_minimal(&s).is_err(), "{bad:?}");
         }
     }
 

@@ -56,8 +56,10 @@ golden-tested to stay byte-identical).
 
 `rust-minimal` is rendered offline by brok itself, the same bytes on every run, from named slots only:
 `--description` (required), `--subscribe <pattern>` (repeatable, default `file:changed`) and `--publish <topic>`
-(repeatable). It asks for no permissions (no filesystem, network or process access); add what the shard needs to
-`shard.json`. `--dry-run` prints the files instead of writing them (`--json`: `{name, template, files: [{path,
+(repeatable). It asks for no permissions (no filesystem, network or process access) unless you name them:
+`--read <path>` and `--write <path>` (workspace-relative, repeatable), `--network`, `--process <program>` and
+`--env <VAR>` (repeatable; one `PREFIX_*` or `*_SUFFIX` wildcard allowed). Broad grants are refused: `.`, `*`, absolute
+paths, `..`, `~`, program paths and `*` alone; write those in `shard.json` by hand if a shard really needs them. `--dry-run` prints the files instead of writing them (`--json`: `{name, template, files: [{path,
 content}]}`). No LLM is involved; if you let a coding agent fill in `handle`, the rest stays as generated.
 
 To trigger your shard by hand, publish the event it listens to:

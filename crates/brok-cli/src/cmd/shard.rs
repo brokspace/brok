@@ -41,6 +41,9 @@ pub enum Command {
         /// Topic the shard publishes, with a typed payload (repeatable; embedded Rust templates).
         #[arg(long = "publish", value_name = "TOPIC")]
         publishes: Vec<String>,
+        /// Least-privilege grants for `rust-minimal`, each named on purpose (none by default).
+        #[command(flatten)]
+        grants: shard_template::Grants,
         /// Print the files an embedded template would write, and write nothing.
         #[arg(long)]
         dry_run: bool,
@@ -398,6 +401,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         template,
         subscribes,
         publishes,
+        grants,
         dry_run,
         dir,
         description,
@@ -405,7 +409,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
     } = command
     {
         let target = dir.unwrap_or_else(|| cwd.join(&name));
-        let options = NewOptions { skills_only, contexts_only, template, subscribes, publishes, dry_run };
+        let options = NewOptions { skills_only, contexts_only, template, subscribes, publishes, grants, dry_run };
         return new_shard(&name, &target, options, description, json).await;
     }
     if let Command::Templates { json } = command {
@@ -843,6 +847,7 @@ struct NewOptions {
     template: Option<String>,
     subscribes: Vec<String>,
     publishes: Vec<String>,
+    grants: shard_template::Grants,
     dry_run: bool,
 }
 
@@ -866,6 +871,9 @@ async fn new_shard(name: &str, target: &Path, options: NewOptions, given: Option
         (None, false, false) => &shard_template::TEMPLATES[0],
     };
     let minimal = template.id == "rust-minimal";
+    if !minimal && !options.grants.is_empty() {
+        bail!("--read, --write, --network, --process and --env fill the `rust-minimal` template");
+    }
     if !minimal && (!options.subscribes.is_empty() || !options.publishes.is_empty()) {
         bail!(
             "--subscribe and --publish fill the `rust-minimal` template; `{}` declares its topics itself",
@@ -957,7 +965,13 @@ fn new_minimal_shard(name: &str, target: &Path, options: NewOptions, given: Opti
     } else {
         options.subscribes
     };
-    let slots = shard_template::Slots { name: name.to_owned(), description, subscribes, publishes: options.publishes };
+    let slots = shard_template::Slots {
+        name: name.to_owned(),
+        description,
+        subscribes,
+        publishes: options.publishes,
+        grants: options.grants,
+    };
     let files = shard_template::rust_minimal(&slots)?;
     if options.dry_run {
         if json {
