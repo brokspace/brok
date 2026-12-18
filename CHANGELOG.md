@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `brok skill import` and `brok shard new` report a skill description longer than 400 characters (the brok-shard-check limit) as a failed `description` check, with the limit in the message. It is a report, not a block ([#90](https://github.com/brokspace/brok/issues/90)).
+
 ### Documentation
 
 - Architecture pages in `docs/architecture/` with Mermaid diagrams: the ecosystem map, brok internals, the main flows (init and index, search and packs, `brok ask`, shard install, sync, publish) and the Pocket Context and context engine design ([#663](https://github.com/brokspace/brok/issues/663)).
