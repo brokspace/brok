@@ -735,8 +735,10 @@ const ITEM_FILES: usize = 40;
 const ITEM_HOP: f32 = 0.5;
 /// Graph score of an item whose `relates_to.symbols` names a definition the task reached.
 const ITEM_SYMBOL: f32 = 1.0;
-/// Least graph score that lets an item in without a word of the task.
-const ITEM_MIN: f32 = 0.15;
+/// Least graph score that lets an item in without a word of the task. Tuned on `pocket-recall` (brokspace/brok#619):
+/// the highest value that keeps the expected items (0.9 synthetic, 0.55 on the brok repository) and cuts the items of
+/// other tasks per pack (4.5 to 4.25 synthetic, 3.1 to 2.2 on brok); 0.55 and above lose expected items.
+const ITEM_MIN: f32 = 0.45;
 
 /// One pocket item as the graph ranks it (brokspace/brok#619).
 #[derive(Debug, Clone, PartialEq)]
@@ -867,6 +869,30 @@ mod tests {
                 ("linked", Some("relates to item by-symbol")),
             ]
         );
+    }
+
+    #[test]
+    fn items_of_weak_files_stay_out_without_words() {
+        let mut pocket: brok_pocket::Pocket = serde_json::from_value(serde_json::json!({
+            "applies_to": {"files": [], "languages": [], "paths": []}, "budget_tokens": 100, "compiler": "x",
+            "description": "", "items": [], "links": [], "name": "p",
+            "schema": 1, "source_digest": "", "stats": {"items": 0, "source_bytes": 0, "tokens": 0}, "summary": "", "topics": []
+        }))
+        .unwrap();
+        pocket.items = vec![
+            item("top", &["src/a.rs"], &[]),
+            item("half", &["src/b.rs"], &[]),
+            item("weak", &["src/c.rs"], &[]),
+            item("weak-but-named", &["src/c.rs"], &[]),
+        ];
+        let ranked = |path: &str, score| Ranked { path: path.into(), score, why: Vec::new() };
+        // `src/c.rs` scores 0.3 of the top file: it got its item in under the old 0.15 floor, not under 0.45.
+        let files = [ranked("src/a.rs", 1.0), ranked("src/b.rs", 0.5), ranked("src/c.rs", 0.3)];
+        let lexical = BTreeMap::from([("weak-but-named".to_owned(), 1.0)]);
+        let got = rank_items(&pocket, &files, &BTreeSet::new(), &lexical);
+        let ids: Vec<&str> = got.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["top", "weak-but-named", "half"]);
+        assert_eq!(got[1].why, None, "a walk under the floor gives no reason");
     }
 
     fn store(imports: &[(&str, &[&str])], commits: &[&[&str]]) -> Store {

@@ -71,6 +71,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         );
     }
     println!("  sync:        {:?}", config.sync.backend);
+    if let Some(vault) = brok_core::memory::vault_pending(workspace.paths(), workspace.config()) {
+        println!("  vault:       {}", style(ui::printable(&vault.message())).yellow());
+    }
     let (lost, tokens) = super::usage::context_dropped(&brok_core::metrics::load(workspace.paths(), 7));
     if lost > 0 {
         println!(
@@ -311,6 +314,9 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
     }
     // Present only when it happened, so the output of every other workspace is unchanged.
     let (lost, tokens) = super::usage::context_dropped(&brok_core::metrics::load(workspace.paths(), 7));
+    if let Some(vault) = brok_core::memory::vault_pending(workspace.paths(), workspace.config()) {
+        status["vault_pending"] = vault.json();
+    }
     if lost > 0 {
         status["context_dropped"] = json!({ "days": 7, "answers": lost, "tokens": tokens });
     }
