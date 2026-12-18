@@ -353,13 +353,24 @@ fn from_registry(found: &RegistryEntry, token_env: Option<&str>) -> Result<(Inte
     Ok((entry, locked))
 }
 
+/// The publisher and, when the Hub sends it, the source repository. Older Hubs leave `repository` out of the
+/// registry, so the `source:` part is dropped instead of printed empty.
+fn origin_line(found: &RegistryEntry) -> String {
+    let p = ui::printable;
+    let publisher = found.publisher.as_ref().map_or("not stated".to_owned(), |x| p(&x.name));
+    let mut line = format!("publisher: {publisher} (declared, not verified)");
+    if !found.repository.trim().is_empty() {
+        line.push_str(&format!("   source: {}", p(&found.repository)));
+    }
+    line
+}
+
 /// What the user approves, the way `brok trust` lists what a repository asks for.
 fn show(name: &str, entry: &IntegrationEntry, found: Option<&RegistryEntry>, before: Option<&Locked>) {
     let p = ui::printable;
     println!("{}", style("This integration asks for:").bold());
     match found {
         Some(found) => {
-            let publisher = found.publisher.as_ref().map_or("not stated".to_owned(), |x| p(&x.name));
             println!(
                 "\n  {} {} from the vetted registry ({})",
                 style(p(name)).cyan().bold(),
@@ -367,7 +378,7 @@ fn show(name: &str, entry: &IntegrationEntry, found: Option<&RegistryEntry>, bef
                 p(&found.display_name)
             );
             println!("    {}", p(&found.description));
-            println!("    publisher: {publisher} (declared, not verified)   source: {}", p(&found.repository));
+            println!("    {}", origin_line(found));
         }
         None => println!("\n  {} added by hand: not reviewed by anyone", style(p(name)).cyan().bold()),
     }
@@ -629,6 +640,14 @@ mod tests {
         assert_eq!(entry.token.as_deref(), Some("env:EXAMPLE_TOKEN"));
         assert_eq!(locked.tools, ["search"]);
         assert!(locked.capabilities.unwrap().starts_with("sha256:"));
+    }
+
+    #[test]
+    fn the_source_is_left_out_when_the_hub_does_not_send_it() {
+        let mut found = parse_registry(&document()).unwrap().remove(0);
+        assert!(origin_line(&found).ends_with("source: https://github.com/example/example"), "{}", origin_line(&found));
+        found.repository = String::new();
+        assert!(!origin_line(&found).contains("source:"), "{}", origin_line(&found));
     }
 
     #[test]
