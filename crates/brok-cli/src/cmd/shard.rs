@@ -27,8 +27,11 @@ pub enum Command {
         /// Shard name (lowercase, digits and dashes).
         name: String,
         /// A skill shard: only `shard.json` and `skills/`, no code to build.
-        #[arg(long, conflicts_with = "template")]
+        #[arg(long, conflicts_with_all = ["template", "contexts_only"])]
         skills_only: bool,
+        /// A contexts shard: only `shard.json` and one Pocket Context in `contexts/`, nothing to build (ADR 0045).
+        #[arg(long, conflicts_with = "template")]
+        contexts_only: bool,
         /// Template to start from (see `brok shard templates`). Default: `rust`, cloned from brok-shard-template.
         #[arg(long)]
         template: Option<String>,
@@ -365,11 +368,21 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
     if let Command::Install { source, expect_digest: Some(_), .. } = &command {
         shard_hub::check_pin_source(source)?;
     }
-    if let Command::New { name, skills_only, template, subscribes, publishes, dry_run, dir, description, json } =
-        command
+    if let Command::New {
+        name,
+        skills_only,
+        contexts_only,
+        template,
+        subscribes,
+        publishes,
+        dry_run,
+        dir,
+        description,
+        json,
+    } = command
     {
         let target = dir.unwrap_or_else(|| cwd.join(&name));
-        let options = NewOptions { skills_only, template, subscribes, publishes, dry_run };
+        let options = NewOptions { skills_only, contexts_only, template, subscribes, publishes, dry_run };
         return new_shard(&name, &target, options, description, json).await;
     }
     if let Command::Templates { json } = command {
@@ -475,8 +488,14 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             }
             for shard in shards {
                 let source = shard.lock.as_ref().map(|l| l.source.to_string()).unwrap_or_default();
+                let pockets = shard.lock.as_ref().map_or(0, |l| l.contexts.len());
+                let kind = match (shard.manifest.has_process(), shard.manifest.skills.is_empty(), pockets) {
+                    (_, _, 0) => String::new(),
+                    (false, true, n) => format!("contexts only, {n} pocket(s)  "),
+                    (_, _, n) => format!("{n} pocket(s)  "),
+                };
                 println!(
-                    "{:<24} {:<10} {}",
+                    "{:<24} {:<10} {kind}{}",
                     style(&shard.manifest.name).cyan(),
                     shard.manifest.version,
                     style(ui::printable(&source)).dim()
@@ -506,6 +525,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                     println!("file:    {}", ui::printable(&path.display().to_string()));
                     println!("runtime: {}", ui::printable(&shard.runtime.join(" ")));
                 }
+                None if shard.manifest.skills.is_empty() => println!("binary:  none (contexts-only shard)"),
                 None => println!("binary:  none (skill-only shard)"),
             }
             if shard.executable().is_some() {
@@ -530,6 +550,9 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             }
             for dir in shard.skill_dirs() {
                 println!("skills:  {}", ui::printable(&dir.display().to_string()));
+            }
+            for line in pocket_lines(&shard) {
+                println!("{}", ui::printable(&line));
             }
         }
         Command::New { .. } | Command::Templates { .. } => unreachable!("handled above"),
@@ -565,6 +588,7 @@ pub(super) fn finish_install(
         InstallMethod::Build => "built from source",
         InstallMethod::Prebuilt => "prebuilt",
         InstallMethod::SkillsOnly => "skills",
+        InstallMethod::ContextsOnly => "pocket contexts",
     };
     match &outcome.replaced {
         Some(old) if *old == manifest.version => ui::success(&format!("Reinstalled {} {old} ({how})", manifest.name)),
@@ -577,7 +601,52 @@ pub(super) fn finish_install(
     if !manifest.skills.is_empty() {
         ui::hint("Its skills are available now: `brok skill list`; refresh your agents with `brok skill export`.");
     }
+    if let Some(lock) = outcome.shard.lock.as_ref().filter(|lock| !lock.contexts.is_empty()) {
+        let names: Vec<_> = lock.contexts.iter().map(|p| p.name.as_str()).collect();
+        ui::hint(&format!(
+            "Pocket contexts installed in this workspace only: {}. See them with `brok shard info {}`.",
+            ui::printable(&names.join(", ")),
+            manifest.name
+        ));
+    }
     Ok(())
+}
+
+/// What `brok shard info` shows of each installed pocket: topics, `applies_to` and token budget. A pocket whose
+/// `pocket.json` cannot be read is named with the reason.
+fn pocket_lines(shard: &brok_shard::InstalledShard) -> Vec<String> {
+    let Some(lock) = &shard.lock else { return Vec::new() };
+    let mut lines = Vec::new();
+    for record in &lock.contexts {
+        let file = shard.dir.join(&record.path).join(brok_pocket::MODEL_FILE);
+        let model =
+            std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice::<brok_pocket::Pocket>(&bytes).ok());
+        let Some(m) = model else {
+            lines.push(format!(
+                "pocket:  {} ({}): pocket.json cannot be read, run `brok shard verify`",
+                record.name, record.path
+            ));
+            continue;
+        };
+        lines.push(format!(
+            "pocket:  {} ({} items, ~{} tokens, budget {}): {}",
+            m.name, m.stats.items, m.stats.tokens, m.budget_tokens, m.description
+        ));
+        if !m.topics.is_empty() {
+            lines.push(format!("         topics: {}", m.topics.join(", ")));
+        }
+        let a = &m.applies_to;
+        let applies: Vec<String> = [("languages", &a.languages), ("files", &a.files), ("paths", &a.paths)]
+            .into_iter()
+            .filter(|(_, list)| !list.is_empty())
+            .map(|(key, list)| format!("{key} {}", list.join(", ")))
+            .collect();
+        lines.push(format!(
+            "         applies to: {}",
+            if applies.is_empty() { "every workspace".to_owned() } else { applies.join("; ") }
+        ));
+    }
+    lines
 }
 
 /// What an install leaves behind besides the shard: the approval of the user's trust file and the activity log. It
@@ -664,6 +733,7 @@ fn check_new_target(name: &str, target: &Path) -> Result<()> {
 /// The `brok shard new` flags that pick and fill a template.
 struct NewOptions {
     skills_only: bool,
+    contexts_only: bool,
     template: Option<String>,
     subscribes: Vec<String>,
     publishes: Vec<String>,
@@ -683,10 +753,11 @@ fn list_templates(json: bool) -> Result<()> {
 
 /// Creates a shard, then checks what was created (brokspace/brok#417).
 async fn new_shard(name: &str, target: &Path, options: NewOptions, given: Option<String>, json: bool) -> Result<()> {
-    let template = match (&options.template, options.skills_only) {
-        (Some(id), _) => shard_template::find(id)?,
-        (None, true) => shard_template::find("skills")?,
-        (None, false) => &shard_template::TEMPLATES[0],
+    let template = match (&options.template, options.skills_only, options.contexts_only) {
+        (Some(id), _, _) => shard_template::find(id)?,
+        (None, true, _) => shard_template::find("skills")?,
+        (None, _, true) => shard_template::find("contexts")?,
+        (None, false, false) => &shard_template::TEMPLATES[0],
     };
     let minimal = template.id == "rust-minimal";
     if !minimal && (!options.subscribes.is_empty() || !options.publishes.is_empty()) {
@@ -707,6 +778,7 @@ async fn new_shard(name: &str, target: &Path, options: NewOptions, given: Option
         return new_minimal_shard(name, target, options, given, json);
     }
     let skills_only = template.id == "skills";
+    let contexts_only = template.id == "contexts";
     let description = match given {
         Some(text) => {
             if let Some(why) = check::description_problem(&text, name, None) {
@@ -727,6 +799,9 @@ async fn new_shard(name: &str, target: &Path, options: NewOptions, given: Option
     let template = if skills_only {
         new_skill_shard(name, target, description)?;
         None
+    } else if contexts_only {
+        shard_template::contexts(name, target, description)?;
+        None
     } else {
         new_process_shard(name, target, description, json).await?
     };
@@ -735,7 +810,13 @@ async fn new_shard(name: &str, target: &Path, options: NewOptions, given: Option
         let result = json!({ "name": name, "dir": target, "validation": report });
         println!("{}", serde_json::to_string_pretty(&result)?);
     } else {
-        let kind = if skills_only { "skill shard" } else { "shard" };
+        let kind = if skills_only {
+            "skill shard"
+        } else if contexts_only {
+            "contexts shard"
+        } else {
+            "shard"
+        };
         ui::success(&format!("Created {kind} {}", target.display()));
         ui::validation("the new shard", &report);
     }
@@ -744,7 +825,10 @@ async fn new_shard(name: &str, target: &Path, options: NewOptions, given: Option
         bail!("{} was created but did not pass its checks. {}", target.display(), ui::printable(&next.join(". ")));
     }
     if !json {
-        if skills_only {
+        if contexts_only {
+            ui::hint("Edit contexts/example/POCKET.md and its items, then: brok pocket build");
+            ui::hint(&format!("brok pocket check {0}   &&   brok shard install {0}", target.display()));
+        } else if skills_only {
             ui::hint(&format!("Edit skills/example/SKILL.md, then: brok shard install {}", target.display()));
         } else {
             ui::hint("Implement your handler in src/main.rs, declare topics and permissions in shard.json, then:");

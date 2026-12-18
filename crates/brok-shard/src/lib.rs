@@ -3,6 +3,7 @@
 //! - [`hub`], [`hub_install`], [`archive`], [`treehash`]: installing from the Shard Hub, checked end to end;
 //! - [`attest`], [`attestation`], [`hub_policy`]: offline verification of Sigstore attestations and the Hub's install
 //!   policy reproduced locally (ADR 0034);
+//! - [`contexts`]: shards that ship Pocket Contexts, checked and rebuilt on install (ADR 0045);
 //! - [`confine`]: what confines the steps of `brok verify`;
 //! - [`registry`]: what is installed in `.brokspace/shards/`, and from where;
 //! - [`install`]: git/local installation with capability consent and
@@ -21,6 +22,7 @@ pub mod attest;
 pub mod attestation;
 pub mod confine;
 pub mod consent;
+pub mod contexts;
 pub mod hub;
 pub mod hub_install;
 pub mod hub_policy;

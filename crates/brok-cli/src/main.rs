@@ -317,7 +317,10 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Ok(())
         }
         Command::Pocket(command) => cmd::pocket::run(&cwd, command),
-        Command::Shard(command) => cmd::shard::run(&cwd, command).await,
+        Command::Shard(command) => {
+            // Boxed: its future is large, and inline it would grow the stack of every command (Windows has 1 MiB).
+            Box::pin(cmd::shard::run(&cwd, command)).await
+        }
         // Its exit code says whether you are signed in and the Hub answers.
         Command::Hub(command) => return cmd::hub::run(command).await,
         Command::Model(command) => cmd::model::run(&cwd, command).await,

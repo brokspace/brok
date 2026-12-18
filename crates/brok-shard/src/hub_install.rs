@@ -740,8 +740,9 @@ pub struct Finding {
     pub message: String,
 }
 
-/// Checks the installed files against `shards.lock`, offline: the executable, the tree hash of the folder and the
-/// permissions that were approved. Shards that did not come from the Hub have only the executable to check.
+/// Checks the installed files against `shards.lock`, offline: the executable, the pocket contexts, the tree hash of the
+/// folder and the permissions that were approved. Shards that did not come from the Hub have only the executable and
+/// the pockets to check.
 pub fn verify_installed(shard: &InstalledShard) -> Vec<Finding> {
     let mut findings = Vec::new();
     let mut add = |problem: bool, message: String| findings.push(Finding { problem, message });
@@ -759,6 +760,11 @@ pub fn verify_installed(shard: &InstalledShard) -> Vec<Finding> {
                 add(true, format!("{} does not match the SHA-256 in shards.lock: it was changed", executable.display()))
             }
             Err(e) => add(true, format!("cannot read {}: {e}", executable.display())),
+        }
+    }
+    if !shard.manifest.contexts.is_empty() || !lock.contexts.is_empty() {
+        for (problem, message) in crate::contexts::verify(&shard.dir, &shard.manifest.contexts, &lock.contexts) {
+            add(problem, message);
         }
     }
     let Some(hub) = &lock.hub else {

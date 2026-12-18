@@ -52,6 +52,7 @@ golden-tested to stay byte-identical).
 | `rust` (default) | the brok-shard-template project, without its language variants (needs git and the network) |
 | `skills` | `shard.json`, `README.md` and `skills/example/` |
 | `rust-minimal` | the smallest Rust shard on `brok-sdk`: one `handle` function, a typed payload per published topic, a unit test and a test that `shard.json` matches `Cargo.toml` |
+| `contexts` | `shard.json` with `contexts`, `README.md` and the pocket `contexts/example/` with its `pocket.json` (same as `--contexts-only`, see [Context shards](#context-shards)) |
 
 `rust-minimal` is rendered offline by brok itself, the same bytes on every run, from named slots only:
 `--description` (required), `--subscribe <pattern>` (repeatable, default `file:changed`) and `--publish <topic>`
@@ -512,7 +513,7 @@ Decision record: [ADR 0040](adr/0040-hub-access-tokens-in-the-keyring.md).
 the published `shard.schema.json` (your editor flags it) until `brok-sdk` carries the field. Leave it out of a shard
 that should install on those versions, or require a newer one in `brok`.
 
-¹ A shard needs an `entrypoint`, `skills`, or both. Skill-only shards run no
+¹ A shard needs an `entrypoint`, `skills`, `contexts`, or a combination. Skill-only and contexts-only shards run no
 process, so they cannot declare topics, `build` or `releases`.
 
 Unknown fields are rejected, and all violations are reported at once.
@@ -521,6 +522,34 @@ A shard holds its files itself: `brok shard install` follows no links. `shard.js
 (and the folders leading to it), anything inside one and a prebuilt `entrypoint` that is a symbolic link (or a
 Windows junction) stops the install before you are asked to approve it, and so does a `build.artifact` the
 repository ships as a link.
+
+## Context shards
+
+A context shard ships [Pocket Contexts](pocket-context.md) (ADR 0045): small, curated notes, decisions and facts that
+enrich only the workspace they are installed in. `contexts` in `shard.json` lists folders (relative to the shard, at
+most 10) whose subfolders each hold one pocket. A contexts-only shard runs no process and asks for no capability.
+
+```sh
+brok shard new acme-backend --contexts-only --description "Conventions of the Acme backend"
+brok pocket check acme-backend && brok pocket build acme-backend
+brok shard install ./acme-backend
+```
+
+Installing a context shard (from a folder, git or the Hub) checks every pocket with `brok-pocket` before you are asked
+and before anything is written:
+
+- a pocket over a limit, or with a format error, is refused; the message names the file and the limit;
+- a shipped `pocket.json` must be exactly the model rebuilt from its sources, or the install is refused naming the
+  pocket. A shard that ships no `pocket.json` gets one built on install;
+- a contexts folder that is, or holds, a link is refused, as for skills.
+
+The consent shows `pocket contexts:`, `runs a process:  no (contexts only)` and one `pocket:` line per pocket (items,
+estimated tokens, budget, topics). `shards.lock` records each pocket's name, path, source digest and compiler under
+`contexts` of the shard's entry: an additive field, so the lock version stays 1 unless a Hub entry needs 2.
+`brok shard list` shows `contexts only` and the pocket count, `brok shard info` the topics, `applies_to` and token
+budget of each pocket, and `brok shard verify` checks the pockets again against their sources and `shards.lock`.
+
+Reading pockets into Context Packs comes in a later release.
 
 ## Scripts and runtimes
 
