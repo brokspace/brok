@@ -136,6 +136,28 @@ pub struct PartitionStatus {
     pub semantic: bool,
     /// The approximate vector graphs of the built-in store (`None` for other stores).
     pub ann: Option<ann::Status>,
+    /// Embedding model and dimensions the stored vectors were made with.
+    pub embedding: Option<EmbeddingInfo>,
+}
+
+/// What `brok status` and `brok doctor` say when the stored vectors were
+/// made with another model or width than `brok.yml` asks for: the next
+/// `brok index` discards and embeds those partitions again (ADR 0048).
+/// `None` when they agree, when embeddings are off, or for text-only
+/// partitions.
+pub fn embedding_mismatch(config: &brok_core::config::EmbeddingsConfig, parts: &[PartitionStatus]) -> Option<String> {
+    if !config.enabled {
+        return None;
+    }
+    // The id the embedder records: the canonical one for known models.
+    let wanted = config.profile().map_or(config.model.as_str(), |m| m.id());
+    let stored =
+        parts.iter().filter_map(|p| p.embedding.as_ref()).find(|e| e.model != wanted || e.dims != config.dimensions)?;
+    Some(format!(
+        "the index was built with {} ({} dims) but brok.yml asks for {} ({} dims); the next `brok index` embeds \
+         every file again (run `brok index --rebuild` now, or set embeddings.model back to {})",
+        stored.model, stored.dims, wanted, config.dimensions, stored.model
+    ))
 }
 
 /// Embeds some waiting files. It borrows nothing from the index, so searches
@@ -679,6 +701,7 @@ impl Index {
                 waiting: if part.store.dims().is_some() { waiting } else { 0 },
                 semantic: part.searches_by_meaning(),
                 ann: part.ann_status(),
+                embedding: part.embedding().cloned(),
             });
         }
         Ok(out)
@@ -1078,6 +1101,38 @@ fn normalize(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_other_than_the_index_one_is_reported() {
+        use brok_core::config::{EmbeddingModel, EmbeddingsConfig};
+        let part = |model: &str, dims| PartitionStatus {
+            id: "root".into(),
+            path: String::new(),
+            tier: Tier::Cold,
+            backend: "arrow",
+            files: 1,
+            chunks: 1,
+            embedded: 1,
+            waiting: 0,
+            semantic: true,
+            ann: None,
+            embedding: Some(EmbeddingInfo { model: model.into(), dims }),
+        };
+        let nomic = EmbeddingsConfig::default();
+        let qwen =
+            EmbeddingsConfig { model: EmbeddingModel::Qwen3Embedding0_6B.id().into(), ..EmbeddingsConfig::default() };
+        assert_eq!(embedding_mismatch(&nomic, &[part("nomic-embed-text-v1.5", 768)]), None);
+        assert_eq!(embedding_mismatch(&qwen, &[part("qwen3-embedding-0.6b", 768)]), None);
+        let upper = EmbeddingsConfig { model: "Qwen3-Embedding-0.6B".into(), ..qwen.clone() };
+        assert_eq!(embedding_mismatch(&upper, &[part("qwen3-embedding-0.6b", 768)]), None, "ids are canonical");
+        let warning = embedding_mismatch(&qwen, &[part("nomic-embed-text-v1.5", 768)]).unwrap();
+        assert!(warning.contains("brok index --rebuild") && warning.contains("nomic-embed-text-v1.5"), "{warning}");
+        assert!(embedding_mismatch(&nomic, &[part("nomic-embed-text-v1.5", 256)]).is_some(), "width counts too");
+        let off = EmbeddingsConfig { enabled: false, ..qwen };
+        assert_eq!(embedding_mismatch(&off, &[part("nomic-embed-text-v1.5", 768)]), None);
+        let text_only = PartitionStatus { embedding: None, ..part("x", 1) };
+        assert_eq!(embedding_mismatch(&nomic, &[text_only]), None);
+    }
 
     #[test]
     fn the_pace_follows_the_machine_within_limits() {

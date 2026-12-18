@@ -359,6 +359,9 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
                     Some("brok index --rebuild   converts it to the built-in store and embeds again"),
                 );
             }
+            if let Some(warning) = brok_index::embedding_mismatch(&config.embeddings, &parts) {
+                report.line(Status::Warn, "embedding model", &warning, Some("brok index --rebuild"));
+            }
             if waiting > 0 {
                 report.line(
                     Status::Warn,

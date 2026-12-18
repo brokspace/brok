@@ -91,6 +91,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     if partitions.is_empty() {
         println!("  not indexed yet (run `brok index`)");
     }
+    if let Some(warning) = brok_index::embedding_mismatch(&config.embeddings, &partitions) {
+        println!("  {}", style(ui::printable(&warning)).yellow());
+    }
     if partitions.iter().any(|p| p.backend == "arrow" && p.chunks > brok_index::EXACT_SEARCH_CHUNKS && !ann_active(p)) {
         println!("  {}", LARGE_HINT);
     }
@@ -457,6 +460,7 @@ mod tests {
             waiting: 0,
             semantic: true,
             ann,
+            embedding: None,
         };
         let status = |enabled, chunks, graphs| Status {
             enabled,
@@ -492,6 +496,7 @@ mod tests {
             waiting,
             semantic,
             ann: None,
+            embedding: None,
         };
         assert_eq!(search_mode(&part(10, 0, true)), "hybrid");
         assert_eq!(search_mode(&part(0, 0, false)), "bm25");
