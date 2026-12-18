@@ -46,8 +46,8 @@ impl Pending {
     /// Reads it. Without a configuration directory nothing can be agreed to.
     pub fn of(workspace: &Workspace) -> Result<Self> {
         let trust = Trust::user();
-        let shards = Registry::new(workspace.paths())
-            .list()?
+        // Global tools too: each workspace approves them for itself, like an install.
+        let shards = Registry::visible(workspace.paths(), workspace.config())?
             .into_iter()
             .filter(|shard| workspace.config().shard_enabled(&shard.manifest.name))
             .filter(|shard| {
@@ -424,6 +424,7 @@ mod cli_tests {
             lock: None,
             secrets: Vec::new(),
             runtime: Vec::new(),
+            global: false,
         }
     }
 

@@ -92,7 +92,7 @@ impl Catalog {
     pub fn load(workspace: &Workspace) -> Self {
         let mut catalog = Self::default();
         catalog.add_dir(&workspace_skills_dir(workspace), &SkillSource::Workspace, Some(workspace.root()));
-        match brok_shard::Registry::new(workspace.paths()).list() {
+        match brok_shard::Registry::visible(workspace.paths(), workspace.config()) {
             Ok(shards) => {
                 for shard in shards {
                     let source = SkillSource::Shard(shard.manifest.name.clone());

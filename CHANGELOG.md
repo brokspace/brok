@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `brok shard install --global` (and `update`, `verify`, `remove --global`): one install of skills, agent profiles and tools in `~/.brokspace/shards/` with its own `shards.lock`, seen by every workspace except isolated ones and those with `workspace.global_shards: false`. A workspace shard of the same name wins; `brok shard list` shows the scope (`scope` in `--json`). A global tool starts only in workspaces that approved it (`brok trust`). Shards with Pocket Contexts are refused globally before anything is copied ([#621](https://github.com/brokspace/brok/issues/621)).
+
 - `brok shard new --template rust-minimal` takes least-privilege grants by name: `--read`, `--write`, `--network`, `--process`, `--env`. Broad grants (the whole workspace, paths outside it, program paths, every variable) are refused before anything is written; with no grant the output is byte-identical to before ([#625](https://github.com/brokspace/brok/issues/625)).
 
 - `brok shard install` and `brok shard update` report a verified Hub install to that Hub (package, exact version and client kind, nothing else), best effort and never failing the install, so the Hub can count it (Hub ADR 0025). Not for a Hub named by `hub.url` in `brok.yml`; off with `hub.report_installs: false` or `BROK_HUB_REPORT_INSTALLS=0`. The receipt the Hub returns stays in the local secret store, and `brok shard vote ns/name@X.Y.Z up|down|none` uses it. A one-click install (`--consent-stdio`) reports as `editor` and its `installed` event gains `canVote` ([#600](https://github.com/brokspace/brok/issues/600)).

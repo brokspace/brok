@@ -76,6 +76,12 @@ pub enum Command {
         /// Reinstall even if the same version is installed, or replace a shard that came from somewhere else.
         #[arg(long)]
         force: bool,
+        /// Install into the user's global registry (`~/.brokspace/shards/`): every workspace sees it, except
+        /// isolated ones and those with `workspace.global_shards: false`. Skills, agent profiles and tools only;
+        /// a shard with Pocket Contexts is refused. A global tool starts only in workspaces that approved it
+        /// (`brok trust`).
+        #[arg(long)]
+        global: bool,
         #[command(flatten)]
         hub: shard_hub::HubFlags,
         /// Hub only: install although the Hub's policy says `warn` (the package is not verified).
@@ -100,7 +106,8 @@ pub enum Command {
         #[arg(
             long,
             conflicts_with_all = [
-                "yes", "force", "allow_unverified", "allow_build", "accept_permission_changes", "allow_quarantined"
+                "yes", "force", "allow_unverified", "allow_build", "accept_permission_changes", "allow_quarantined",
+                "global"
             ]
         )]
         consent_stdio: bool,
@@ -138,6 +145,9 @@ pub enum Command {
         /// Only say which updates exist.
         #[arg(long)]
         check: bool,
+        /// The user's global registry (`~/.brokspace/shards/`) instead of this workspace's.
+        #[arg(long)]
+        global: bool,
         /// Approve the requested capabilities without asking.
         #[arg(short, long)]
         yes: bool,
@@ -171,6 +181,9 @@ pub enum Command {
         /// Ask the Hub for the current verdict of shards installed from it.
         #[arg(long)]
         online: bool,
+        /// The user's global registry (`~/.brokspace/shards/`) instead of this workspace's.
+        #[arg(long)]
+        global: bool,
         /// Print the findings as JSON.
         #[arg(long)]
         json: bool,
@@ -278,6 +291,9 @@ pub enum Command {
     Remove {
         /// Shard name.
         name: String,
+        /// The user's global registry (`~/.brokspace/shards/`) instead of this workspace's.
+        #[arg(long)]
+        global: bool,
     },
 }
 
@@ -434,7 +450,14 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         _ => {}
     }
     let workspace = super::workspace(cwd)?;
-    let registry = Registry::new(workspace.paths());
+    let global = matches!(
+        &command,
+        Command::Install { global: true, .. }
+            | Command::Update { global: true, .. }
+            | Command::Verify { global: true, .. }
+            | Command::Remove { global: true, .. }
+    );
+    let registry = if global { Registry::global()? } else { Registry::new(workspace.paths()) };
     let activity = ActivityLog::new(workspace.paths(), workspace.config());
     match command {
         Command::Install {
@@ -442,6 +465,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             tag,
             yes,
             force,
+            global: _,
             hub,
             allow_unverified,
             allow_quarantined,
@@ -483,6 +507,10 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             } else {
                 bail!("not a terminal: pass --yes to approve the shard's capabilities");
             };
+            // A local folder is checked before anything is copied; other sources once their manifest is read.
+            if registry.is_global() && Path::new(&source).is_dir() {
+                registry.check_scope(&brok_shard::manifest::load(Path::new(&source))?.manifest)?;
+            }
             let source = InstallSource::parse(&source, tag);
             let approval = if yes { "--yes" } else { "asked" };
             let outcome =
@@ -491,7 +519,17 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                     .inspect_err(|e| activity.record("install_failed", "", json!({ "error": format!("{e:#}") })))?;
             finish_install(&workspace, &activity, &outcome, approval, json!({}))?;
         }
-        Command::Update { name, check, yes, hub, allow_unverified, allow_build, accept_permission_changes, attest } => {
+        Command::Update {
+            name,
+            check,
+            global: _,
+            yes,
+            hub,
+            allow_unverified,
+            allow_build,
+            accept_permission_changes,
+            attest,
+        } => {
             let flags = shard_hub::Flags {
                 yes,
                 force: false,
@@ -505,7 +543,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             };
             shard_hub::update(&workspace, &registry, &activity, &hub, name.as_deref(), check, flags).await?;
         }
-        Command::Verify { name, online, json, hub } => {
+        Command::Verify { name, online, json, hub, global: _ } => {
             shard_hub::verify(&registry, &hub, name.as_deref(), online, json).await?;
         }
         Command::Metrics { days, json } => super::shard_metrics::run(&workspace, days, json)?,
@@ -517,20 +555,20 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             unreachable!("handled above")
         }
         Command::List { json: true } => {
-            let shards = registry.list()?;
+            let shards = Registry::visible(workspace.paths(), workspace.config())?;
             let view = brok_index::workspace_view(workspace.paths());
             let all: Vec<_> = shards.iter().map(|shard| shard_json(&workspace, shard, view.as_ref())).collect();
             println!("{}", serde_json::to_string_pretty(&json!({ "schema": 1, "shards": all }))?);
         }
         Command::Info { name, json: true, .. } => {
-            let Some(shard) = registry.get(&name)? else { bail!("shard `{name}` is not installed") };
+            let Some(shard) = visible(&workspace, &name)? else { bail!("shard `{name}` is not installed") };
             let view = brok_index::workspace_view(workspace.paths());
             let mut out = shard_json(&workspace, &shard, view.as_ref());
             out["schema"] = json!(1);
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Command::List { .. } => {
-            let shards = registry.list()?;
+            let shards = Registry::visible(workspace.paths(), workspace.config())?;
             if shards.is_empty() {
                 println!("No shards installed.");
             }
@@ -543,15 +581,16 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
                     (_, _, n) => format!("{n} pocket(s)  "),
                 };
                 println!(
-                    "{:<24} {:<10} {kind}{}",
+                    "{:<24} {:<10} {:<9} {kind}{}",
                     style(&shard.manifest.name).cyan(),
                     shard.manifest.version,
+                    if shard.global { "global" } else { "workspace" },
                     style(ui::printable(&source)).dim()
                 );
             }
         }
         Command::Info { name, .. } => {
-            let Some(shard) = registry.get(&name)? else { bail!("shard `{name}` is not installed") };
+            let Some(shard) = visible(&workspace, &name)? else { bail!("shard `{name}` is not installed") };
             println!("{}", ui::printable_json(&shard.manifest.to_json_pretty()));
             if let Some(purpose) = brok_shard::manifest::purpose(&shard.dir) {
                 println!();
@@ -604,7 +643,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             }
         }
         Command::New { .. } | Command::Templates { .. } => unreachable!("handled above"),
-        Command::Remove { name } => {
+        Command::Remove { name, global: _ } => {
             if registry.remove(&name)? {
                 activity.record("removed", &name, json!({}));
                 // A shard installed again later asks for its secrets again.
@@ -618,6 +657,11 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The shard `name` as this workspace sees it: its own, else the global one.
+fn visible(workspace: &brok_core::Workspace, name: &str) -> Result<Option<brok_shard::InstalledShard>> {
+    Ok(Registry::visible(workspace.paths(), workspace.config())?.into_iter().find(|s| s.manifest.name == name))
 }
 
 /// Everything after a shard was installed, from wherever: approve it for this machine, log it, say what happened.
@@ -716,6 +760,7 @@ fn shard_json(
         "description": manifest.description,
         "dir": shard.dir,
         "source": shard.lock.as_ref().map(|l| l.source.to_string()),
+        "scope": if shard.global { "global" } else { "workspace" },
         "process": manifest.has_process(),
         "skills": !manifest.skills.is_empty(),
         "pockets": pockets,

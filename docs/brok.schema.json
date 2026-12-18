@@ -1322,6 +1322,10 @@
       "additionalProperties": false,
       "description": "`workspace:` section.",
       "properties": {
+        "global_shards": {
+          "description": "See the shards installed with `brok shard install --global` (skills, agent profiles, tools). `false` keeps\nthis workspace to its own shards; an isolated workspace never sees global shards.",
+          "type": "boolean"
+        },
         "links": {
           "additionalProperties": {
             "$ref": "#/$defs/LinkConfig"

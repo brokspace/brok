@@ -349,6 +349,7 @@ fn supervised_run(mode: ShardSandbox, support: Support) -> (String, Fixture) {
         lock: None,
         secrets: Vec::new(),
         runtime: vec![runtime_name(), AS_RUNTIME.to_owned()],
+        global: false,
     };
     let path = std::env::join_paths([std::env::current_exe().unwrap().parent().unwrap()]).unwrap();
     let source = [(OsString::from("PATH"), path)];

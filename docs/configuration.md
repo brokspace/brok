@@ -52,6 +52,7 @@ key stops on it.
 | Key | Default | Description |
 |---|---|---|
 | `submodules` | `true` | Index git submodules and git repositories nested in the workspace (up to 4 levels, e.g. a folder of repos) as independent *hot* partitions. |
+| `global_shards` | `true` | See the shards installed with `brok shard install --global` (skills, agent profiles, tools). `false` keeps this workspace to its own shards. An isolated workspace never sees them. See [install scope](shards.md#install-scope). |
 | `links` | `{}` | Workspaces this one depends on, by name: their code and memories are searched too. Manage them with `brok link`; see [memory.md](memory.md#linked-workspaces). |
 
 Each `links.<name>` entry:

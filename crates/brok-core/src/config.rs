@@ -247,11 +247,21 @@ pub struct WorkspaceConfig {
     /// Typed relationships between members.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub relationships: Vec<crate::members::Relationship>,
+    /// See the shards installed with `brok shard install --global` (skills, agent profiles, tools). `false` keeps
+    /// this workspace to its own shards; an isolated workspace never sees global shards.
+    #[serde(skip_serializing_if = "is_true")]
+    pub global_shards: bool,
 }
 
 impl Default for WorkspaceConfig {
     fn default() -> Self {
-        Self { submodules: true, links: BTreeMap::new(), members: BTreeMap::new(), relationships: Vec::new() }
+        Self {
+            submodules: true,
+            links: BTreeMap::new(),
+            members: BTreeMap::new(),
+            relationships: Vec::new(),
+            global_shards: true,
+        }
     }
 }
 

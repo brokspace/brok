@@ -89,6 +89,29 @@ shards:
     enabled: false
 ```
 
+## Install scope
+
+A shard is installed in the workspace by default (`~/.brokspace/workspaces/<id>/shards/`, with its own
+`shards.lock`). `--global` installs it once for the user, in `~/.brokspace/shards/` (`$BROKSPACE_HOME/shards/`),
+with a `shards.lock` of its own that follows the same version rules (ADR 0033):
+
+```sh
+brok shard install acme/notes-skills --global   # every workspace sees it
+brok shard list                                 # SCOPE column: workspace or global
+brok shard update --global                      # also: verify --global, remove <name> --global
+```
+
+| Type | Workspace (default) | Global (`--global`) |
+|---|---|---|
+| Agent Skills | yes | yes |
+| Agent Profile | yes | yes |
+| Agent Tools (a process) | yes | yes; it starts only in workspaces that approved it (`brok trust`, or the install itself in the workspace it ran in) |
+| Pocket Context | yes | **never**: refused before anything is copied (ADR 0045) |
+
+- A workspace sees the global shards unless it is [isolated](memory.md#isolated-workspaces) or sets `workspace.global_shards: false`.
+- A workspace shard of the same name wins over the global one.
+- Global shards are read-only for a workspace: `brok shard remove` without `--global` touches only the workspace.
+
 ## Brokspace Hub
 
 Brokspace Hub (the Hub) is the catalog of what extends Brokspace: an index with the evidence the Hub has about each
