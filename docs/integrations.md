@@ -107,6 +107,26 @@ Code) and `.agents/skills/` (Codex, Cursor, Copilot and others), so `/ask-brok`,
 Commit the generated files to give your whole team the same setup. `brok`
 must be on `PATH` for agents to start `brok mcp`; `brok doctor` checks it.
 
+### Large-read hook (Claude Code, opt-in)
+
+`brok context read-policy` advises whether a full read of a file should take a targeted path instead ([ADR 0046](adr/0046-token-efficiency-routing.md)). Claude Code can enforce it with a hook:
+
+```sh
+brok setup hooks            # asks first; adds a PreToolUse hook on Read to .claude/settings.json
+brok setup hooks --yes      # without asking (--local: .claude/settings.local.json)
+brok setup hooks --status   # per client: enforced or advisory
+brok setup hooks --remove   # takes out only the hook brok added
+```
+
+The hook runs `brok context read-policy --hook claude-code || true`, so every decision is made in Rust. It denies only a `Read` of a whole file over 64 KiB or 800 lines, with the reason and a next step (a ranged read, `brok search` or `brok pack --focus`); reads with `offset` or `limit`, other tools (`Bash`, `Grep`, ...), small, missing or unreadable files and malformed payloads pass. Any error lets the read through. `BROK_READ_POLICY=off` turns it off for a session. Setup is idempotent, keeps your other hooks and settings, and never writes without confirmation or `--yes`; it does not touch `~/.claude`.
+
+| Client | Support |
+|---|---|
+| Claude Code (hooks with `PreToolUse` and `permissionDecision`) | enforced, opt-in |
+| Cursor, VS Code, Codex | advisory: the `bulk-read` skill and MCP `brok_pack` guidance |
+
+Known limits: a file read through a shell command (`cat`, `sed`) is not seen; shell commands are not parsed. The settings file is rewritten with its keys in sorted order.
+
 ## Sharing the index: `brok sync`
 
 `brok sync` shares the index through object storage you control: AWS S3, Cloudflare R2, MinIO or another S3

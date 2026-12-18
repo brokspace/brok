@@ -2338,3 +2338,69 @@ fn context_read_policy_json_is_advisory_and_writes_nothing() {
     let entries: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
     assert_eq!(entries.len(), 1);
 }
+
+#[test]
+fn setup_hooks_asks_writes_keeps_and_removes() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
+    let settings = dir.path().join(".claude/settings.json");
+    let mine = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"./mine.sh"}]}]},"model":"x"}"#;
+    std::fs::write(&settings, mine).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_brok"))
+            .args(args)
+            .current_dir(dir.path())
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("NO_COLOR", "1")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap()
+    };
+    // Without a terminal or --yes, nothing is written.
+    assert!(!run(&["setup", "hooks"]).status.success());
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), mine);
+    assert!(run(&["setup", "hooks", "--yes"]).status.success());
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], "Read");
+    assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "./mine.sh");
+    assert_eq!(v["model"], "x");
+    let status: Value = serde_json::from_slice(&run(&["setup", "hooks", "--status", "--json"]).stdout).unwrap();
+    assert_eq!(status["clients"][0]["installed"], true);
+    assert!(run(&["setup", "hooks", "--remove", "--yes"]).status.success());
+    let back: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert_eq!(back, serde_json::from_str::<Value>(mine).unwrap());
+    // The user's own ~/.claude is never touched.
+    assert!(!home.join(".claude").exists());
+}
+
+#[test]
+fn read_policy_claude_code_hook_denies_large_full_reads_only() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("big.rs"), "x\n".repeat(900)).unwrap();
+    let hook = |payload: String| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_brok"))
+            .args(["context", "read-policy", "--hook", "claude-code"])
+            .current_dir(dir.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let big = dir.path().join("big.rs");
+    let full = serde_json::json!({ "tool_name": "Read", "cwd": dir.path(), "tool_input": { "file_path": big } });
+    let out = hook(full.to_string());
+    assert!(out.status.success());
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "deny");
+    let ranged = serde_json::json!({ "tool_name": "Read", "cwd": dir.path(), "tool_input": { "file_path": big, "offset": 1, "limit": 40 } });
+    for p in [ranged.to_string(), "not json".to_owned()] {
+        let out = hook(p);
+        assert!(out.status.success() && out.stdout.is_empty());
+    }
+}

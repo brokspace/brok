@@ -2,6 +2,7 @@
 //! index mirroring. Bare `brok setup` asks which one.
 
 pub mod agents;
+pub mod hooks;
 pub mod llm;
 pub mod sync;
 
@@ -25,6 +26,8 @@ enum Command {
     Llm(llm::Args),
     /// Connect coding agents (Claude Code, Cursor, VS Code, Codex): skills + MCP.
     Agents(agents::Args),
+    /// Opt-in Claude Code hook that redirects full reads of large files (read policy).
+    Hooks(hooks::Args),
     /// Mirror the index to S3, Cloudflare R2, MinIO or Git LFS.
     Sync(sync::Args),
 }
@@ -49,6 +52,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     match command {
         Command::Llm(args) => llm::run(cwd, args).await,
         Command::Agents(args) => agents::run(cwd, args).await,
+        Command::Hooks(args) => hooks::run(cwd, args).await,
         Command::Sync(args) => sync::run(cwd, args).await,
     }
 }

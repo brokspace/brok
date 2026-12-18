@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `brok setup hooks`: an opt-in Claude Code `PreToolUse` hook on `Read` that denies full reads of files over 64 KiB or 800 lines and points to a ranged read, `brok search` or `brok pack --focus`. The decision is `brok context read-policy --hook claude-code` (new), which fails open on anything it cannot judge. Setup asks first (or `--yes`), is idempotent, keeps other hooks and settings, and is undone by `--remove`; `--status` reports enforced (Claude Code) or advisory (Cursor, VS Code, Codex) per client ([#627](https://github.com/brokspace/brok/issues/627)).
+
 - `brok shard info <name> --json` and `brok shard list --json` (schema 1): name, version, source and each pocket with its `applies_to`, whether it applies to this workspace (`active`) and why (`reasons`, including `pack.pockets.disabled`), and its source files. For the VS Code Context panel ([brokspace/vscode#238](https://github.com/brokspace/vscode/issues/238)).
 
 - The Hub type `context` (Pocket Context, [ADR 0045](docs/adr/0045-pocket-context-format-and-scope.md)) on the client: `brok shard search --type context`; `brok shard info` lists the pockets the Hub reports (names, topics, items, tokens, budget); `brok shard publish` sends `context` for a contexts-only shard and refuses one whose pockets fail `brok pocket check`; the `--consent-stdio` `consent` event gains `pockets` (empty for other shards) with a new golden file; the ADR 0041 install link accepts `type=context`. Types the client does not know are shown as sent ([#615](https://github.com/brokspace/brok/issues/615)).
