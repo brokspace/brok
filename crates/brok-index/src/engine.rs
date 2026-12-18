@@ -16,7 +16,7 @@
 //! for their imports. Nothing leaves the machine and no model is used. Same
 //! index, same history, same task: same ranking.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -729,9 +729,145 @@ impl Resolver {
     }
 }
 
+/// Ranked files an item's `relates_to.paths` are matched against: the walk's mass past these is noise.
+const ITEM_FILES: usize = 40;
+/// Share of an item's graph score that flows to the items it names or that name it.
+const ITEM_HOP: f32 = 0.5;
+/// Graph score of an item whose `relates_to.symbols` names a definition the task reached.
+const ITEM_SYMBOL: f32 = 1.0;
+/// Least graph score that lets an item in without a word of the task.
+const ITEM_MIN: f32 = 0.15;
+
+/// One pocket item as the graph ranks it (brokspace/brok#619).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RankedItem {
+    pub id: String,
+    pub score: f32,
+    pub why: Option<String>,
+}
+
+/// The items of one active pocket, ranked by `LAMBDA * lexical + (1 - LAMBDA) * graph`. Items are nodes linked to
+/// the files their `relates_to.paths` match, the definitions their `relates_to.symbols` name and the items of
+/// `relates_to.items`; the walk's mass reaches them from the ranked `files`. `lexical` is the BM25 score of the
+/// items the words matched. An item with no word of the task and too little graph score is left out; the caller
+/// keeps the pocket's budget.
+pub(crate) fn rank_items(
+    pocket: &brok_pocket::Pocket,
+    files: &[Ranked],
+    defined: &BTreeSet<String>,
+    lexical: &BTreeMap<String, f64>,
+) -> Vec<RankedItem> {
+    let files = &files[..files.len().min(ITEM_FILES)];
+    let top_file = files.iter().map(|f| f.score).fold(0.0f32, f32::max).max(f32::EPSILON);
+    let top_lexical = lexical.values().copied().fold(0.0f64, f64::max).max(f64::EPSILON);
+    let mut graph: BTreeMap<&str, (f32, Option<String>)> = BTreeMap::new();
+    for item in &pocket.items {
+        let mut best: (f32, Option<String>) = (0.0, None);
+        if let Some(globs) = glob_set(&item.relates_to.paths)
+            && let Some(file) = files.iter().find(|f| globs.is_match(&f.path))
+        {
+            best = (file.score / top_file, Some(format!("relates to {}", file.path)));
+        }
+        if let Some(symbol) = item.relates_to.symbols.iter().find(|s| defined.contains(*s))
+            && ITEM_SYMBOL > best.0
+        {
+            best = (ITEM_SYMBOL, Some(format!("relates to symbol {symbol}")));
+        }
+        graph.insert(item.id.as_str(), best);
+    }
+    // One hop along item links, both ways, from the scores of the files and symbols only.
+    let direct = graph.clone();
+    for link in &pocket.links {
+        for (from, to) in [(&link.from, &link.to), (&link.to, &link.from)] {
+            let Some((score, _)) = direct.get(from.as_str()).filter(|(s, _)| *s > 0.0) else { continue };
+            let hop = score * ITEM_HOP;
+            if let Some(entry) = graph.get_mut(to.as_str())
+                && hop > entry.0
+            {
+                *entry = (hop, Some(format!("relates to item {from}")));
+            }
+        }
+    }
+    let mut ranked: Vec<RankedItem> = pocket
+        .items
+        .iter()
+        .filter_map(|item| {
+            let words = lexical.get(&item.id).map_or(0.0, |s| (s / top_lexical) as f32);
+            let (walk, why) = graph.remove(item.id.as_str()).unwrap_or((0.0, None));
+            let walk = if walk >= ITEM_MIN { walk } else { 0.0 };
+            (words > 0.0 || walk > 0.0).then(|| RankedItem {
+                id: item.id.clone(),
+                score: LAMBDA * words + (1.0 - LAMBDA) * walk,
+                why: why.filter(|_| walk > 0.0),
+            })
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.id.cmp(&b.id)));
+    ranked
+}
+
+/// The globs of `relates_to.paths`, `None` when there are none or one does not parse (`check` refuses those).
+fn glob_set(patterns: &[String]) -> Option<globset::GlobSet> {
+    if patterns.is_empty() {
+        return None;
+    }
+    let mut set = globset::GlobSetBuilder::new();
+    for pattern in patterns {
+        set.add(globset::Glob::new(pattern).ok()?);
+    }
+    set.build().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item(id: &str, paths: &[&str], symbols: &[&str]) -> brok_pocket::Item {
+        brok_pocket::Item {
+            body: String::new(),
+            id: id.into(),
+            kind: "fact".into(),
+            relates_to: brok_pocket::RelatesTo {
+                items: Vec::new(),
+                paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+                symbols: symbols.iter().map(|s| (*s).to_owned()).collect(),
+            },
+            tags: Vec::new(),
+            terms: BTreeMap::new(),
+            title: id.into(),
+            tokens: 10,
+        }
+    }
+
+    #[test]
+    fn items_are_reached_through_files_symbols_and_items() {
+        let mut pocket: brok_pocket::Pocket = serde_json::from_value(serde_json::json!({
+            "applies_to": {"files": [], "languages": [], "paths": []}, "budget_tokens": 100, "compiler": "x",
+            "description": "", "items": [], "links": [{"from": "linked", "to": "by-symbol"}], "name": "p",
+            "schema": 1, "source_digest": "", "stats": {"items": 0, "source_bytes": 0, "tokens": 0}, "summary": "", "topics": []
+        }))
+        .unwrap();
+        pocket.items = vec![
+            item("by-path", &["src/orders/**"], &[]),
+            item("by-symbol", &[], &["createOrder"]),
+            item("linked", &[], &[]),
+            item("far", &["docs/**"], &[]),
+            item("none", &[], &[]),
+        ];
+        let ranked = |path: &str, score| Ranked { path: path.into(), score, why: Vec::new() };
+        let files = [ranked("src/orders/create.ts", 2.0), ranked("docs/a.md", 0.1)];
+        let defined = BTreeSet::from(["createOrder".to_owned()]);
+        let got = rank_items(&pocket, &files, &defined, &BTreeMap::new());
+        let ids: Vec<(&str, Option<&str>)> = got.iter().map(|r| (r.id.as_str(), r.why.as_deref())).collect();
+        assert_eq!(
+            ids,
+            [
+                ("by-path", Some("relates to src/orders/create.ts")),
+                ("by-symbol", Some("relates to symbol createOrder")),
+                ("linked", Some("relates to item by-symbol")),
+            ]
+        );
+    }
 
     fn store(imports: &[(&str, &[&str])], commits: &[&[&str]]) -> Store {
         Store {

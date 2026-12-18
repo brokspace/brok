@@ -665,7 +665,8 @@ pub async fn context_pack(workspace: &Workspace, request: &PackRequest) -> Resul
     let (pocket_items, pocket_uses) = if request.focus {
         (Vec::new(), Vec::new())
     } else {
-        pockets(workspace, pocket_view.as_ref(), &words, &mut build)
+        let graph = code.ranked.as_deref().map(|files| (files, &code_symbols));
+        pockets(workspace, pocket_view.as_ref(), &words, graph, &mut build)
     };
 
     // Is the index what is on disk, for what the pack is about?
@@ -724,11 +725,13 @@ pub async fn context_pack(workspace: &Workspace, request: &PackRequest) -> Resul
 
 /// The candidates of the pocket section: the items of each installed pocket that applies to the workspace, ranked
 /// by BM25 over the task and kept within the pocket's `budget_tokens`. With each pocket that applies, under its
-/// label, how many of its items matched (in `items_used`, until the pack is assembled).
+/// label, how many of its items matched (in `items_used`, until the pack is assembled). With the graph engine's
+/// ranked files and the definitions found, items are ranked by the graph too (brokspace/brok#619).
 fn pockets(
     workspace: &Workspace,
     view: Option<&brok_pocket::WorkspaceView>,
     words: &[String],
+    graph: Option<(&[engine::Ranked], &BTreeSet<String>)>,
     build: &mut Build,
 ) -> (Vec<Candidate>, Vec<(String, PocketUse)>) {
     let (installed, notes) = crate::pockets::installed(workspace.paths());
@@ -744,12 +747,38 @@ fn pockets(
         }
         let mut model = pocket.model.clone();
         model.budget_tokens = pocket.budget();
-        let preview = brok_pocket::preview(&model, view, &task);
         let label = pocket.label();
         // Those over the budget of the pocket matched too, and are left out.
-        let matched = model.items.iter().filter(|item| words.iter().any(|word| item.terms.contains_key(word))).count();
-        for picked in &preview.items {
-            let Some(found) = model.items.iter().find(|item| item.id == picked.id) else { continue };
+        let mut matched =
+            model.items.iter().filter(|item| words.iter().any(|word| item.terms.contains_key(word))).count();
+        let picked: Vec<(String, f64, Option<String>)> = match graph {
+            None => {
+                let preview = brok_pocket::preview(&model, view, &task);
+                preview.items.into_iter().map(|p| (p.id, p.score, None)).collect()
+            }
+            Some((files, defined)) => {
+                let mut all = model.clone();
+                all.budget_tokens = u32::MAX;
+                let lexical = brok_pocket::preview(&all, view, &task).items.into_iter().map(|p| (p.id, p.score));
+                let ranked = engine::rank_items(&model, files, defined, &lexical.collect());
+                matched = ranked.len();
+                let mut tokens = 0u32;
+                ranked
+                    .into_iter()
+                    .filter(|r| {
+                        let cost = model.items.iter().find(|i| i.id == r.id).map_or(0, |i| i.tokens);
+                        let fits = tokens.saturating_add(cost) <= model.budget_tokens;
+                        if fits {
+                            tokens += cost;
+                        }
+                        fits
+                    })
+                    .map(|r| (r.id, f64::from(r.score), r.why))
+                    .collect()
+            }
+        };
+        for (id, score, why) in picked {
+            let Some(found) = model.items.iter().find(|item| item.id == id) else { continue };
             let reference = format!("pocket:{}/{}", pocket.name(), found.id);
             let mut item = PackItem::new(Section::Pockets, &found.kind, reference, &found.title);
             item.scope = Some("pocket".into());
@@ -760,8 +789,11 @@ fn pockets(
             if !terms.is_empty() {
                 item.because(format!("matches: {}", terms.join(", ")));
             }
+            if let Some(why) = why {
+                item.because(why);
+            }
             item.content = block(&mask_secrets(&found.body));
-            candidates.push(Candidate { score: picked.score as f32, item });
+            candidates.push(Candidate { score: score as f32, item });
         }
         uses.push((
             label,
@@ -969,6 +1001,8 @@ struct Code {
     /// The names a definition was found of.
     defined: BTreeSet<String>,
     low: usize,
+    /// The files as the graph engine ranked them, best first, when it ran.
+    ranked: Option<Vec<engine::Ranked>>,
     /// In focus mode, the given files and folders.
     focus: Option<Vec<String>>,
 }
@@ -1165,6 +1199,7 @@ impl Code {
             }
             added += 1;
         }
+        self.ranked = Some(ranking.files);
         Ok((ranking.report, ranking.notes))
     }
 
