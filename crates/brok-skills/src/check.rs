@@ -26,6 +26,10 @@ const MAX_REFERENCES: usize = 200;
 const MAX_TARGET: usize = 512;
 /// Most problems named in one check.
 const MAX_NAMED: usize = 10;
+/// Longest skill description, in characters. The same limit as the
+/// `brokspace-skills` ruleset of brok-shard-check: the longest built-in
+/// description is about 310 characters (brokspace/brok#90).
+pub const MAX_DESCRIPTION_CHARS: usize = 400;
 
 /// One thing that was looked at.
 #[derive(Debug, Clone, Serialize)]
@@ -175,6 +179,16 @@ pub fn skill(dir: &Path) -> Report {
         }
     };
     let mut checks = vec![Check::pass("frontmatter", "SKILL.md has a name and a description")];
+    let length = skill.description.chars().count();
+    checks.push(if length <= MAX_DESCRIPTION_CHARS {
+        Check::pass("description", format!("the description is {length} characters (at most {MAX_DESCRIPTION_CHARS})"))
+    } else {
+        Check::fail(
+            "description",
+            format!("the description is {length} characters, more than the limit of {MAX_DESCRIPTION_CHARS}"),
+            format!("Shorten `description` in {} to at most {MAX_DESCRIPTION_CHARS} characters", file.display()),
+        )
+    });
 
     let targets = links(&skill.body);
     let mut problems = Vec::new();
@@ -423,7 +437,7 @@ mod tests {
         }
         let report = skill(&dir);
         assert!(report.ok, "{report:?}");
-        assert!(report.checks[1].detail.starts_with('4'), "{report:?}");
+        assert!(report.checks.last().unwrap().detail.starts_with('4'), "{report:?}");
     }
 
     #[test]
@@ -472,6 +486,19 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn a_description_over_the_limit_fails() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at_limit = "d".repeat(MAX_DESCRIPTION_CHARS);
+        let dir = write_skill(tmp.path(), "long", "Body");
+        std::fs::write(dir.join(SKILL_FILE), format!("---\nname: long\ndescription: {at_limit}\n---\nBody\n")).unwrap();
+        assert!(skill(&dir).ok);
+        let over = "é".repeat(MAX_DESCRIPTION_CHARS + 1);
+        std::fs::write(dir.join(SKILL_FILE), format!("---\nname: long\ndescription: {over}\n---\nBody\n")).unwrap();
+        let why = failed(&skill(&dir), "description");
+        assert!(why.contains("401 characters") && why.contains("limit of 400"), "{why}");
+    }
+
     #[test]
     fn links_are_never_followed() {
         let root = tempfile::tempdir().unwrap();
