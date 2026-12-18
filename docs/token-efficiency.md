@@ -38,12 +38,14 @@ Read the file yourself when you will edit it, when you debug, when an architectu
 line you might miss, when you need an exact string, or when the file is small. The policy allows these reads, and
 the hook never blocks them.
 
-## Worker delegation and code generation
+## Worker delegation and code generation: not planned
 
-Not shipped. ADR 0046 reserves an optional `worker` role in the existing `llm.providers` and roles configuration
-(brokspace/brok-agent#179) and reference-grounded generation (brokspace/brok-agent#180), to be built only if the
-measurements show local retrieval leaves a gap. Until then, no repository content goes to any model through these
-commands. Deterministic scaffolding needs no model at all: `brok shard templates` and
+ADR 0046 made an optional `worker` role (brokspace/brok-agent#179) and reference-grounded generation
+(brokspace/brok-agent#180) conditional on the token scenarios showing that local retrieval leaves a primary-token
+gap of at least 20% at equal quality. The scenarios below did not (87 to 92% of the primary input already removed
+locally), so both were closed as not planned on 2026-12-18 (gate record: brokspace/brok#626), together with the
+`code-write` skill and the generation scenarios of brokspace/brok#628. No repository content goes to any model
+through these commands. Deterministic scaffolding needs no model at all: `brok shard templates` and
 `brok shard new --template rust-minimal` (see [Shards](shards.md)).
 
 ## Measured results
