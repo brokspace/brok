@@ -32,6 +32,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 - New guide `docs/token-efficiency.md`: the read policy, focused packs, the large-read hook and the `bulk-read` skill, their limits, when not to use them, how to turn them off, troubleshooting, and the measured `tokens-*` results with their provider and coverage. Worker delegation and `code-write` are documented as not planned, with the measurement that decided it ([#629](https://github.com/brokspace/brok/issues/629)).
 
 - ADRs 0045 (Pocket Context) and 0046 (token-efficiency routing) are Accepted (maintainer decision, 2026-12-18). ADR 0046 gains its data-flow diagram, the baseline scenarios with their quality rubric, and a source map for the token-efficiency issues ([#622](https://github.com/brokspace/brok/issues/622)).
+### Added
+
+- Architecture pages in `docs/architecture/` with Mermaid diagrams: the ecosystem map, brok internals, the main flows (init and index, search and packs, `brok ask`, shard install, sync, publish) and the planned Pocket Context and context engine design ([#663](https://github.com/brokspace/brok/issues/663)).
 
 ## [0.33.0] - 2026-12-18
 
