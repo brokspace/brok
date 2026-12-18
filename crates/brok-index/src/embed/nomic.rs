@@ -22,7 +22,7 @@ const MAX_TOKENS: usize = 512;
 
 /// The ONNX Runtime environment of this process. `ort` allows only one, ever,
 /// so every model shares it.
-fn environment() -> Result<Environment> {
+pub(super) fn environment() -> Result<Environment> {
     static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
     let mut slot = ENVIRONMENT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(environment) = slot.as_ref() {
@@ -145,7 +145,7 @@ impl Embedder for NomicEmbedder {
 
 /// Execution providers to try, in order; ONNX Runtime falls back to the CPU
 /// when none of them is available on the machine.
-fn execution_providers(device: Device) -> Vec<ExecutionProviderDispatch> {
+pub(super) fn execution_providers(device: Device) -> Vec<ExecutionProviderDispatch> {
     #[allow(unused_mut)] // only mutated when a GPU feature is enabled
     let mut providers = Vec::new();
     let wants = |d: Device| device == Device::Auto || device == d;
