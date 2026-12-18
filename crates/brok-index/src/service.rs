@@ -218,6 +218,7 @@ async fn build_pack(workspace: Workspace, asked: PackRequest) -> serde_json::Val
         max_tokens: asked.max_tokens,
         max_bytes: asked.max_bytes,
         engine: None,
+        focus: false,
     };
     // A pack reads files and runs git: kept off the threads that route events.
     let runtime = tokio::runtime::Handle::current();

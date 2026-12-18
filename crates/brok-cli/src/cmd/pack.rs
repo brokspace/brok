@@ -39,6 +39,11 @@ pub struct Args {
     /// `pack.engine` of brok.yml.
     #[arg(long, value_name = "ENGINE")]
     engine: Option<Engine>,
+    /// Focus mode (local bulk-read): only the code of the --path files and
+    /// folders and of the --symbol definitions, more of each file, no
+    /// decisions, conventions or recent changes. Needs --path or --symbol.
+    #[arg(long)]
+    focus: bool,
     /// Print JSON.
     #[arg(long)]
     json: bool,
@@ -56,6 +61,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             Engine::Lexical => PackEngine::Lexical,
             Engine::Graph => PackEngine::Graph,
         }),
+        focus: args.focus,
     };
     let pack = brok_index::context_pack(&workspace, &request).await.map_err(anyhow::Error::msg)?;
     count_items(&workspace, &pack);

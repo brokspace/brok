@@ -530,6 +530,21 @@ does not update. It says when the index is missing, and when a file it looked at
 changed since it was indexed (no line numbers then). It only looks at the files
 that matched, so new files go unnoticed until `brok index` or `brok run`.
 
+**Focus mode (bulk-read).** `--focus` (`focus: true` in `brok_pack`) answers
+a question about given files instead of reading them whole: only the code of
+the `--path` files and folders and of the definitions of the `--symbol` names
+(one of them is required), up to 12 excerpts of a file and 40 in all, each up
+to 200 lines and cited as `path:start-end`. Decisions, conventions and recent
+changes are left out, and so are linked workspaces. The limits, the marks, the
+index status, the rules for secrets and credential files, and the same answer
+for the same input hold as for any pack. With the graph engine, files linked
+to the given ones (tests, imports, changed together) can join, each with why.
+Without `--focus`, the pack is what it was.
+
+```sh
+brok pack "how are failures retried?" --focus --path src/net --symbol retry_policy
+```
+
 **The graph engine (opt-in).** With `--engine graph`, `engine: graph` in
 `brok_pack`, or [`pack.engine: graph`](configuration.md#pack), the files the
 words and names found are the start of a walk over a file graph of this

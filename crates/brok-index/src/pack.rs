@@ -68,6 +68,13 @@ const KNOWLEDGE_FLOOR: f32 = 0.25;
 const FOLDER_FILES: usize = 8;
 /// Items of one file.
 const PER_FILE: usize = 3;
+/// In focus mode: items of one file, files of a given folder, items of the
+/// code section, and lines and bytes of one excerpt.
+const FOCUS_PER_FILE: usize = 12;
+const FOCUS_FOLDER_FILES: usize = 40;
+const FOCUS_CODE_ITEMS: usize = 40;
+const FOCUS_LINES: usize = 200;
+const FOCUS_EXCERPT_BYTES: usize = 8_192;
 /// Knowledge items whose evidence is looked up.
 const MAX_ASSESSED: usize = 40;
 /// Characters of the text of a decision or memory in a pack.
@@ -201,6 +208,10 @@ pub struct PackRequest {
     pub max_bytes: Option<usize>,
     /// How to pick code; `None`: `pack.engine` of `brok.yml`.
     pub engine: Option<PackEngine>,
+    /// Focus mode (local bulk-read): only the code of `paths` and of the
+    /// definitions of `symbols`, more of each file and longer excerpts; no
+    /// knowledge, conventions or recent changes.
+    pub focus: bool,
 }
 
 /// The part of a pack an item is in, in the order of the text.
@@ -435,6 +446,9 @@ pub struct ContextPack {
     pub omitted: Omitted,
     /// What could not be done.
     pub notes: Vec<String>,
+    /// Built in focus mode.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub focus: bool,
     /// The graph engine and its constants, when it picked the code.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub engine: Option<EngineReport>,
@@ -537,7 +551,17 @@ pub async fn context_pack(workspace: &Workspace, request: &PackRequest) -> Resul
     };
     let hidden = Hidden { records: records.adrs.iter().map(|adr| adr.path.clone()).collect(), memory_folders };
 
-    let mut code = Code::default();
+    if request.focus && given.is_empty() && request.symbols.is_empty() {
+        return Err("focus mode needs the files, folders or symbols to read: give --path or --symbol".into());
+    }
+    let mut code = Code { focus: request.focus.then(|| given.clone()), ..Code::default() };
+    if request.focus {
+        build.note(
+            "focus mode: only the code of the given paths and symbols; decisions, conventions and recent changes \
+             are left out (run `brok pack` without --focus for them)"
+                .into(),
+        );
+    }
     if indexed
         && let Err(e) = code.look_up(&view, None, &query, &given, &symbols, config.search.link_weight, &hidden).await
     {
@@ -557,7 +581,8 @@ pub async fn context_pack(workspace: &Workspace, request: &PackRequest) -> Resul
             }
         }
     }
-    let mut links = LinkedIndex::all(workspace);
+    // In focus mode, only what was given: the paths are this workspace's.
+    let mut links = if request.focus { Vec::new() } else { LinkedIndex::all(workspace) };
     for link in &mut links {
         link.refresh(config).await;
         if let Some(error) = &link.error {
@@ -588,7 +613,11 @@ pub async fn context_pack(workspace: &Workspace, request: &PackRequest) -> Resul
     let code_items = code.select(&mut build);
 
     let wanted = Wanted { given: &given, symbols: &symbols, words: &words, code: &code_items };
-    let knowledge = knowledge(workspace, &root, records.adrs, &code.record_hits, &wanted, &mut build);
+    let knowledge = if request.focus {
+        Vec::new()
+    } else {
+        knowledge(workspace, &root, records.adrs, &code.record_hits, &wanted, &mut build)
+    };
     for warning in records.warnings {
         build.note(warning);
     }
@@ -597,7 +626,7 @@ pub async fn context_pack(workspace: &Workspace, request: &PackRequest) -> Resul
     }
 
     let involved = involved(&root, &given, &code_items, &knowledge);
-    let changes = changes(&root, &involved, &mut build);
+    let changes = if request.focus { Vec::new() } else { changes(&root, &involved, &mut build) };
 
     // Is the index what is on disk, for what the pack is about?
     if indexed {
@@ -616,7 +645,10 @@ pub async fn context_pack(workspace: &Workspace, request: &PackRequest) -> Resul
     }
     let queues = queues
         .into_iter()
-        .map(|(section, candidates)| (section, capped(section, candidates, &mut build.omitted)))
+        .map(|(section, candidates)| {
+            let limit = if request.focus && section == Section::Code { FOCUS_CODE_ITEMS } else { section.limit() };
+            (section, capped(section, limit, candidates, &mut build.omitted))
+        })
         .collect();
 
     let index = PackIndex {
@@ -635,6 +667,7 @@ pub async fn context_pack(workspace: &Workspace, request: &PackRequest) -> Resul
         .map(|(name, _)| name)
         .collect();
     let mut pack = assemble(task, given, symbols, index, limits, queues, build);
+    pack.focus = request.focus;
     pack.engine = report;
     Ok(pack)
 }
@@ -829,6 +862,8 @@ struct Code {
     /// The names a definition was found of.
     defined: BTreeSet<String>,
     low: usize,
+    /// In focus mode, the given files and folders.
+    focus: Option<Vec<String>>,
 }
 
 impl Code {
@@ -877,7 +912,7 @@ impl Code {
                 *best = best.max(relevance);
                 continue;
             }
-            if !view.usable(&chunk.path) || hidden.memory(&chunk.path) {
+            if !view.usable(&chunk.path) || hidden.memory(&chunk.path) || !self.focused(from, &chunk.path) {
                 continue;
             }
             let floor = if is_convention(&chunk.path) { best_convention } else { best_code } * CODE_FLOOR;
@@ -900,10 +935,14 @@ impl Code {
                         .range(folder.clone()..)
                         .map(|(file, _)| file)
                         .take_while(|file| file.starts_with(&folder))
-                        .take(FOLDER_FILES)
+                        .take(if self.focus.is_some() { FOCUS_FOLDER_FILES } else { FOLDER_FILES })
                         .collect(),
                 };
-                let per_file = if files.len() == 1 && files[0] == wanted { PER_FILE } else { 1 };
+                let per_file = match () {
+                    () if self.focus.is_some() => FOCUS_PER_FILE,
+                    () if files.len() == 1 && files[0] == wanted => PER_FILE,
+                    () => 1,
+                };
                 for file in files {
                     if !view.usable(file) || hidden.records.contains(file) || hidden.memory(file) {
                         continue;
@@ -933,6 +972,14 @@ impl Code {
                     continue;
                 }
                 if hidden.records.contains(&item.location.path) {
+                    continue;
+                }
+                // In focus mode, outside the given paths only definitions and
+                // tests of the symbols asked for.
+                if self.focus.is_some()
+                    && (*how != Named::Asked || slot == 2)
+                    && !self.focused(from, &item.location.path)
+                {
                     continue;
                 }
                 if hidden.memory(&item.location.path) {
@@ -1014,8 +1061,36 @@ impl Code {
         Ok((ranking.report, ranking.notes))
     }
 
+    /// Whether a word match at `path` may be in the pack: in focus mode,
+    /// only in the given files and folders of this workspace.
+    fn focused(&self, from: Option<(&str, &str)>, path: &str) -> bool {
+        match &self.focus {
+            None => true,
+            Some(given) => {
+                from.is_none()
+                    && given
+                        .iter()
+                        .any(|g| path == g || path.strip_prefix(g.as_str()).is_some_and(|r| r.starts_with('/')))
+            }
+        }
+    }
+
+    fn per_file(&self) -> usize {
+        if self.focus.is_some() { FOCUS_PER_FILE } else { PER_FILE }
+    }
+
     fn chunk(&mut self, view: &View<'_>, from: Option<(&str, &str)>, chunk: Chunk, score: f32, why: String) {
         let Chunk { id, path, symbol, start_line, end_line, content, .. } = chunk;
+        if self.focus.is_some() {
+            // Bulk-read: the chunk, up to a bound, not only its first lines.
+            return self.add(view, from, id, &path, score, why, || {
+                let first = content.lines().take(FOCUS_LINES).collect::<Vec<_>>().join("\n");
+                let masked = mask_secrets(&first);
+                let excerpt = clip_bytes(&masked, FOCUS_EXCERPT_BYTES);
+                let truncated = content.lines().count() > FOCUS_LINES || excerpt.len() < masked.len();
+                (symbol, (start_line, end_line), excerpt, truncated)
+            });
+        }
         self.add(view, from, id, &path, score, why, || {
             let first = content.lines().take(DEFINITION_LINES).collect::<Vec<_>>().join("\n");
             let excerpt = excerpt_of(&first);
@@ -1086,7 +1161,7 @@ impl Code {
             if let Some(kept) = repeats {
                 kept.why.extend(next.why);
                 build.omitted.add(&reference, Section::Code, Reason::Duplicate);
-            } else if kept.iter().filter(|k| k.path == next.path).count() >= PER_FILE {
+            } else if kept.iter().filter(|k| k.path == next.path).count() >= self.per_file() {
                 build.omitted.add(&line(&reference), Section::Code, Reason::SectionLimit);
             } else {
                 kept.push(next);
@@ -1580,10 +1655,10 @@ fn reserved(yours: &[bool], limit: usize) -> Vec<bool> {
 
 /// The best of a section, within its limit ([`reserved`]), your best one
 /// first so that the size limit does not cut it.
-fn capped(section: Section, mut candidates: Vec<Candidate>, omitted: &mut Omitted) -> VecDeque<PackItem> {
+fn capped(section: Section, limit: usize, mut candidates: Vec<Candidate>, omitted: &mut Omitted) -> VecDeque<PackItem> {
     candidates.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.item.reference.cmp(&b.item.reference)));
     let yours: Vec<bool> = candidates.iter().map(|c| c.item.standing == Standing::Confirmed).collect();
-    let keep = reserved(&yours, section.limit());
+    let keep = reserved(&yours, limit);
     let mut items = VecDeque::new();
     for (candidate, keep) in candidates.into_iter().zip(keep) {
         if keep {
@@ -1666,6 +1741,7 @@ fn assemble(
         items,
         omitted,
         notes,
+        focus: false,
         engine: None,
         text,
     }
