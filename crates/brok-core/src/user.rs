@@ -7,6 +7,8 @@
 //!   config directory).
 //! - **Level**: the default of `brok level set <level> --user`,
 //!   used where a workspace sets none ([`crate::level`]).
+//! - **Hub**: `brok hub reports off` turns off install reports to the Shard Hub
+//!   for every workspace of this user (brokspace/brok#600).
 
 use std::path::{Path, PathBuf};
 
@@ -65,6 +67,19 @@ pub struct UserConfig {
     /// on load and dropped on the next save.
     #[serde(default, skip_serializing)]
     pub collaboration: Option<crate::level::deprecated::Collaboration>,
+    /// Shard Hub settings of this user (`brok hub reports on|off`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hub: Option<UserHubConfig>,
+}
+
+/// The Shard Hub settings a person keeps for every workspace.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UserHubConfig {
+    /// `false` turns off install reports to the Hub for this user, whatever `brok.yml` says; `true` or unset leaves
+    /// the decision to `brok.yml` and `BROK_HUB_REPORT_INSTALLS` (any of them set to off wins).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report_installs: Option<bool>,
 }
 
 impl UserConfig {
@@ -103,7 +118,7 @@ impl UserConfig {
     pub fn save_to(&self, path: &std::path::Path) -> Result<()> {
         let yaml = serde_yaml_ng::to_string(self).map_err(|e| CoreError::Config(e.to_string()))?;
         let text = format!(
-            "# Brokspace defaults of this user (written by `brok setup llm` and `brok level set --user`).\n{yaml}"
+            "# Brokspace defaults of this user (written by `brok setup llm`, `brok level set --user` and `brok hub reports`).\n{yaml}"
         );
         crate::fsutil::write_atomic(path, text.as_bytes())
     }
@@ -127,6 +142,9 @@ mod tests {
         old.save_to(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("level: guided") && !text.contains("collaboration"), "{text}");
+        std::fs::write(&path, "hub:\n  report_installs: false\n").unwrap();
+        let hub = UserConfig::load_from(&path);
+        assert_eq!(hub.hub.and_then(|h| h.report_installs), Some(false));
         std::fs::write(&path, "nope: [").unwrap();
         assert_eq!(UserConfig::load_from(&path), UserConfig::default(), "corrupt files fall back to defaults");
     }
