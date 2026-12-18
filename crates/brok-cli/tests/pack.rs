@@ -747,6 +747,19 @@ fn focus_mode_reads_the_given_code_only() {
 /// `brok pocket build` and installs it in the workspace state as shard `shard` would be: the model in the shard's
 /// folder, the pocket in `shards.lock`.
 fn install_pocket(setup: &Setup, shard: &str, name: &str, applies_to: &str, budget: u32, items: &[(&str, &str, &str)]) {
+    let items: Vec<(&str, &str, &str, &str)> = items.iter().map(|(id, title, body)| (*id, *title, *body, "")).collect();
+    install_pocket_with(setup, shard, name, applies_to, budget, &items);
+}
+
+/// [`install_pocket`] with more front matter per item (`(id, title, body, front matter)`).
+fn install_pocket_with(
+    setup: &Setup,
+    shard: &str,
+    name: &str,
+    applies_to: &str,
+    budget: u32,
+    items: &[(&str, &str, &str, &str)],
+) {
     let sources = setup.dir.path().join("sources").join(shard).join("contexts").join(name);
     std::fs::create_dir_all(sources.join("items")).unwrap();
     std::fs::write(
@@ -757,10 +770,10 @@ fn install_pocket(setup: &Setup, shard: &str, name: &str, applies_to: &str, budg
         ),
     )
     .unwrap();
-    for (id, title, body) in items {
+    for (id, title, body, more) in items {
         std::fs::write(
             sources.join("items").join(format!("{id}.md")),
-            format!("---\ntitle: {title}\nkind: fact\n---\n\n{body}\n"),
+            format!("---\ntitle: {title}\nkind: fact\n{more}---\n\n{body}\n"),
         )
         .unwrap();
     }
@@ -856,6 +869,40 @@ fn installed_pockets_that_apply_get_a_marked_section() {
     setup.config("pack:\n  pockets:\n    disabled: [team-rules/sessions]\n");
     let off = setup.pack(&[TASK]);
     assert!(pocket_items(&off).is_empty() && off.get("pockets").is_none(), "{off}");
+}
+
+/// With `--engine graph`, a pocket item reaches the pack through the files, definitions and items it relates to,
+/// with no word in common with the task (brokspace/brok#619). The lexical engine does not find it, and an inactive
+/// pocket stays out whatever its graph score.
+#[test]
+fn the_graph_engine_reaches_pocket_items_through_what_they_relate_to() {
+    let setup = Setup::new();
+    setup.project();
+    let items = [
+        (
+            "by-path",
+            "Idempotent order creation",
+            "Retries reuse the request key.",
+            "relates_to:\n  paths: [src/session.lua]\n",
+        ),
+        ("by-item", "Keys live a day", "Request keys are kept twenty four hours.", "relates_to:\n  items: [by-path]\n"),
+        ("printer", "Printers", "The printer is on the second floor.", ""),
+    ];
+    install_pocket_with(&setup, "team-rules", "orders", ALWAYS, 1200, &items);
+    install_pocket_with(&setup, "team-rules", "browser", "  languages: [TypeScript]\n", 1200, &items[..1]);
+
+    let lexical = setup.pack(&[TASK]);
+    assert!(pocket_items(&lexical).is_empty(), "{:?}", names(&lexical));
+
+    let pack = setup.pack(&[TASK, "--engine", "graph"]);
+    let found = pocket_items(&pack);
+    let refs: Vec<&str> = found.iter().map(|i| i["ref"].as_str().unwrap()).collect();
+    assert_eq!(refs, ["pocket:team-rules/orders/by-path", "pocket:team-rules/orders/by-item"], "{pack}");
+    let reasons = |n: usize| found[n]["why"].to_string();
+    assert!(reasons(0).contains("relates to src/session.lua"), "{}", reasons(0));
+    assert!(reasons(1).contains("relates to item by-path"), "{}", reasons(1));
+    assert!(found.iter().all(|i| i["pocket"] == "team-rules/orders@1.2.0"), "{found:?}");
+    assert_eq!(pack, setup.pack(&[TASK, "--engine", "graph"]));
 }
 
 #[test]
