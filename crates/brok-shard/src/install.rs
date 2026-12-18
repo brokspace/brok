@@ -198,6 +198,7 @@ pub(crate) async fn install_from(
     refuse_link(&src.join(MANIFEST_FILE))?;
     let Declared { manifest, secrets, runtime } = crate::manifest::load(&src)?;
     check_compatible(&manifest)?;
+    registry.check_scope(&manifest)?;
     if let Some(hub) = &hub {
         ensure!(
             manifest.name == hub.expect_name,

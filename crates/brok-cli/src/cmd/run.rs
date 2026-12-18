@@ -138,7 +138,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         // What the system can enforce is looked up once, and said once.
         let support = Support::detect();
         let mut said_sandbox = false;
-        for shard in Registry::new(&paths).list()? {
+        for shard in Registry::visible(&paths, workspace.config())? {
             let name = shard.manifest.name.clone();
             if !workspace.config().shard_enabled(&name) {
                 tracing::info!(shard = %name, "shard disabled in brok.yml");
