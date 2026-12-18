@@ -22,12 +22,13 @@ pub struct LogsArgs {
 
 pub async fn start(cwd: &Path) -> Result<()> {
     let workspace = super::workspace(cwd)?;
-    if daemon::is_running(&workspace).await {
-        ui::success("brok is already running");
-        return Ok(());
-    }
-    // Started before `brok trust` moved its runtime files: a second one would run beside it.
+    // Started before `brok trust` moved its runtime files: a second one would run beside it (on Windows the pipe
+    // stays, so the token says which place it is).
     if let Some(old) = daemon::running(&workspace).await {
+        if old.paths().run == workspace.paths().run {
+            ui::success("brok is already running");
+            return Ok(());
+        }
         ui::warn(&format!(
             "brok is already running with the settings it started with (its runtime files are in {}); \
              run `brok restart` to apply what you approved",
