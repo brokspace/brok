@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Glossary: **Skill pack** (sub-types `workflow` and `bundle`) and **Agent profile** (the `agent` content type and the optional `agents` manifest field of brok-sdk), for the platform concepts epic ([#83](https://github.com/brokspace/brok/issues/83)). Docs only.
 - `brok shard install --global` (and `update`, `verify`, `remove --global`): one install of skills, agent profiles and tools in `~/.brokspace/shards/` with its own `shards.lock`, seen by every workspace except isolated ones and those with `workspace.global_shards: false`. A workspace shard of the same name wins; `brok shard list` shows the scope (`scope` in `--json`). A global tool starts only in workspaces that approved it (`brok trust`). Shards with Pocket Contexts are refused globally before anything is copied ([#621](https://github.com/brokspace/brok/issues/621)).
 
 - `brok shard new --template rust-minimal` takes least-privilege grants by name: `--read`, `--write`, `--network`, `--process`, `--env`. Broad grants (the whole workspace, paths outside it, program paths, every variable) are refused before anything is written; with no grant the output is byte-identical to before ([#625](https://github.com/brokspace/brok/issues/625)).
