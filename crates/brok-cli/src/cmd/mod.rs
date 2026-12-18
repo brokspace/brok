@@ -15,6 +15,7 @@ pub mod hub;
 pub mod index;
 pub mod init;
 pub mod insights;
+pub mod integration;
 pub mod isolate;
 pub mod level;
 pub mod link;

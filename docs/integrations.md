@@ -12,6 +12,7 @@ Native vendor clients and reading other tools' credential files are
 |---|---|---|
 | Editors: VS Code, and Cursor, Windsurf and other VS Code based editors through Open VSX | The [Brokspace extension](https://github.com/brokspace/vscode) (sidebar chat, memory, skills, shards, level) | install the extension |
 | Coding agents (Claude Code, Cursor, VS Code / Copilot, Codex) | MCP tools + skills | `brok setup agents` |
+| MCP servers for every coding agent (vetted registry or by hand) | `integrations` in `brok.yml` | `brok integration add <name>` |
 | Local LLMs (Ollama, LM Studio) | OpenAI-compatible API | `brok setup llm` |
 | Hosted LLMs (Anthropic, DeepSeek, any OpenAI-compatible) | `llm.providers` in `brok.yml` | export the API key |
 | Git and submodules | change tracking, hot/cold partitions | automatic |
@@ -125,7 +126,31 @@ The hook runs `brok context read-policy --hook claude-code || true`, so every de
 | Claude Code (hooks with `PreToolUse` and `permissionDecision`) | enforced, opt-in |
 | Cursor, VS Code, Codex | advisory: the `bulk-read` skill and MCP `brok_pack` guidance |
 
-Known limits: a file read through a shell command (`cat`, `sed`) is not seen; shell commands are not parsed. The settings file is rewritten with its keys in sorted order.
+Overview, limits and measured results: [Token-efficient reads](token-efficiency.md). Known limits: a file read through a shell command (`cat`, `sed`) is not seen; shell commands are not parsed. The settings file is rewritten with its keys in sorted order.
+
+## MCP integrations: `brok integration`
+
+Give every coding agent the same MCP server from one place ([ADR 0047](adr/0047-integration-registry-and-brok-integration.md)):
+
+```sh
+brok integration add <name> [--token-env VAR]          # from the Hub's vetted registry
+brok integration add tickets --url https://mcp.example.com/mcp --token-env TICKETS_TOKEN
+brok integration add db --command db-mcp --env DB_URL=secret:db-url -- --read-only
+brok integration list [--json]
+brok integration remove <name>
+```
+
+`add` shows what the server asks for (endpoint or command, variables and secrets, auth, scopes, tools) and asks for
+your approval (`--yes` in CI). It writes `integrations.<name>` into `brok.yml`, pins it in
+`.brokspace/integrations.lock` (commit both), then writes it into each detected agent's MCP file, as `brok setup agents`
+does every time it runs. Credentials never land in a file: a remote token is `env:NAME`, written as the agent's own
+variable reference; a stdio server's `env` names variables (`env:NAME`) or secrets (`secret:name`, see `brok secret`)
+that `brok integration exec`, the command agents start, resolves at start.
+
+When a teammate adds an integration, or its entry or the registry's tools and scopes change, it waits for you:
+`brok trust` lists and approves it, then `brok setup agents` writes it. Registry entries are reviewed references to
+remote servers, proposed with the "Integration registry entry" issue form of the Hub repository; tools and their
+descriptions are declared by the publisher, not enforced. `--registry <file>` reads a registry file instead of the Hub.
 
 ## Sharing the index: `brok sync`
 

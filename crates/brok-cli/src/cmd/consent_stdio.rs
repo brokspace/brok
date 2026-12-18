@@ -384,7 +384,11 @@ async fn install(
         let record = done.outcome.shard.lock.as_ref().and_then(|l| l.hub.as_ref());
         let extra = shard_hub::activity_extra(record, pinned);
         super::shard::record_install(&workspace, &activity, &done.outcome, "consent-stdio", extra)?;
-        return Ok(installed(&done.outcome, Some(format!("{}/{}", done.info.namespace, done.info.name))));
+        // Reported for the editor, which reports through brok (brokspace/brok#600); `canVote` is additive.
+        let can_vote = shard_hub::report_install(&workspace, &target, &hub, &done.info, "editor").await;
+        let mut event = installed(&done.outcome, Some(format!("{}/{}", done.info.namespace, done.info.name)));
+        event["canVote"] = json!(can_vote);
+        return Ok(event);
     }
 
     flags.attest.refuse_for_other_sources()?;

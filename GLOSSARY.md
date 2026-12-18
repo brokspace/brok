@@ -135,6 +135,14 @@ _Avoid_: mode, collaboration mode (the 0.21.0 name), role
 The catalog of what extends Brokspace, an **Alpha** version. It has two areas: **Shards** (Agent Skills, Agent Profile, Agent Tools and, coming soon, Pocket Context) and **Integrations** (Connectors: official remote MCP servers). Browsing and installing need no login; login is for developers who publish. See [docs/shards.md](docs/shards.md#brokspace-hub).
 _Avoid_: "Shard Hub" for the product (older ADR titles keep the name)
 
+**Skill pack**:
+A Hub package of the Agent Skills type. It may carry one sub-type: `workflow` (skills run in order as one procedure) or `bundle` (a curated set of independent skills installed together); a plain skill pack has none. Categories come from the Hub's official tree; publishers only suggest them.
+_Avoid_: "bundle" for a **Context Pack**
+
+**Agent profile**:
+A packaged agent: a Hub package of the `agent` content type (UI label Agent Profile), declared in `shard.json` with the optional `agents` field (directories whose subfolders each hold an `AGENT.md`, brok-sdk). An agent runtime loads it as a role; it runs no shard tools.
+_Avoid_: "agent" alone for the package
+
 ### Memory
 
 **Evidence**:

@@ -6,9 +6,32 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-18
+
+### Added
+
+- Glossary: **Skill pack** (sub-types `workflow` and `bundle`) and **Agent profile** (the `agent` content type and the optional `agents` manifest field of brok-sdk), for the platform concepts epic ([#83](https://github.com/brokspace/brok/issues/83)). Docs only.
+
+- `brok integration add <name>` adds an MCP integration from the Hub's vetted reference registry (`GET /api/v1/integrations/registry`, Hub ADR 0037), or an unlisted one by hand with `--url` or `--command`, after showing what it asks for (endpoint or command, variables and secrets, auth, scopes, tools) and asking for approval (`--yes` in CI). It writes an `integrations` section in `brok.yml`, pins it in `.brokspace/integrations.lock`, and writes it into each coding agent's MCP file through `brok setup agents`, which from now on writes every approved integration. No credential is ever written: tokens are `env:NAME` references the agent expands, and a stdio server's secrets are resolved by `brok integration exec` when the agent starts it. An integration a teammate added or changed waits for `brok trust`. Also `brok integration list` and `remove`. ADR 0047 ([#87](https://github.com/brokspace/brok/issues/87)).
+
+- `brok hub reports off` turns off install reports to the Shard Hub for you, in every workspace, from your user configuration (`on` undoes it, `brok hub reports [--json]` shows the effective setting and what turned it off). It sits next to `hub.report_installs` in `brok.yml` and `BROK_HUB_REPORT_INSTALLS=0`: any off wins ([#600](https://github.com/brokspace/brok/issues/600)).
+
+- `brok shard install --global` (and `update`, `verify`, `remove --global`): one install of skills, agent profiles and tools in `~/.brokspace/shards/` with its own `shards.lock`, seen by every workspace except isolated ones and those with `workspace.global_shards: false`. A workspace shard of the same name wins; `brok shard list` shows the scope (`scope` in `--json`). A global tool starts only in workspaces that approved it (`brok trust`). Shards with Pocket Contexts are refused globally before anything is copied ([#621](https://github.com/brokspace/brok/issues/621)).
+
+- `brok shard new --template rust-minimal` takes least-privilege grants by name: `--read`, `--write`, `--network`, `--process`, `--env`. Broad grants (the whole workspace, paths outside it, program paths, every variable) are refused before anything is written; with no grant the output is byte-identical to before ([#625](https://github.com/brokspace/brok/issues/625)).
+
+- `brok shard install` and `brok shard update` report a verified Hub install to that Hub (package, exact version and client kind, nothing else), best effort and never failing the install, so the Hub can count it (Hub ADR 0025). Not for a Hub named by `hub.url` in `brok.yml`; off with `hub.report_installs: false` or `BROK_HUB_REPORT_INSTALLS=0`. The receipt the Hub returns stays in the local secret store, and `brok shard vote ns/name@X.Y.Z up|down|none` uses it. A one-click install (`--consent-stdio`) reports as `editor` and its `installed` event gains `canVote` ([#600](https://github.com/brokspace/brok/issues/600)).
+
 ### Fixed
 
+- `brok restart` after `brok trust` approved the project's `run/` folder stops the brok that was already running, whose runtime files stayed under the Brokspace home, instead of leaving it running (Linux, macOS) or failing to find its token (Windows). `brok stop` finds it in either place, and `brok start` says it is still running with its old settings instead of starting a second one ([#516](https://github.com/brokspace/brok/issues/516)).
 - A search no longer returns nothing silently from an Obsidian vault whose approved settings changed in `brok.yml`: `brok search` and `brok memory search` say on stderr that the settings changed since they were approved and that `brok trust` is needed, `brok search --json` and `brok status --json` carry `vault_pending` (`reason`: `settings_changed` or `not_approved`), and `brok status` and `brok doctor` show it. Nothing is approved automatically ([#554](https://github.com/brokspace/brok/issues/554)).
+
+### Documentation
+
+- New guide `docs/token-efficiency.md`: the read policy, focused packs, the large-read hook and the `bulk-read` skill, their limits, when not to use them, how to turn them off, troubleshooting, and the measured `tokens-*` results with their provider and coverage. Worker delegation and `code-write` are documented as not planned, with the measurement that decided it ([#629](https://github.com/brokspace/brok/issues/629)).
+
+- ADRs 0045 (Pocket Context) and 0046 (token-efficiency routing) are Accepted (maintainer decision, 2026-12-18). ADR 0046 gains its data-flow diagram, the baseline scenarios with their quality rubric, and a source map for the token-efficiency issues ([#622](https://github.com/brokspace/brok/issues/622)).
 
 ## [0.33.0] - 2026-12-18
 

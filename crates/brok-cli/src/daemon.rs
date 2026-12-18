@@ -316,13 +316,32 @@ async fn wait_ready(workspace: &Workspace, pid: u32, timeout: Duration) -> Resul
     }
 }
 
+/// The workspace as the running brok sees it: its runtime files may still be
+/// where they were before `brok trust` moved them (brokspace/brok#516). On
+/// Windows the pipe does not move, so the operator token says which place it is.
+/// `None` when no brok runs.
+pub async fn running(workspace: &Workspace) -> Option<Workspace> {
+    let here = is_running(workspace).await;
+    if here && workspace.paths().operator_token().is_file() {
+        return Some(workspace.clone());
+    }
+    if let Some(other) = workspace.runtime_elsewhere()
+        && is_running(&other).await
+        && other.paths().operator_token().is_file()
+    {
+        return Some(other);
+    }
+    here.then(|| workspace.clone())
+}
+
 /// Asks the daemon to stop and waits until it has.
 /// Returns once the process has exited, not just closed the bus: until then
 /// Windows keeps `brok.exe` locked, and replacing it (an upgrade) fails.
 pub async fn stop(workspace: &Workspace) -> Result<bool> {
-    if !is_running(workspace).await {
+    let Some(workspace) = running(workspace).await else {
         return Ok(false);
-    }
+    };
+    let workspace = &workspace;
     let pid = std::fs::read_to_string(workspace.paths().pid_file()).ok().and_then(|s| s.trim().parse::<u32>().ok());
     let (client, _inbox) = connect_now(workspace).await?;
     client.emit(&DaemonStop {}).await?;

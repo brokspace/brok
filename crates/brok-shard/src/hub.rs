@@ -419,6 +419,58 @@ pub struct Search {
     pub cursor: Option<String>,
 }
 
+/// The name of the stored receipt that allows one vote on one version of one Hub: `hub-receipt.` and a digest of
+/// the Hub, the package and the version, so that the name says nothing of what was installed.
+pub fn receipt_name(url: &str, namespace: &str, name: &str, version: &str) -> String {
+    let digest = Sha256::digest(format!("{}\n{namespace}/{name}@{version}", url.trim_end_matches('/')).as_bytes());
+    format!("hub-receipt.{}", hex::encode(&digest[..16]))
+}
+
+/// How long an install report may take before brok gives up on it.
+const REPORT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Reported installs and votes of a version (Hub ADR 0025): counts only.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct EngagementStats {
+    /// Reported installs.
+    #[serde(default)]
+    pub installs: u64,
+    /// Positive votes.
+    #[serde(default)]
+    pub upvotes: u64,
+    /// Negative votes.
+    #[serde(default)]
+    pub downvotes: u64,
+}
+
+/// The answer to an install report.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallReport {
+    /// False when this address already reported this version today.
+    #[serde(default)]
+    pub counted: bool,
+    /// The right to vote once on this version (`bhr1....`): a bearer secret. `None` when the Hub issues none.
+    #[serde(default)]
+    pub receipt: Option<String>,
+    /// When the receipt stops being accepted.
+    #[serde(default)]
+    pub receipt_expires_at: Option<String>,
+    /// The version's counts.
+    #[serde(default)]
+    pub stats: EngagementStats,
+}
+
+/// The answer to a vote.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct VoteResult {
+    /// The vote now recorded (`up`, `down`, `none`).
+    pub vote: String,
+    /// The version's counts.
+    #[serde(default)]
+    pub stats: EngagementStats,
+}
+
 /// A client of one Hub.
 #[derive(Debug, Clone)]
 pub struct Hub {
@@ -585,6 +637,12 @@ impl Hub {
         self.get(url).await
     }
 
+    /// `GET /integrations/registry`: the vetted reference registry of MCP integrations (brok ADR 0047), as the Hub
+    /// sends it (`{"schemaVersion": 1, "integrations": [...]}`). The caller checks every entry.
+    pub async fn integration_registry(&self) -> Result<Value> {
+        self.send(self.http.get(self.url(&["integrations", "registry"]))).await
+    }
+
     /// `GET /packages/{namespace}/{name}`.
     pub async fn package(&self, namespace: &str, name: &str) -> Result<PackageDetail> {
         self.get(self.url(&["packages", namespace, name])).await
@@ -599,6 +657,45 @@ impl Hub {
             url.query_pairs_mut().append_pair("observedDigest", observed);
         }
         self.get(url).await
+    }
+
+    /// `POST /packages/{namespace}/{name}/versions/{version}/installs` (Hub ADR 0025): tells the Hub that `client`
+    /// (`cli` or `editor`) installed this exact version after verifying it. The request carries the client kind and
+    /// nothing else: no token, no identifier. It follows no redirect and gives up after a few seconds, so a slow
+    /// Hub never holds an install.
+    pub async fn report_install(
+        &self,
+        namespace: &str,
+        name: &str,
+        version: &str,
+        client: &str,
+    ) -> Result<InstallReport> {
+        let url = self.url(&["packages", namespace, name, "versions", version, "installs"]);
+        let http = client_without_redirects(REPORT_TIMEOUT)?;
+        let value = self.send(http.post(url).json(&serde_json::json!({ "client": client }))).await?;
+        Ok(serde_json::from_value(value).map_err(|e| HubError::Unreachable {
+            url: self.base_url(),
+            reason: format!("the answer has an unexpected shape ({e})"),
+        })?)
+    }
+
+    /// `PUT /packages/{namespace}/{name}/versions/{version}/vote` with the receipt [`Hub::report_install`] returned.
+    /// The receipt travels in the body only, on the client that follows no redirect.
+    pub async fn vote(
+        &self,
+        namespace: &str,
+        name: &str,
+        version: &str,
+        receipt: &str,
+        vote: &str,
+    ) -> Result<VoteResult> {
+        let url = self.url(&["packages", namespace, name, "versions", version, "vote"]);
+        let body = serde_json::json!({ "receipt": receipt, "vote": vote });
+        let value = self.send(self.authenticated.put(url).json(&body)).await?;
+        Ok(serde_json::from_value(value).map_err(|e| HubError::Unreachable {
+            url: self.base_url(),
+            reason: format!("the answer has an unexpected shape ({e})"),
+        })?)
     }
 
     /// A request that carries the token, on the client that follows no redirect.

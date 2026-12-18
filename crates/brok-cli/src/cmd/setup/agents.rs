@@ -2,7 +2,8 @@
 //!
 //! Two things per agent: the built-in (and workspace/shard) skills in the
 //! folder the agent reads, and the `brok mcp` server so the agent can call
-//! `brok_search` and `brok_status` as tools.
+//! `brok_search` and `brok_status` as tools. The approved MCP integrations of
+//! `brok.yml` (`brok integration`) are written next to it.
 
 use std::path::Path;
 
@@ -148,6 +149,12 @@ fn write_quietly(workspace: &Workspace, args: &Args) -> Result<Option<serde_json
                 manual = Some(serde_json::json!({ "file": file, "snippet": snippet }));
             }
         }
+        let (approved, _) = crate::cmd::integration::split_approved(workspace)?;
+        let managed =
+            brok_core::integrations::Lock::load(&workspace.paths().brokspace)?.integrations.into_keys().collect();
+        for agent in &args.agent {
+            integrations::sync_integrations(root, *agent, &approved, &managed)?;
+        }
     }
     Ok(manual)
 }
@@ -201,6 +208,7 @@ pub fn configure(workspace: &Workspace, args: &Args) -> Result<()> {
                 None => {}
             }
         }
+        crate::cmd::integration::write_agents(workspace, &agents)?;
         if !integrations::on_path("brok") {
             ui::warn("`brok` is not on PATH, so agents cannot start `brok mcp` yet; add its folder to PATH");
         }

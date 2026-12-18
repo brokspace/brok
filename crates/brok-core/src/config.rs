@@ -96,6 +96,10 @@ pub struct BrokConfig {
     pub sync: SyncConfig,
     /// Per-shard switches and settings, keyed by shard name.
     pub shards: BTreeMap<String, ShardEntry>,
+    /// MCP integrations written into every coding agent's MCP file by `brok setup agents` (`brok integration add`).
+    /// Names of variables and secrets only, never values. Absent when there is none.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub integrations: BTreeMap<String, crate::integrations::IntegrationEntry>,
 }
 
 impl Default for BrokConfig {
@@ -120,6 +124,7 @@ impl Default for BrokConfig {
             llm: LlmConfig::default(),
             sync: SyncConfig::default(),
             shards: BTreeMap::new(),
+            integrations: BTreeMap::new(),
         }
     }
 }
@@ -153,6 +158,12 @@ pub struct HubConfig {
     /// PyPI, Maven Central, Go) although the Hub does not list them as verified and trusted. Empty by default: it is
     /// the explicit policy that lowers the rule for one publisher, never a switch for all of them.
     pub allow_unverified_publishers: Vec<String>,
+    /// Whether `brok shard install` tells the Hub about a verified install, so it counts it and returns a receipt
+    /// for one vote (Hub ADR 0025). On when not set; `false` turns it off, as `BROK_HUB_REPORT_INSTALLS=0` does. The
+    /// report carries the package, the exact version and the client kind (`cli` or `editor`), nothing else. It never
+    /// goes to a Hub named in `hub.url` here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report_installs: Option<bool>,
 }
 
 impl HubConfig {
@@ -241,11 +252,21 @@ pub struct WorkspaceConfig {
     /// Typed relationships between members.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub relationships: Vec<crate::members::Relationship>,
+    /// See the shards installed with `brok shard install --global` (skills, agent profiles, tools). `false` keeps
+    /// this workspace to its own shards; an isolated workspace never sees global shards.
+    #[serde(skip_serializing_if = "is_true")]
+    pub global_shards: bool,
 }
 
 impl Default for WorkspaceConfig {
     fn default() -> Self {
-        Self { submodules: true, links: BTreeMap::new(), members: BTreeMap::new(), relationships: Vec::new() }
+        Self {
+            submodules: true,
+            links: BTreeMap::new(),
+            members: BTreeMap::new(),
+            relationships: Vec::new(),
+            global_shards: true,
+        }
     }
 }
 
@@ -1219,6 +1240,7 @@ impl BrokConfig {
         }
         errors.extend(crate::members::validate(&self.workspace.members, &self.workspace.relationships));
         errors.extend(crate::validation::validate(&self.validation));
+        errors.extend(crate::integrations::validate(&self.integrations));
         if let Some(vault) = &self.memory.obsidian.vault {
             if vault.trim().is_empty() {
                 errors.push("memory.obsidian.vault must not be empty (remove it to turn the vault off)".into());

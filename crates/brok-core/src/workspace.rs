@@ -302,6 +302,23 @@ impl Workspace {
         self
     }
 
+    /// The same workspace with its runtime files (`run/`) in the other place
+    /// they may be: in the project when `brok trust` approved that, under the
+    /// Brokspace home otherwise. A brok started before the approval changed
+    /// keeps its runtime files where it started (brokspace/brok#516). `None`
+    /// when the state is in the project, where there is one place only.
+    pub fn runtime_elsewhere(&self) -> Option<Self> {
+        if self.paths.state_in_project() {
+            return None;
+        }
+        let other = [self.paths.state.join("run"), self.paths.brokspace.join("run")]
+            .into_iter()
+            .find(|run| *run != self.paths.run)?;
+        let mut workspace = self.clone();
+        workspace.paths.run = other;
+        Some(workspace)
+    }
+
     /// Workspace root.
     pub fn root(&self) -> &Path {
         &self.paths.root

@@ -355,6 +355,7 @@ mod tests {
             lock: None,
             secrets: secrets.iter().map(|s| (*s).to_owned()).collect(),
             runtime: Vec::new(),
+            global: false,
         }
     }
 

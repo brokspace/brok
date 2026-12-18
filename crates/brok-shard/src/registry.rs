@@ -316,6 +316,8 @@ pub struct InstalledShard {
     /// The command that runs the entrypoint (`runtime` in `shard.json` as a
     /// list), or empty when the entrypoint is a program itself.
     pub runtime: Vec<String>,
+    /// Installed in the user's global registry (`~/.brokspace/shards/`), not in the workspace.
+    pub global: bool,
 }
 
 impl InstalledShard {
@@ -347,17 +349,65 @@ impl InstalledShard {
     }
 }
 
-/// The shard registry of a workspace.
+/// The shard registry of a workspace, or the user's global one.
 #[derive(Debug, Clone)]
 pub struct Registry {
     dir: PathBuf,
     root: PathBuf,
+    global: bool,
 }
 
 impl Registry {
     /// Registry of the workspace described by `paths`.
     pub fn new(paths: &WorkspacePaths) -> Self {
-        Self { dir: paths.shards.clone(), root: paths.root.clone() }
+        Self { dir: paths.shards.clone(), root: paths.root.clone(), global: false }
+    }
+
+    /// The user's global registry, `<Brokspace home>/shards/` (`$BROKSPACE_HOME`, else `~/.brokspace`). Skills,
+    /// agent profiles and tools only: a shard with Pocket Contexts is refused here (ADR 0045).
+    pub fn global() -> Result<Self> {
+        let home = brok_core::state::home().context("no home directory for the global shard registry")?;
+        Ok(Self { dir: home.join("shards"), root: home, global: true })
+    }
+
+    /// Whether this is the global registry.
+    pub fn is_global(&self) -> bool {
+        self.global
+    }
+
+    /// The shards a workspace sees: its own, then the global ones whose name it does not install itself. A
+    /// workspace that is isolated, or sets `workspace.global_shards: false`, sees only its own. Sorted by name.
+    pub fn visible(paths: &WorkspacePaths, config: &brok_core::config::BrokConfig) -> Result<Vec<InstalledShard>> {
+        let mut shards = Self::new(paths).list()?;
+        if !config.workspace.global_shards || brok_core::isolation::Isolation::read(paths, config).on() {
+            return Ok(shards);
+        }
+        let Ok(global) = Self::global() else { return Ok(shards) };
+        let global = global.list().unwrap_or_else(|e| {
+            tracing::warn!(error = format!("{e:#}"), "ignoring the global shard registry");
+            Vec::new()
+        });
+        for shard in global {
+            // Contexts never come from the global scope, even when put there by hand.
+            if !shard.manifest.contexts.is_empty() || shards.iter().any(|own| own.manifest.name == shard.manifest.name)
+            {
+                continue;
+            }
+            shards.push(shard);
+        }
+        shards.sort_by(|a, b| a.manifest.name.cmp(&b.manifest.name));
+        Ok(shards)
+    }
+
+    /// Refuses a shard the scope of this registry cannot hold: Pocket Contexts stay per workspace (ADR 0045).
+    pub fn check_scope(&self, manifest: &ShardManifest) -> Result<()> {
+        anyhow::ensure!(
+            !self.global || manifest.contexts.is_empty(),
+            "`{}` has Pocket Contexts, which are installed per workspace only (ADR 0045): install it without \
+             --global, in the workspace that needs it",
+            manifest.name
+        );
+        Ok(())
     }
 
     /// Registry directory.
@@ -385,7 +435,7 @@ impl Registry {
             match crate::manifest::load(&dir) {
                 Ok(Declared { manifest, secrets, runtime }) => {
                     let lock = lock.shards.get(&manifest.name).cloned();
-                    shards.push(InstalledShard { manifest, dir, lock, secrets, runtime });
+                    shards.push(InstalledShard { manifest, dir, lock, secrets, runtime, global: self.global });
                 }
                 Err(e) => tracing::warn!(shard = %name, error = format!("{e:#}"), "ignoring broken shard"),
             }
@@ -425,6 +475,7 @@ impl Registry {
         runtime: Vec<String>,
         entry: LockEntry,
     ) -> Result<InstalledShard> {
+        self.check_scope(&manifest)?;
         // Read the lock first: a lock that cannot be read or written back
         // safely must stop the install before anything is replaced.
         let mut lock = self.read_lock()?;
@@ -437,7 +488,7 @@ impl Registry {
             .with_context(|| format!("installing into {}", target.display()))?;
         lock.shards.insert(manifest.name.clone(), entry.clone());
         self.write_lock(&lock)?;
-        Ok(InstalledShard { manifest, dir: target, lock: Some(entry), secrets, runtime })
+        Ok(InstalledShard { manifest, dir: target, lock: Some(entry), secrets, runtime, global: self.global })
     }
 
     pub(crate) fn staging_dir(&self) -> PathBuf {
@@ -491,7 +542,7 @@ mod lock_tests {
 
     fn registry() -> (tempfile::TempDir, Registry) {
         let tmp = tempfile::tempdir().unwrap();
-        let registry = Registry { dir: tmp.path().to_path_buf(), root: tmp.path().to_path_buf() };
+        let registry = Registry { dir: tmp.path().to_path_buf(), root: tmp.path().to_path_buf(), global: false };
         (tmp, registry)
     }
 

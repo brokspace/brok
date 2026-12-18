@@ -207,18 +207,22 @@ fn opted_in_runtime_files_stay_out_of_the_repository() {
     for folder in ["run", "logs", "audit", "reports"] {
         assert_eq!(repo.would_commit(folder), "", "{folder} would be committed");
     }
-    // A running brok keeps its runtime files where it started, so it is stopped before they move.
-    repo.run(&["stop"]);
+    // Approved while brok runs: it keeps its runtime files where it started, and
+    // `brok restart` finds it there (brokspace/brok#516).
     let asked = repo.run(&["trust", "--yes"]);
     for what in ["runtime files", "logs", "bug reports"] {
         assert!(asked.contains(what), "{asked}");
     }
+    assert!(repo.run(&["start"]).contains("brok restart"), "a second brok was started beside the first");
     // Agreeing keeps them in the project, as the rule says.
-    repo.run(&["start"]);
+    let restarted = repo.run(&["restart"]);
+    assert!(restarted.contains("brok stopped"), "the old brok was left running: {restarted}");
     repo.run(&["bug", "--yes", "--no-open", "-t", "x", "--what-happened", "y"]);
     assert!(repo.would_commit("run").contains("operator.token"));
     assert!(repo.would_commit("logs").contains("brok.log"));
     assert!(repo.would_commit("reports").contains("brokspace-report"));
+    assert!(repo.run(&["stop"]).contains("brok stopped"));
+    assert!(repo.run(&["stop"]).contains("not running"), "an old brok is still running");
 }
 
 /// Every file under `dir`.

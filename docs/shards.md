@@ -56,8 +56,10 @@ golden-tested to stay byte-identical).
 
 `rust-minimal` is rendered offline by brok itself, the same bytes on every run, from named slots only:
 `--description` (required), `--subscribe <pattern>` (repeatable, default `file:changed`) and `--publish <topic>`
-(repeatable). It asks for no permissions (no filesystem, network or process access); add what the shard needs to
-`shard.json`. `--dry-run` prints the files instead of writing them (`--json`: `{name, template, files: [{path,
+(repeatable). It asks for no permissions (no filesystem, network or process access) unless you name them:
+`--read <path>` and `--write <path>` (workspace-relative, repeatable), `--network`, `--process <program>` and
+`--env <VAR>` (repeatable; one `PREFIX_*` or `*_SUFFIX` wildcard allowed). Broad grants are refused: `.`, `*`, absolute
+paths, `..`, `~`, program paths and `*` alone; write those in `shard.json` by hand if a shard really needs them. `--dry-run` prints the files instead of writing them (`--json`: `{name, template, files: [{path,
 content}]}`). No LLM is involved; if you let a coding agent fill in `handle`, the rest stays as generated.
 
 To trigger your shard by hand, publish the event it listens to:
@@ -86,6 +88,29 @@ shards:
   brok-license-check:
     enabled: false
 ```
+
+## Install scope
+
+A shard is installed in the workspace by default (`~/.brokspace/workspaces/<id>/shards/`, with its own
+`shards.lock`). `--global` installs it once for the user, in `~/.brokspace/shards/` (`$BROKSPACE_HOME/shards/`),
+with a `shards.lock` of its own that follows the same version rules (ADR 0033):
+
+```sh
+brok shard install acme/notes-skills --global   # every workspace sees it
+brok shard list                                 # SCOPE column: workspace or global
+brok shard update --global                      # also: verify --global, remove <name> --global
+```
+
+| Type | Workspace (default) | Global (`--global`) |
+|---|---|---|
+| Agent Skills | yes | yes |
+| Agent Profile | yes | yes |
+| Agent Tools (a process) | yes | yes; it starts only in workspaces that approved it (`brok trust`, or the install itself in the workspace it ran in) |
+| Pocket Context | yes | **never**: refused before anything is copied (ADR 0045) |
+
+- A workspace sees the global shards unless it is [isolated](memory.md#isolated-workspaces) or sets `workspace.global_shards: false`.
+- A workspace shard of the same name wins over the global one.
+- Global shards are read-only for a workspace: `brok shard remove` without `--global` touches only the workspace.
 
 ## Brokspace Hub
 
@@ -244,6 +269,42 @@ range the shard asks for and the version that installed it, the signature and pr
 verification (`not checked` when you did not ask) and the verdict brok reproduced, and `quarantined_acknowledged` when you installed a quarantined version on purpose. The lock is `version: 2` only while it holds such a record;
 older versions of brok refuse it instead of dropping the records ([ADR 0033](adr/0033-shard-hub-client-and-lock-version-2.md)).
 
+### Install counts and votes
+
+After a verified install from the Hub, `brok shard install` (and `brok shard update`) tells that Hub, so it can count
+installs: `POST .../versions/X.Y.Z/installs` with the exact version and `{"client": "cli"}` (`editor` for a one-click
+install through `--consent-stdio`). Nothing else is sent: no token, account, device or install identifier. It is best
+effort: a Hub that is slow (5 s) or down never fails the install, and brok says in one line that it was not reported.
+It is never sent to a Hub named by `hub.url` in `brok.yml` (a repository does not choose where brok reports, the same
+rule as one-click installs, [ADR 0041](adr/0041-one-click-install-deep-link-and-editor-consent.md)).
+
+The Hub answers with a receipt that allows one vote on that version for 180 days. brok keeps it in this machine's secret
+store (keyring or encrypted file), never in `shards.lock` or the activity log, and sends it only in the body of a vote:
+
+```console
+$ brok shard vote acme/demo-shard@1.0.0 up     # or down, or none to take the vote back
+```
+
+To turn the reports off for yourself, in every workspace:
+
+```console
+$ brok hub reports off      # kept in your user configuration; `on` undoes it, `brok hub reports` shows the setting
+```
+
+For one shell or CI job, set `BROK_HUB_REPORT_INSTALLS=0`. For everyone who uses a workspace, in its `brok.yml`:
+
+```yaml
+hub:
+  report_installs: false
+```
+
+Any of the three set to off wins: `report_installs: true` in a repository's `brok.yml` cannot turn on what you turned
+off, and `brok hub reports on` cannot turn on what the environment or `brok.yml` turned off (`brok hub reports` says
+which one did, `--json` gives `offBy`: `env`, `user` or `brok.yml`). A one-click install from the editor follows the
+same settings.
+
+What the Hub keeps and shows (counts only, nothing that names a person) is in the Hub's ADR 0025 and its Privacy page.
+
 ### Publishing
 
 There are two ways in. They differ in who you are on the Hub, not in how strictly the package is checked.
@@ -371,7 +432,7 @@ terminal. Apart from where consent is asked, the install is the same one: the sa
 |---|---|
 | `start` | `schema` (1), `brok` (its version) |
 | `progress` | `message` |
-| `installed` | `package` (`namespace/name`, or the git URL or folder), `name`, `version`, `restartRequired` |
+| `installed` | `package` (`namespace/name`, or the git URL or folder), `name`, `version`, `restartRequired`; for a Hub install also `canVote` (true when the install was reported and a voting receipt kept, see [Install counts and votes](#install-counts-and-votes)) |
 | `error` | `code`, `message` (a client shows the message and treats an unknown code as `failed`) |
 
 Error codes: `digest_mismatch`, `not_found`, `moderated`, `deny`, `publisher_not_allowed`
