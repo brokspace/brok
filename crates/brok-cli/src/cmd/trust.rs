@@ -35,6 +35,8 @@ pub struct Pending {
     /// The Obsidian vault brok does not write to, or read when it is outside
     /// the project.
     pub vault: Option<String>,
+    /// Whether the vault itself was approved and only its settings changed.
+    pub vault_changed: bool,
     /// The review of changed files by a model that `brok.yml` turns on for
     /// brok-agent (its settings as JSON), which is not started.
     pub review: Option<String>,
@@ -64,6 +66,9 @@ impl Pending {
             keys,
             servers: pending_servers(workspace),
             folders: pending_folders(workspace),
+            vault_changed: vault.is_some()
+                && brok_core::memory::vault_pending(workspace.paths(), workspace.config())
+                    .is_some_and(|pending| pending.settings_changed),
             vault,
             review,
         })
@@ -106,7 +111,11 @@ impl Pending {
             .filter(|(asked, _)| !asked.starts_with(PRIVATE))
             .map(|(asked, source)| format!("{asked} is not read: you have not approved {source} on this machine"));
         let vault = self.vault.iter().map(|source| {
-            format!("the Obsidian vault waits for your approval: {source} is not approved on this machine")
+            if self.vault_changed {
+                format!("the Obsidian vault {source} gives no results: its settings in brok.yml changed since you approved them")
+            } else {
+                format!("the Obsidian vault waits for your approval: {source} is not approved on this machine")
+            }
         });
         let review = self.review.iter().map(|_| {
             "the review of your changed files by a model is off: brok.yml turns it on, which sends them to the model, \

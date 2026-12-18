@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A search no longer returns nothing silently from an Obsidian vault whose approved settings changed in `brok.yml`: `brok search` and `brok memory search` say on stderr that the settings changed since they were approved and that `brok trust` is needed, `brok search --json` and `brok status --json` carry `vault_pending` (`reason`: `settings_changed` or `not_approved`), and `brok status` and `brok doctor` show it. Nothing is approved automatically ([#554](https://github.com/brokspace/brok/issues/554)).
+
 ## [0.33.0] - 2026-12-18
 
 ### Added
