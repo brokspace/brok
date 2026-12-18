@@ -17,7 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Documentation
 
-- ADR 0046 gains its data-flow diagram, the baseline scenarios with their quality rubric, and a source map for the token-efficiency issues ([#622](https://github.com/brokspace/brok/issues/622)).
+- ADRs 0045 (Pocket Context) and 0046 (token-efficiency routing) are Accepted (maintainer decision, 2026-12-18). ADR 0046 gains its data-flow diagram, the baseline scenarios with their quality rubric, and a source map for the token-efficiency issues ([#622](https://github.com/brokspace/brok/issues/622)).
 
 ## [0.33.0] - 2026-12-18
 

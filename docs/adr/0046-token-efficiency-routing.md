@@ -1,6 +1,6 @@
 # 0046. Token-efficiency routing: local retrieval first, an optional worker second, usage that is never invented
 
-- **Status**: Proposed
+- **Status**: Accepted (maintainer decision, 2026-12-18)
 - **Date**: 2026-12-17
 - Issue: brokspace/brok#622, part of the resource-efficiency epic brokspace/brok#78 (Phase 4). Builds on [0044](0044-context-engine-for-packs.md) for retrieval and [0022](0022-orchestration-boundary.md) for providers; related: brokspace/brok#372 (Context Packs), brokspace/brok#521 (`brok usage --json`), brokspace/brok-agent#23 (token-aware context assembly).
 
