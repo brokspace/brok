@@ -194,6 +194,7 @@ impl MemorySearch {
     pub(crate) fn search(&self, query: &str, limit: usize) -> Vec<SearchHit> {
         let mut found = self.search_detailed(query, limit);
         self.check(&mut found, true);
+        with_pockets(&self.workspace, query, limit, &mut found);
         found.into_iter().map(|(hit, _)| hit).collect()
     }
 
@@ -423,7 +424,16 @@ pub fn search_memories_detailed(workspace: &Workspace, query: &str, limit: usize
     let search = MemorySearch::new(workspace, &shown_links(workspace));
     let mut found = search.search_detailed(query, limit);
     search.check(&mut found, false);
+    with_pockets(workspace, query, limit, &mut found);
     found
+}
+
+/// Adds the items of installed pockets that match `query` to the places `found` leaves within `limit`, after it and
+/// never scored above it: a pocket item never outranks a memory (ADR 0045).
+fn with_pockets(workspace: &Workspace, query: &str, limit: usize, found: &mut Vec<(SearchHit, Knowledge)>) {
+    let ceiling = found.iter().map(|(hit, _)| hit.score).fold(1.0_f32, f32::min);
+    let more = crate::pockets::search(workspace, query, limit.saturating_sub(found.len()), ceiling);
+    found.extend(more);
 }
 
 /// The memory hits of a search of `workspace`, checked: each one that should be

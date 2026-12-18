@@ -347,6 +347,15 @@ impl Server {
     fn memory_save(&self, arguments: &Value) -> Result<String, String> {
         let (workspace, dirs) = self.memory_dirs()?;
         let text = |key: &str| arguments.get(key).and_then(Value::as_str).map(str::to_owned);
+        // An agent can neither write over nor supersede an item of an installed pocket (ADR 0045).
+        let named = ["supersedes"].into_iter().filter_map(|key| arguments.get(key)?.as_array()).flatten();
+        if let Some(answer) = text("id")
+            .into_iter()
+            .chain(named.filter_map(|v| v.as_str().map(str::to_owned)))
+            .find_map(|id| super::memory::pocket_item_answer(&id))
+        {
+            return Err(answer);
+        }
         let title = text("title").filter(|t| !t.trim().is_empty()).ok_or("`title` is required")?;
         let kind = text("kind").map(|kind| kind.parse::<Kind>()).transpose()?;
         let scope = match text("scope") {

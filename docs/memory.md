@@ -606,7 +606,16 @@ the task, best first.
   installed sources; the shipped `pocket.json` is not trusted. A pocket whose
   sources changed since install, or no longer pass the checks, is left out with
   a note in the pack, never an error.
-- **`--json`** adds `pocket` to each such item and
+- **Search.** `brok search`, `brok memory search` and the MCP tools
+  `brok_search` and `brok_memory_search` also return the items of the pockets
+  that apply, after the memories they are listed with and never scored above
+  them. Their id is `pocket:<shard>/<pocket>/<item>`, their kind `pocket`, and
+  `--json` adds `scope: "pocket"`, `pocket: "<shard>/<pocket>@<version>"` and
+  `standing: "suggestion"`.
+- **Read only.** `brok memory confirm` and `brok memory forget` refuse a pocket
+  item, and `brok_memory_save` refuses to supersede one: if you agree with it,
+  copy it with `brok memory add`.
+- **`--json`** of a pack adds `pocket` to each such item and
   `pockets: [{shard, pocket, version, digest, items_used, items_left_out}]` for
   the pockets that apply. Both are absent without pockets, so a workspace with
   no pocket installed gets exactly the pack it got before.

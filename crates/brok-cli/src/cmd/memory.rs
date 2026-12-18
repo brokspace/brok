@@ -253,6 +253,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             Ok(())
         }
         Command::Confirm(args) => {
+            refuse_pocket_item(&args.id)?;
             if !workspace.config().memory.enabled {
                 bail!("memory is off in this workspace (memory.enabled in brok.yml)");
             }
@@ -286,6 +287,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             Ok(())
         }
         Command::Forget(args) => {
+            refuse_pocket_item(&args.id)?;
             let memory = dirs.forget(&args.id, args.scope)?;
             if args.json {
                 let forgotten = json!({ "forgotten": memory.id, "scope": memory.scope });
@@ -424,7 +426,11 @@ fn search(workspace: &Workspace, args: &SearchArgs) -> Result<()> {
         // A hit of the SDK has no standing or status: added here.
         let mut hits = Vec::new();
         for (hit, knowledge) in found {
-            let mut value = serde_json::to_value(hit)?;
+            let mut value = serde_json::to_value(&hit)?;
+            if let Some(pocket) = brok_index::pocket_of_hit(&hit) {
+                value["scope"] = json!(brok_index::POCKET_SCOPE);
+                value["pocket"] = json!(pocket);
+            }
             if let Some(standing) = knowledge.standing {
                 value["standing"] = json!(standing);
                 value["status"] = json!(knowledge.status);
@@ -456,6 +462,24 @@ fn search(workspace: &Workspace, args: &SearchArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The answer to changing an item of an installed Pocket Context (`pocket:<shard>/<pocket>/<item>`), when `id` is one.
+pub(super) fn pocket_item_answer(id: &str) -> Option<String> {
+    id.trim().starts_with(brok_index::POCKET_PREFIX).then(|| {
+        format!(
+            "`{}` is an item of an installed Pocket Context: it is read only here. If you agree with it, copy it \
+             with `brok memory add`",
+            ui::printable(id.trim())
+        )
+    })
+}
+
+fn refuse_pocket_item(id: &str) -> Result<()> {
+    match pocket_item_answer(id) {
+        Some(answer) => bail!(answer),
+        None => Ok(()),
+    }
 }
 
 /// `--json`, with what a terminal would act on written as `\uXXXX`.

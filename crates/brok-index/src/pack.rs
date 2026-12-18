@@ -739,18 +739,12 @@ fn pockets(
     let task = words.join(" ");
     let (mut candidates, mut uses) = (Vec::new(), Vec::new());
     for pocket in installed {
-        if disabled.contains(&pocket.name()) {
+        if !crate::pockets::applies(&pocket, view, disabled) {
             continue;
         }
         let mut model = pocket.model.clone();
         model.budget_tokens = pocket.budget();
         let preview = brok_pocket::preview(&model, view, &task);
-        // Without an index, only a pocket that applies everywhere can be said to apply.
-        let at = &model.applies_to;
-        let everywhere = at.languages.is_empty() && at.files.is_empty() && at.paths.is_empty();
-        if !preview.active.unwrap_or(everywhere) {
-            continue;
-        }
         let label = pocket.label();
         // Those over the budget of the pocket matched too, and are left out.
         let matched = model.items.iter().filter(|item| words.iter().any(|word| item.terms.contains_key(word))).count();

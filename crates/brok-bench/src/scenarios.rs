@@ -18,7 +18,7 @@ use crate::recall;
 use crate::report::{Environment, FixtureInfo, Quality, Report, SCHEMA_VERSION, Scenario, ScenarioKind, Status};
 
 /// Scenario names, in execution order.
-pub const ALL: [&str; 14] = [
+pub const ALL: [&str; 15] = [
     "init",
     "index-initial",
     "index-noop",
@@ -28,6 +28,7 @@ pub const ALL: [&str; 14] = [
     "review",
     "timeline",
     "insights",
+    "pack-pockets",
     "multi-repo",
     "multi-workspace-idle",
     "model-cache",
@@ -184,8 +185,17 @@ pub fn run(opts: &Options) -> Result<Report> {
     }
     let skip_rest = |name: &str| Scenario::skipped(name, "init failed, so nothing else could run");
 
-    let in_the_workspace =
-        ["index-initial", "index-noop", "index-incremental", "search", "idle-daemon", "review", "timeline", "insights"];
+    let in_the_workspace = [
+        "index-initial",
+        "index-noop",
+        "index-incremental",
+        "search",
+        "idle-daemon",
+        "review",
+        "timeline",
+        "insights",
+        "pack-pockets",
+    ];
     for name in in_the_workspace {
         if !wanted(opts, name) {
             continue;
@@ -205,6 +215,7 @@ pub fn run(opts: &Options) -> Result<Report> {
             "review" => review(&ctx, &ws, base.path())?,
             "timeline" => timeline(&ctx, &ws, opts.size)?,
             "insights" => insights(&ctx, &ws)?,
+            "pack-pockets" => pack_pockets(&ctx, &ws, &fixture, base.path())?,
             _ => idle_daemon(&ctx, &ws)?,
         };
         scenarios.push(s);
@@ -432,6 +443,85 @@ fn insights(ctx: &Ctx<'_>, ws: &Path) -> Result<Scenario> {
     s.extra.insert("p50_ms".into(), percentile(&times, 50) as f64);
     s.extra.insert("p95_ms".into(), percentile(&times, 95) as f64);
     s.reason = failed.then(|| "an insights run exited with an error".to_owned());
+    Ok(s)
+}
+
+/// Pockets in the shard of `pack-pockets`: the most one shard may have (ADR 0045).
+const POCKETS: usize = 10;
+/// Items in each of them.
+const POCKET_ITEMS: usize = 20;
+
+/// `brok pack --json` for every fixture query, first with no pocket installed, then with a contexts shard of
+/// [`POCKETS`] pockets that all apply (brokspace/brok#616). Reports both: `wall_ms` and `peak_rss_bytes` with the
+/// pockets, the times and memory without them in `extra`, and the bytes the shard takes once installed.
+fn pack_pockets(ctx: &Ctx<'_>, ws: &Path, fixture: &Fixture, out: &Path) -> Result<Scenario> {
+    let run = |label: &str| -> Result<(Vec<u64>, u64, u64, bool)> {
+        let (mut times, mut cpu, mut peak, mut failed) = (Vec::new(), 0, 0, false);
+        for query in &fixture.queries {
+            let m = measure::run_to_completion(&mut ctx.brok(ws, &["pack", "--json", "--", query]))
+                .with_context(|| format!("brok pack, {label}"))?;
+            failed |= !m.success;
+            times.push(m.wall.as_millis() as u64);
+            cpu += m.cpu_ms;
+            peak = peak.max(m.peak_rss);
+        }
+        times.sort_unstable();
+        Ok((times, cpu, peak, failed))
+    };
+    let (without, _, peak_without, failed_without) = run("no pockets")?;
+    let shard = out.join("bench-pockets");
+    let shard_arg = shard.to_string_lossy().into_owned();
+    ctx.run_ok(
+        ws,
+        &["shard", "new", "bench-pockets", "--contexts-only", "--description", "Bench", "--dir", &shard_arg],
+    )?;
+    let contexts = shard.join("contexts");
+    std::fs::remove_dir_all(&contexts)?;
+    for p in 0..POCKETS {
+        let pocket = contexts.join(format!("pocket-{p}"));
+        std::fs::create_dir_all(pocket.join("items"))?;
+        std::fs::write(
+            pocket.join("POCKET.md"),
+            format!(
+                "---\nname: pocket-{p}\ndescription: Bench pocket {p}.\ntopics: [bench]\napplies_to:\n  languages: []\nbudget_tokens: 4000\n---\n\nBench.\n"
+            ),
+        )?;
+        for i in 0..POCKET_ITEMS {
+            let query = &fixture.queries[(p + i) % fixture.queries.len().max(1)];
+            std::fs::write(
+                pocket.join("items").join(format!("item-{i}.md")),
+                format!(
+                    "---\ntitle: Rule {i} of pocket {p}\nkind: note\n---\n\nWhen working on {query}, follow rule {i}.\n"
+                ),
+            )?;
+        }
+    }
+    ctx.run_ok(ws, &["pocket", "build", &shard_arg])?;
+    ctx.run_ok(ws, &["shard", "install", &shard_arg, "--yes"])?;
+    let installed = ctx.sandbox.state_dir(ws).join("shards").join("bench-pockets");
+    let before = ctx.sandbox.git_calls();
+    let (with, cpu, peak, failed_with) = run("10 pockets")?;
+    let git_calls = ctx.sandbox.git_calls().zip(before).map(|(a, b)| a - b);
+    let shard_bytes = dir_size(&installed);
+    ctx.run_ok(ws, &["shard", "remove", "bench-pockets"])?;
+    let failed = failed_without || failed_with;
+    let total: u64 = with.iter().sum();
+    let mut s = Scenario::new("pack-pockets", if failed { Status::Failed } else { Status::Passed });
+    s.wall_ms = Some(total);
+    s.cpu_ms = Some(cpu);
+    s.cpu_percent = Some(if total == 0 { 0.0 } else { (cpu as f64 / total as f64 * 1000.0).round() / 10.0 });
+    s.peak_rss_bytes = Some(peak);
+    s.git_subprocesses = git_calls;
+    s.extra.insert("runs".into(), with.len() as f64);
+    s.extra.insert("pockets".into(), POCKETS as f64);
+    s.extra.insert("p50_ms".into(), percentile(&with, 50) as f64);
+    s.extra.insert("p95_ms".into(), percentile(&with, 95) as f64);
+    s.extra.insert("p50_ms_without".into(), percentile(&without, 50) as f64);
+    s.extra.insert("p95_ms_without".into(), percentile(&without, 95) as f64);
+    s.extra.insert("wall_ms_without".into(), without.iter().sum::<u64>() as f64);
+    s.extra.insert("peak_rss_bytes_without".into(), peak_without as f64);
+    s.extra.insert("shard_bytes".into(), shard_bytes as f64);
+    s.reason = failed.then(|| "a pack exited with an error".to_owned());
     Ok(s)
 }
 

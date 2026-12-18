@@ -5,8 +5,8 @@ A Pocket Context is a small, curated set of notes, decisions and facts about a s
 format and its limits are decided in [ADR 0045](adr/0045-pocket-context-format-and-scope.md).
 
 Pockets are installed into a workspace with a shard (see [Context shards](shards.md#context-shards)), and `brok pack`
-reads them in a "Pocket contexts" section (see [memory.md](memory.md#pocket-contexts)). Search does not return them
-yet (brokspace/brok#616).
+reads them in a "Pocket contexts" section, and search returns their items (see
+[memory.md](memory.md#pocket-contexts)).
 
 ## Layout
 
