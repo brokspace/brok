@@ -241,6 +241,32 @@ repository, 24 on the synthetic one), lexical against graph, both with history:
 | spf13/cobra | 0.733 → 0.821 | 0.743 → 0.823 | 0.651 → 0.714 | 0.614 → 0.676 | 3140 → 4130 | 17 → 21 |
 | pallets/click | 0.556 → 0.635 | 0.556 → 0.637 | 0.538 → 0.574 | 0.475 → 0.527 | 3102 → 3968 | 19 → 25 |
 
+## Token scenarios (`tokens-*`)
+
+Five scenarios of the token-efficiency suite ([#628](https://github.com/brokspace/brok/issues/628), [ADR 0046](adr/0046-token-efficiency-routing.md)) compare what a primary coding agent receives when it reads files in full with what it receives when the read policy routes the read. Each task asks `brok context read-policy`; a redirected read becomes `brok pack --focus` with the task's files (and symbols), an allowed one stays a full read.
+
+| Scenario | Task | Expected route |
+|---|---|---|
+| `tokens-large-file` | purpose and key functions of a ~2000-line file | focused pack |
+| `tokens-source-test` | test coverage of a source and test pair | focused pack |
+| `tokens-multi-file` | call chain and side effects across three modules | focused pack (with symbols) |
+| `tokens-small-file` | negative control: a 10-line file | full read, no overhead |
+| `tokens-debug-control` | negative control: debugging (`--mode edit`) | full read, stays in the primary context |
+
+The workspace and tasks are synthetic and versioned (`fixture_version`). The report entry has `kind: "tokens"` and a `tokens` object with counts only: `full_primary_input`, `routed_primary_input`, `primary_output`, `worker_input`, `worker_output`, `worker_calls`, `total_input`, `primary_saved_percent`, `full_coverage`, `routed_coverage` (share of the task's known identifiers in what the model receives), `redirected` and `estimated`. Counts are stub-provider estimates (`estimated: true`). The stub writes no answer and no worker runs yet, so `primary_output`, `worker_input` and `worker_output` are `null`, never 0; `total_input` is `null` whenever a part is unknown. `compare` gates `routed_coverage` (no drop), `routed_primary_input` (at most 10% more) and `redirected` (the route may not change). The **Bench** workflow runs them on Linux, macOS and Windows against `crates/brok-bench/baselines/tokens.json`.
+
+Measured with brok 0.31 (stub estimates, 4 characters per token, default pack budget):
+
+| Scenario | full read | routed | saved | coverage full → routed |
+|---|---:|---:|---:|---|
+| `tokens-large-file` | 35,860 | 4,216 | 88.2% | 1.00 → 1.00 |
+| `tokens-source-test` | 32,976 | 4,124 | 87.5% | 1.00 → 0.75 |
+| `tokens-multi-file` | 51,530 | 4,264 | 91.7% | 1.00 → 1.00 |
+| `tokens-small-file` | 65 | 65 | 0% | 1.00 → 1.00 |
+| `tokens-debug-control` | 35,856 | 35,856 | 0% | 1.00 → 1.00 |
+
+Local retrieval alone already removes 87 to 92% of the primary input on the large-read tasks. The only quality loss is in `tokens-source-test` (2 of 8 facts missing from the pack); that is the one place where a worker or a larger focus budget might help. Real models are not run here; these are not answer-quality scores.
+
 ## Baseline (text mode, brok 0.4.1)
 
 Measured on Linux x86_64, Intel i9-10900KF (20 logical CPUs), 32 GB RAM, lean

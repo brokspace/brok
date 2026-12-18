@@ -71,6 +71,9 @@ pub struct Scenario {
     /// Scores of a `quality` scenario.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<Quality>,
+    /// Token counts of a `tokens` scenario (brokspace/brok#628).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<crate::tokens::Tokens>,
     /// Other counters of the scenario (`runs`, `p95_ms`, `workspaces`, ...).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub extra: std::collections::BTreeMap<String, f64>,
@@ -95,6 +98,7 @@ impl Scenario {
             model_cache_bytes: None,
             kind: None,
             quality: None,
+            tokens: None,
             extra: std::collections::BTreeMap::new(),
         }
     }
@@ -113,6 +117,8 @@ pub enum ScenarioKind {
     Resource,
     /// How good a result is, scored against a known answer.
     Quality,
+    /// What a primary model would receive: full reads against routed reads.
+    Tokens,
 }
 
 /// Scores of a quality scenario: counts and ratios only, never a path, a
@@ -246,6 +252,7 @@ mod tests {
         full.model_cache_bytes = Some(1);
         full.kind = Some(ScenarioKind::Quality);
         full.quality = Some(Quality::default());
+        full.tokens = Some(crate::tokens::Tokens::default());
         full.extra.insert("runs".into(), 1.0);
         let report = Report {
             schema_version: SCHEMA_VERSION,
@@ -296,6 +303,19 @@ mod tests {
             "ndcg_10",
             "hit_10",
             "pack_tokens",
+            "tokens",
+            "full_primary_input",
+            "routed_primary_input",
+            "primary_output",
+            "worker_input",
+            "worker_output",
+            "worker_calls",
+            "total_input",
+            "primary_saved_percent",
+            "full_coverage",
+            "routed_coverage",
+            "redirected",
+            "estimated",
         ]
         .iter()
         .map(|s| (*s).to_owned())
