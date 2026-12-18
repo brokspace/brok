@@ -220,7 +220,7 @@ pub struct PackageSummary {
     pub display_name: String,
     /// One paragraph.
     pub description: String,
-    /// `shard`, `agent`, `skill`, `integration`.
+    /// `shard`, `agent`, `skill`, `context`, `integration`; kept as sent, so a type a newer Hub adds is no error.
     pub content_types: Vec<String>,
     /// SPDX id.
     pub license: Option<String>,

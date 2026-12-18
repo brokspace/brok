@@ -690,6 +690,51 @@
         }
       ]
     },
+    "PackConfig": {
+      "additionalProperties": false,
+      "description": "`pack:` section: how `brok pack` picks code (ADR 0044).",
+      "properties": {
+        "engine": {
+          "$ref": "#/$defs/PackEngine",
+          "default": "lexical",
+          "description": "`lexical` (default): the words and names of the task. `graph`: also\nthe file graph of the repository (imports, test pairs, files changed\ntogether) and how often files changed lately, from local git history."
+        },
+        "pockets": {
+          "$ref": "#/$defs/PackPocketsConfig",
+          "description": "Installed Pocket Contexts (ADR 0045). Absent while none is turned off."
+        }
+      },
+      "type": "object"
+    },
+    "PackEngine": {
+      "description": "How `brok pack` picks code.",
+      "oneOf": [
+        {
+          "const": "lexical",
+          "description": "Words and names of the task over the index.",
+          "type": "string"
+        },
+        {
+          "const": "graph",
+          "description": "The lexical lookup, then a walk of the file graph and recent history.",
+          "type": "string"
+        }
+      ]
+    },
+    "PackPocketsConfig": {
+      "additionalProperties": false,
+      "description": "`pack.pockets:` section.",
+      "properties": {
+        "disabled": {
+          "description": "Installed pockets that never enter a pack or a search, as `<shard>/<pocket>`. An installed pocket is used\notherwise whenever its `applies_to` matches the workspace.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "ProviderKind": {
       "description": "How brok reaches a provider's model.",
       "oneOf": [
@@ -1394,6 +1439,10 @@
         "retention_days": 90
       },
       "description": "Local usage metrics (`brok stats`)."
+    },
+    "pack": {
+      "$ref": "#/$defs/PackConfig",
+      "description": "Context Packs (`brok pack`). Absent while the defaults apply."
     },
     "review": {
       "$ref": "#/$defs/ReviewConfig",

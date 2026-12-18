@@ -64,6 +64,16 @@ pub struct Scenario {
     /// `brok storage` accounts it, in bytes (0 when nothing is downloaded).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_cache_bytes: Option<u64>,
+    /// What the scenario measures; absent for a resource scenario (all the
+    /// older ones), `quality` for one that scores results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ScenarioKind>,
+    /// Scores of a `quality` scenario.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<Quality>,
+    /// Token counts of a `tokens` scenario (brokspace/brok#628).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<crate::tokens::Tokens>,
     /// Other counters of the scenario (`runs`, `p95_ms`, `workspaces`, ...).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub extra: std::collections::BTreeMap<String, f64>,
@@ -86,6 +96,9 @@ impl Scenario {
             index_bytes: None,
             workspace_state_bytes: None,
             model_cache_bytes: None,
+            kind: None,
+            quality: None,
+            tokens: None,
             extra: std::collections::BTreeMap::new(),
         }
     }
@@ -93,6 +106,59 @@ impl Scenario {
     /// A scenario that was not run.
     pub fn skipped(name: &str, reason: &str) -> Self {
         Self { reason: Some(reason.to_owned()), ..Self::new(name, Status::Skipped) }
+    }
+}
+
+/// What a scenario measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScenarioKind {
+    /// What brok costs: time, memory, disk, processes (the default).
+    Resource,
+    /// How good a result is, scored against a known answer.
+    Quality,
+    /// What a primary model would receive: full reads against routed reads.
+    Tokens,
+}
+
+/// Scores of a quality scenario: counts and ratios only, never a path, a
+/// task, a prompt or an answer. Ratios are means over `tasks`, rounded to 4
+/// decimals, so the same input gives the same numbers on every platform.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Quality {
+    /// Tasks scored.
+    pub tasks: u64,
+    /// Share of the right files among the first 5 results.
+    pub recall_5: f64,
+    /// Same, first 10.
+    pub recall_10: f64,
+    /// Same, first 20.
+    pub recall_20: f64,
+    /// Right files among the first 10, divided by 10.
+    pub precision_10: f64,
+    /// Mean reciprocal rank of the first right file.
+    pub mrr: f64,
+    /// Normalized discounted cumulative gain of the first 10.
+    pub ndcg_10: f64,
+    /// Tasks with a right file in the first 10.
+    pub hit_10: f64,
+    /// Mean estimated tokens of what a model would receive (stub provider
+    /// estimate, not a provider-reported count).
+    pub pack_tokens: f64,
+}
+
+impl Quality {
+    /// The gated scores, by name: higher is better.
+    pub fn scores(&self) -> [(&'static str, f64); 7] {
+        [
+            ("recall_5", self.recall_5),
+            ("recall_10", self.recall_10),
+            ("recall_20", self.recall_20),
+            ("precision_10", self.precision_10),
+            ("mrr", self.mrr),
+            ("ndcg_10", self.ndcg_10),
+            ("hit_10", self.hit_10),
+        ]
     }
 }
 
@@ -184,6 +250,9 @@ mod tests {
         full.index_bytes = Some(1);
         full.workspace_state_bytes = Some(1);
         full.model_cache_bytes = Some(1);
+        full.kind = Some(ScenarioKind::Quality);
+        full.quality = Some(Quality::default());
+        full.tokens = Some(crate::tokens::Tokens::default());
         full.extra.insert("runs".into(), 1.0);
         let report = Report {
             schema_version: SCHEMA_VERSION,
@@ -223,11 +292,47 @@ mod tests {
             "index_bytes",
             "workspace_state_bytes",
             "model_cache_bytes",
+            "kind",
+            "quality",
+            "tasks",
+            "recall_5",
+            "recall_10",
+            "recall_20",
+            "precision_10",
+            "mrr",
+            "ndcg_10",
+            "hit_10",
+            "pack_tokens",
+            "tokens",
+            "full_primary_input",
+            "routed_primary_input",
+            "primary_output",
+            "worker_input",
+            "worker_output",
+            "worker_calls",
+            "total_input",
+            "primary_saved_percent",
+            "full_coverage",
+            "routed_coverage",
+            "redirected",
+            "estimated",
         ]
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
         assert_eq!(found, expected);
+    }
+
+    /// Reports written before quality scenarios read back unchanged.
+    #[test]
+    fn older_reports_read_and_write_the_same() {
+        for name in ["small-text.json", "medium-text.json", "large-text.json"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("baselines").join(name);
+            let text = std::fs::read_to_string(&path).unwrap();
+            let report: Report = serde_json::from_str(&text).unwrap();
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(serde_json::to_value(&report).unwrap(), value, "{name}");
+        }
     }
 
     #[test]

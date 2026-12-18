@@ -64,6 +64,9 @@ pub struct BrokConfig {
     pub embeddings: EmbeddingsConfig,
     /// Search tuning.
     pub search: SearchConfig,
+    /// Context Packs (`brok pack`). Absent while the defaults apply.
+    #[serde(skip_serializing_if = "PackConfig::is_default")]
+    pub pack: PackConfig,
     /// Memories kept between sessions.
     pub memory: MemoryConfig,
     /// Quick Skills settings. Absent when they are the defaults.
@@ -105,6 +108,7 @@ impl Default for BrokConfig {
             index: IndexConfig::default(),
             embeddings: EmbeddingsConfig::default(),
             search: SearchConfig::default(),
+            pack: PackConfig::default(),
             memory: MemoryConfig::default(),
             skills: SkillsConfig::default(),
             metrics: MetricsConfig::default(),
@@ -646,6 +650,62 @@ pub struct SearchConfig {
 impl Default for SearchConfig {
     fn default() -> Self {
         Self { limit: 8, cold_weight: 0.85, link_weight: 0.8 }
+    }
+}
+
+/// `pack:` section: how `brok pack` picks code (ADR 0044).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct PackConfig {
+    /// `lexical` (default): the words and names of the task. `graph`: also
+    /// the file graph of the repository (imports, test pairs, files changed
+    /// together) and how often files changed lately, from local git history.
+    pub engine: PackEngine,
+    /// Installed Pocket Contexts (ADR 0045). Absent while none is turned off.
+    #[serde(skip_serializing_if = "PackPocketsConfig::is_default")]
+    pub pockets: PackPocketsConfig,
+}
+
+impl PackConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// How `brok pack` picks code.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PackEngine {
+    /// Words and names of the task over the index.
+    #[default]
+    Lexical,
+    /// The lexical lookup, then a walk of the file graph and recent history.
+    Graph,
+}
+
+impl PackEngine {
+    /// The name as written in `brok.yml`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Lexical => "lexical",
+            Self::Graph => "graph",
+        }
+    }
+}
+
+/// `pack.pockets:` section.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct PackPocketsConfig {
+    /// Installed pockets that never enter a pack or a search, as `<shard>/<pocket>`. An installed pocket is used
+    /// otherwise whenever its `applies_to` matches the workspace.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub disabled: Vec<String>,
+}
+
+impl PackPocketsConfig {
+    fn is_default(&self) -> bool {
+        self.disabled.is_empty()
     }
 }
 

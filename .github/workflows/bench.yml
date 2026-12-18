@@ -97,6 +97,67 @@ jobs:
           name: bench-result-${{ env.SIZE }}
           path: brok/bench-result.json
 
+  # Retrieval quality of `brok pack` on the synthetic history: deterministic,
+  # so the same committed numbers must come out on every platform.
+  pack-recall:
+    name: pack-recall (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: brok
+      - uses: actions/checkout@v7
+        with:
+          repository: brokspace/brok-sdk
+          path: brok-sdk
+      - name: Use the brok-sdk checkout
+        shell: bash
+        run: |
+          mkdir -p .cargo
+          echo '[patch.crates-io]' > .cargo/config.toml
+          echo 'brok-sdk = { path = "brok-sdk" }' >> .cargo/config.toml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/staging' }}
+          workspaces: brok
+          key: pack-recall
+      - name: Build brok (lean, release)
+        working-directory: brok
+        shell: bash
+        run: cargo build --release -p brok-cli -p brok-bench --no-default-features
+      - name: Run pack-recall and compare
+        working-directory: brok
+        shell: bash
+        run: |
+          brok=target/release/brok
+          bench=target/release/brok-bench
+          if [ "$RUNNER_OS" = Windows ]; then brok=$brok.exe; bench=$bench.exe; fi
+          "$bench" run --brok "$brok" --only pack-recall --out pack-recall.json
+          set +e
+          "$bench" compare crates/brok-bench/baselines/pack-recall.json pack-recall.json | tee "$RUNNER_TEMP/compare.md"
+          status=${PIPESTATUS[0]}
+          { echo "## pack-recall ($RUNNER_OS)"; echo; cat "$RUNNER_TEMP/compare.md"; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Run the token scenarios and compare
+        working-directory: brok
+        shell: bash
+        run: |
+          brok=target/release/brok
+          bench=target/release/brok-bench
+          if [ "$RUNNER_OS" = Windows ]; then brok=$brok.exe; bench=$bench.exe; fi
+          "$bench" run --brok "$brok" --only tokens-large-file,tokens-source-test,tokens-multi-file,tokens-small-file,tokens-debug-control --out tokens.json
+          set +e
+          "$bench" compare crates/brok-bench/baselines/tokens.json tokens.json | tee "$RUNNER_TEMP/tokens.md"
+          status=${PIPESTATUS[0]}
+          { echo "## token scenarios ($RUNNER_OS)"; echo; cat "$RUNNER_TEMP/tokens.md"; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
   # On demand only: one report per platform and mode, uploaded as artifacts
   # for a maintainer to commit under crates/brok-bench/baselines/ci/
   # (docs/benchmarks.md, "Platform baselines"). GitHub-hosted runners, so the

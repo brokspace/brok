@@ -432,6 +432,9 @@ pub async fn info(name: &str, flags: &HubFlags) -> Result<()> {
             println!("{label:<12} {}", ui::printable(value));
         }
     }
+    for line in pocket_lines(package.latest.as_ref()) {
+        println!("{}", ui::printable(&line));
+    }
     let versions: Vec<_> = package.versions.iter().take(10).map(|v| v.version.as_str()).collect();
     println!("versions:    {}", ui::printable(&versions.join(", ")));
     println!();
@@ -856,6 +859,51 @@ fn parse_source(text: &str) -> Result<(&'static str, String)> {
     }
 }
 
+/// The Hub type a shard is published as: `shard` when it runs a process, `context` for a contexts-only shard (ADR
+/// 0045), `skill` otherwise.
+fn content_type(manifest: &brok_sdk::ShardManifest) -> &'static str {
+    if manifest.has_process() {
+        "shard"
+    } else if !manifest.contexts.is_empty() && manifest.skills.is_empty() {
+        "context"
+    } else {
+        "skill"
+    }
+}
+
+/// What the Hub shows for a stored type; an unknown one (from a newer Hub) is shown as the raw value.
+fn type_label(value: &str) -> &str {
+    match value {
+        "skill" => "Agent Skills",
+        "agent" => "Agent Profile",
+        "shard" => "Agent Tools",
+        "context" => "Pocket Context",
+        "integration" => "Connectors",
+        other => other,
+    }
+}
+
+/// The pockets the Hub lists for the latest version (`latest.pockets`), one line each; nothing when it sends none.
+fn pocket_lines(latest: Option<&Value>) -> Vec<String> {
+    let Some(pockets) = latest.and_then(|l| l.get("pockets")).and_then(Value::as_array) else { return Vec::new() };
+    pockets
+        .iter()
+        .filter_map(|p| {
+            let name = p.get("name")?.as_str()?;
+            let topics: Vec<&str> =
+                p.get("topics").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+            let number = |key: &str| p.get(key).and_then(Value::as_u64).map_or("?".to_owned(), |n| n.to_string());
+            let topics = if topics.is_empty() { String::new() } else { format!(", topics: {}", topics.join(", ")) };
+            Some(format!(
+                "pocket:      {name} ({} items, ~{} tokens, budget {}{topics})",
+                number("items"),
+                number("tokens"),
+                number("budgetTokens")
+            ))
+        })
+        .collect()
+}
+
 pub async fn publish(command: Command) -> Result<()> {
     let Command::Publish { path, namespace, source, create, tags, dry_run, yes, hub: flags } = command else {
         unreachable!()
@@ -883,7 +931,15 @@ pub async fn publish(command: Command) -> Result<()> {
         .iter()
         .find_map(|name| std::fs::read_to_string(path.join(name)).ok())
         .map(|text| text.chars().take(100_000).collect::<String>());
-    let content_type = if manifest.has_process() { "shard" } else { "skill" };
+    // A contexts shard publishes only pockets that pass `brok pocket check` and match their shipped models.
+    let pockets = if manifest.contexts.is_empty() {
+        Vec::new()
+    } else {
+        brok_shard::contexts::check(&path, &manifest.contexts)
+            .context("the pocket contexts do not pass `brok pocket check`: fix them before publishing")?
+    };
+    let content_type = content_type(manifest);
+
     let mut package = json!({
         "name": manifest.name,
         "displayName": manifest.name.chars().take(80).collect::<String>(),
@@ -918,8 +974,12 @@ pub async fn publish(command: Command) -> Result<()> {
     println!("Publishing {}/{} {}", ui::printable(&namespace), ui::printable(&manifest.name), manifest.version);
     println!("  to:          {}", ui::printable(&hub.base_url()));
     println!("  artifact:    {} {}", provider, ui::printable(&external_id));
+    println!("  type:        {content_type} ({})", type_label(content_type));
     for line in manifest.capability_report() {
         println!("  {}", ui::printable(&line));
+    }
+    for pocket in &pockets {
+        println!("  {}", ui::printable(&pocket.consent_line()));
     }
     ui::hint(
         "The Hub resolves the artifact from the source and checks every digest itself; permissions are checked against your manifest when people install it.",

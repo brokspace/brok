@@ -32,9 +32,11 @@ workspace** in a temporary directory, with its own user configuration (your
 | `review` | 10 `brok review --report` runs on a change to one function, with a current index (the analyzers and the review context); `p50_ms` and `p95_ms` include process startup |
 | `timeline` | 10 `brok timeline --json` runs on a history of 500, 5,000 or 25,000 commits (`small`, `medium`, `large`; the larger two are past the 2,000 it looks at) with 10 decisions whose evidence names changed files; `p50_ms` and `p95_ms` include process startup |
 | `insights` | 10 `brok insights --json` runs over the indexed workspace, with 10 decisions each linked to one of its modules; `p50_ms` and `p95_ms` include process startup |
+| `pack-pockets` | `brok pack --json` for every fixture query, first with no Pocket Context installed, then with a contexts shard of 10 pockets of 20 items that all apply ([memory.md](memory.md#pocket-contexts)); `wall_ms`, `p50_ms`, `p95_ms` and `peak_rss_bytes` are with the pockets, `*_without` the same without them, `shard_bytes` what the installed shard takes |
 | `multi-repo` | the first index of a workspace with 3 nested repositories and 1 submodule |
 | `multi-workspace-idle` | 3 workspaces running their daemons at once |
 | `model-cache` | size of the embedding model cache shared by all workspaces, as `brok storage` reports it |
+| `pack-recall` | a **quality** scenario: how often `brok pack` finds the files a task touches, replayed from git history (see [Pack recall](#pack-recall)) |
 | `llm-answer` | one `brok ask --json` with a fixed question; `input_tokens` and `output_tokens` are the counts the provider reported. Runs only with `--llm` (skipped otherwise, as in CI) |
 
 The default mode is **text only** (`embeddings.enabled: false`): it is
@@ -178,6 +180,99 @@ First CI baselines, brok 0.21.0, `small` fixture, Bench run 47597450229 on
 
 Every scenario passed on all three (`llm-answer` skipped). The search times
 include process startup, which costs more on macOS and Windows runners.
+
+## Pack recall
+
+`pack-recall` scores retrieval instead of cost. A repository is read at a
+**split** commit through git objects (no checkout, no history copied): its files
+become a fresh workspace, which brok indexes. Every later commit with one
+parent, a subject of at least 10 characters, not a revert, bump or release, and
+at most 15 indexable files changed is a **task**: its message is the task, the
+files it changed that existed at the split are the answer (lockfiles and
+changelogs excluded). The default split is a quarter of the first-parent
+history back, at most 150 commits. Each task runs `brok pack --json
+--max-tokens 6000`, and the code files of the pack, in order, are scored.
+
+A file added after the split never reaches the workspace or an answer; a test
+pins that rule.
+
+The report entry has `kind: "quality"` and a `quality` object with counts and
+ratios only (means over `tasks`, rounded to 4 decimals): `recall_5`,
+`recall_10`, `recall_20`, `precision_10`, `mrr`, `ndcg_10`, `hit_10`, and
+`pack_tokens`, the mean estimated tokens of the pack text as a primary model
+would receive it (a stub provider's estimate, never a provider-reported count).
+No path, task text or source goes into the report. `compare` gates the scores:
+a different number of tasks, or any drop of a score, fails; `pack_tokens` and
+the time are informational.
+
+In CI it runs on a **synthetic repository** (10 modules of 4 files, 120
+commits from a fixed seed with fixed dates, including noise: cross-module
+changes, vague subjects, bumps, a revert, a file added after the split), so the
+split, the tasks and the numbers are the same on Linux, macOS and Windows. The
+**Bench** workflow runs it on all three and compares with
+`crates/brok-bench/baselines/pack-recall.json`. A gain is not a failure: commit
+the new report with the change that made it.
+
+Large repositories are manual only (they take minutes and are not for CI):
+
+```sh
+brok-bench run --brok target/release/brok --only pack-recall --recall-repo ~/src/some-repo --out recall.json
+```
+
+The repository is only read (`git ls-tree`, `git cat-file`, `git log`).
+
+**pocket-recall** (brokspace/brok#619): after the file tasks, `pack-recall` installs a curated pocket with one item
+per task (up to 20) whose `relates_to.paths` are the files the task changed and whose words share nothing with it
+(its `expected_items`), plus an item linked to each by `relates_to.items`. Every task is packed with
+`--engine lexical` and `--engine graph`; `extra` reports the share of expected items found by each
+(`pocket_recall_lexical`, `pocket_recall_graph`) and `pocket_recall_tasks`. Informational, not gated. On the
+synthetic repository: 0.0 lexical, 0.9 graph (20 tasks). The item weights of the graph engine are not tuned yet.
+
+The [graph engine](memory.md#context-packs) reads history, which the default
+workspace (one commit) does not have. `--recall-history` gives the workspace
+the history of the split and nothing after it (`git fetch` of the split
+commit); compare engines with it on both sides:
+
+```sh
+brok-bench run --only pack-recall --recall-history --out lexical.json
+brok-bench run --only pack-recall --recall-history --set pack.engine=graph --out graph.json
+```
+
+Measured with brok 0.31 (lean release build, Linux x86_64, 100 tasks per real
+repository, 24 on the synthetic one), lexical against graph, both with history:
+
+| Repository | Recall@10 | Recall@20 | MRR | nDCG@10 | pack tokens | ms per task |
+|---|---|---|---|---|---|---|
+| synthetic (CI) | 0.694 → 0.778 | 0.694 → 0.813 | 0.521 → 0.488 | 0.502 → 0.527 | 1159 → 1951 | 9 → 12 |
+| sharkdp/hyperfine | 0.644 → 0.725 | 0.644 → 0.727 | 0.528 → 0.489 | 0.517 → 0.515 | 2552 → 3747 | 14 → 19 |
+| spf13/cobra | 0.733 → 0.821 | 0.743 → 0.823 | 0.651 → 0.714 | 0.614 → 0.676 | 3140 → 4130 | 17 → 21 |
+| pallets/click | 0.556 → 0.635 | 0.556 → 0.637 | 0.538 → 0.574 | 0.475 → 0.527 | 3102 → 3968 | 19 → 25 |
+
+## Token scenarios (`tokens-*`)
+
+Five scenarios of the token-efficiency suite ([#628](https://github.com/brokspace/brok/issues/628), [ADR 0046](adr/0046-token-efficiency-routing.md)) compare what a primary coding agent receives when it reads files in full with what it receives when the read policy routes the read. Each task asks `brok context read-policy`; a redirected read becomes `brok pack --focus` with the task's files (and symbols), an allowed one stays a full read.
+
+| Scenario | Task | Expected route |
+|---|---|---|
+| `tokens-large-file` | purpose and key functions of a ~2000-line file | focused pack |
+| `tokens-source-test` | test coverage of a source and test pair | focused pack |
+| `tokens-multi-file` | call chain and side effects across three modules | focused pack (with symbols) |
+| `tokens-small-file` | negative control: a 10-line file | full read, no overhead |
+| `tokens-debug-control` | negative control: debugging (`--mode edit`) | full read, stays in the primary context |
+
+The workspace and tasks are synthetic and versioned (`fixture_version`). The report entry has `kind: "tokens"` and a `tokens` object with counts only: `full_primary_input`, `routed_primary_input`, `primary_output`, `worker_input`, `worker_output`, `worker_calls`, `total_input`, `primary_saved_percent`, `full_coverage`, `routed_coverage` (share of the task's known identifiers in what the model receives), `redirected` and `estimated`. Counts are stub-provider estimates (`estimated: true`). The stub writes no answer and no worker runs yet, so `primary_output`, `worker_input` and `worker_output` are `null`, never 0; `total_input` is `null` whenever a part is unknown. `compare` gates `routed_coverage` (no drop), `routed_primary_input` (at most 10% more) and `redirected` (the route may not change). The **Bench** workflow runs them on Linux, macOS and Windows against `crates/brok-bench/baselines/tokens.json`.
+
+Measured with brok 0.31 (stub estimates, 4 characters per token, default pack budget):
+
+| Scenario | full read | routed | saved | coverage full → routed |
+|---|---:|---:|---:|---|
+| `tokens-large-file` | 35,860 | 4,216 | 88.2% | 1.00 → 1.00 |
+| `tokens-source-test` | 32,976 | 4,124 | 87.5% | 1.00 → 0.75 |
+| `tokens-multi-file` | 51,530 | 4,264 | 91.7% | 1.00 → 1.00 |
+| `tokens-small-file` | 65 | 65 | 0% | 1.00 → 1.00 |
+| `tokens-debug-control` | 35,856 | 35,856 | 0% | 1.00 → 1.00 |
+
+Local retrieval alone already removes 87 to 92% of the primary input on the large-read tasks. The only quality loss is in `tokens-source-test` (2 of 8 facts missing from the pack); that is the one place where a worker or a larger focus budget might help. Real models are not run here; these are not answer-quality scores.
 
 ## Baseline (text mode, brok 0.4.1)
 

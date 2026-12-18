@@ -13,7 +13,7 @@ add your own, per workspace or as installable **skill shards**.
 
 | Folder | Purpose | Embedded in `brok` |
 |---|---|---|
-| [`engineering/`](engineering/README.md) | Daily code work: specs, tickets, TDD, review, triage, shards | yes |
+| [`engineering/`](engineering/README.md) | Daily code work: specs, tickets, TDD, review, triage, shards, pockets | yes |
 | [`productivity/`](productivity/README.md) | Non-code workflow: interviews, handoffs | yes |
 | [`in-progress/`](in-progress/README.md) | Beta skills, public for feedback | no |
 

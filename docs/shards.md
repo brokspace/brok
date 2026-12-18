@@ -25,6 +25,7 @@ repository is the quickest starting point.
 ```sh
 brok shard new my-shard                  # project from brok-shard-template
 brok shard new my-skills --skills-only   # a skill shard: shard.json + skills/
+brok shard templates                     # the templates --template takes, with their versions
 brok shard install ./my-shard            # local directory (development)
 brok shard install ./my-shard --force    # reinstall the same version after a change
 brok shard install https://github.com/acme/brok-license-check --tag v1.0.0
@@ -39,6 +40,25 @@ then checks what it created, without running anything from it: `shard.json` matc
 A failed check names the next step and ends with a non-zero exit status; the files stay, ready to edit. Without a
 terminal, pass `--description`. `--json` prints `{name, dir, validation: {ok, checks: [{id, ok, detail,
 next_step?}]}}`.
+
+### Templates
+
+`brok shard new --template <id>` picks a versioned template; `brok shard templates [--json]` lists them. Without
+`--template`, nothing changes: `rust` clones brok-shard-template and `--skills-only` is the `skills` template (both are
+golden-tested to stay byte-identical).
+
+| Template | Writes |
+| --- | --- |
+| `rust` (default) | the brok-shard-template project, without its language variants (needs git and the network) |
+| `skills` | `shard.json`, `README.md` and `skills/example/` |
+| `rust-minimal` | the smallest Rust shard on `brok-sdk`: one `handle` function, a typed payload per published topic, a unit test and a test that `shard.json` matches `Cargo.toml` |
+| `contexts` | `shard.json` with `contexts`, `README.md` and the pocket `contexts/example/` with its `pocket.json` (same as `--contexts-only`, see [Context shards](#context-shards)) |
+
+`rust-minimal` is rendered offline by brok itself, the same bytes on every run, from named slots only:
+`--description` (required), `--subscribe <pattern>` (repeatable, default `file:changed`) and `--publish <topic>`
+(repeatable). It asks for no permissions (no filesystem, network or process access); add what the shard needs to
+`shard.json`. `--dry-run` prints the files instead of writing them (`--json`: `{name, template, files: [{path,
+content}]}`). No LLM is involved; if you let a coding agent fill in `handle`, the rest stays as generated.
 
 To trigger your shard by hand, publish the event it listens to:
 `brok bus emit file:changed '{"changed":["src/main.rs"],"deleted":[]}'`.
@@ -85,10 +105,10 @@ The Hub has two areas:
 | Shards | **Agent Skills** (`skill`) | Skill packages or bundles that work with Brokspace along a workflow the package defines. A single skill can be published too, and used from [Quick Skills](skills.md) in the Brokspace apps, including the VS Code and VSX extensions. |
 | Shards | **Agent Profile** (`agent`) | The agent's identity, tone and expertise, or a complete package that defines who the agent is and what it can do. |
 | Shards | **Agent Tools** (`shard`) | Tools and programs integrated into Brokspace to work with the agents in the workspace, for example [brok-agent](https://github.com/brokspace/brok-agent) and [brok-api-watch](https://github.com/brokspace/brok-api-watch). |
-| Shards | **Pocket Context** | Coming soon: small contexts that users create or train, integrated within the workspace scope. Work in progress, not publishable yet. |
+| Shards | **Pocket Context** (`context`) | Small, curated contexts installed in one workspace, read into its search and Context Packs ([context shards](#context-shards)). brok sends and reads this type; the Hub shows it as coming soon until it accepts publishing it. |
 | Integrations | **Connectors** (`integration`) | One-click access to official remote MCP servers such as Notion, Linear and Stripe, with no local installation, integrated with the workspace through Brokspace. |
 
-The stored values (`skill`, `agent`, `shard`, `integration`) are what the `--type` filter of `brok shard search` and the
+The stored values (`skill`, `agent`, `shard`, `context`, `integration`) are what the `--type` filter of `brok shard search` and the
 API use; the names in the first column are what the Hub shows. Packages are also filed in categories, 18 in all (development, quality, security, devops, observability, databases, data-ai, web-research, browser-automation,
 web-scraping, knowledge, memory-rag, productivity, project-management, communication, source-control, files-storage and
 other).
@@ -377,6 +397,7 @@ hash, limits or attestation) and `failed` (anything else, including a Hub decisi
 | `widened` | array of string | what this version asks for beyond the one you approved |
 | `sandbox` | object | `status` (`enforced`, `partially_enforced`, `not_enforced`, `unsupported`), `system` (`linux`, `macos`, `windows`), `detail` |
 | `needs` | array | extra approvals required: `allow_unverified`, `accept_permission_changes` |
+| `pockets` | array | the Pocket Contexts of a context shard, checked and rebuilt from their sources: `{name, path, description, topics[], appliesTo{languages,files,paths}, items, tokens, budgetTokens, sourceDigest}`; empty for other shards |
 | `display` | array of string | the lines the terminal prompt would show, as a plain text fallback |
 
 A transcript (the events of the integration test `approving_installs_the_package_and_every_line_is_an_event`; the
@@ -397,7 +418,7 @@ wrapped here and is one line on the wire, `<...>` stands for a value that differ
   {"kind":"signature","status":"not_verified","detail":null},{"kind":"provenance","status":"not_verified","detail":null}],
  "permissions":[{"kind":"read files","items":["src/"]},{"kind":"network access","items":["no"]},"..."],
  "installed":null,"widened":[],"sandbox":{"status":"<status>","system":"<system>","detail":"<detail>"},
- "needs":[],"display":["Installing demo-shard 1.0.0","  Checks things","..."]}
+ "needs":[],"pockets":[],"display":["Installing demo-shard 1.0.0","  Checks things","..."]}
 {"event":"decision","id":"<id>","approve":true,"allowUnverified":true,"acceptPermissionChanges":true}
 {"event":"installed","package":"acme/demo-shard","name":"demo-shard","version":"1.0.0","restartRequired":true}
 ```
@@ -493,7 +514,7 @@ Decision record: [ADR 0040](adr/0040-hub-access-tokens-in-the-keyring.md).
 the published `shard.schema.json` (your editor flags it) until `brok-sdk` carries the field. Leave it out of a shard
 that should install on those versions, or require a newer one in `brok`.
 
-¹ A shard needs an `entrypoint`, `skills`, or both. Skill-only shards run no
+¹ A shard needs an `entrypoint`, `skills`, `contexts`, or a combination. Skill-only and contexts-only shards run no
 process, so they cannot declare topics, `build` or `releases`.
 
 Unknown fields are rejected, and all violations are reported at once.
@@ -502,6 +523,41 @@ A shard holds its files itself: `brok shard install` follows no links. `shard.js
 (and the folders leading to it), anything inside one and a prebuilt `entrypoint` that is a symbolic link (or a
 Windows junction) stops the install before you are asked to approve it, and so does a `build.artifact` the
 repository ships as a link.
+
+## Context shards
+
+A context shard ships [Pocket Contexts](pocket-context.md) (ADR 0045): small, curated notes, decisions and facts that
+enrich only the workspace they are installed in. `contexts` in `shard.json` lists folders (relative to the shard, at
+most 10) whose subfolders each hold one pocket. A contexts-only shard runs no process and asks for no capability.
+
+```sh
+brok shard new acme-backend --contexts-only --description "Conventions of the Acme backend"
+brok pocket check acme-backend && brok pocket build acme-backend
+brok shard install ./acme-backend
+```
+
+Installing a context shard (from a folder, git or the Hub) checks every pocket with `brok-pocket` before you are asked
+and before anything is written:
+
+- a pocket over a limit, or with a format error, is refused; the message names the file and the limit;
+- a shipped `pocket.json` must be exactly the model rebuilt from its sources, or the install is refused naming the
+  pocket. A shard that ships no `pocket.json` gets one built on install;
+- a contexts folder that is, or holds, a link is refused, as for skills.
+
+The consent shows `pocket contexts:`, `runs a process:  no (contexts only)` and one `pocket:` line per pocket (items,
+estimated tokens, budget, topics). `shards.lock` records each pocket's name, path, source digest and compiler under
+`contexts` of the shard's entry: an additive field, so the lock version stays 1 unless a Hub entry needs 2.
+`brok shard list` shows `contexts only` and the pocket count, `brok shard info` the topics, `applies_to` and token
+budget of each pocket, and `brok shard verify` checks the pockets again against their sources and `shards.lock`.
+`brok shard info <name> --json` and `brok shard list --json` (schema 1) give each pocket's `applies_to`, whether it
+applies to this workspace (`active`) with the `reasons`, and its `sources` (`POCKET.md` and the item files, absolute
+paths), for editors such as the VS Code Context panel.
+
+On the Hub a context shard is the type `context` (Pocket Context): `brok shard search --type context` finds them,
+`brok shard info` lists the pockets the Hub reports for the latest version, and `brok shard publish` sends `context`
+for a shard that declares `contexts` and runs no process and ships no skills. Publishing runs the checks of
+`brok pocket check` first (limits, format and a shipped `pocket.json` that matches its sources) and refuses a pocket
+that fails them. A type a newer Hub adds is shown as it was sent, never as an error.
 
 ## Scripts and runtimes
 

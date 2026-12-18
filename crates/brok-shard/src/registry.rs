@@ -83,6 +83,10 @@ pub struct LockEntry {
     /// What was checked and decided when a Hub package was installed. Only Hub installs have it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub: Option<HubRecord>,
+    /// The Pocket Contexts installed with the shard (ADR 0045). Only shards with `contexts` have them; the lock
+    /// version does not change for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contexts: Vec<crate::contexts::PocketRecord>,
 }
 
 /// How one kind of permission is enforced on the machine that installed the shard, in the words of
@@ -281,7 +285,7 @@ pub struct HubRecord {
 impl LockEntry {
     pub(crate) fn new(version: semver::Version, source: ShardSource, binary_sha256: String) -> Self {
         let installed_at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        Self { version, source, binary_sha256, installed_at, hub: None }
+        Self { version, source, binary_sha256, installed_at, hub: None, contexts: Vec::new() }
     }
 }
 
@@ -335,6 +339,11 @@ impl InstalledShard {
     /// Absolute directories holding the shard's agent skills.
     pub fn skill_dirs(&self) -> Vec<PathBuf> {
         self.manifest.skills.iter().map(|dir| self.dir.join(dir)).collect()
+    }
+
+    /// Absolute directories holding the shard's Pocket Contexts (`contexts` in `shard.json`).
+    pub fn context_dirs(&self) -> Vec<PathBuf> {
+        self.manifest.contexts.iter().map(|dir| self.dir.join(dir)).collect()
     }
 }
 

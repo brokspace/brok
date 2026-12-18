@@ -103,7 +103,13 @@ impl Outcome {
 }
 
 fn human(metric: &str, v: f64) -> String {
-    if metric.ends_with("bytes") { format!("{:.1} MiB", v / (1024.0 * 1024.0)) } else { format!("{v:.0}") }
+    if metric.ends_with("bytes") {
+        format!("{:.1} MiB", v / (1024.0 * 1024.0))
+    } else if v.fract() != 0.0 {
+        format!("{v:.4}")
+    } else {
+        format!("{v:.0}")
+    }
 }
 
 /// Compares `current` against `baseline`. The two must describe the same
@@ -141,6 +147,55 @@ pub fn compare(baseline: &Report, current: &Report, limits: Limits) -> Result<Ou
 }
 
 fn metrics(base: &Scenario, cur: &Scenario, limits: Limits, out: &mut Outcome) {
+    if let (Some(b), Some(c)) = (base.quality, cur.quality) {
+        // Deterministic: the task set must be the same, and any drop of a
+        // score is a regression (no tolerance, no noise to absorb).
+        let (bt, ct) = (b.tasks as f64, c.tasks as f64);
+        out.findings.push(Finding {
+            scenario: cur.name.clone(),
+            metric: "tasks",
+            baseline: bt,
+            current: ct,
+            kind: Kind::Gated,
+            regressed: bt != ct,
+        });
+        for ((metric, bv), (_, cv)) in b.scores().into_iter().zip(c.scores()) {
+            out.findings.push(Finding {
+                scenario: cur.name.clone(),
+                metric,
+                baseline: bv,
+                current: cv,
+                kind: Kind::Gated,
+                regressed: cv < bv - 1e-9,
+            });
+        }
+        out.findings.push(Finding {
+            scenario: cur.name.clone(),
+            metric: "pack_tokens",
+            baseline: b.pack_tokens,
+            current: c.pack_tokens,
+            kind: Kind::Info,
+            regressed: c.pack_tokens > b.pack_tokens * 1.10,
+        });
+    }
+    if let (Some(b), Some(c)) = (base.tokens, cur.tokens) {
+        // Deterministic: quality of the route may not drop, its primary
+        // input may not grow by more than 10%, and the route may not change.
+        let mut gate = |metric: &'static str, bv: f64, cv: f64, regressed: bool| {
+            out.findings.push(Finding {
+                scenario: cur.name.clone(),
+                metric,
+                baseline: bv,
+                current: cv,
+                kind: Kind::Gated,
+                regressed,
+            });
+        };
+        gate("routed_coverage", b.routed_coverage, c.routed_coverage, c.routed_coverage < b.routed_coverage - 1e-9);
+        let (bi, ci) = (b.routed_primary_input as f64, c.routed_primary_input as f64);
+        gate("routed_primary_input", bi, ci, ci > bi * 1.10);
+        gate("redirected", b.redirected as f64, c.redirected as f64, b.redirected != c.redirected);
+    }
     let mut add = |metric: &'static str, b: Option<f64>, c: Option<f64>, kind: Kind, tolerance: f64, min_abs: f64| {
         let (Some(b), Some(c)) = (b, c) else { return };
         if b == 0.0 && c == 0.0 {
@@ -250,6 +305,22 @@ mod tests {
         let r = report(vec![idle]);
         let out = compare(&r, &r, Limits::default()).unwrap();
         assert!(out.findings.is_empty(), "{:?}", out.findings);
+    }
+
+    fn recall(recall_10: f64, tasks: u64) -> Scenario {
+        let mut s = Scenario::new("pack-recall", Status::Passed);
+        s.kind = Some(crate::report::ScenarioKind::Quality);
+        s.quality = Some(crate::report::Quality { tasks, recall_10, ..Default::default() });
+        s
+    }
+
+    #[test]
+    fn any_quality_drop_fails_and_a_gain_passes() {
+        let base = report(vec![recall(0.5, 20)]);
+        assert!(!compare(&base, &base, Limits::default()).unwrap().failed());
+        assert!(compare(&base, &report(vec![recall(0.4999, 20)]), Limits::default()).unwrap().failed());
+        assert!(!compare(&base, &report(vec![recall(0.6, 20)]), Limits::default()).unwrap().failed());
+        assert!(compare(&base, &report(vec![recall(0.6, 21)]), Limits::default()).unwrap().failed(), "other tasks");
     }
 
     #[test]

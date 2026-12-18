@@ -11,8 +11,11 @@
 mod compare;
 mod fixture;
 mod measure;
+mod provider;
+mod recall;
 mod report;
 mod scenarios;
+mod tokens;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -66,6 +69,14 @@ enum Command {
         /// (repeatable), for example `--set shards.brok-agent.settings.watch=polling`.
         #[arg(long = "set", value_name = "KEY=VALUE")]
         config: Vec<String>,
+        /// Run `pack-recall` on this git repository instead of the synthetic
+        /// one (manual runs on large repositories; reads git objects only).
+        #[arg(long, value_name = "REPO")]
+        recall_repo: Option<PathBuf>,
+        /// Give the `pack-recall` workspace the history up to the split, for
+        /// `--set pack.engine=graph` (ADR 0044).
+        #[arg(long)]
+        recall_history: bool,
     },
     /// Compare a report with a baseline; exit 1 on a regression.
     Compare {
@@ -118,7 +129,20 @@ fn run() -> Result<ExitCode> {
             println!("{} files, {} bytes, {} repositories in {}", f.files, f.bytes, f.repositories, dir.display());
             Ok(ExitCode::SUCCESS)
         }
-        Command::Run { brok, size, out, semantic, idle_secs, with_agent, llm, only, models_dir, config } => {
+        Command::Run {
+            brok,
+            size,
+            out,
+            semantic,
+            idle_secs,
+            with_agent,
+            llm,
+            only,
+            models_dir,
+            config,
+            recall_repo,
+            recall_history,
+        } => {
             for name in &only {
                 if !scenarios::ALL.contains(&name.as_str()) {
                     bail!("unknown scenario `{name}` (see `brok-bench list`)");
@@ -147,6 +171,8 @@ fn run() -> Result<ExitCode> {
                 config,
                 only,
                 models_dir: models_dir.unwrap_or_else(|| own_models.path().to_path_buf()),
+                recall_repo,
+                recall_history,
             };
             let report = scenarios::run(&options)?;
             std::fs::write(&out, serde_json::to_string_pretty(&report)? + "\n")

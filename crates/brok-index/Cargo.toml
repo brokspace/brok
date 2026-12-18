@@ -32,7 +32,9 @@ directml = ["onnx", "ort/directml"]
 
 [dependencies]
 brok-core.workspace = true
+brok-pocket.workspace = true
 brok-sdk.workspace = true
+brok-skills.workspace = true
 
 anyhow.workspace = true
 arrow-array.workspace = true

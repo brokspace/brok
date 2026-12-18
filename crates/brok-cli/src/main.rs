@@ -137,6 +137,9 @@ enum Command {
         /// Target shell.
         shell: clap_complete::Shell,
     },
+    /// Pocket Contexts: create, check, build and preview curated micro-contexts (ADR 0045).
+    #[command(subcommand)]
+    Pocket(cmd::pocket::Command),
     /// Manage shards.
     #[command(subcommand)]
     Shard(cmd::shard::Command),
@@ -313,7 +316,11 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let _ = std::io::Write::write_all(&mut std::io::stdout(), &script);
             Ok(())
         }
-        Command::Shard(command) => cmd::shard::run(&cwd, command).await,
+        Command::Pocket(command) => cmd::pocket::run(&cwd, command),
+        Command::Shard(command) => {
+            // Boxed: its future is large, and inline it would grow the stack of every command (Windows has 1 MiB).
+            Box::pin(cmd::shard::run(&cwd, command)).await
+        }
         // Its exit code says whether you are signed in and the Hub answers.
         Command::Hub(command) => return cmd::hub::run(command).await,
         Command::Model(command) => cmd::model::run(&cwd, command).await,
@@ -368,6 +375,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Skill(_) => "skill",
         Command::Mcp(_) => "mcp",
         Command::Completions { .. } => "completions",
+        Command::Pocket(_) => "pocket",
         Command::Shard(_) => "shard",
         Command::Hub(_) => "hub",
         Command::Model(_) => "model",

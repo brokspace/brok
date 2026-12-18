@@ -13,10 +13,13 @@ use anyhow::{Context, Result, bail};
 
 use crate::fixture::{self, Fixture, Size};
 use crate::measure::{self, Measured, Sandbox, dir_size};
-use crate::report::{Environment, FixtureInfo, Report, SCHEMA_VERSION, Scenario, Status};
+use crate::provider::{Role, StubProvider};
+use crate::recall;
+use crate::report::{Environment, FixtureInfo, Quality, Report, SCHEMA_VERSION, Scenario, ScenarioKind, Status};
+use crate::tokens;
 
 /// Scenario names, in execution order.
-pub const ALL: [&str; 13] = [
+pub const ALL: [&str; 20] = [
     "init",
     "index-initial",
     "index-noop",
@@ -26,9 +29,16 @@ pub const ALL: [&str; 13] = [
     "review",
     "timeline",
     "insights",
+    "pack-pockets",
     "multi-repo",
     "multi-workspace-idle",
     "model-cache",
+    "pack-recall",
+    "tokens-large-file",
+    "tokens-source-test",
+    "tokens-multi-file",
+    "tokens-small-file",
+    "tokens-debug-control",
     "llm-answer",
 ];
 
@@ -53,6 +63,12 @@ pub struct Options {
     pub only: Vec<String>,
     /// Shared model cache.
     pub models_dir: PathBuf,
+    /// A real repository for `pack-recall` instead of the synthetic one
+    /// (manual runs only: large repositories are not for CI).
+    pub recall_repo: Option<PathBuf>,
+    /// Give the `pack-recall` workspace the history up to the split (for
+    /// `pack.engine: graph`), instead of one commit.
+    pub recall_history: bool,
 }
 
 struct Ctx<'a> {
@@ -175,8 +191,17 @@ pub fn run(opts: &Options) -> Result<Report> {
     }
     let skip_rest = |name: &str| Scenario::skipped(name, "init failed, so nothing else could run");
 
-    let in_the_workspace =
-        ["index-initial", "index-noop", "index-incremental", "search", "idle-daemon", "review", "timeline", "insights"];
+    let in_the_workspace = [
+        "index-initial",
+        "index-noop",
+        "index-incremental",
+        "search",
+        "idle-daemon",
+        "review",
+        "timeline",
+        "insights",
+        "pack-pockets",
+    ];
     for name in in_the_workspace {
         if !wanted(opts, name) {
             continue;
@@ -196,6 +221,7 @@ pub fn run(opts: &Options) -> Result<Report> {
             "review" => review(&ctx, &ws, base.path())?,
             "timeline" => timeline(&ctx, &ws, opts.size)?,
             "insights" => insights(&ctx, &ws)?,
+            "pack-pockets" => pack_pockets(&ctx, &ws, &fixture, base.path())?,
             _ => idle_daemon(&ctx, &ws)?,
         };
         scenarios.push(s);
@@ -209,6 +235,12 @@ pub fn run(opts: &Options) -> Result<Report> {
     }
     if wanted(opts, "model-cache") {
         scenarios.push(if init_ok { model_cache(&ctx, &ws)? } else { skip_rest("model-cache") });
+    }
+    if wanted(opts, "pack-recall") {
+        scenarios.push(pack_recall(&ctx, base.path())?);
+    }
+    if tokens::NAMES.iter().any(|n| wanted(opts, n)) {
+        scenarios.extend(token_scenarios(&ctx, base.path())?.into_iter().filter(|s| wanted(opts, &s.name)));
     }
     if wanted(opts, "llm-answer") {
         scenarios.push(if !opts.llm {
@@ -421,6 +453,293 @@ fn insights(ctx: &Ctx<'_>, ws: &Path) -> Result<Scenario> {
     s.extra.insert("p95_ms".into(), percentile(&times, 95) as f64);
     s.reason = failed.then(|| "an insights run exited with an error".to_owned());
     Ok(s)
+}
+
+/// Pockets in the shard of `pack-pockets`: the most one shard may have (ADR 0045).
+const POCKETS: usize = 10;
+/// Items in each of them.
+const POCKET_ITEMS: usize = 20;
+
+/// `brok pack --json` for every fixture query, first with no pocket installed, then with a contexts shard of
+/// [`POCKETS`] pockets that all apply (brokspace/brok#616). Reports both: `wall_ms` and `peak_rss_bytes` with the
+/// pockets, the times and memory without them in `extra`, and the bytes the shard takes once installed.
+fn pack_pockets(ctx: &Ctx<'_>, ws: &Path, fixture: &Fixture, out: &Path) -> Result<Scenario> {
+    let run = |label: &str| -> Result<(Vec<u64>, u64, u64, bool)> {
+        let (mut times, mut cpu, mut peak, mut failed) = (Vec::new(), 0, 0, false);
+        for query in &fixture.queries {
+            let m = measure::run_to_completion(&mut ctx.brok(ws, &["pack", "--json", "--", query]))
+                .with_context(|| format!("brok pack, {label}"))?;
+            failed |= !m.success;
+            times.push(m.wall.as_millis() as u64);
+            cpu += m.cpu_ms;
+            peak = peak.max(m.peak_rss);
+        }
+        times.sort_unstable();
+        Ok((times, cpu, peak, failed))
+    };
+    let (without, _, peak_without, failed_without) = run("no pockets")?;
+    let shard = out.join("bench-pockets");
+    let shard_arg = shard.to_string_lossy().into_owned();
+    ctx.run_ok(
+        ws,
+        &["shard", "new", "bench-pockets", "--contexts-only", "--description", "Bench", "--dir", &shard_arg],
+    )?;
+    let contexts = shard.join("contexts");
+    std::fs::remove_dir_all(&contexts)?;
+    for p in 0..POCKETS {
+        let pocket = contexts.join(format!("pocket-{p}"));
+        std::fs::create_dir_all(pocket.join("items"))?;
+        std::fs::write(
+            pocket.join("POCKET.md"),
+            format!(
+                "---\nname: pocket-{p}\ndescription: Bench pocket {p}.\ntopics: [bench]\napplies_to:\n  languages: []\nbudget_tokens: 4000\n---\n\nBench.\n"
+            ),
+        )?;
+        for i in 0..POCKET_ITEMS {
+            let query = &fixture.queries[(p + i) % fixture.queries.len().max(1)];
+            std::fs::write(
+                pocket.join("items").join(format!("item-{i}.md")),
+                format!(
+                    "---\ntitle: Rule {i} of pocket {p}\nkind: note\n---\n\nWhen working on {query}, follow rule {i}.\n"
+                ),
+            )?;
+        }
+    }
+    ctx.run_ok(ws, &["pocket", "build", &shard_arg])?;
+    ctx.run_ok(ws, &["shard", "install", &shard_arg, "--yes"])?;
+    let installed = ctx.sandbox.state_dir(ws).join("shards").join("bench-pockets");
+    let before = ctx.sandbox.git_calls();
+    let (with, cpu, peak, failed_with) = run("10 pockets")?;
+    let git_calls = ctx.sandbox.git_calls().zip(before).map(|(a, b)| a - b);
+    let shard_bytes = dir_size(&installed);
+    ctx.run_ok(ws, &["shard", "remove", "bench-pockets"])?;
+    let failed = failed_without || failed_with;
+    let total: u64 = with.iter().sum();
+    let mut s = Scenario::new("pack-pockets", if failed { Status::Failed } else { Status::Passed });
+    s.wall_ms = Some(total);
+    s.cpu_ms = Some(cpu);
+    s.cpu_percent = Some(if total == 0 { 0.0 } else { (cpu as f64 / total as f64 * 1000.0).round() / 10.0 });
+    s.peak_rss_bytes = Some(peak);
+    s.git_subprocesses = git_calls;
+    s.extra.insert("runs".into(), with.len() as f64);
+    s.extra.insert("pockets".into(), POCKETS as f64);
+    s.extra.insert("p50_ms".into(), percentile(&with, 50) as f64);
+    s.extra.insert("p95_ms".into(), percentile(&with, 95) as f64);
+    s.extra.insert("p50_ms_without".into(), percentile(&without, 50) as f64);
+    s.extra.insert("p95_ms_without".into(), percentile(&without, 95) as f64);
+    s.extra.insert("wall_ms_without".into(), without.iter().sum::<u64>() as f64);
+    s.extra.insert("peak_rss_bytes_without".into(), peak_without as f64);
+    s.extra.insert("shard_bytes".into(), shard_bytes as f64);
+    s.reason = failed.then(|| "a pack exited with an error".to_owned());
+    Ok(s)
+}
+
+/// `pack-recall`: a workspace made from a repository at a split commit,
+/// indexed, then one `brok pack --json` per task taken from the commits after
+/// it; the code files of each pack are scored against the files the commit
+/// changed (see [`recall`]). A quality scenario: the scores are gated, the
+/// time is shown.
+fn pack_recall(ctx: &Ctx<'_>, base: &Path) -> Result<Scenario> {
+    const NAME: &str = "pack-recall";
+    let repo = match &ctx.opts.recall_repo {
+        Some(repo) => repo.clone(),
+        None => {
+            let repo = base.join("recall.git");
+            recall::synthetic_repo(&repo)?;
+            repo
+        }
+    };
+    let split = recall::default_split(&repo)?;
+    let ws = base.join("recall");
+    let existing = recall::snapshot(&repo, &split, &ws)?;
+    let tasks = recall::tasks(&repo, &split, &existing)?;
+    if tasks.is_empty() {
+        return Ok(Scenario::skipped(NAME, "no usable commits after the split"));
+    }
+    if ctx.opts.recall_history {
+        recall::with_history(&repo, &split, &ws)?;
+    } else {
+        fixture::git_init(&ws)?;
+    }
+    ctx.setup(&ws)?;
+    ctx.run_ok(&ws, &["index"])?;
+    let budget = recall::PACK_TOKENS.to_string();
+    let stub = StubProvider::default();
+    let before = ctx.sandbox.git_calls();
+    let (mut wall, mut cpu, mut peak) = (0, 0, 0);
+    let mut failed = 0;
+    let mut scores: Vec<Quality> = Vec::new();
+    for task in &tasks {
+        let mut cmd = ctx.brok(&ws, &["pack", "--json", "--max-tokens", &budget, "--", &task.text]);
+        let output = base.join("pack.json");
+        let m = measure::run_to_completion_into(&mut cmd, Some(&output))?;
+        wall += m.wall.as_millis() as u64;
+        cpu += m.cpu_ms;
+        peak = peak.max(m.peak_rss);
+        let json = std::fs::read_to_string(&output).unwrap_or_default();
+        let _ = std::fs::remove_file(&output);
+        let (files, text) = match (m.success, recall::pack_files(&json)) {
+            (true, Ok(found)) => found,
+            _ => {
+                failed += 1;
+                (Vec::new(), String::new())
+            }
+        };
+        let mut score = recall::score(&files, &task.truth);
+        score.pack_tokens = stub.complete(Role::Primary, &text).input_tokens as f64;
+        scores.push(score);
+    }
+    let mut s = Scenario::new(NAME, if failed == 0 { Status::Passed } else { Status::Failed });
+    if failed > 0 {
+        s.reason = Some(format!("{failed} `brok pack` runs failed"));
+    }
+    s.kind = Some(ScenarioKind::Quality);
+    s.quality = Some(recall::mean(&scores));
+    s.wall_ms = Some(wall);
+    s.cpu_ms = Some(cpu);
+    s.peak_rss_bytes = Some(peak);
+    s.git_subprocesses = ctx.sandbox.git_calls().zip(before).map(|(a, b)| a - b);
+    s.extra.insert("files".into(), existing.len() as f64);
+    match pocket_recall(ctx, &ws, base, &tasks) {
+        Ok((lexical, graph, cases)) => {
+            s.extra.insert("pocket_recall_tasks".into(), cases as f64);
+            s.extra.insert("pocket_recall_lexical".into(), lexical);
+            s.extra.insert("pocket_recall_graph".into(), graph);
+        }
+        Err(e) => eprintln!("pocket-recall did not run: {e:#}"),
+    }
+    Ok(s)
+}
+
+/// The token scenarios (brokspace/brok#628): each task asks
+/// `brok context read-policy`; a redirected read becomes `brok pack --focus`
+/// (with the task's files and symbols), an allowed one stays a full read. See
+/// [`tokens`] for what is counted.
+fn token_scenarios(ctx: &Ctx<'_>, base: &Path) -> Result<Vec<Scenario>> {
+    let ws = base.join("tokens");
+    tokens::generate(&ws)?;
+    fixture::git_init(&ws)?;
+    ctx.setup(&ws)?;
+    ctx.run_ok(&ws, &["index"])?;
+    let mut out = Vec::new();
+    for task in tokens::tasks() {
+        let full: String = task
+            .files
+            .iter()
+            .map(|f| std::fs::read_to_string(ws.join(f)))
+            .collect::<std::io::Result<Vec<_>>>()?
+            .join("\n");
+        let mode = match task.read_as {
+            tokens::ReadAs::Full => "full",
+            tokens::ReadAs::Edit => "edit",
+        };
+        let mut redirected = false;
+        for file in &task.files {
+            let o = ctx.brok(&ws, &["context", "read-policy", "--json", "--mode", mode, "--path", file]).output()?;
+            let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap_or_default();
+            redirected |= v["decision"].as_str().is_some_and(|d| d != "allow");
+        }
+        let mut s = Scenario::new(task.name, Status::Passed);
+        s.kind = Some(ScenarioKind::Tokens);
+        let routed = if redirected {
+            let mut args = vec!["pack", "--json", "--focus"];
+            for f in &task.files {
+                args.extend(["--path", f]);
+            }
+            for sym in &task.symbols {
+                args.extend(["--symbol", sym]);
+            }
+            args.extend(["--", task.prompt]);
+            let output = base.join("tokens-pack.json");
+            let m = measure::run_to_completion_into(&mut ctx.brok(&ws, &args), Some(&output))?;
+            let json = std::fs::read_to_string(&output).unwrap_or_default();
+            let _ = std::fs::remove_file(&output);
+            s.wall_ms = Some(m.wall.as_millis() as u64);
+            s.cpu_ms = Some(m.cpu_ms);
+            s.peak_rss_bytes = Some(m.peak_rss);
+            match (m.success, recall::pack_files(&json)) {
+                (true, Ok((_, text))) => text,
+                _ => {
+                    s.status = Status::Failed;
+                    s.reason = Some("`brok pack --focus` failed".into());
+                    String::new()
+                }
+            }
+        } else {
+            full.clone()
+        };
+        s.tokens = Some(tokens::measure(&task, &full, &routed, redirected));
+        s.extra.insert("files".into(), task.files.len() as f64);
+        s.extra.insert("fixture_version".into(), f64::from(tokens::FIXTURE_VERSION));
+        out.push(s);
+    }
+    Ok(out)
+}
+
+/// Tasks of the `pocket-recall` case of `pack-recall`.
+const POCKET_RECALL_TASKS: usize = 20;
+
+/// The `pocket-recall` case of `pack-recall` (brokspace/brok#619): a curated pocket with one item per task whose
+/// `relates_to.paths` are the files the task changed and whose words share nothing with the task (`expected_items`:
+/// that item), plus one item linked to it by `relates_to.items` that no task expects. Each task is packed with the
+/// lexical and the graph engine; returns the share of expected items each pack holds, and the number of tasks.
+fn pocket_recall(ctx: &Ctx<'_>, ws: &Path, base: &Path, tasks: &[recall::Task]) -> Result<(f64, f64, usize)> {
+    let usable = |path: &&String| !path.contains(['[', ']', '{', '}', '*', '?', '"', '\\', '!', ',']);
+    let cases: Vec<(usize, Vec<&String>)> = tasks
+        .iter()
+        .enumerate()
+        .map(|(n, task)| (n, task.truth.iter().filter(usable).take(3).collect::<Vec<_>>()))
+        .filter(|(_, paths)| !paths.is_empty())
+        .take(POCKET_RECALL_TASKS)
+        .collect();
+    if cases.is_empty() {
+        bail!("no task with a usable path");
+    }
+    let shard = base.join("bench-pocket-recall");
+    let shard_arg = shard.to_string_lossy().into_owned();
+    ctx.run_ok(
+        ws,
+        &["shard", "new", "bench-pocket-recall", "--contexts-only", "--description", "Bench", "--dir", &shard_arg],
+    )?;
+    let contexts = shard.join("contexts");
+    std::fs::remove_dir_all(&contexts)?;
+    let pocket = contexts.join("curated");
+    std::fs::create_dir_all(pocket.join("items"))?;
+    std::fs::write(
+        pocket.join("POCKET.md"),
+        "---\nname: curated\ndescription: Bench.\ntopics: [bench]\napplies_to:\n  languages: []\nbudget_tokens: 4000\n---\n\nBench.\n",
+    )?;
+    for (n, paths) in &cases {
+        let list = paths.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join(", ");
+        std::fs::write(
+            pocket.join("items").join(format!("expected-{n}.md")),
+            format!("---\ntitle: Qzx{n} vyk\nkind: fact\nrelates_to:\n  paths: [{list}]\n---\n\nWqv{n} jyx.\n"),
+        )?;
+        std::fs::write(
+            pocket.join("items").join(format!("linked-{n}.md")),
+            format!("---\ntitle: Kqz{n} vyw\nkind: note\nrelates_to:\n  items: [expected-{n}]\n---\n\nXqv{n} jyz.\n"),
+        )?;
+    }
+    ctx.run_ok(ws, &["pocket", "build", &shard_arg])?;
+    ctx.run_ok(ws, &["shard", "install", &shard_arg, "--yes"])?;
+    let budget = recall::PACK_TOKENS.to_string();
+    let mut found = [0usize; 2];
+    for (n, _) in &cases {
+        let expected = format!("pocket:bench-pocket-recall/curated/expected-{n}");
+        for (slot, engine) in ["lexical", "graph"].into_iter().enumerate() {
+            let out = ctx
+                .brok(ws, &["pack", "--json", "--engine", engine, "--max-tokens", &budget, "--", &tasks[*n].text])
+                .output()?;
+            let pack: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+            let items = pack["items"].as_array().map(Vec::as_slice).unwrap_or_default();
+            if items.iter().any(|item| item["ref"] == expected.as_str()) {
+                found[slot] += 1;
+            }
+        }
+    }
+    ctx.run_ok(ws, &["shard", "remove", "bench-pocket-recall"])?;
+    let share = |k: usize| (k as f64 / cases.len() as f64 * 1000.0).round() / 1000.0;
+    Ok((share(found[0]), share(found[1]), cases.len()))
 }
 
 /// The question of `llm-answer`: fixed, so runs compare.

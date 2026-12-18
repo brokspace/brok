@@ -90,6 +90,8 @@ pub enum InstallMethod {
     Prebuilt,
     /// Skill-only shard: nothing to execute.
     SkillsOnly,
+    /// Contexts-only shard (Pocket Contexts, no skills): nothing to execute.
+    ContextsOnly,
 }
 
 /// Result of a successful install.
@@ -242,6 +244,9 @@ pub(crate) async fn install_from(
     for dir in &manifest.skills {
         refuse_links_under(&skills_folder(&src, dir)?)?;
     }
+    // Pockets are checked and rebuilt before anyone is asked: an invalid or tampered pocket installs nothing.
+    let pockets =
+        if manifest.contexts.is_empty() { Vec::new() } else { crate::contexts::check(&src, &manifest.contexts)? };
     let plan = plan(&manifest, &runtime, &src);
     if let (Some(hub), Plan::Build(command)) = (&hub, &plan) {
         ensure_or(hub.allow_build, RefusalCode::BuildNeeded, || {
@@ -303,10 +308,14 @@ pub(crate) async fn install_from(
             secrets.join(", ")
         ));
     }
+    report.extend(pockets.iter().map(crate::contexts::CheckedPocket::consent_line));
     report.push(match &plan {
         Plan::Release(asset) => format!("will download:   {}", asset.url),
         Plan::Build(command) => format!("will run:        {} (in {})", command.join(" "), src.display()),
         Plan::Prebuilt(path) => format!("will copy:       {}", path.display()),
+        Plan::SkillsOnly if manifest.skills.is_empty() => {
+            format!("will copy:       contexts from {}", src.display())
+        }
         Plan::SkillsOnly => format!("will copy:       skills from {}", src.display()),
         Plan::Missing => "no executable available for this platform".to_owned(),
     });
@@ -318,6 +327,7 @@ pub(crate) async fn install_from(
         installed: existing.as_ref().map(|e| &e.manifest.version),
         widened: &widened,
         needs: &needs,
+        pockets: &pockets,
     };
     let decision = consent.decide(&request);
     if !decision.approve {
@@ -343,6 +353,20 @@ pub(crate) async fn install_from(
         // Walked again: the folder may have changed while the user was asked.
         brok_core::fsutil::copy_dir(&skills_folder(&src, dir)?, &prepared.join(dir))?;
     }
+    if !pockets.is_empty() {
+        for dir in &manifest.contexts {
+            let folder = path_without_links(&src, Path::new(dir))?;
+            brok_core::fsutil::copy_dir(&folder, &prepared.join(dir))?;
+        }
+        // Checked again on the copy: the sources may have changed while the user was asked. Only what was approved
+        // is installed.
+        let copied = crate::contexts::check(&prepared, &manifest.contexts)?;
+        ensure!(
+            copied == pockets,
+            "the pocket contexts changed while you were asked: nothing was installed, run the install again"
+        );
+        crate::contexts::write_models(&prepared, &pockets)?;
+    }
 
     let executable = entrypoint_path(&manifest, &runtime, &prepared);
     if let Some(executable) = &executable {
@@ -366,6 +390,7 @@ pub(crate) async fn install_from(
             std::fs::copy(&path, executable)?;
             InstallMethod::Prebuilt
         }
+        (Plan::SkillsOnly, _) if manifest.skills.is_empty() => InstallMethod::ContextsOnly,
         (Plan::SkillsOnly, _) => InstallMethod::SkillsOnly,
         _ => bail!(
             "{} has no release for {}, no build command and no prebuilt `{}`",
@@ -383,6 +408,7 @@ pub(crate) async fn install_from(
         None => content_hash(&prepared)?,
     };
     let mut entry = LockEntry::new(manifest.version.clone(), provenance, sha256);
+    entry.contexts = pockets.iter().map(crate::contexts::CheckedPocket::record).collect();
     if let Some(hub) = hub.take() {
         let mut record = hub.record;
         record.installed_tree_hash = crate::treehash::hash_dir(&prepared, &crate::treehash::Limits::default())

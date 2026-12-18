@@ -14,6 +14,7 @@ wasm = ["dep:wasmtime", "dep:wasmtime-wasi"]
 
 [dependencies]
 brok-core.workspace = true
+brok-pocket.workspace = true
 brok-sdk.workspace = true
 
 anyhow.workspace = true

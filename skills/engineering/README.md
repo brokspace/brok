@@ -13,12 +13,14 @@ Daily code work. Promoted: embedded in the `brok` binary and exported by
 - **[implement](implement/SKILL.md)**: Build a spec or tickets test-first at agreed seams, closing with a review and a commit.
 - **[work](work/SKILL.md)**: Take one task from request to a validated, reviewed change: understand, inspect, specify, plan, implement, validate (`brok verify`), review, summarize.
 - **[triage](triage/SKILL.md)**: Move issues and external pull requests through the triage state machine and write agent-ready briefs.
+- **[train-pocket](train-pocket/SKILL.md)**: Curate a Pocket Context (a small, reusable topic context) from what this workspace knows, then check and preview it.
 - **[retro](retro/SKILL.md)**: After a session, suggest improvements to the agent's environment, most severe first.
 
 ## Model-invoked
 
 - **[commit-message](commit-message/SKILL.md)**: A Conventional Commits message for a staged change (used by `brok commit`).
 - **[brok-context](brok-context/SKILL.md)**: Explore a codebase through the Brokspace index (`brok search`, `brok_search`) before reading files blindly.
+- **[bulk-read](bulk-read/SKILL.md)**: Answer a question about large files or many files from cited excerpts (`brok pack --focus`) instead of reading them whole.
 - **[tdd](tdd/SKILL.md)**: Test-driven development with a red-green loop, one vertical slice at a time, at agreed seams.
 - **[diagnosing-bugs](diagnosing-bugs/SKILL.md)**: Make the bug red, minimise, hypothesise, instrument, fix, and prove the fix with a regression test.
 - **[code-review](code-review/SKILL.md)**: Two-axis review (standards and spec fidelity) with severity-ranked findings at `path:line`.

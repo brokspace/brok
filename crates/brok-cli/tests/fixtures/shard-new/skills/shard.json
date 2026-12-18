@@ -1,0 +1,11 @@
+{
+  "$schema": "https://raw.githubusercontent.com/brokspace/brok-sdk/main/shard.schema.json",
+  "brok": ">=0.1.0",
+  "description": "Tidies meeting notes",
+  "license": "MIT",
+  "name": "notes-pack",
+  "skills": [
+    "skills"
+  ],
+  "version": "0.1.0"
+}

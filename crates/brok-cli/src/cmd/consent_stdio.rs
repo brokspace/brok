@@ -287,6 +287,20 @@ fn consent_event(request: &ConsentRequest<'_>, id: &str, mode: ShardSandbox, url
             "system": std::env::consts::OS,
             "detail": sandbox_detail,
         },
+        "pockets": request.pockets.iter().map(|p| {
+            let m = &p.model;
+            json!({
+                "name": m.name,
+                "path": p.path,
+                "description": m.description,
+                "topics": m.topics,
+                "appliesTo": { "languages": m.applies_to.languages, "files": m.applies_to.files, "paths": m.applies_to.paths },
+                "items": m.stats.items,
+                "tokens": m.stats.tokens,
+                "budgetTokens": m.budget_tokens,
+                "sourceDigest": m.source_digest,
+            })
+        }).collect::<Vec<_>>(),
         "needs": request.needs.iter().map(|need: &Need| need.as_str()).collect::<Vec<_>>(),
         "display": display,
     })

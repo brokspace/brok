@@ -80,6 +80,14 @@ _Avoid_: core agent, built-in agent
 **Skill shard**:
 A **Shard** that contributes **Skills** (its **Manifest** lists `skills` directories). It may have no entrypoint at all, in which case it never runs as a process.
 
+**Pocket Context**:
+A small, curated set of notes, decisions and facts about a stack, a domain or a team practice, shipped in a **Shard** whose **Manifest** lists `contexts` folders: `contexts/<pocket>/POCKET.md` and `items/<id>.md` or `.yml`. Size limits are part of the format (ADR 0045). Created and checked with `brok pocket`.
+_Avoid_: knowledge base, context shard (for one pocket)
+
+**Micro-context model**:
+The `pocket.json` that `brok pocket build` compiles from a **Pocket Context**'s sources: normalized items with estimated tokens, BM25 terms and links, and the `tree-v1` digest of the sources. Deterministic; it holds no embeddings and is not a trained model.
+_Avoid_: pocket model weights, embedding file
+
 **Manifest**:
 The `shard.json` file declaring a **Shard**'s identity, entrypoint, **Capabilities**, topic permissions, skills, build command and release binaries.
 _Avoid_: config, package.json, descriptor

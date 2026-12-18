@@ -1492,12 +1492,195 @@ fn shard_new_leaves_the_templates_language_variants_out() {
     assert!(shard.join(".github/workflows/ci.yml").is_file());
     assert_eq!(read("README.md"), "# my-shard\n\n## Build\n\nStart here.\n\n| File | Change |\n");
     assert_eq!(read("AGENTS.md"), "shard.json     manifest\ncargo test\n");
+    let explicit = Command::new(env!("CARGO_BIN_EXE_brok"))
+        .args(["shard", "new", "my-shard", "--template", "rust", "--description", "Watches the build", "--json"])
+        .args(["--dir", "explicit/my-shard"])
+        .current_dir(root.path())
+        .env("HOME", &home_dir)
+        .env("BROKSPACE_HOME", home())
+        .env("BROK_CONFIG_DIR", root.path().join(".config"))
+        .output()
+        .expect("brok runs");
+    assert!(explicit.status.success(), "{explicit:?}");
+    let without_git = |dir: &Path| tree(dir).into_iter().filter(|(p, _)| !p.starts_with(".git/")).collect::<Vec<_>>();
+    assert_eq!(
+        without_git(&shard),
+        without_git(&root.path().join("explicit/my-shard")),
+        "--template rust is the default"
+    );
 
     // A directory that is already there is refused and left as it is.
     std::fs::create_dir(shard.join("variants")).unwrap();
     std::fs::write(shard.join("variants/mine.txt"), "mine").unwrap();
     assert!(!shard_new().status.success());
     assert_eq!(read("variants/mine.txt"), "mine");
+}
+
+/// Every file under `dir`, relative path to bytes, in a stable order.
+fn tree(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(next) = stack.pop() {
+        for entry in std::fs::read_dir(&next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let relative = path.strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/");
+                files.insert(relative, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    files
+}
+
+/// Compares `dir` with the golden copy in `tests/fixtures/shard-new/<golden>`.
+/// `BROK_UPDATE_GOLDEN=1` rewrites the copy instead.
+fn assert_golden(dir: &Path, golden: &str) {
+    let expected = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/shard-new").join(golden);
+    if std::env::var_os("BROK_UPDATE_GOLDEN").is_some() {
+        let _ = std::fs::remove_dir_all(&expected);
+        for (path, bytes) in tree(dir) {
+            let to = expected.join(&path);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::write(to, bytes).unwrap();
+        }
+    }
+    let (found, wanted) = (tree(dir), tree(&expected));
+    assert_eq!(found.keys().collect::<Vec<_>>(), wanted.keys().collect::<Vec<_>>(), "files of {golden}");
+    for (path, bytes) in &wanted {
+        // Key order in JSON follows serde_json's `preserve_order`, which another feature set (lancedb) turns on.
+        if path.ends_with(".json") {
+            let parse = |b: &[u8]| serde_json::from_slice::<Value>(b).unwrap();
+            assert_eq!(parse(&found[path]), parse(bytes), "{golden}/{path} differs");
+            continue;
+        }
+        assert!(found[path] == *bytes, "{golden}/{path} differs:\n{}", String::from_utf8_lossy(&found[path]));
+    }
+}
+
+#[test]
+fn shard_new_skill_shards_stay_byte_identical() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ["shard", "new", "notes-pack", "--description", "Tidies meeting notes", "--json"];
+    for (folder, extra) in [("old", "--skills-only"), ("new", "--template=skills")] {
+        let target = dir.path().join(folder);
+        let target = target.to_str().unwrap();
+        let output = brok(dir.path(), &[&base[..], &[extra, "--dir", target]].concat());
+        assert!(output.status.success(), "{output:?}");
+    }
+    assert_golden(&dir.path().join("old"), "skills");
+    assert_eq!(tree(&dir.path().join("old")), tree(&dir.path().join("new")));
+}
+
+#[test]
+fn shard_new_contexts_only_installs_lists_and_verifies() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ["shard", "new", "acme-backend", "--description", "Conventions of the Acme backend", "--json"];
+    for (folder, extra) in [("old", "--contexts-only"), ("new", "--template=contexts")] {
+        let target = dir.path().join(folder);
+        let result = json(&brok(dir.path(), &[&base[..], &[extra, "--dir", target.to_str().unwrap()]].concat()));
+        assert_eq!(result["validation"]["ok"], true, "{result}");
+    }
+    let shard = dir.path().join("old");
+    assert_eq!(tree(&shard), tree(&dir.path().join("new")));
+    assert!(shard.join("contexts/example/POCKET.md").is_file());
+    assert!(shard.join("contexts/example/pocket.json").is_file());
+
+    let ws = dir.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let init =
+        brok(&ws, &["init", "--yes", "--no-agent", "--skip-model", "--no-llm", "--no-integrations", "--no-index"]);
+    assert!(init.status.success(), "{}", String::from_utf8_lossy(&init.stderr));
+    let installed = brok(&ws, &["shard", "install", shard.to_str().unwrap(), "--yes"]);
+    assert!(installed.status.success(), "{}", String::from_utf8_lossy(&installed.stderr));
+    let shown = String::from_utf8_lossy(&installed.stdout).into_owned() + &String::from_utf8_lossy(&installed.stderr);
+    assert!(shown.contains("pocket contexts"), "{shown}");
+
+    let list = brok(&ws, &["shard", "list"]);
+    assert!(String::from_utf8_lossy(&list.stdout).contains("contexts only, 1 pocket(s)"), "{list:?}");
+    let info = brok(&ws, &["shard", "info", "acme-backend"]);
+    let info = String::from_utf8_lossy(&info.stdout).into_owned();
+    assert!(info.contains("pocket:  example"), "{info}");
+    assert!(info.contains("applies to:"), "{info}");
+    // `--json`: the pockets, whether each applies here and why, and their sources (brokspace/vscode#238).
+    let info = json(&brok(&ws, &["shard", "info", "acme-backend", "--json"]));
+    assert_eq!(info["schema"], 1, "{info}");
+    assert_eq!(info["name"], "acme-backend");
+    let pocket = &info["pockets"][0];
+    assert_eq!(pocket["name"], "example", "{info}");
+    assert!(pocket["active"].is_boolean() && pocket["reasons"].as_array().is_some_and(|r| !r.is_empty()), "{info}");
+    assert!(pocket["applies_to"]["languages"].is_array(), "{info}");
+    let sources = pocket["sources"].as_array().unwrap();
+    assert!(sources[0].as_str().unwrap().ends_with("POCKET.md"), "{info}");
+    assert!(sources.iter().all(|s| std::path::Path::new(s.as_str().unwrap()).is_file()), "{info}");
+    let list = json(&brok(&ws, &["shard", "list", "--json"]));
+    assert_eq!(list["shards"][0]["pockets"][0]["name"], "example", "{list}");
+    let disabled = std::fs::read_to_string(ws.join(".brokspace/brok.yml")).unwrap()
+        + "pack:\n  pockets:\n    disabled: [acme-backend/example]\n";
+    std::fs::write(ws.join(".brokspace/brok.yml"), disabled).unwrap();
+    let off = json(&brok(&ws, &["shard", "info", "acme-backend", "--json"]));
+    assert_eq!(off["pockets"][0]["active"], false, "{off}");
+    assert!(off["pockets"][0]["reasons"][0].as_str().unwrap().contains("pack.pockets.disabled"), "{off}");
+    let verify = json(&brok(&ws, &["shard", "verify", "acme-backend", "--json"]));
+    assert_eq!(verify[0]["ok"], true, "{verify}");
+}
+
+#[test]
+fn shard_new_rust_minimal_is_offline_deterministic_and_least_privilege() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = |name: &'static str| {
+        [
+            "shard",
+            "new",
+            name,
+            "--template",
+            "rust-minimal",
+            "--description",
+            "Watches the build",
+            "--publish",
+            "todo:found",
+            "--json",
+        ]
+    };
+    let result = json(&brok(dir.path(), &args("my-shard")));
+    assert_eq!(result["validation"]["ok"], true, "{result}");
+    assert_golden(&dir.path().join("my-shard"), "rust-minimal");
+
+    // The preview writes nothing and shows the same bytes.
+    let preview = json(&brok(dir.path(), &[&args("other-shard")[..], &["--dry-run"]].concat()));
+    assert!(!dir.path().join("other-shard").exists());
+    let shown = preview["files"].as_array().unwrap();
+    let manifest = shown.iter().find(|f| f["path"] == "shard.json").unwrap()["content"].as_str().unwrap();
+    let parsed: Value = serde_json::from_str(manifest).unwrap();
+    assert_eq!(
+        parsed["permissions"],
+        serde_json::json!({ "filesystem": { "read": [], "write": [] }, "network": false })
+    );
+    assert_eq!(parsed["subscribes_to"], serde_json::json!(["file:changed"]));
+
+    // Slots only fill rust-minimal, and bad topics are refused before anything is written.
+    let refused = brok(dir.path(), &["shard", "new", "x-pack", "--skills-only", "--publish", "a:b"]);
+    assert!(!refused.status.success());
+    let bad = brok(
+        dir.path(),
+        &[
+            "shard",
+            "new",
+            "bad-shard",
+            "--template",
+            "rust-minimal",
+            "--description",
+            "Does x",
+            "--subscribe",
+            "no topic",
+        ],
+    );
+    assert!(!bad.status.success() && !dir.path().join("bad-shard").exists(), "{bad:?}");
+
+    let listed = json(&brok(dir.path(), &["shard", "templates", "--json"]));
+    let ids: Vec<_> = listed.as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["rust", "skills", "rust-minimal", "contexts"]);
 }
 
 #[test]
@@ -2154,4 +2337,70 @@ fn context_read_policy_json_is_advisory_and_writes_nothing() {
     // Nothing was written: no .brokspace, no metrics.
     let entries: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
     assert_eq!(entries.len(), 1);
+}
+
+#[test]
+fn setup_hooks_asks_writes_keeps_and_removes() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
+    let settings = dir.path().join(".claude/settings.json");
+    let mine = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"./mine.sh"}]}]},"model":"x"}"#;
+    std::fs::write(&settings, mine).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_brok"))
+            .args(args)
+            .current_dir(dir.path())
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("NO_COLOR", "1")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap()
+    };
+    // Without a terminal or --yes, nothing is written.
+    assert!(!run(&["setup", "hooks"]).status.success());
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), mine);
+    assert!(run(&["setup", "hooks", "--yes"]).status.success());
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], "Read");
+    assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "./mine.sh");
+    assert_eq!(v["model"], "x");
+    let status: Value = serde_json::from_slice(&run(&["setup", "hooks", "--status", "--json"]).stdout).unwrap();
+    assert_eq!(status["clients"][0]["installed"], true);
+    assert!(run(&["setup", "hooks", "--remove", "--yes"]).status.success());
+    let back: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert_eq!(back, serde_json::from_str::<Value>(mine).unwrap());
+    // The user's own ~/.claude is never touched.
+    assert!(!home.join(".claude").exists());
+}
+
+#[test]
+fn read_policy_claude_code_hook_denies_large_full_reads_only() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("big.rs"), "x\n".repeat(900)).unwrap();
+    let hook = |payload: String| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_brok"))
+            .args(["context", "read-policy", "--hook", "claude-code"])
+            .current_dir(dir.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let big = dir.path().join("big.rs");
+    let full = serde_json::json!({ "tool_name": "Read", "cwd": dir.path(), "tool_input": { "file_path": big } });
+    let out = hook(full.to_string());
+    assert!(out.status.success());
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "deny");
+    let ranged = serde_json::json!({ "tool_name": "Read", "cwd": dir.path(), "tool_input": { "file_path": big, "offset": 1, "limit": 40 } });
+    for p in [ranged.to_string(), "not json".to_owned()] {
+        let out = hook(p);
+        assert!(out.status.success() && out.stdout.is_empty());
+    }
 }

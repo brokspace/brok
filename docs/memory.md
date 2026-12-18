@@ -499,6 +499,7 @@ start from one.
 | Conventions | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `GLOSSARY.md` and style guides, and memories tagged `convention` |
 | Code and documentation | Chunks of the index that match the words of the task, define or use the names in it, or belong to the files and folders given |
 | Recent changes | The newest of the last 300 commits that touch those files |
+| Pocket contexts | Items of the [Pocket Contexts](#pocket-contexts) installed in the workspace that match the task; only when one is installed and applies |
 
 **The task.** Describe what you are about to do. Paths and identifiers in it
 (`` `verify_token` ``, `verifyToken`, `src/auth.rs`) are looked up; `--path`
@@ -530,6 +531,38 @@ does not update. It says when the index is missing, and when a file it looked at
 changed since it was indexed (no line numbers then). It only looks at the files
 that matched, so new files go unnoticed until `brok index` or `brok run`.
 
+**Focus mode (bulk-read).** `--focus` (`focus: true` in `brok_pack`) answers
+a question about given files instead of reading them whole: only the code of
+the `--path` files and folders and of the definitions of the `--symbol` names
+(one of them is required), up to 12 excerpts of a file and 40 in all, each up
+to 200 lines and cited as `path:start-end`. Decisions, conventions and recent
+changes are left out, and so are linked workspaces. The limits, the marks, the
+index status, the rules for secrets and credential files, and the same answer
+for the same input hold as for any pack. With the graph engine, files linked
+to the given ones (tests, imports, changed together) can join, each with why.
+Without `--focus`, the pack is what it was.
+
+```sh
+brok pack "how are failures retried?" --focus --path src/net --symbol retry_policy
+```
+
+**The graph engine (opt-in).** With `--engine graph`, `engine: graph` in
+`brok_pack`, or [`pack.engine: graph`](configuration.md#pack), the files the
+words and names found are the start of a walk over a file graph of this
+workspace: imports resolved per language, code and its test files
+(`cart.lua` and `cart_test.lua`, `Foo.java` and `FooTest.java`), and files
+changed together in the last 5000 commits of the local git history. Files that
+changed often lately also count more. Files the graph reaches join the pack,
+and each one says why (`test pair of src/cart.lua`, `changed with src/a.rs in 3
+commits`, `imports or is imported by ...`, `changed often lately`). The tuned
+constants are listed under `engine` in `--json`
+([ADR 0044](adr/0044-context-engine-for-packs.md)). What the graph is built
+from is kept in `pack-graph.json` in the index folder and updated on use from
+the new commits and changed files only. Without git history, or in a shallow
+clone, the pack says so and the engine uses what it has. Linked workspaces are
+not walked. The default stays `lexical`, which gives exactly the pack it gave
+before.
+
 **Same input, same pack.** The same files, index, history, task and limits, and
 the same confirmations and dismissals, give the same pack. Only a memory
 reaching the [age limit](#review) changes it with the date.
@@ -549,6 +582,43 @@ the prompt, within its context budget, next to the search results
 sources list its files, and a line says whether a pack was used. A question
 brok answers itself with an [agent CLI](local-llm.md#agent-clis-as-models) does
 not use packs yet.
+
+### Pocket contexts
+
+A [Pocket Context](pocket-context.md) installed with a shard (`contexts` in
+`shard.json`, [ADR 0045](adr/0045-pocket-context-format-and-scope.md)) adds a
+last section to `brok pack` and `brok_pack`: its items that match the words of
+the task, best first.
+
+- **When.** A pocket applies when its `applies_to` matches the workspace's
+  index (languages as `brok recommend` names them, `files` and `paths` as
+  globs); one with an empty `applies_to` always applies, and without an index
+  only those do. `pack.pockets.disabled` in
+  [`brok.yml`](configuration.md#pack) turns one off. Nothing else to configure.
+- **How much.** At most the pocket's `budget_tokens` per pocket, at most a
+  quarter of the pack's token limit for the whole section, and at most 8 items;
+  4 when you have matching decisions of your own. Pockets come after every other
+  section, so they never push out what the workspace says.
+- **How far to rely on it.** Pocket items read as `suggestion` and are marked
+  `pocket <shard>/<pocket>@<version>`, quoted with `>`, secrets masked. They
+  never supersede, retire or outrank anything outside their pocket.
+- **What is read.** Only pockets `shards.lock` records, compiled again from the
+  installed sources; the shipped `pocket.json` is not trusted. A pocket whose
+  sources changed since install, or no longer pass the checks, is left out with
+  a note in the pack, never an error.
+- **Search.** `brok search`, `brok memory search` and the MCP tools
+  `brok_search` and `brok_memory_search` also return the items of the pockets
+  that apply, after the memories they are listed with and never scored above
+  them. Their id is `pocket:<shard>/<pocket>/<item>`, their kind `pocket`, and
+  `--json` adds `scope: "pocket"`, `pocket: "<shard>/<pocket>@<version>"` and
+  `standing: "suggestion"`.
+- **Read only.** `brok memory confirm` and `brok memory forget` refuse a pocket
+  item, and `brok_memory_save` refuses to supersede one: if you agree with it,
+  copy it with `brok memory add`.
+- **`--json`** of a pack adds `pocket` to each such item and
+  `pockets: [{shard, pocket, version, digest, items_used, items_left_out}]` for
+  the pockets that apply. Both are absent without pockets, so a workspace with
+  no pocket installed gets exactly the pack it got before.
 
 ## Timeline
 
