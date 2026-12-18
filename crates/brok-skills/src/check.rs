@@ -486,7 +486,6 @@ mod tests {
         failed(&skill(&dir), "frontmatter");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_description_over_the_limit_fails() {
         let tmp = tempfile::tempdir().unwrap();
@@ -500,6 +499,7 @@ mod tests {
         assert!(why.contains("401 characters") && why.contains("limit of 400"), "{why}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn links_are_never_followed() {
         let root = tempfile::tempdir().unwrap();
