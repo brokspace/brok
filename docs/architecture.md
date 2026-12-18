@@ -2,7 +2,7 @@
 
 This document explains how the pieces of Brokspace fit together. It is aimed
 at contributors and shard authors. For the whole ecosystem, the main flows as
-diagrams and the planned Pocket Context design, see [architecture/](architecture/README.md).
+diagrams and the Pocket Context design, see [architecture/](architecture/README.md).
 
 ## Crates and repositories
 

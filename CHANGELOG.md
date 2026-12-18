@@ -34,7 +34,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 - ADRs 0045 (Pocket Context) and 0046 (token-efficiency routing) are Accepted (maintainer decision, 2026-12-18). ADR 0046 gains its data-flow diagram, the baseline scenarios with their quality rubric, and a source map for the token-efficiency issues ([#622](https://github.com/brokspace/brok/issues/622)).
 ### Added
 
-- Architecture pages in `docs/architecture/` with Mermaid diagrams: the ecosystem map, brok internals, the main flows (init and index, search and packs, `brok ask`, shard install, sync, publish) and the planned Pocket Context and context engine design ([#663](https://github.com/brokspace/brok/issues/663)).
+- Architecture pages in `docs/architecture/` with Mermaid diagrams: the ecosystem map, brok internals, the main flows (init and index, search and packs, `brok ask`, shard install, sync, publish) and the Pocket Context and context engine design ([#663](https://github.com/brokspace/brok/issues/663)).
 
 ## [0.33.0] - 2026-12-18
 

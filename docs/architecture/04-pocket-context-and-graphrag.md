@@ -1,9 +1,10 @@
-# Planned: Pocket Context and the context engine (GraphRAG)
+# Pocket Context and the context engine (GraphRAG)
 
-**Status: planned.** Nothing on this page is in the product yet. It is the target of the epic
-[#612](https://github.com/brokspace/brok/issues/612) and of ADRs [0044](../adr/0044-context-engine-for-packs.md) and
-[0045](../adr/0045-pocket-context-format-and-scope.md). The Brokspace Hub already lists Pocket Context as
-"coming soon: small contexts that users create or train, integrated within the workspace scope".
+**Status: available** since brok 0.32 (format and `brok pocket`, workspace install, search and packs, the opt-in
+graph engine, the `train-pocket` skill, the Hub client type), except the optional global install scope (#621), which
+is **planned**. Guide: [pocket-context.md](../pocket-context.md). Tracked in the epic
+[#612](https://github.com/brokspace/brok/issues/612); decided in ADRs [0044](../adr/0044-context-engine-for-packs.md) and
+[0045](../adr/0045-pocket-context-format-and-scope.md). The Brokspace Hub stores the `context` type behind a flag and lists Pocket Context as "coming soon".
 
 ## What it adds
 
@@ -223,6 +224,8 @@ sequenceDiagram
 | A pocket only takes its share of a pack, and never more than half when the user has matching items | pack writer |
 
 ## Implementation order
+
+All done except 11 (global install scope, #621).
 
 ```mermaid
 flowchart LR

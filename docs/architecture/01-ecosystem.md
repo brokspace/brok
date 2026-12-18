@@ -106,7 +106,7 @@ flowchart TB
 | [brok-api-watch](https://github.com/brokspace/brok-api-watch) | Shard: warns which Meta Workspace members an API change may affect | Rust | `src/` | available |
 | [brok-fde](https://github.com/brokspace/brok-fde) | Skill shard for Forward Deployed Engineers | Markdown | `skills/` | available |
 | [brok-dock](https://github.com/brokspace/brok-dock) | Skill shard: map and run the local infrastructure of the workspace's repositories | Markdown, shell | `skills/` | available |
-| [brok-pocket](https://github.com/brokspace/brok-pocket) | Context shard starter: Pocket Contexts for dev environments and the `train-pocket` skill (installable once context shards land, #613) | Markdown, shell | `contexts/`, `skills/` | planned |
+| [brok-pocket](https://github.com/brokspace/brok-pocket) | Context shard: Pocket Contexts for dev environments and the `train-pocket` skill | Markdown, shell | `contexts/`, `skills/` | available |
 | [brok-shard-template](https://github.com/brokspace/brok-shard-template) | Template for new shards (Rust, with Python, TypeScript and Java variants), CI with brok-shard-check | Rust | `src/`, `variants/` | available |
 | [brok-shard-check](https://github.com/brokspace/brok-shard-check) | Reproducible checks for shards and skills: manifest, package, skill validator, canonical tree hash, JSON, SARIF, SBOM, Sigstore attestations, GitHub Action | Rust | `src/checks.rs`, `src/skills.rs`, `src/treehash.rs` | available |
 | hub (private) | Brokspace Hub: catalog, publishers, evidence, trust signals, publish API (Supabase: Postgres, Auth, Edge Functions, PGMQ) | TypeScript, SQL | private | Alpha |
@@ -169,7 +169,7 @@ flowchart LR
         skill["Agent Skills<br/><code>skill</code>"]:::shard
         profile["Agent Profile<br/><code>agent</code>"]:::shard
         tools["Agent Tools<br/><code>shard</code><br/>process on the bus"]:::shard
-        pocket["Pocket Context<br/><code>context</code> (proposed)<br/>coming soon"]:::planned
+        pocket["Pocket Context<br/><code>context</code><br/>coming soon"]:::planned
     end
     subgraph IN["Area: Integrations"]
         conn["Connectors<br/><code>integration</code><br/>official remote MCP servers"]:::ext
