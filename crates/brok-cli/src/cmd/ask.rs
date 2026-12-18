@@ -47,6 +47,11 @@ pub struct Args {
     /// With `--json`, also stream `step` events (schema version; only `v1`).
     #[arg(long, value_name = "VERSION", value_parser = [EVENTS_V1], requires = "json")]
     events: Option<String>,
+    /// With `--events v1`, let the agent ask to run a tool that writes: brok
+    /// prints `tool` and `approval_required` events and waits for the answer
+    /// on stdin. Without it, every such request is rejected.
+    #[arg(long, requires = "events")]
+    allow_writes: bool,
 }
 
 /// The only version of the `--events` schema.
@@ -79,7 +84,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         history,
         workflow: args.workflow,
     };
-    answer(&client, &request, Output::for_args(args.json, args.events.as_deref()), &workspace).await.map(drop)
+    answer(&client, &request, Output::for_args(args.json, args.events.as_deref(), args.allow_writes), &workspace)
+        .await
+        .map(drop)
 }
 
 /// Where answer fragments go.
@@ -94,6 +101,9 @@ pub enum Output {
     Json,
     /// `Json` plus `{"type":"step",...}` events (`--events v1`).
     JsonEvents,
+    /// `JsonEvents`, and the agent may ask to write (`--allow-writes`):
+    /// `tool` and `approval_required` events, answers on stdin.
+    JsonEventsWrites,
     /// Only collected.
     Silent,
 }
@@ -104,9 +114,15 @@ impl Output {
         if json { Output::Json } else { Output::Terminal }
     }
 
-    /// From `--json` and `--events`.
-    pub fn for_args(json: bool, events: Option<&str>) -> Self {
+    /// Whether `step` events go to stdout.
+    pub fn events(self) -> bool {
+        matches!(self, Output::JsonEvents | Output::JsonEventsWrites)
+    }
+
+    /// From `--json`, `--events` and `--allow-writes`.
+    pub fn for_args(json: bool, events: Option<&str>, allow_writes: bool) -> Self {
         match (json, events) {
+            (true, Some(_)) if allow_writes => Output::JsonEventsWrites,
             (true, Some(_)) => Output::JsonEvents,
             _ => Output::text_or_json(json),
         }
@@ -218,6 +234,7 @@ async fn receive(
     let mut stdout = std::io::stdout().lock();
     let mut shown = ui::Answer::default();
     let mut text = String::new();
+    let mut approvals = crate::approvals::Approvals::new(output == Output::JsonEventsWrites);
     loop {
         let timeout = if text.is_empty() { FIRST_TOKEN_TIMEOUT } else { IDLE_TIMEOUT };
         let reply = match replies.next_timeout(timeout).await {
@@ -227,14 +244,16 @@ async fn receive(
             ),
             Err(e) => return Err(e.into()),
         };
-        if let Ok(chunk) = reply.decode::<AskChunk>() {
+        if reply.topic.as_str() == crate::approvals::TOOL_TOPIC {
+            decide_tool(client, &reply.payload, output, &mut approvals, &mut stdout).await?;
+        } else if let Ok(chunk) = reply.decode::<AskChunk>() {
             if let Some(spinner) = waiting.take() {
                 spinner.finish_and_clear();
             }
             first_token.get_or_insert_with(Instant::now);
             match output {
                 Output::Terminal => stdout.write_all(shown.show(&chunk.text).as_bytes())?,
-                Output::Json | Output::JsonEvents => {
+                Output::Json | Output::JsonEvents | Output::JsonEventsWrites => {
                     let event = json!({ "type": "chunk", "text": chunk.text }).to_string();
                     writeln!(stdout, "{}", ui::printable_json(&event))?
                 }
@@ -265,7 +284,7 @@ async fn receive(
                     print_steps(&done);
                     print_usage(&done);
                 }
-                Output::Json | Output::JsonEvents => {
+                Output::Json | Output::JsonEvents | Output::JsonEventsWrites => {
                     writeln!(
                         stdout,
                         "{}",
@@ -280,6 +299,57 @@ async fn receive(
             bail!("the agent failed: {}", failed.message);
         }
     }
+}
+
+/// Answers an agent's request to run a tool that writes (brok#152): rejected
+/// unless the caller passed `--allow-writes`, asked on stdin otherwise. The
+/// decision goes to the agent on the bus; brok never runs the tool.
+async fn decide_tool(
+    client: &BrokClient,
+    payload: &serde_json::Value,
+    output: Output,
+    approvals: &mut crate::approvals::Approvals,
+    stdout: &mut std::io::StdoutLock<'_>,
+) -> Result<()> {
+    use crate::approvals::{APPROVAL_TOPIC, Decision, ToolRequest, approval_event, sanitize, tool_event};
+    let id = payload.get("id").and_then(|id| id.as_str()).unwrap_or_default().chars().take(300).collect::<String>();
+    let request =
+        serde_json::from_value::<ToolRequest>(payload.clone()).map_err(|_| "invalid_request").and_then(sanitize);
+    let decision = match request {
+        Err(reason) => Decision::Reject(reason),
+        Ok(_) if !approvals.first_time(&id) => Decision::Reject("already_decided"),
+        Ok(request) => {
+            if output.events() {
+                writeln!(stdout, "{}", ui::printable_json(&tool_event(&request).to_string()))?;
+            }
+            if approvals.allowed() {
+                writeln!(stdout, "{}", ui::printable_json(&approval_event(&request).to_string()))?;
+                stdout.flush()?;
+                approvals.ask(&id).await
+            } else {
+                if output == Output::Terminal {
+                    ui::warn(&format!(
+                        "the agent asked to run `{}`, which writes files: rejected. Writes need \
+                         `--json --events v1 --allow-writes`",
+                        request.name
+                    ));
+                }
+                Decision::Reject("writes_disabled")
+            }
+        }
+    };
+    let event = decision.event(&id);
+    if output.events() {
+        let mut line = event.clone();
+        line["type"] = json!("approval_resolved");
+        writeln!(stdout, "{line}")?;
+        stdout.flush()?;
+    }
+    // Best effort: an agent that went away has nothing left to run.
+    if let Ok(topic) = brok_sdk::Topic::new(APPROVAL_TOPIC) {
+        let _ = client.publish(Event::new(topic, event)).await;
+    }
+    Ok(())
 }
 
 /// Answers with an agent CLI (`kind: cli`) run by brok itself as a
@@ -350,7 +420,7 @@ async fn answer_with_cli(
         first_token.get_or_insert_with(Instant::now);
         match output {
             Output::Terminal => stdout.write_all(shown.show(piece).as_bytes())?,
-            Output::Json | Output::JsonEvents => {
+            Output::Json | Output::JsonEvents | Output::JsonEventsWrites => {
                 let event = json!({ "type": "chunk", "text": piece }).to_string();
                 writeln!(stdout, "{}", ui::printable_json(&event))?
             }
@@ -373,7 +443,7 @@ async fn answer_with_cli(
             }
             print_sources(&done);
         }
-        Output::Json | Output::JsonEvents => {
+        Output::Json | Output::JsonEvents | Output::JsonEventsWrites => {
             writeln!(stdout, "{}", ui::printable_json(&done_event(&done, None, None).to_string()))?;
             stdout.flush()?;
         }

@@ -146,7 +146,7 @@ impl<'a> RunTracker<'a> {
     }
 
     async fn emit_step(&mut self, step: Value) {
-        if self.output == Output::JsonEvents {
+        if self.output.events() {
             let mut stdout = std::io::stdout().lock();
             let mut line = step.clone();
             line["type"] = json!("step");
