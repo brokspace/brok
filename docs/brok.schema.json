@@ -156,6 +156,13 @@
           },
           "type": "array"
         },
+        "report_installs": {
+          "description": "Whether `brok shard install` tells the Hub about a verified install, so it counts it and returns a receipt\nfor one vote (Hub ADR 0025). On when not set; `false` turns it off, as `BROK_HUB_REPORT_INSTALLS=0` does. The\nreport carries the package, the exact version and the client kind (`cli` or `editor`), nothing else. It never\ngoes to a Hub named in `hub.url` here.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "url": {
           "description": "The Shard Hub API, for example `https://hub.example.com/api/v1`. `--hub` and `BROK_HUB_URL` win over it. https\nonly (http for this machine). A Hub named here is used for reading the catalog and installing; it never\nreceives `BROK_HUB_TOKEN`, because a file in a repository must not be able to point your credentials elsewhere\n(a token stored by `brok hub login` is kept per Hub and goes only to that one). Never put a token here.",
           "type": [

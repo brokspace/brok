@@ -17,6 +17,8 @@ fn brok(dir: &Path) -> Command {
         .env("BROK_MODELS_DIR", dir.join(".models"))
         .env("BROK_CONFIG_DIR", dir.join(".config"))
         .env("NO_COLOR", "1")
+        .env("BROK_SECRET_STORE", "file")
+        .env_remove("BROK_HUB_REPORT_INSTALLS")
         .env_remove("BROK_HUB_URL")
         .env_remove("BROK_HUB_TOKEN");
     if std::env::var_os("BROKSPACE_HOME").is_none() {
@@ -83,11 +85,13 @@ fn hub(decision: &'static str, version_moderation: &'static str) -> Hub {
             let Ok(mut stream) = stream else { continue };
             let (log, base, bytes, digest) = (log.clone(), base.clone(), bytes.clone(), digest.clone());
             std::thread::spawn(move || {
-                let mut buffer = [0u8; 8192];
-                let n = stream.read(&mut buffer).unwrap_or(0);
-                let head = String::from_utf8_lossy(&buffer[..n]).into_owned();
+                let head = read_request(&mut stream);
                 let target = head.split(' ').nth(1).unwrap_or("/").to_owned();
                 log.lock().unwrap().push(target.clone());
+                let body = head.split_once("\r\n\r\n").map(|(_, body)| body.to_owned()).unwrap_or_default();
+                if !body.is_empty() {
+                    log.lock().unwrap().push(format!("BODY {body}"));
+                }
                 let path = target.split('?').next().unwrap();
                 let (status, body): (u16, Vec<u8>) = if path == "/artifact" {
                     (200, bytes)
@@ -120,6 +124,28 @@ fn hub(decision: &'static str, version_moderation: &'static str) -> Hub {
                         "installCommand": "brok shard install acme/demo-shard"
                     });
                     (200, info.to_string().into_bytes())
+                } else if path == "/api/v1/packages/acme/demo-shard/versions/1.0.0/installs"
+                    && head.starts_with("POST ")
+                {
+                    let report = json!({ "counted": true, "receipt": RECEIPT, "receiptExpiresAt": "2027-06-01T00:00:00Z",
+                        "stats": { "installs": 1, "upvotes": 0, "downvotes": 0 } });
+                    (200, report.to_string().into_bytes())
+                } else if path == "/api/v1/packages/acme/demo-shard/versions/1.0.0/vote" && head.starts_with("PUT ") {
+                    if body.contains(RECEIPT) && body.contains("\"up\"") {
+                        (
+                            200,
+                            json!({ "vote": "up", "stats": { "installs": 1, "upvotes": 1, "downvotes": 0 } })
+                                .to_string()
+                                .into_bytes(),
+                        )
+                    } else {
+                        (
+                            401,
+                            json!({ "error": { "code": "unauthorized", "message": "bad receipt" } })
+                                .to_string()
+                                .into_bytes(),
+                        )
+                    }
                 } else {
                     (
                         404,
@@ -754,9 +780,7 @@ fn context_hub(bytes: Vec<u8>) -> Hub {
             let Ok(mut stream) = stream else { continue };
             let (log, base, bytes, digest) = (log.clone(), base.clone(), bytes.clone(), digest.clone());
             std::thread::spawn(move || {
-                let mut buffer = [0u8; 8192];
-                let n = stream.read(&mut buffer).unwrap_or(0);
-                let head = String::from_utf8_lossy(&buffer[..n]).into_owned();
+                let head = read_request(&mut stream);
                 let target = head.split(' ').nth(1).unwrap_or("/").to_owned();
                 log.lock().unwrap().push(target.clone());
                 let path = target.split('?').next().unwrap();
@@ -868,4 +892,115 @@ fn a_pocket_that_fails_its_checks_is_not_published() {
     let (stdout, stderr) = text(&out);
     assert!(!out.status.success(), "{stdout}");
     assert!(stderr.contains("brok pocket check"), "{stderr}");
+}
+
+/// The receipt the mock Hub returns for an install report.
+const RECEIPT: &str = "bhr1.cGF5bG9hZA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+/// An install from the Hub is reported with the client kind only, the receipt stays out of `shards.lock`, and it
+/// allows a vote (brokspace/brok#600, Hub ADR 0025).
+#[test]
+fn an_install_is_reported_and_its_receipt_allows_one_vote() {
+    let hub = hub("allow", "active");
+    let dir = workspace();
+    let out =
+        brok(dir.path()).args(["shard", "install", "acme/demo-shard", "--yes", "--hub", &hub.url]).output().unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("brok shard vote acme/demo-shard@1.0.0"), "{stdout}");
+    let requests = hub.requests.lock().unwrap().clone();
+    let at = requests.iter().position(|r| r == "/api/v1/packages/acme/demo-shard/versions/1.0.0/installs");
+    let at = at.unwrap_or_else(|| panic!("not reported: {requests:?}"));
+    if let Some(body) = requests.get(at + 1).and_then(|r| r.strip_prefix("BODY ")) {
+        assert_eq!(serde_json::from_str::<Value>(body).unwrap(), json!({ "client": "cli" }), "nothing else is sent");
+    }
+    // Only the secret store (under the configuration directory) keeps it: not shards.lock, not the activity log.
+    let leaked = files_with(dir.path())
+        .into_iter()
+        .filter(|(path, text)| !path.starts_with(dir.path().join(".config")) && text.contains(RECEIPT));
+    assert_eq!(leaked.map(|(path, _)| path).collect::<Vec<_>>(), Vec::<std::path::PathBuf>::new());
+
+    let out = brok(dir.path())
+        .args(["shard", "vote", "acme/demo-shard@1.0.0", "up", "--json", "--hub", &hub.url])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    let voted: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!((voted["vote"].as_str(), voted["stats"]["upvotes"].as_u64()), (Some("up"), Some(1)));
+
+    let out = brok(dir.path()).args(["shard", "vote", "acme/demo-shard", "up", "--hub", &hub.url]).output().unwrap();
+    assert!(!out.status.success() && text(&out).1.contains("exact version"), "{:?}", text(&out));
+    let out = brok(dir.path()).args(["shard", "vote", "acme/other@1.0.0", "up", "--hub", &hub.url]).output().unwrap();
+    assert!(!out.status.success() && text(&out).1.contains("no voting receipt"), "{:?}", text(&out));
+}
+
+/// No report with the opt-out (environment or `brok.yml`), nor to a Hub that `brok.yml` names.
+#[test]
+fn no_report_when_turned_off_or_to_a_hub_from_brok_yml() {
+    let hub = hub("allow", "active");
+    let reported = || hub.requests.lock().unwrap().iter().filter(|r| r.ends_with("/installs")).count();
+    let dir = workspace();
+    let out = brok(dir.path())
+        .args(["shard", "install", "acme/demo-shard", "--yes", "--hub", &hub.url])
+        .env("BROK_HUB_REPORT_INSTALLS", "0")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    assert_eq!(reported(), 0);
+
+    let dir = workspace();
+    let set = brok(dir.path()).args(["config", "set", "hub.report_installs", "false"]).output().unwrap();
+    assert!(set.status.success(), "{:?}", text(&set));
+    let out =
+        brok(dir.path()).args(["shard", "install", "acme/demo-shard", "--yes", "--hub", &hub.url]).output().unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    assert_eq!(reported(), 0);
+
+    let dir = workspace();
+    let set = brok(dir.path()).args(["config", "set", "hub.url", &hub.url]).output().unwrap();
+    assert!(set.status.success(), "{:?}", text(&set));
+    let out = brok(dir.path()).args(["shard", "install", "acme/demo-shard", "--yes"]).output().unwrap();
+    assert!(out.status.success(), "{:?}", text(&out));
+    assert_eq!(reported(), 0, "reported to a Hub that brok.yml chose");
+}
+
+/// Every file under `dir`, with its text (lossy).
+fn files_with(dir: &Path) -> Vec<(std::path::PathBuf, String)> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(files_with(&path));
+        } else {
+            let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
+            found.push((path, text));
+        }
+    }
+    found
+}
+
+/// One request, its headers and its body (`content-length`): the whole of it is read before the answer, or the client
+/// may see the connection reset while it still sends the body.
+fn read_request(stream: &mut std::net::TcpStream) -> String {
+    let mut data = Vec::new();
+    let mut buffer = [0u8; 8192];
+    loop {
+        let n = stream.read(&mut buffer).unwrap_or(0);
+        data.extend_from_slice(&buffer[..n]);
+        let text = String::from_utf8_lossy(&data).into_owned();
+        if let Some((head, body)) = text.split_once("\r\n\r\n") {
+            let length = head
+                .lines()
+                .find_map(|l| {
+                    l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0))
+                })
+                .unwrap_or(0usize);
+            if body.len() >= length {
+                return text;
+            }
+        }
+        if n == 0 {
+            return text;
+        }
+    }
 }

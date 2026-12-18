@@ -240,6 +240,20 @@ pub enum Command {
         #[command(flatten)]
         hub: shard_hub::HubFlags,
     },
+    /// Vote on a version you installed from the Shard Hub: `up`, `down`, or `none` to take the vote back. Uses the
+    /// receipt the Hub gave when the install was reported (kept in this machine's secret store).
+    Vote {
+        /// Package and exact version, `namespace/name@X.Y.Z`.
+        package: String,
+        /// `up`, `down` or `none`.
+        #[arg(value_parser = ["up", "down", "none"])]
+        vote: String,
+        /// Print the result as JSON (schema 1).
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        hub: shard_hub::HubFlags,
+    },
     /// List installed shards.
     List {
         /// Print them as JSON, with their pockets and whether each applies to this workspace.
@@ -406,6 +420,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         Command::Publish { .. } => return shard_hub::publish(command).await,
         Command::Submit { .. } => return super::shard_submit::submit(command).await,
         Command::Versions { name, json, hub } => return shard_hub::versions(name, *json, hub).await,
+        Command::Vote { package, vote, json, hub } => return shard_hub::vote(package, vote, *json, hub).await,
         Command::Info { name, hub, json } if brok_shard::hub::Coordinate::looks_like(name) => {
             if *json {
                 bail!("`--json` is for installed shards; `{name}` names a package of the Shard Hub");
@@ -490,7 +505,11 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
             shard_hub::verify(&registry, &hub, name.as_deref(), online, json).await?;
         }
         Command::Metrics { days, json } => super::shard_metrics::run(&workspace, days, json)?,
-        Command::Search { .. } | Command::Publish { .. } | Command::Submit { .. } | Command::Versions { .. } => {
+        Command::Search { .. }
+        | Command::Publish { .. }
+        | Command::Submit { .. }
+        | Command::Versions { .. }
+        | Command::Vote { .. } => {
             unreachable!("handled above")
         }
         Command::List { json: true } => {

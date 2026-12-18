@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `brok shard install` and `brok shard update` report a verified Hub install to that Hub (package, exact version and client kind, nothing else), best effort and never failing the install, so the Hub can count it (Hub ADR 0025). Not for a Hub named by `hub.url` in `brok.yml`; off with `hub.report_installs: false` or `BROK_HUB_REPORT_INSTALLS=0`. The receipt the Hub returns stays in the local secret store, and `brok shard vote ns/name@X.Y.Z up|down|none` uses it. A one-click install (`--consent-stdio`) reports as `editor` and its `installed` event gains `canVote` ([#600](https://github.com/brokspace/brok/issues/600)).
+
 ## [0.33.0] - 2026-12-18
 
 ### Added

@@ -153,6 +153,12 @@ pub struct HubConfig {
     /// PyPI, Maven Central, Go) although the Hub does not list them as verified and trusted. Empty by default: it is
     /// the explicit policy that lowers the rule for one publisher, never a switch for all of them.
     pub allow_unverified_publishers: Vec<String>,
+    /// Whether `brok shard install` tells the Hub about a verified install, so it counts it and returns a receipt
+    /// for one vote (Hub ADR 0025). On when not set; `false` turns it off, as `BROK_HUB_REPORT_INSTALLS=0` does. The
+    /// report carries the package, the exact version and the client kind (`cli` or `editor`), nothing else. It never
+    /// goes to a Hub named in `hub.url` here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report_installs: Option<bool>,
 }
 
 impl HubConfig {
