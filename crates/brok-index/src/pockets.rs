@@ -141,6 +141,29 @@ pub(crate) fn applies(pocket: &Installed, view: Option<&WorkspaceView>, disabled
     brok_pocket::preview(&pocket.model, view, "").active.unwrap_or(everywhere)
 }
 
+/// Whether the pocket `model` of `shard` applies to the workspace of `view` (from [`workspace_view`]), and why, as
+/// `brok shard info --json` and `list --json` report it. `disabled` is `pack.pockets.disabled` of `brok.yml`.
+pub fn pocket_status(
+    shard: &str,
+    model: &Pocket,
+    view: Option<&WorkspaceView>,
+    disabled: &[String],
+) -> (bool, Vec<String>) {
+    let name = format!("{shard}/{}", model.name);
+    if disabled.contains(&name) {
+        return (false, vec![format!("turned off by pack.pockets.disabled ({name})")]);
+    }
+    let at = &model.applies_to;
+    let everywhere = at.languages.is_empty() && at.files.is_empty() && at.paths.is_empty();
+    let preview = brok_pocket::preview(model, view, "");
+    (preview.active.unwrap_or(everywhere), preview.reasons)
+}
+
+/// The workspace as `applies_to` sees it, from the index manifests; `None` without an index.
+pub fn workspace_view(paths: &WorkspacePaths) -> Option<WorkspaceView> {
+    indexed_view(paths)
+}
+
 /// The scope pocket hits are marked with.
 pub const POCKET_SCOPE: &str = "pocket";
 

@@ -1603,6 +1603,25 @@ fn shard_new_contexts_only_installs_lists_and_verifies() {
     let info = String::from_utf8_lossy(&info.stdout).into_owned();
     assert!(info.contains("pocket:  example"), "{info}");
     assert!(info.contains("applies to:"), "{info}");
+    // `--json`: the pockets, whether each applies here and why, and their sources (brokspace/vscode#238).
+    let info = json(&brok(&ws, &["shard", "info", "acme-backend", "--json"]));
+    assert_eq!(info["schema"], 1, "{info}");
+    assert_eq!(info["name"], "acme-backend");
+    let pocket = &info["pockets"][0];
+    assert_eq!(pocket["name"], "example", "{info}");
+    assert!(pocket["active"].is_boolean() && pocket["reasons"].as_array().is_some_and(|r| !r.is_empty()), "{info}");
+    assert!(pocket["applies_to"]["languages"].is_array(), "{info}");
+    let sources = pocket["sources"].as_array().unwrap();
+    assert!(sources[0].as_str().unwrap().ends_with("POCKET.md"), "{info}");
+    assert!(sources.iter().all(|s| std::path::Path::new(s.as_str().unwrap()).is_file()), "{info}");
+    let list = json(&brok(&ws, &["shard", "list", "--json"]));
+    assert_eq!(list["shards"][0]["pockets"][0]["name"], "example", "{list}");
+    let disabled = std::fs::read_to_string(ws.join(".brokspace/brok.yml")).unwrap()
+        + "pack:\n  pockets:\n    disabled: [acme-backend/example]\n";
+    std::fs::write(ws.join(".brokspace/brok.yml"), disabled).unwrap();
+    let off = json(&brok(&ws, &["shard", "info", "acme-backend", "--json"]));
+    assert_eq!(off["pockets"][0]["active"], false, "{off}");
+    assert!(off["pockets"][0]["reasons"][0].as_str().unwrap().contains("pack.pockets.disabled"), "{off}");
     let verify = json(&brok(&ws, &["shard", "verify", "acme-backend", "--json"]));
     assert_eq!(verify[0]["ok"], true, "{verify}");
 }
