@@ -10,7 +10,7 @@ Native vendor clients and reading other tools' credential files are
 
 | Integration | How | Setup |
 |---|---|---|
-| Editors: VS Code, and Cursor, Windsurf and other VS Code based editors through Open VSX | The [Brokspace extension](https://github.com/brokspace/vscode) (sidebar chat, memory, skills, shards, level) | install the extension |
+| Editors: VS Code, and Cursor, Devin Desktop (formerly Windsurf), Kiro and other VS Code based editors through Open VSX | The [Brokspace extension](https://github.com/brokspace/vscode) (sidebar chat, memory, skills, shards, level) | install the extension |
 | Coding agents (Claude Code, Cursor, VS Code / Copilot, Codex) | MCP tools + skills | `brok setup agents` |
 | MCP servers for every coding agent (vetted registry or by hand) | `integrations` in `brok.yml` | `brok integration add <name>` |
 | Local LLMs (Ollama, LM Studio) | OpenAI-compatible API | `brok setup llm` |
@@ -42,7 +42,7 @@ brok mcp status [--json]                  # brok MCP server readiness and declar
 ```
 
 `--status --json` prints `{"agents": [{id, name, detected, connected, config_path, mcp, skills_dir, skills}]}`
-for `claude`, `agents`, `cursor`, `vscode` and `codex` (Windsurf and other agents are not covered yet).
+for `claude`, `agents`, `cursor`, `vscode` and `codex` (Devin Desktop, Kiro and other agents are not covered yet).
 `skills` counts the Quick Skills brok exported; the field names `skills` and `skills_dir` are a stable API.
 `connected` is `null` for Codex, which keeps MCP servers in `~/.codex/config.toml`: brok opens no file in your
 home directory (detection only checks whether `~/.claude`, `~/.cursor` and `~/.codex` exist).
