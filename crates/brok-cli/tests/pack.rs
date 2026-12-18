@@ -286,6 +286,14 @@ fn without_pockets_the_pack_json_is_byte_identical() {
     let shown = without_hashes(&String::from_utf8(output.stdout).unwrap())
         .replace(dir.trim_matches('"'), "<dir>")
         .replace(id.trim(), "<id>");
+    // Windows may spell the temporary folder another way (`RUNNER~1`, `/`): whatever comes before the state folder.
+    let shown: String = shown
+        .split_inclusive('\n')
+        .map(|line| match (line.find(": \""), line.find("/.home/")) {
+            (Some(start), Some(end)) if start + 3 <= end => format!("{}<dir>{}", &line[..start + 3], &line[end..]),
+            _ => line.to_owned(),
+        })
+        .collect();
     let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pack-golden/no-pockets.json");
     if std::env::var_os("BROK_UPDATE_GOLDEN").is_some() {
         std::fs::create_dir_all(golden.parent().unwrap()).unwrap();
