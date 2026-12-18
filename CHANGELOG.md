@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- New workspaces use `qwen3-embedding-0.6b` (`brok init --model nomic-embed-text-v1.5` keeps the smaller English model; existing workspaces keep theirs). Model files are pinned to a Hugging Face commit with size and SHA-256: `brok model download [model]` checks them and removes a partial or mismatching file, and `brok model status` lists every downloaded model with disk use and checksum health ([#681](https://github.com/brokspace/brok/issues/681)).
+
 - `embeddings.model: qwen3-embedding-0.6b` runs Qwen3-Embedding-0.6B (multilingual, code aware) in process: int8 ONNX export pinned to a commit, last-token pooling, 768 Matryoshka dimensions, the code search instruction on queries and none on documents. Existing workspaces keep nomic until they choose otherwise ([#680](https://github.com/brokspace/brok/issues/680)).
 
 - `brok status` and `brok doctor` warn when the index was built with another embedding model or width than `brok.yml` asks for, with `brok index --rebuild` as the fix. Embedding models are now typed profiles; a `brok.yml` without `embeddings.model` keeps meaning `nomic-embed-text-v1.5`, so upgrading brok never re-embeds an index. ADR 0048 proposes `qwen3-embedding-0.6b` for new workspaces ([#679](https://github.com/brokspace/brok/issues/679)).
