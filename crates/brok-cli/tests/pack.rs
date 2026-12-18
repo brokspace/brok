@@ -599,7 +599,9 @@ fn the_lexical_pack_matches_its_golden_file() {
     let id = std::fs::read_to_string(setup.ws.join(".brokspace/id")).unwrap();
     let dir = serde_json::to_string(&setup.dir.path().display().to_string()).unwrap();
     let dir = dir.trim_matches('"');
-    let shown = without_hashes(&runs.join("")).replace(dir, "<dir>").replace(id.trim(), "<id>");
+    let slashed = setup.dir.path().display().to_string().replace('\\', "/");
+    let shown =
+        without_hashes(&runs.join("")).replace(dir, "<dir>").replace(&slashed, "<dir>").replace(id.trim(), "<id>");
     if std::env::var_os("BROK_UPDATE_GOLDEN").is_some() {
         std::fs::create_dir_all(golden.parent().unwrap()).unwrap();
         std::fs::write(&golden, &shown).unwrap();
