@@ -600,6 +600,14 @@ fn pack_recall(ctx: &Ctx<'_>, base: &Path) -> Result<Scenario> {
     s.peak_rss_bytes = Some(peak);
     s.git_subprocesses = ctx.sandbox.git_calls().zip(before).map(|(a, b)| a - b);
     s.extra.insert("files".into(), existing.len() as f64);
+    match pocket_recall(ctx, &ws, base, &tasks) {
+        Ok((lexical, graph, cases)) => {
+            s.extra.insert("pocket_recall_tasks".into(), cases as f64);
+            s.extra.insert("pocket_recall_lexical".into(), lexical);
+            s.extra.insert("pocket_recall_graph".into(), graph);
+        }
+        Err(e) => eprintln!("pocket-recall did not run: {e:#}"),
+    }
     Ok(s)
 }
 
@@ -666,6 +674,72 @@ fn token_scenarios(ctx: &Ctx<'_>, base: &Path) -> Result<Vec<Scenario>> {
         out.push(s);
     }
     Ok(out)
+}
+
+/// Tasks of the `pocket-recall` case of `pack-recall`.
+const POCKET_RECALL_TASKS: usize = 20;
+
+/// The `pocket-recall` case of `pack-recall` (brokspace/brok#619): a curated pocket with one item per task whose
+/// `relates_to.paths` are the files the task changed and whose words share nothing with the task (`expected_items`:
+/// that item), plus one item linked to it by `relates_to.items` that no task expects. Each task is packed with the
+/// lexical and the graph engine; returns the share of expected items each pack holds, and the number of tasks.
+fn pocket_recall(ctx: &Ctx<'_>, ws: &Path, base: &Path, tasks: &[recall::Task]) -> Result<(f64, f64, usize)> {
+    let usable = |path: &&String| !path.contains(['[', ']', '{', '}', '*', '?', '"', '\\', '!', ',']);
+    let cases: Vec<(usize, Vec<&String>)> = tasks
+        .iter()
+        .enumerate()
+        .map(|(n, task)| (n, task.truth.iter().filter(usable).take(3).collect::<Vec<_>>()))
+        .filter(|(_, paths)| !paths.is_empty())
+        .take(POCKET_RECALL_TASKS)
+        .collect();
+    if cases.is_empty() {
+        bail!("no task with a usable path");
+    }
+    let shard = base.join("bench-pocket-recall");
+    let shard_arg = shard.to_string_lossy().into_owned();
+    ctx.run_ok(
+        ws,
+        &["shard", "new", "bench-pocket-recall", "--contexts-only", "--description", "Bench", "--dir", &shard_arg],
+    )?;
+    let contexts = shard.join("contexts");
+    std::fs::remove_dir_all(&contexts)?;
+    let pocket = contexts.join("curated");
+    std::fs::create_dir_all(pocket.join("items"))?;
+    std::fs::write(
+        pocket.join("POCKET.md"),
+        "---\nname: curated\ndescription: Bench.\ntopics: [bench]\napplies_to:\n  languages: []\nbudget_tokens: 4000\n---\n\nBench.\n",
+    )?;
+    for (n, paths) in &cases {
+        let list = paths.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join(", ");
+        std::fs::write(
+            pocket.join("items").join(format!("expected-{n}.md")),
+            format!("---\ntitle: Qzx{n} vyk\nkind: fact\nrelates_to:\n  paths: [{list}]\n---\n\nWqv{n} jyx.\n"),
+        )?;
+        std::fs::write(
+            pocket.join("items").join(format!("linked-{n}.md")),
+            format!("---\ntitle: Kqz{n} vyw\nkind: note\nrelates_to:\n  items: [expected-{n}]\n---\n\nXqv{n} jyz.\n"),
+        )?;
+    }
+    ctx.run_ok(ws, &["pocket", "build", &shard_arg])?;
+    ctx.run_ok(ws, &["shard", "install", &shard_arg, "--yes"])?;
+    let budget = recall::PACK_TOKENS.to_string();
+    let mut found = [0usize; 2];
+    for (n, _) in &cases {
+        let expected = format!("pocket:bench-pocket-recall/curated/expected-{n}");
+        for (slot, engine) in ["lexical", "graph"].into_iter().enumerate() {
+            let out = ctx
+                .brok(ws, &["pack", "--json", "--engine", engine, "--max-tokens", &budget, "--", &tasks[*n].text])
+                .output()?;
+            let pack: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+            let items = pack["items"].as_array().map(Vec::as_slice).unwrap_or_default();
+            if items.iter().any(|item| item["ref"] == expected.as_str()) {
+                found[slot] += 1;
+            }
+        }
+    }
+    ctx.run_ok(ws, &["shard", "remove", "bench-pocket-recall"])?;
+    let share = |k: usize| (k as f64 / cases.len() as f64 * 1000.0).round() / 1000.0;
+    Ok((share(found[0]), share(found[1]), cases.len()))
 }
 
 /// The question of `llm-answer`: fixed, so runs compare.

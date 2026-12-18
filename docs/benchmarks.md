@@ -221,6 +221,13 @@ brok-bench run --brok target/release/brok --only pack-recall --recall-repo ~/src
 
 The repository is only read (`git ls-tree`, `git cat-file`, `git log`).
 
+**pocket-recall** (brokspace/brok#619): after the file tasks, `pack-recall` installs a curated pocket with one item
+per task (up to 20) whose `relates_to.paths` are the files the task changed and whose words share nothing with it
+(its `expected_items`), plus an item linked to each by `relates_to.items`. Every task is packed with
+`--engine lexical` and `--engine graph`; `extra` reports the share of expected items found by each
+(`pocket_recall_lexical`, `pocket_recall_graph`) and `pocket_recall_tasks`. Informational, not gated. On the
+synthetic repository: 0.0 lexical, 0.9 graph (20 tasks). The item weights of the graph engine are not tuned yet.
+
 The [graph engine](memory.md#context-packs) reads history, which the default
 workspace (one commit) does not have. `--recall-history` gives the workspace
 the history of the split and nothing after it (`git fetch` of the split
