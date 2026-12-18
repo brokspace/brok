@@ -1,6 +1,6 @@
 # 0044. An opt-in context engine for Context Packs: recency, co-change and code links over the lexical lookup
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-17: opt-in engine shipped, default still `lexical`)
 - **Date**: 2026-12-17
 - Issue: brokspace/brok#618 (engine), brokspace/brok#617 (pack-recall), epic brokspace/brok#612; related: brokspace/brok#372 (Context Packs),
   brokspace/brok#71 (benchmarks), brokspace/brok-agent#23 (token-aware context assembly), ADR 0045 (Pocket Context)

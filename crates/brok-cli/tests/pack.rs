@@ -562,3 +562,86 @@ fn isolated_and_linked_workspaces_keep_their_boundaries() {
     setup.run(&["isolate"]);
     assert!(!setup.pack(&[TASK]).to_string().contains("global:everywhere"));
 }
+
+/// A project with several files and a history of several commits, for the
+/// golden pack.
+fn history_project(setup: &Setup) {
+    setup.project();
+    setup.file(
+        "src/cart.lua",
+        "-- The cart of a user.\nfunction addToCart(token, item)\n  return refreshSession(token)\nend\n",
+    );
+    setup.file("src/cart_test.lua", "-- Tests of the cart.\nfunction testAddToCart()\n  addToCart('t', 1)\nend\n");
+    setup.file("src/invoice.lua", "-- Invoices of an order.\nfunction invoiceOrder(order)\n  return order\nend\n");
+    setup.git(&["add", "-A"]);
+    setup.git(&["commit", "-q", "-m", "feat: cart and invoices"]);
+    setup.file("src/session.lua", &format!("{SESSION}-- shorter expiry\n"));
+    setup.file(
+        "src/cart.lua",
+        "-- The cart of a user.\nfunction addToCart(token, item)\n  return refreshSession(token, item)\nend\n",
+    );
+    setup.git(&["add", "-A"]);
+    setup.git(&["commit", "-q", "-m", "fix: cart keeps the session"]);
+    setup.run(&["index"]);
+}
+
+/// `brok pack` with the lexical engine (the default) gives exactly the pack it
+/// gave before the graph engine existed (brokspace/brok#618). Set
+/// `BROK_UPDATE_GOLDEN=1` to write the file again, only on purpose.
+#[test]
+fn the_lexical_pack_matches_its_golden_file() {
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pack-golden/lexical.json");
+    let setup = Setup::new();
+    history_project(&setup);
+    let mut runs = vec![setup.run(&["pack", TASK, "--json"]), setup.run(&["pack", "cart invoice order", "--json"])];
+    runs.push(setup.run(&["pack", TASK, "-p", "src/cart.lua", "-s", "addToCart", "--json"]));
+    // Where the test runs and the id of the workspace change from run to run.
+    let id = std::fs::read_to_string(setup.ws.join(".brokspace/id")).unwrap();
+    let dir = serde_json::to_string(&setup.dir.path().display().to_string()).unwrap();
+    let dir = dir.trim_matches('"');
+    let slashed = setup.dir.path().display().to_string().replace('\\', "/");
+    let shown =
+        without_hashes(&runs.join("")).replace(dir, "<dir>").replace(&slashed, "<dir>").replace(id.trim(), "<id>");
+    if std::env::var_os("BROK_UPDATE_GOLDEN").is_some() {
+        std::fs::create_dir_all(golden.parent().unwrap()).unwrap();
+        std::fs::write(&golden, &shown).unwrap();
+    }
+    let expected = std::fs::read_to_string(&golden).unwrap().replace("\r\n", "\n");
+    assert_eq!(shown, expected);
+}
+
+/// `--engine graph` (brokspace/brok#618): files linked to what the words
+/// found join the pack with the reason, the constants are in the JSON, the
+/// pack is the same every time, and the stored graph follows new commits.
+#[test]
+fn the_graph_engine_adds_linked_files_and_follows_the_history() {
+    let setup = Setup::new();
+    history_project(&setup);
+    let lexical = setup.pack(&[TASK, "--engine", "lexical"]);
+    assert!(lexical.get("engine").is_none(), "{lexical}");
+    assert_eq!(lexical, setup.pack(&[TASK]));
+
+    let pack = setup.pack(&[TASK, "--engine", "graph"]);
+    assert_eq!(pack["engine"]["name"], "graph");
+    assert_eq!(pack["engine"]["params"]["seeds"], 26);
+    assert_eq!(pack["engine"]["history_commits"], 3, "{pack}");
+    assert_eq!(pack, setup.pack(&[TASK, "--engine", "graph"]));
+    let test = item(&pack, "src/cart_test.lua:1-4");
+    assert!(strings(&test["why"]).iter().any(|w| w.contains("test pair of `src/cart.lua`")), "{test}");
+
+    // A new commit is read on the next pack, and only it.
+    setup.file(
+        "src/invoice.lua",
+        "-- Invoices of an order.\nfunction invoiceOrder(order, token)\n  return order\nend\n",
+    );
+    setup.file("src/session.lua", &format!("{SESSION}-- invoices too\n"));
+    setup.git(&["add", "-A"]);
+    setup.git(&["commit", "-q", "-m", "feat: invoices keep the session"]);
+    setup.run(&["index"]);
+    let pack = setup.pack(&[TASK, "--engine", "graph"]);
+    assert_eq!(pack["engine"]["history_commits"], 4, "{pack}");
+
+    // From brok.yml too.
+    setup.config("pack:\n  engine: graph\n");
+    assert_eq!(setup.pack(&[TASK]), pack);
+}

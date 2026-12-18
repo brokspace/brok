@@ -173,14 +173,27 @@ const MAX_LOG_BYTES: u64 = 4 * 1024 * 1024;
 /// configuration is run to answer, and nothing is fetched. A very large answer
 /// is cut.
 pub fn recent_commits(top: &Path, count: usize) -> Option<Vec<Commit>> {
+    commits_since(top, None, count)
+}
+
+/// Like [`recent_commits`], only the commits after `since` (a full commit
+/// id, an ancestor of `HEAD`): how a store of history is brought up to date.
+/// `None` also when `since` is not a commit id.
+pub fn commits_since(top: &Path, since: Option<&str>, count: usize) -> Option<Vec<Commit>> {
     use std::io::Read as _;
+    if since.is_some_and(|id| !crate::knowledge::is_commit_hash(id)) {
+        return None;
+    }
+    let exclude = since.map(|id| format!("^{id}"));
     let mut child = checking(top)
         // No transport at all, so that no object can be asked of a remote.
         .env("GIT_ALLOW_PROTOCOL", "")
         .args(["log", "--no-merges", "--no-renames", "--no-show-signature", "--no-ext-diff", "--no-textconv"])
         .args(["--no-notes", "--no-decorate", "-z", "--name-only", "--format=%x00%x00%h%x00%cs%x00%s%x00"])
         .arg(format!("--max-count={count}"))
-        .args(["HEAD", "--"])
+        .arg("HEAD")
+        .args(exclude)
+        .arg("--")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -194,6 +207,24 @@ pub fn recent_commits(top: &Path, count: usize) -> Option<Vec<Commit>> {
     }
     let ok = child.wait().ok()?.success();
     (read.is_ok() && (ok || cut)).then(|| parse_log(&String::from_utf8_lossy(&out)))
+}
+
+/// The full id of the commit `HEAD` names in the work tree `top`, `None`
+/// without a repository or a commit.
+pub fn head_id(top: &Path) -> Option<String> {
+    let id = query(top, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).ok()?;
+    crate::knowledge::is_commit_hash(&id).then_some(id)
+}
+
+/// Whether the commit `ancestor` is in the history of `HEAD` of `top`.
+pub fn is_ancestor_of_head(top: &Path, ancestor: &str) -> bool {
+    crate::knowledge::is_commit_hash(ancestor) && query(top, &["merge-base", "--is-ancestor", ancestor, "HEAD"]).is_ok()
+}
+
+/// Whether the repository of `top` is a shallow clone, with part of its
+/// history only.
+pub fn is_shallow(top: &Path) -> bool {
+    query(top, &["rev-parse", "--is-shallow-repository"]).is_ok_and(|answer| answer.trim() == "true")
 }
 
 /// Reads what [`recent_commits`] asks for. NUL cannot be in a hash, a date, a

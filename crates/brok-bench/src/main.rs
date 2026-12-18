@@ -72,6 +72,10 @@ enum Command {
         /// one (manual runs on large repositories; reads git objects only).
         #[arg(long, value_name = "REPO")]
         recall_repo: Option<PathBuf>,
+        /// Give the `pack-recall` workspace the history up to the split, for
+        /// `--set pack.engine=graph` (ADR 0044).
+        #[arg(long)]
+        recall_history: bool,
     },
     /// Compare a report with a baseline; exit 1 on a regression.
     Compare {
@@ -136,6 +140,7 @@ fn run() -> Result<ExitCode> {
             models_dir,
             config,
             recall_repo,
+            recall_history,
         } => {
             for name in &only {
                 if !scenarios::ALL.contains(&name.as_str()) {
@@ -166,6 +171,7 @@ fn run() -> Result<ExitCode> {
                 only,
                 models_dir: models_dir.unwrap_or_else(|| own_models.path().to_path_buf()),
                 recall_repo,
+                recall_history,
             };
             let report = scenarios::run(&options)?;
             std::fs::write(&out, serde_json::to_string_pretty(&report)? + "\n")

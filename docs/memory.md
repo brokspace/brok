@@ -530,6 +530,23 @@ does not update. It says when the index is missing, and when a file it looked at
 changed since it was indexed (no line numbers then). It only looks at the files
 that matched, so new files go unnoticed until `brok index` or `brok run`.
 
+**The graph engine (opt-in).** With `--engine graph`, `engine: graph` in
+`brok_pack`, or [`pack.engine: graph`](configuration.md#pack), the files the
+words and names found are the start of a walk over a file graph of this
+workspace: imports resolved per language, code and its test files
+(`cart.lua` and `cart_test.lua`, `Foo.java` and `FooTest.java`), and files
+changed together in the last 5000 commits of the local git history. Files that
+changed often lately also count more. Files the graph reaches join the pack,
+and each one says why (`test pair of src/cart.lua`, `changed with src/a.rs in 3
+commits`, `imports or is imported by ...`, `changed often lately`). The tuned
+constants are listed under `engine` in `--json`
+([ADR 0044](adr/0044-context-engine-for-packs.md)). What the graph is built
+from is kept in `pack-graph.json` in the index folder and updated on use from
+the new commits and changed files only. Without git history, or in a shallow
+clone, the pack says so and the engine uses what it has. Linked workspaces are
+not walked. The default stays `lexical`, which gives exactly the pack it gave
+before.
+
 **Same input, same pack.** The same files, index, history, task and limits, and
 the same confirmations and dismissals, give the same pack. Only a memory
 reaching the [age limit](#review) changes it with the date.
