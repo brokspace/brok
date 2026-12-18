@@ -178,6 +178,24 @@ fn metrics(base: &Scenario, cur: &Scenario, limits: Limits, out: &mut Outcome) {
             regressed: c.pack_tokens > b.pack_tokens * 1.10,
         });
     }
+    if let (Some(b), Some(c)) = (base.tokens, cur.tokens) {
+        // Deterministic: quality of the route may not drop, its primary
+        // input may not grow by more than 10%, and the route may not change.
+        let mut gate = |metric: &'static str, bv: f64, cv: f64, regressed: bool| {
+            out.findings.push(Finding {
+                scenario: cur.name.clone(),
+                metric,
+                baseline: bv,
+                current: cv,
+                kind: Kind::Gated,
+                regressed,
+            });
+        };
+        gate("routed_coverage", b.routed_coverage, c.routed_coverage, c.routed_coverage < b.routed_coverage - 1e-9);
+        let (bi, ci) = (b.routed_primary_input as f64, c.routed_primary_input as f64);
+        gate("routed_primary_input", bi, ci, ci > bi * 1.10);
+        gate("redirected", b.redirected as f64, c.redirected as f64, b.redirected != c.redirected);
+    }
     let mut add = |metric: &'static str, b: Option<f64>, c: Option<f64>, kind: Kind, tolerance: f64, min_abs: f64| {
         let (Some(b), Some(c)) = (b, c) else { return };
         if b == 0.0 && c == 0.0 {

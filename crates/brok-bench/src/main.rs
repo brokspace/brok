@@ -15,6 +15,7 @@ mod provider;
 mod recall;
 mod report;
 mod scenarios;
+mod tokens;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

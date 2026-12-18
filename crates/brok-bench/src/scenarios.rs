@@ -16,9 +16,10 @@ use crate::measure::{self, Measured, Sandbox, dir_size};
 use crate::provider::{Role, StubProvider};
 use crate::recall;
 use crate::report::{Environment, FixtureInfo, Quality, Report, SCHEMA_VERSION, Scenario, ScenarioKind, Status};
+use crate::tokens;
 
 /// Scenario names, in execution order.
-pub const ALL: [&str; 15] = [
+pub const ALL: [&str; 20] = [
     "init",
     "index-initial",
     "index-noop",
@@ -33,6 +34,11 @@ pub const ALL: [&str; 15] = [
     "multi-workspace-idle",
     "model-cache",
     "pack-recall",
+    "tokens-large-file",
+    "tokens-source-test",
+    "tokens-multi-file",
+    "tokens-small-file",
+    "tokens-debug-control",
     "llm-answer",
 ];
 
@@ -232,6 +238,9 @@ pub fn run(opts: &Options) -> Result<Report> {
     }
     if wanted(opts, "pack-recall") {
         scenarios.push(pack_recall(&ctx, base.path())?);
+    }
+    if tokens::NAMES.iter().any(|n| wanted(opts, n)) {
+        scenarios.extend(token_scenarios(&ctx, base.path())?.into_iter().filter(|s| wanted(opts, &s.name)));
     }
     if wanted(opts, "llm-answer") {
         scenarios.push(if !opts.llm {
@@ -592,6 +601,71 @@ fn pack_recall(ctx: &Ctx<'_>, base: &Path) -> Result<Scenario> {
     s.git_subprocesses = ctx.sandbox.git_calls().zip(before).map(|(a, b)| a - b);
     s.extra.insert("files".into(), existing.len() as f64);
     Ok(s)
+}
+
+/// The token scenarios (brokspace/brok#628): each task asks
+/// `brok context read-policy`; a redirected read becomes `brok pack --focus`
+/// (with the task's files and symbols), an allowed one stays a full read. See
+/// [`tokens`] for what is counted.
+fn token_scenarios(ctx: &Ctx<'_>, base: &Path) -> Result<Vec<Scenario>> {
+    let ws = base.join("tokens");
+    tokens::generate(&ws)?;
+    fixture::git_init(&ws)?;
+    ctx.setup(&ws)?;
+    ctx.run_ok(&ws, &["index"])?;
+    let mut out = Vec::new();
+    for task in tokens::tasks() {
+        let full: String = task
+            .files
+            .iter()
+            .map(|f| std::fs::read_to_string(ws.join(f)))
+            .collect::<std::io::Result<Vec<_>>>()?
+            .join("\n");
+        let mode = match task.read_as {
+            tokens::ReadAs::Full => "full",
+            tokens::ReadAs::Edit => "edit",
+        };
+        let mut redirected = false;
+        for file in &task.files {
+            let o = ctx.brok(&ws, &["context", "read-policy", "--json", "--mode", mode, "--path", file]).output()?;
+            let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap_or_default();
+            redirected |= v["decision"].as_str().is_some_and(|d| d != "allow");
+        }
+        let mut s = Scenario::new(task.name, Status::Passed);
+        s.kind = Some(ScenarioKind::Tokens);
+        let routed = if redirected {
+            let mut args = vec!["pack", "--json", "--focus"];
+            for f in &task.files {
+                args.extend(["--path", f]);
+            }
+            for sym in &task.symbols {
+                args.extend(["--symbol", sym]);
+            }
+            args.extend(["--", task.prompt]);
+            let output = base.join("tokens-pack.json");
+            let m = measure::run_to_completion_into(&mut ctx.brok(&ws, &args), Some(&output))?;
+            let json = std::fs::read_to_string(&output).unwrap_or_default();
+            let _ = std::fs::remove_file(&output);
+            s.wall_ms = Some(m.wall.as_millis() as u64);
+            s.cpu_ms = Some(m.cpu_ms);
+            s.peak_rss_bytes = Some(m.peak_rss);
+            match (m.success, recall::pack_files(&json)) {
+                (true, Ok((_, text))) => text,
+                _ => {
+                    s.status = Status::Failed;
+                    s.reason = Some("`brok pack --focus` failed".into());
+                    String::new()
+                }
+            }
+        } else {
+            full.clone()
+        };
+        s.tokens = Some(tokens::measure(&task, &full, &routed, redirected));
+        s.extra.insert("files".into(), task.files.len() as f64);
+        s.extra.insert("fixture_version".into(), f64::from(tokens::FIXTURE_VERSION));
+        out.push(s);
+    }
+    Ok(out)
 }
 
 /// The question of `llm-answer`: fixed, so runs compare.
