@@ -244,6 +244,31 @@ range the shard asks for and the version that installed it, the signature and pr
 verification (`not checked` when you did not ask) and the verdict brok reproduced, and `quarantined_acknowledged` when you installed a quarantined version on purpose. The lock is `version: 2` only while it holds such a record;
 older versions of brok refuse it instead of dropping the records ([ADR 0033](adr/0033-shard-hub-client-and-lock-version-2.md)).
 
+### Install counts and votes
+
+After a verified install from the Hub, `brok shard install` (and `brok shard update`) tells that Hub, so it can count
+installs: `POST .../versions/X.Y.Z/installs` with the exact version and `{"client": "cli"}` (`editor` for a one-click
+install through `--consent-stdio`). Nothing else is sent: no token, account, device or install identifier. It is best
+effort: a Hub that is slow (5 s) or down never fails the install, and brok says in one line that it was not reported.
+It is never sent to a Hub named by `hub.url` in `brok.yml` (a repository does not choose where brok reports, the same
+rule as one-click installs, [ADR 0041](adr/0041-one-click-install-deep-link-and-editor-consent.md)).
+
+The Hub answers with a receipt that allows one vote on that version for 180 days. brok keeps it in this machine's secret
+store (keyring or encrypted file), never in `shards.lock` or the activity log, and sends it only in the body of a vote:
+
+```console
+$ brok shard vote acme/demo-shard@1.0.0 up     # or down, or none to take the vote back
+```
+
+To turn the reports off, set `BROK_HUB_REPORT_INSTALLS=0`, or in `brok.yml`:
+
+```yaml
+hub:
+  report_installs: false
+```
+
+What the Hub keeps and shows (counts only, nothing that names a person) is in the Hub's ADR 0025 and its Privacy page.
+
 ### Publishing
 
 There are two ways in. They differ in who you are on the Hub, not in how strictly the package is checked.
@@ -371,7 +396,7 @@ terminal. Apart from where consent is asked, the install is the same one: the sa
 |---|---|
 | `start` | `schema` (1), `brok` (its version) |
 | `progress` | `message` |
-| `installed` | `package` (`namespace/name`, or the git URL or folder), `name`, `version`, `restartRequired` |
+| `installed` | `package` (`namespace/name`, or the git URL or folder), `name`, `version`, `restartRequired`; for a Hub install also `canVote` (true when the install was reported and a voting receipt kept, see [Install counts and votes](#install-counts-and-votes)) |
 | `error` | `code`, `message` (a client shows the message and treats an unknown code as `failed`) |
 
 Error codes: `digest_mismatch`, `not_found`, `moderated`, `deny`, `publisher_not_allowed`

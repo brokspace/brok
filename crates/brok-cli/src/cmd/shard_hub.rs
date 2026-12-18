@@ -522,6 +522,7 @@ pub async fn install(
 ) -> Result<()> {
     let coordinate = Coordinate::parse(source)?;
     let hub = client(flags)?;
+    let report = Some(target(flags));
     let prompt = Prompt { mode: workspace.config().runtime.shard_sandbox };
     let consent: &dyn Consent = if switches.yes {
         &AutoApprove
@@ -540,6 +541,7 @@ pub async fn install(
         options,
         consent,
         if switches.yes { "--yes" } else { "asked" },
+        report.as_ref(),
     )
     .await
 }
@@ -554,6 +556,7 @@ async fn install_one(
     options: HubInstallOptions,
     consent: &dyn Consent,
     approval: &str,
+    report: Option<&Target>,
 ) -> Result<()> {
     let options_pinned = options.expect_digest.is_some();
     let done = hub_install::install_from_hub(registry, hub, coordinate, options, consent, &|line| ui::step(line))
@@ -568,6 +571,16 @@ async fn install_one(
     let record = done.outcome.shard.lock.as_ref().and_then(|l| l.hub.as_ref());
     let extra = activity_extra(record, options_pinned);
     super::shard::finish_install(workspace, activity, &done.outcome, approval, extra)?;
+    if let Some(target) = report
+        && report_install(workspace, target, hub, &done.info, "cli").await
+    {
+        ui::hint(&format!(
+            "rate it: brok shard vote {}/{}@{} up|down",
+            ui::printable(&done.info.namespace),
+            ui::printable(&done.info.name),
+            ui::printable(&done.info.version)
+        ));
+    }
     if let Some(record) = record {
         ui::hint(&format!(
             "verdict {} ({}); artifact {}; permissions {}",
@@ -575,6 +588,107 @@ async fn install_one(
             ui::printable(&record.verdict.tier),
             ui::printable(&record.artifact.digest),
             ui::printable(&record.sandbox.detail)
+        ));
+    }
+    Ok(())
+}
+
+/// Turns off install reports to the Hub when set to `0`, `false`, `no` or `off`.
+pub const ENV_REPORT: &str = "BROK_HUB_REPORT_INSTALLS";
+
+/// Whether an install from `target` is reported to it (Hub ADR 0025, brokspace/brok#600): not when the Hub comes
+/// from `hub.url` in `brok.yml` (a repository does not choose where brok reports, as for one-click installs, ADR
+/// 0041), nor when `hub.report_installs: false` or [`ENV_REPORT`] turns it off.
+pub(super) fn reporting(workspace: &Workspace, target: &Target) -> bool {
+    let off = std::env::var(ENV_REPORT)
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"));
+    target.source != UrlSource::Config && workspace.config().hub.report_installs != Some(false) && !off
+}
+
+/// The Hub to report an update to: `url`, when it is the Hub brok would use anyway without `brok.yml` choosing it.
+fn report_target(flags: &HubFlags, url: &str) -> Option<Target> {
+    let target = target(flags);
+    (target.url.trim_end_matches('/') == url.trim_end_matches('/')).then_some(target)
+}
+
+/// Tells the Hub about a verified install, best effort: a failure is one line on stderr and never fails the install.
+/// The receipt the Hub returns is a bearer secret, kept in the local secret store (keyring or encrypted file), never
+/// in `shards.lock`, which a repository may commit. Returns whether a receipt is kept, so a vote is possible.
+pub(super) async fn report_install(
+    workspace: &Workspace,
+    target: &Target,
+    hub: &Hub,
+    info: &InstallInfo,
+    client: &str,
+) -> bool {
+    if !reporting(workspace, target) {
+        return false;
+    }
+    let report = match hub.report_install(&info.namespace, &info.name, &info.version, client).await {
+        Ok(report) => report,
+        Err(e) => {
+            ui::note(&format!(
+                "the install was not reported to the Hub ({}); nothing else changes",
+                ui::printable(&format!("{e:#}"))
+            ));
+            return false;
+        }
+    };
+    let Some(receipt) = report.receipt.filter(|r| r.starts_with("bhr1.") && r.len() < 1024) else { return false };
+    let name = brok_shard::hub::receipt_name(&hub.base_url(), &info.namespace, &info.name, &info.version);
+    let stored = brok_core::secrets::SecretStore::open()
+        .and_then(|store| store.set(&brok_core::secrets::SecretScope::Global, &name, &receipt).map(|_| ()));
+    if let Err(e) = stored {
+        ui::note(&format!("the Hub's voting receipt was not kept ({e}); you cannot vote on this version from here"));
+        return false;
+    }
+    true
+}
+
+/// `brok shard vote namespace/name@X.Y.Z up|down|none`: with the receipt kept when that version was installed.
+pub async fn vote(coordinate: &str, vote: &str, json_out: bool, flags: &HubFlags) -> Result<()> {
+    ensure!(matches!(vote, "up" | "down" | "none"), "the vote is `up`, `down` or `none` (to take it back)");
+    let coordinate = Coordinate::parse(coordinate)?;
+    let version = coordinate
+        .version
+        .as_ref()
+        .context("name the exact version you installed: namespace/name@X.Y.Z (`brok shard info <shard>` shows it)")?
+        .to_string();
+    let target = target(flags);
+    let hub = Hub::new(Some(&target.url))?;
+    let name = brok_shard::hub::receipt_name(&hub.base_url(), &coordinate.namespace, &coordinate.name, &version);
+    let store = brok_core::secrets::SecretStore::open()?;
+    let receipt = store.get(&brok_core::secrets::SecretScope::Global, &name)?.with_context(|| {
+        format!(
+            "no voting receipt for {coordinate} from {} on this machine: only an install from that Hub with install              reports on gives one (`brok shard install {}/{}@{version}`)",
+            target.url, coordinate.namespace, coordinate.name
+        )
+    })?;
+    let result =
+        hub.vote(&coordinate.namespace, &coordinate.name, &version, &receipt, vote).await.map_err(|e| match e
+            .downcast_ref::<HubError>()
+        {
+            Some(HubError::Api { status: 401, .. }) => anyhow::anyhow!(
+                "the Hub no longer accepts the receipt of this install (it expires 180 days after the install, or the \
+                 Hub replaced its key): install the version again to vote"
+            ),
+            Some(HubError::Api { code, .. }) if code == "votes_unconfigured" => {
+                anyhow::anyhow!("this Hub does not take votes yet")
+            }
+            _ => explain(e, &target, &hub),
+        })?;
+    if json_out {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({ "schema": 1, "vote": result.vote, "stats": result.stats }))?
+        );
+    } else {
+        ui::success(&format!(
+            "vote {} recorded for {coordinate}: {} installs, {} up, {} down",
+            ui::printable(&result.vote),
+            result.stats.installs,
+            result.stats.upvotes,
+            result.stats.downvotes
         ));
     }
     Ok(())
@@ -671,6 +785,7 @@ pub async fn update(
             bail!("not a terminal: pass --yes to approve updates");
         };
         let approval = if switches.yes { "--yes" } else { "asked" };
+        let report = report_target(flags, &hub.base_url());
         let result = install_one(
             workspace,
             registry,
@@ -680,6 +795,7 @@ pub async fn update(
             options(workspace, &switches, ui::interactive()),
             consent,
             approval,
+            report.as_ref(),
         )
         .await;
         if let Err(e) = result {

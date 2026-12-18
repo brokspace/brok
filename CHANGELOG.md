@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `brok shard install` and `brok shard update` report a verified Hub install to that Hub (package, exact version and client kind, nothing else), best effort and never failing the install, so the Hub can count it (Hub ADR 0025). Not for a Hub named by `hub.url` in `brok.yml`; off with `hub.report_installs: false` or `BROK_HUB_REPORT_INSTALLS=0`. The receipt the Hub returns stays in the local secret store, and `brok shard vote ns/name@X.Y.Z up|down|none` uses it. A one-click install (`--consent-stdio`) reports as `editor` and its `installed` event gains `canVote` ([#600](https://github.com/brokspace/brok/issues/600)).
+
 ### Fixed
 
 - `brok restart` after `brok trust` approved the project's `run/` folder stops the brok that was already running, whose runtime files stayed under the Brokspace home, instead of leaving it running (Linux, macOS) or failing to find its token (Windows). `brok stop` finds it in either place, and `brok start` says it is still running with its old settings instead of starting a second one ([#516](https://github.com/brokspace/brok/issues/516)).
