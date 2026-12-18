@@ -51,3 +51,4 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0044](0044-context-engine-for-packs.md) | An opt-in context engine for Context Packs: recency, co-change and code links over the lexical lookup | Accepted |
 | [0045](0045-pocket-context-format-and-scope.md) | Pocket Context: a curated micro-context model, compiled from Markdown or YAML, installed per workspace | Accepted |
 | [0046](0046-token-efficiency-routing.md) | Token-efficiency routing: local retrieval first, an optional worker second, usage that is never invented | Accepted |
+| [0047](0047-integration-registry-and-brok-integration.md) | MCP integrations: a vetted reference registry, `brok integration`, and brok.yml as the single source of truth | Accepted |
