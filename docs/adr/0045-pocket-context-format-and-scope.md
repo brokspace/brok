@@ -1,6 +1,6 @@
 # 0045. Pocket Context: a curated micro-context model, compiled from Markdown or YAML, installed per workspace
 
-- **Status**: Proposed
+- **Status**: Accepted (maintainer decision, 2026-12-18)
 - **Date**: 2026-12-17
 - Issue: brokspace/brok#614 (format and CLI), epic brokspace/brok#612; brokspace/brok-sdk#68 (`contexts` field)
 - Related: ADR 0001 (brok-sdk is the contract), 0012 (manifest and lockfile compatibility), 0027 (engineering

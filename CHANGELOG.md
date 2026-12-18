@@ -17,6 +17,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 - `brok restart` after `brok trust` approved the project's `run/` folder stops the brok that was already running, whose runtime files stayed under the Brokspace home, instead of leaving it running (Linux, macOS) or failing to find its token (Windows). `brok stop` finds it in either place, and `brok start` says it is still running with its old settings instead of starting a second one ([#516](https://github.com/brokspace/brok/issues/516)).
 - A search no longer returns nothing silently from an Obsidian vault whose approved settings changed in `brok.yml`: `brok search` and `brok memory search` say on stderr that the settings changed since they were approved and that `brok trust` is needed, `brok search --json` and `brok status --json` carry `vault_pending` (`reason`: `settings_changed` or `not_approved`), and `brok status` and `brok doctor` show it. Nothing is approved automatically ([#554](https://github.com/brokspace/brok/issues/554)).
 
+### Documentation
+
+- ADRs 0045 (Pocket Context) and 0046 (token-efficiency routing) are Accepted (maintainer decision, 2026-12-18). ADR 0046 gains its data-flow diagram, the baseline scenarios with their quality rubric, and a source map for the token-efficiency issues ([#622](https://github.com/brokspace/brok/issues/622)).
+
 ## [0.33.0] - 2026-12-18
 
 ### Added
