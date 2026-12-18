@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `brok-bench` `pack-recall` gains a `pocket-recall` case: a curated pocket whose expected items share no word with their tasks, packed with both engines; `pocket_recall_lexical` and `pocket_recall_graph` in `extra` (0.0 and 0.9 on the synthetic repository) ([#619](https://github.com/brokspace/brok/issues/619)).
+
 - `brok setup hooks`: an opt-in Claude Code `PreToolUse` hook on `Read` that denies full reads of files over 64 KiB or 800 lines and points to a ranged read, `brok search` or `brok pack --focus`. The decision is `brok context read-policy --hook claude-code` (new), which fails open on anything it cannot judge. Setup asks first (or `--yes`), is idempotent, keeps other hooks and settings, and is undone by `--remove`; `--status` reports enforced (Claude Code) or advisory (Cursor, VS Code, Codex) per client ([#627](https://github.com/brokspace/brok/issues/627)).
 
 - `brok shard info <name> --json` and `brok shard list --json` (schema 1): name, version, source and each pocket with its `applies_to`, whether it applies to this workspace (`active`) and why (`reasons`, including `pack.pockets.disabled`), and its source files. For the VS Code Context panel ([brokspace/vscode#238](https://github.com/brokspace/vscode/issues/238)).

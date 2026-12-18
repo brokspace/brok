@@ -902,6 +902,10 @@ fn the_graph_engine_reaches_pocket_items_through_what_they_relate_to() {
     assert!(reasons(0).contains("relates to src/session.lua"), "{}", reasons(0));
     assert!(reasons(1).contains("relates to item by-path"), "{}", reasons(1));
     assert!(found.iter().all(|i| i["pocket"] == "team-rules/orders@1.2.0"), "{found:?}");
+    // The TypeScript-only pocket relates its item to the same file, the best of the walk: it is inactive here, so
+    // neither the item nor the pocket is in the pack.
+    assert!(!text(&pack).contains("team-rules/browser"), "{}", text(&pack));
+    assert!(pack["pockets"].as_array().unwrap().iter().all(|p| p["pocket"] == "orders"), "{pack}");
     assert_eq!(pack, setup.pack(&[TASK, "--engine", "graph"]));
 }
 
