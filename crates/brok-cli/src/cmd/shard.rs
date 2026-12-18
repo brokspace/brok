@@ -241,13 +241,21 @@ pub enum Command {
         hub: shard_hub::HubFlags,
     },
     /// List installed shards.
-    List,
+    List {
+        /// Print them as JSON, with their pockets and whether each applies to this workspace.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show an installed shard's manifest and provenance, or a package of the Shard Hub (`namespace/name[@version]`).
     Info {
         /// Shard name, or `namespace/name[@version]` on the Hub.
         name: String,
         #[command(flatten)]
         hub: shard_hub::HubFlags,
+        /// Print an installed shard as JSON, with its pockets, whether each applies to this workspace, why, and its
+        /// source files.
+        #[arg(long)]
+        json: bool,
     },
     /// Uninstall a shard.
     Remove {
@@ -398,7 +406,10 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         Command::Publish { .. } => return shard_hub::publish(command).await,
         Command::Submit { .. } => return super::shard_submit::submit(command).await,
         Command::Versions { name, json, hub } => return shard_hub::versions(name, *json, hub).await,
-        Command::Info { name, hub } if brok_shard::hub::Coordinate::looks_like(name) => {
+        Command::Info { name, hub, json } if brok_shard::hub::Coordinate::looks_like(name) => {
+            if *json {
+                bail!("`--json` is for installed shards; `{name}` names a package of the Shard Hub");
+            }
             return shard_hub::info(name, hub).await;
         }
         _ => {}
@@ -482,7 +493,20 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         Command::Search { .. } | Command::Publish { .. } | Command::Submit { .. } | Command::Versions { .. } => {
             unreachable!("handled above")
         }
-        Command::List => {
+        Command::List { json: true } => {
+            let shards = registry.list()?;
+            let view = brok_index::workspace_view(workspace.paths());
+            let all: Vec<_> = shards.iter().map(|shard| shard_json(&workspace, shard, view.as_ref())).collect();
+            println!("{}", serde_json::to_string_pretty(&json!({ "schema": 1, "shards": all }))?);
+        }
+        Command::Info { name, json: true, .. } => {
+            let Some(shard) = registry.get(&name)? else { bail!("shard `{name}` is not installed") };
+            let view = brok_index::workspace_view(workspace.paths());
+            let mut out = shard_json(&workspace, &shard, view.as_ref());
+            out["schema"] = json!(1);
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Command::List { .. } => {
             let shards = registry.list()?;
             if shards.is_empty() {
                 println!("No shards installed.");
@@ -611,6 +635,68 @@ pub(super) fn finish_install(
         ));
     }
     Ok(())
+}
+
+/// An installed shard as `brok shard info --json` and `list --json` print it: name, version, source, kind and each
+/// pocket with its `applies_to`, whether it applies to this workspace and why, and its source files (absolute).
+fn shard_json(
+    workspace: &brok_core::Workspace,
+    shard: &brok_shard::InstalledShard,
+    view: Option<&brok_pocket::WorkspaceView>,
+) -> serde_json::Value {
+    let disabled = &workspace.config().pack.pockets.disabled;
+    let mut pockets = Vec::new();
+    for record in shard.lock.iter().flat_map(|lock| &lock.contexts) {
+        let dir = shard.dir.join(&record.path);
+        let model_file = dir.join(brok_pocket::MODEL_FILE);
+        let model = std::fs::read(&model_file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<brok_pocket::Pocket>(&bytes).ok());
+        let Some(m) = model else {
+            pockets.push(json!({
+                "name": record.name, "path": record.path, "dir": dir, "active": false,
+                "reasons": ["pocket.json cannot be read: run `brok shard verify`"],
+            }));
+            continue;
+        };
+        let (active, reasons) = brok_index::pocket_status(&shard.manifest.name, &m, view, disabled);
+        let mut sources = vec![dir.join("POCKET.md")];
+        let mut items: Vec<_> = std::fs::read_dir(dir.join("items"))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect();
+        items.sort();
+        sources.extend(items);
+        pockets.push(json!({
+            "name": m.name,
+            "path": record.path,
+            "dir": dir,
+            "model": model_file,
+            "description": m.description,
+            "topics": m.topics,
+            "applies_to": m.applies_to,
+            "budget_tokens": m.budget_tokens,
+            "items": m.stats.items,
+            "tokens": m.stats.tokens,
+            "active": active,
+            "reasons": reasons,
+            "sources": sources,
+        }));
+    }
+    let manifest = &shard.manifest;
+    json!({
+        "name": manifest.name,
+        "version": manifest.version,
+        "description": manifest.description,
+        "dir": shard.dir,
+        "source": shard.lock.as_ref().map(|l| l.source.to_string()),
+        "process": manifest.has_process(),
+        "skills": !manifest.skills.is_empty(),
+        "pockets": pockets,
+    })
 }
 
 /// What `brok shard info` shows of each installed pocket: topics, `applies_to` and token budget. A pocket whose

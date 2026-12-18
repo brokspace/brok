@@ -549,6 +549,9 @@ estimated tokens, budget, topics). `shards.lock` records each pocket's name, pat
 `contexts` of the shard's entry: an additive field, so the lock version stays 1 unless a Hub entry needs 2.
 `brok shard list` shows `contexts only` and the pocket count, `brok shard info` the topics, `applies_to` and token
 budget of each pocket, and `brok shard verify` checks the pockets again against their sources and `shards.lock`.
+`brok shard info <name> --json` and `brok shard list --json` (schema 1) give each pocket's `applies_to`, whether it
+applies to this workspace (`active`) with the `reasons`, and its `sources` (`POCKET.md` and the item files, absolute
+paths), for editors such as the VS Code Context panel.
 
 On the Hub a context shard is the type `context` (Pocket Context): `brok shard search --type context` finds them,
 `brok shard info` lists the pockets the Hub reports for the latest version, and `brok shard publish` sends `context`

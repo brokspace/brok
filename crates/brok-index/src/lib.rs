@@ -28,7 +28,7 @@ mod os;
 mod pack;
 pub mod partition_index;
 mod pockets;
-pub use pockets::{POCKET_PREFIX, POCKET_SCOPE, pocket_of_hit};
+pub use pockets::{POCKET_PREFIX, POCKET_SCOPE, pocket_of_hit, pocket_status, workspace_view};
 mod priority;
 pub mod qdrant;
 pub mod schema;
