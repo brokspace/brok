@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-18
+
 ### Added
 
 - CI job `graph engine (lean)`: builds brok without default features, indexes the repository and runs `brok pack --engine graph`, failing on an error or an empty pack. Not a required check yet. ADR 0044 records the decision of 2026-12-18: the graph is updated on use, has no symbol-reference edges, and lexical stays the default.
