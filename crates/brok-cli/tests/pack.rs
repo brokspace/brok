@@ -912,3 +912,45 @@ fn a_pocket_changed_after_install_is_left_out_with_a_note() {
         "{notes:?}"
     );
 }
+
+/// The whole way: a contexts shard made by `brok shard new`, its pocket rewritten and built, installed with
+/// `brok shard install`, then read by `brok pack`.
+#[test]
+fn a_pocket_installed_with_brok_shard_install_reaches_the_pack() {
+    let setup = Setup::new();
+    setup.project();
+    let shard = setup.dir.path().join("team-rules");
+    let made = setup.brok(&[
+        "shard",
+        "new",
+        "team-rules",
+        "--description",
+        "Team rules",
+        "--contexts-only",
+        "--dir",
+        shard.to_str().unwrap(),
+    ]);
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let pocket = shard.join("contexts/example");
+    std::fs::remove_dir_all(pocket.join("items")).unwrap();
+    std::fs::create_dir_all(pocket.join("items")).unwrap();
+    std::fs::write(
+        pocket.join("POCKET.md"),
+        "---\nname: example\ndescription: Team rules.\ntopics: [team]\napplies_to:\n  languages: []\n\
+         budget_tokens: 1200\n---\n\nTeam rules.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        pocket.join("items/rotate.md"),
+        "---\ntitle: Session tokens rotate on refresh\nkind: fact\n---\n\nEvery refresh issues a new token.\n",
+    )
+    .unwrap();
+    setup.run(&["pocket", "build", shard.to_str().unwrap()]);
+    setup.run(&["shard", "install", shard.to_str().unwrap(), "--yes"]);
+    let pack = setup.pack(&[TASK]);
+    let found = pocket_items(&pack);
+    assert_eq!(found.len(), 1, "{:?} {}", names(&pack), pack["notes"]);
+    assert_eq!(found[0]["ref"], "pocket:team-rules/example/rotate");
+    assert_eq!(pack["pockets"][0]["shard"], "team-rules");
+    assert_eq!(pack["pockets"][0]["items_used"], 1);
+}
