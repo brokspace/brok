@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- CI job `graph engine (lean)`: builds brok without default features, indexes the repository and runs `brok pack --engine graph`, failing on an error or an empty pack. Not a required check yet. ADR 0044 records the decision of 2026-12-18: the graph is updated on use, has no symbol-reference edges, and lexical stays the default.
+
 ### Changed
 
 - The graph engine lets a Pocket Context item into a pack without a word of the task only when its graph score is at least 0.45 (was 0.15), tuned on `pocket-recall`: same recall of expected items (0.9 synthetic, 0.55 on the brok repository), fewer items of other tasks per pack (4.5 to 4.25, 3.1 to 2.2). `pack-recall` reports that count as `pocket_recall_noise` ([#619](https://github.com/brokspace/brok/issues/619)).

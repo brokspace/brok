@@ -69,6 +69,17 @@ and 30 000 graph edges (lexical 2.8 ms), no model, no network. The engine's top 
 - Not decided here: an optional embedding re-ranking stage (CPU by default, GPU through ONNX Runtime execution
   providers) measured by the same scenario; `brok ask` using the engine's pack.
 
+## Update 2026-12-18
+
+Decision accepted on 2026-12-18:
+
+- The graph is updated on use: when a pack or search runs, it reads the commits it has not seen yet and updates the
+  graph incrementally, rather than rebuilding it.
+- No symbol-reference edges: the graph links files through imports, test pairs, folders, co-change and recency only.
+- `lexical` stays the default engine; `graph` remains opt-in through `pack.engine` or `--engine graph`.
+- CI runs the graph engine on the repository itself (job `graph engine (lean)`, not a required check yet) and fails
+  if it errors or returns an empty pack.
+
 ## Reference implementation
 
 brok-context-lab (`src/graph.rs`, `src/retrieve.rs`, `src/eval.rs`, `src/tune.rs`) is the measured prototype; its

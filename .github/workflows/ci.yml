@@ -146,6 +146,55 @@ jobs:
         working-directory: brok
         run: python3 examples/shards/test.py target/debug/brok
 
+  graph-engine:
+    # Not a required check yet: the graph engine is opt-in (ADR 0044).
+    name: graph engine (lean)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: brok
+          fetch-depth: 200
+      - uses: actions/checkout@v7
+        with:
+          repository: brokspace/brok-sdk
+          path: brok-sdk
+      - name: Use the brok-sdk checkout
+        run: |
+          mkdir -p .cargo
+          echo '[patch.crates-io]' > .cargo/config.toml
+          echo 'brok-sdk = { path = "brok-sdk" }' >> .cargo/config.toml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main' }}
+          workspaces: brok
+          key: graph-engine
+      - name: Build brok
+        working-directory: brok
+        run: cargo build --no-default-features -p brok-cli
+      - name: Pack the repository with the graph engine
+        working-directory: brok
+        env:
+          BROK_MODELS_DIR: ${{ runner.temp }}/models
+          BROK_CONFIG_DIR: ${{ runner.temp }}/config
+          BROKSPACE_HOME: ${{ runner.temp }}/home
+          NO_COLOR: "1"
+        run: |
+          set -euo pipefail
+          brok=target/debug/brok
+          $brok init --yes --no-agent --skip-model --no-llm --no-integrations --no-index
+          $brok index
+          $brok pack "how does the graph engine pick files for a pack" --engine graph --json > "$RUNNER_TEMP/pack.json"
+          python3 - "$RUNNER_TEMP/pack.json" <<'PY'
+          import json, sys
+          pack = json.load(open(sys.argv[1]))
+          assert pack.get("engine", {}).get("name") == "graph", pack.get("engine")
+          items = pack.get("items") or []
+          assert items, "the graph engine returned an empty pack"
+          print(f"graph pack: {len(items)} items, {pack['engine'].get('history_commits')} commits read")
+          PY
+
   msrv:
     name: MSRV (1.89, lean)
     runs-on: ubuntu-latest
