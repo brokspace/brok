@@ -225,8 +225,11 @@ The repository is only read (`git ls-tree`, `git cat-file`, `git log`).
 per task (up to 20) whose `relates_to.paths` are the files the task changed and whose words share nothing with it
 (its `expected_items`), plus an item linked to each by `relates_to.items`. Every task is packed with
 `--engine lexical` and `--engine graph`; `extra` reports the share of expected items found by each
-(`pocket_recall_lexical`, `pocket_recall_graph`) and `pocket_recall_tasks`. Informational, not gated. On the
-synthetic repository: 0.0 lexical, 0.9 graph (20 tasks). The item weights of the graph engine are not tuned yet.
+(`pocket_recall_lexical`, `pocket_recall_graph`), `pocket_recall_tasks`, and `pocket_recall_noise`, the mean
+number of items of other tasks in a graph pack. Informational, not gated. On the synthetic repository: 0.0 lexical,
+0.9 graph, 4.25 noise (20 tasks); with `--recall-repo` on brok itself: 0.55 graph, 2.2 noise. `ITEM_MIN` (0.45) was
+tuned on both by a sweep: lower lets in more noise for the same recall, 0.55 and above loses expected items.
+`ITEM_FILES` (40) and `ITEM_HOP` (0.5) changed nothing measured; `ITEM_SYMBOL` is not exercised by the case.
 
 The [graph engine](memory.md#context-packs) reads history, which the default
 workspace (one commit) does not have. `--recall-history` gives the workspace

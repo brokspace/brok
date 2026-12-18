@@ -601,8 +601,9 @@ fn pack_recall(ctx: &Ctx<'_>, base: &Path) -> Result<Scenario> {
     s.git_subprocesses = ctx.sandbox.git_calls().zip(before).map(|(a, b)| a - b);
     s.extra.insert("files".into(), existing.len() as f64);
     match pocket_recall(ctx, &ws, base, &tasks) {
-        Ok((lexical, graph, cases)) => {
+        Ok((lexical, graph, noise, cases)) => {
             s.extra.insert("pocket_recall_tasks".into(), cases as f64);
+            s.extra.insert("pocket_recall_noise".into(), noise);
             s.extra.insert("pocket_recall_lexical".into(), lexical);
             s.extra.insert("pocket_recall_graph".into(), graph);
         }
@@ -682,8 +683,9 @@ const POCKET_RECALL_TASKS: usize = 20;
 /// The `pocket-recall` case of `pack-recall` (brokspace/brok#619): a curated pocket with one item per task whose
 /// `relates_to.paths` are the files the task changed and whose words share nothing with the task (`expected_items`:
 /// that item), plus one item linked to it by `relates_to.items` that no task expects. Each task is packed with the
-/// lexical and the graph engine; returns the share of expected items each pack holds, and the number of tasks.
-fn pocket_recall(ctx: &Ctx<'_>, ws: &Path, base: &Path, tasks: &[recall::Task]) -> Result<(f64, f64, usize)> {
+/// lexical and the graph engine; returns the share of expected items each pack holds, the mean number of items of
+/// other tasks in a graph pack (noise), and the number of tasks.
+fn pocket_recall(ctx: &Ctx<'_>, ws: &Path, base: &Path, tasks: &[recall::Task]) -> Result<(f64, f64, f64, usize)> {
     let usable = |path: &&String| !path.contains(['[', ']', '{', '}', '*', '?', '"', '\\', '!', ',']);
     let cases: Vec<(usize, Vec<&String>)> = tasks
         .iter()
@@ -724,8 +726,10 @@ fn pocket_recall(ctx: &Ctx<'_>, ws: &Path, base: &Path, tasks: &[recall::Task]) 
     ctx.run_ok(ws, &["shard", "install", &shard_arg, "--yes"])?;
     let budget = recall::PACK_TOKENS.to_string();
     let mut found = [0usize; 2];
+    let mut noise = 0usize;
     for (n, _) in &cases {
         let expected = format!("pocket:bench-pocket-recall/curated/expected-{n}");
+        let linked = format!("pocket:bench-pocket-recall/curated/linked-{n}");
         for (slot, engine) in ["lexical", "graph"].into_iter().enumerate() {
             let out = ctx
                 .brok(ws, &["pack", "--json", "--engine", engine, "--max-tokens", &budget, "--", &tasks[*n].text])
@@ -735,11 +739,18 @@ fn pocket_recall(ctx: &Ctx<'_>, ws: &Path, base: &Path, tasks: &[recall::Task]) 
             if items.iter().any(|item| item["ref"] == expected.as_str()) {
                 found[slot] += 1;
             }
+            if engine == "graph" {
+                noise += items
+                    .iter()
+                    .filter_map(|item| item["ref"].as_str())
+                    .filter(|r| r.starts_with("pocket:bench-pocket-recall/") && *r != expected && *r != linked)
+                    .count();
+            }
         }
     }
     ctx.run_ok(ws, &["shard", "remove", "bench-pocket-recall"])?;
     let share = |k: usize| (k as f64 / cases.len() as f64 * 1000.0).round() / 1000.0;
-    Ok((share(found[0]), share(found[1]), cases.len()))
+    Ok((share(found[0]), share(found[1]), share(noise), cases.len()))
 }
 
 /// The question of `llm-answer`: fixed, so runs compare.
