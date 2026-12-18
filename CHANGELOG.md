@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-18
+
 ### Added
 
 - Glossary: **Skill pack** (sub-types `workflow` and `bundle`) and **Agent profile** (the `agent` content type and the optional `agents` manifest field of brok-sdk), for the platform concepts epic ([#83](https://github.com/brokspace/brok/issues/83)). Docs only.
