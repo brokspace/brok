@@ -197,7 +197,8 @@ pub fn snapshot(repo: &Path, split: &str, dest: &Path) -> Result<BTreeSet<String
 /// `split` and nothing after it, for engines that read history (ADR 0044):
 /// fetching one commit brings its ancestors only.
 pub fn with_history(repo: &Path, split: &str, ws: &Path) -> Result<()> {
-    let repo = repo.canonicalize().with_context(|| format!("read {}", repo.display()))?;
+    // Not canonicalized: git does not take a Windows `\\?\` path as a repository.
+    let repo = std::path::absolute(repo).with_context(|| format!("read {}", repo.display()))?;
     git(ws, &["init", "-q", "-b", "main"])?;
     git(ws, &["fetch", "-q", "--no-tags", &repo.to_string_lossy(), split])?;
     git(ws, &["reset", "-q", split])?;
