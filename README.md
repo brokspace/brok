@@ -213,6 +213,7 @@ your workspaces, so `brok init` in the next project takes seconds.
 | [Installing without internet](docs/offline.md) | Copy and check the files, then work with no network |
 | [Memory and linked workspaces](docs/memory.md) | What Brokspace remembers, and the workspaces yours depends on |
 | [Obsidian](docs/obsidian.md) | Use an Obsidian vault (local or cloud-synced) as memory and second brain |
+| [Token-efficient reads](docs/token-efficiency.md) | Read policy, focused packs, the large-read hook and measured results, all local |
 | [Integrations](docs/integrations.md) | Coding agents (MCP + skills), LLMs, storage |
 | [Troubleshooting](docs/troubleshooting.md) | Doctor, logs, metrics, common problems and reporting bugs |
 | [Skills](docs/skills.md) | Built-in workflows, writing and sharing skills |

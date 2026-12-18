@@ -125,7 +125,7 @@ The hook runs `brok context read-policy --hook claude-code || true`, so every de
 | Claude Code (hooks with `PreToolUse` and `permissionDecision`) | enforced, opt-in |
 | Cursor, VS Code, Codex | advisory: the `bulk-read` skill and MCP `brok_pack` guidance |
 
-Known limits: a file read through a shell command (`cat`, `sed`) is not seen; shell commands are not parsed. The settings file is rewritten with its keys in sorted order.
+Overview, limits and measured results: [Token-efficient reads](token-efficiency.md). Known limits: a file read through a shell command (`cat`, `sed`) is not seen; shell commands are not parsed. The settings file is rewritten with its keys in sorted order.
 
 ## Sharing the index: `brok sync`
 
