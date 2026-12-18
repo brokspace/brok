@@ -259,6 +259,8 @@ pub struct ConsentRequest<'a> {
     pub widened: &'a [String],
     /// Approvals the answer must carry. Empty unless the caller asked for them to be decided here.
     pub needs: &'a [Need],
+    /// The pocket contexts the shard ships, checked and rebuilt from their sources (ADR 0045). Empty for others.
+    pub pockets: &'a [crate::contexts::CheckedPocket],
 }
 
 #[cfg(test)]

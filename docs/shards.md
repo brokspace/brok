@@ -105,10 +105,10 @@ The Hub has two areas:
 | Shards | **Agent Skills** (`skill`) | Skill packages or bundles that work with Brokspace along a workflow the package defines. A single skill can be published too, and used from [Quick Skills](skills.md) in the Brokspace apps, including the VS Code and VSX extensions. |
 | Shards | **Agent Profile** (`agent`) | The agent's identity, tone and expertise, or a complete package that defines who the agent is and what it can do. |
 | Shards | **Agent Tools** (`shard`) | Tools and programs integrated into Brokspace to work with the agents in the workspace, for example [brok-agent](https://github.com/brokspace/brok-agent) and [brok-api-watch](https://github.com/brokspace/brok-api-watch). |
-| Shards | **Pocket Context** | Coming soon: small contexts that users create or train, integrated within the workspace scope. Work in progress, not publishable yet. |
+| Shards | **Pocket Context** (`context`) | Small, curated contexts installed in one workspace, read into its search and Context Packs ([context shards](#context-shards)). brok sends and reads this type; the Hub shows it as coming soon until it accepts publishing it. |
 | Integrations | **Connectors** (`integration`) | One-click access to official remote MCP servers such as Notion, Linear and Stripe, with no local installation, integrated with the workspace through Brokspace. |
 
-The stored values (`skill`, `agent`, `shard`, `integration`) are what the `--type` filter of `brok shard search` and the
+The stored values (`skill`, `agent`, `shard`, `context`, `integration`) are what the `--type` filter of `brok shard search` and the
 API use; the names in the first column are what the Hub shows. Packages are also filed in categories, 18 in all (development, quality, security, devops, observability, databases, data-ai, web-research, browser-automation,
 web-scraping, knowledge, memory-rag, productivity, project-management, communication, source-control, files-storage and
 other).
@@ -397,6 +397,7 @@ hash, limits or attestation) and `failed` (anything else, including a Hub decisi
 | `widened` | array of string | what this version asks for beyond the one you approved |
 | `sandbox` | object | `status` (`enforced`, `partially_enforced`, `not_enforced`, `unsupported`), `system` (`linux`, `macos`, `windows`), `detail` |
 | `needs` | array | extra approvals required: `allow_unverified`, `accept_permission_changes` |
+| `pockets` | array | the Pocket Contexts of a context shard, checked and rebuilt from their sources: `{name, path, description, topics[], appliesTo{languages,files,paths}, items, tokens, budgetTokens, sourceDigest}`; empty for other shards |
 | `display` | array of string | the lines the terminal prompt would show, as a plain text fallback |
 
 A transcript (the events of the integration test `approving_installs_the_package_and_every_line_is_an_event`; the
@@ -417,7 +418,7 @@ wrapped here and is one line on the wire, `<...>` stands for a value that differ
   {"kind":"signature","status":"not_verified","detail":null},{"kind":"provenance","status":"not_verified","detail":null}],
  "permissions":[{"kind":"read files","items":["src/"]},{"kind":"network access","items":["no"]},"..."],
  "installed":null,"widened":[],"sandbox":{"status":"<status>","system":"<system>","detail":"<detail>"},
- "needs":[],"display":["Installing demo-shard 1.0.0","  Checks things","..."]}
+ "needs":[],"pockets":[],"display":["Installing demo-shard 1.0.0","  Checks things","..."]}
 {"event":"decision","id":"<id>","approve":true,"allowUnverified":true,"acceptPermissionChanges":true}
 {"event":"installed","package":"acme/demo-shard","name":"demo-shard","version":"1.0.0","restartRequired":true}
 ```
@@ -549,7 +550,11 @@ estimated tokens, budget, topics). `shards.lock` records each pocket's name, pat
 `brok shard list` shows `contexts only` and the pocket count, `brok shard info` the topics, `applies_to` and token
 budget of each pocket, and `brok shard verify` checks the pockets again against their sources and `shards.lock`.
 
-Reading pockets into Context Packs comes in a later release.
+On the Hub a context shard is the type `context` (Pocket Context): `brok shard search --type context` finds them,
+`brok shard info` lists the pockets the Hub reports for the latest version, and `brok shard publish` sends `context`
+for a shard that declares `contexts` and runs no process and ships no skills. Publishing runs the checks of
+`brok pocket check` first (limits, format and a shipped `pocket.json` that matches its sources) and refuses a pocket
+that fails them. A type a newer Hub adds is shown as it was sent, never as an error.
 
 ## Scripts and runtimes
 

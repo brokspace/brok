@@ -112,7 +112,8 @@ pub enum Command {
     Search {
         /// Words to look for (empty: the newest packages).
         query: Vec<String>,
-        /// Only these kinds: `shard`, `agent`, `skill`, `integration` (comma separated).
+        /// Only these kinds: `shard`, `agent`, `skill`, `context`, `integration` (comma separated; the Hub decides
+        /// which it knows).
         #[arg(long = "type", value_delimiter = ',')]
         types: Vec<String>,
         /// How many results (at most 50).
