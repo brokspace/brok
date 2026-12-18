@@ -74,6 +74,9 @@ struct Granted {
     /// secrets of the local store it may receive.
     #[serde(default)]
     secrets: BTreeMap<String, BTreeSet<String>>,
+    /// MCP integration name → [`crate::integrations::approval_digest`] of what was approved.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    integrations: BTreeMap<String, String>,
 }
 
 /// A secret of the local store that a program may receive in one workspace.
@@ -193,6 +196,27 @@ impl Trust {
     pub fn allow_review(&self, root: &Path, scope: &str) -> Result<()> {
         self.update(root, |granted| {
             granted.reviews.insert(scope.to_owned());
+        })
+    }
+
+    /// Whether the user approved the MCP integration `name` of the workspace at `root` as it is now (`digest`, from
+    /// [`crate::integrations::approval_digest`]).
+    pub fn integration(&self, root: &Path, name: &str, digest: &str) -> bool {
+        self.read().workspaces.get(&key(root)).and_then(|granted| granted.integrations.get(name)).map(String::as_str)
+            == Some(digest)
+    }
+
+    /// Records the MCP integration `name`, as `digest` describes it, as approved.
+    pub fn allow_integration(&self, root: &Path, name: &str, digest: &str) -> Result<()> {
+        self.update(root, |granted| {
+            granted.integrations.insert(name.to_owned(), digest.to_owned());
+        })
+    }
+
+    /// Forgets the approval of the MCP integration `name`.
+    pub fn forget_integration(&self, root: &Path, name: &str) -> Result<()> {
+        self.update(root, |granted| {
+            granted.integrations.remove(name);
         })
     }
 

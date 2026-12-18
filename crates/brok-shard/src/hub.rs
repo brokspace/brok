@@ -637,6 +637,12 @@ impl Hub {
         self.get(url).await
     }
 
+    /// `GET /integrations/registry`: the vetted reference registry of MCP integrations (brok ADR 0047), as the Hub
+    /// sends it (`{"schemaVersion": 1, "integrations": [...]}`). The caller checks every entry.
+    pub async fn integration_registry(&self) -> Result<Value> {
+        self.send(self.http.get(self.url(&["integrations", "registry"]))).await
+    }
+
     /// `GET /packages/{namespace}/{name}`.
     pub async fn package(&self, namespace: &str, name: &str) -> Result<PackageDetail> {
         self.get(self.url(&["packages", namespace, name])).await

@@ -267,6 +267,80 @@
       },
       "type": "object"
     },
+    "IntegrationEntry": {
+      "additionalProperties": false,
+      "description": "`integrations.<name>` entry of `brok.yml`.",
+      "properties": {
+        "args": {
+          "description": "Its arguments. Never a credential: use `env`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "command": {
+          "description": "The program of a stdio server. Agents start it through `brok integration exec <name>`, which checks the\napproval and resolves `env` first.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Variables a stdio server receives: `VAR: env:NAME` (copied from your environment) or `VAR: secret:name` (from\n`brok secret`). Names only, never values.",
+          "type": "object"
+        },
+        "source": {
+          "$ref": "#/$defs/IntegrationSource",
+          "default": "manual",
+          "description": "`registry` (the Hub's vetted reference registry) or `manual`."
+        },
+        "token": {
+          "description": "For a remote server: the variable holding the token sent as `Authorization: Bearer`, as `env:NAME`. The agent\nexpands it; brok never writes the value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transport": {
+          "$ref": "#/$defs/Transport",
+          "default": "stdio",
+          "description": "`stdio`, `streamable-http` or `sse`."
+        },
+        "url": {
+          "description": "The remote endpoint (`https://`, no credentials, query or fragment).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "The version of the registry entry it was added from.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "IntegrationSource": {
+      "description": "Where an integration came from.",
+      "oneOf": [
+        {
+          "const": "registry",
+          "description": "The vetted reference registry of the Hub.",
+          "type": "string"
+        },
+        {
+          "const": "manual",
+          "description": "Added by hand with `brok integration add --url` or `--command`.",
+          "type": "string"
+        }
+      ]
+    },
     "LinkConfig": {
       "additionalProperties": false,
       "description": "`workspace.links.<name>`: a workspace on disk (`path`) or a git\nrepository brok clones (`git`).",
@@ -1215,6 +1289,26 @@
       },
       "type": "object"
     },
+    "Transport": {
+      "description": "How an agent reaches the MCP server.",
+      "oneOf": [
+        {
+          "const": "stdio",
+          "description": "A local program the agent starts, through `brok integration exec`.",
+          "type": "string"
+        },
+        {
+          "const": "streamable-http",
+          "description": "A remote server over streamable HTTP.",
+          "type": "string"
+        },
+        {
+          "const": "sse",
+          "description": "A remote server over server-sent events.",
+          "type": "string"
+        }
+      ]
+    },
     "ValidationConfig": {
       "additionalProperties": false,
       "description": "`validation:` section. Absent in a workspace without checks.",
@@ -1409,6 +1503,13 @@
         "store": "auto"
       },
       "description": "What gets indexed and how."
+    },
+    "integrations": {
+      "additionalProperties": {
+        "$ref": "#/$defs/IntegrationEntry"
+      },
+      "description": "MCP integrations written into every coding agent's MCP file by `brok setup agents` (`brok integration add`).\nNames of variables and secrets only, never values. Absent when there is none.",
+      "type": "object"
     },
     "isolated": {
       "description": "Neither read nor write the user's global memories or Obsidian vault\nhere (see [`crate::isolation`]). Absent when off.",

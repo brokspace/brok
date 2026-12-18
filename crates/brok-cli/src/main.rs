@@ -95,6 +95,9 @@ enum Command {
     /// Secrets such as API keys, kept in the OS keyring for this workspace or all of them.
     #[command(subcommand)]
     Secret(cmd::secret::Command),
+    /// MCP integrations for every coding agent: from the Hub's vetted registry, or added by hand.
+    #[command(subcommand)]
+    Integration(cmd::integration::Command),
     /// What Brokspace remembers between sessions: decisions, facts, notes, chat sessions.
     #[command(subcommand)]
     Memory(cmd::memory::Command),
@@ -293,6 +296,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Command::Trust(args) => cmd::trust::run(&cwd, &args),
         Command::Secret(command) => cmd::secret::run(&cwd, command),
+        Command::Integration(command) => cmd::integration::run(&cwd, command).await,
         Command::Memory(command) => cmd::memory::run(&cwd, command).await,
         Command::Link(command) => cmd::link::run(&cwd, command).await,
         Command::Workspace(command) => cmd::workspace::run(&cwd, command).await,
@@ -359,6 +363,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Level(_) => "level",
         Command::Mode(_) => "mode",
         Command::Secret(_) => "secret",
+        Command::Integration(_) => "integration",
         Command::Memory(_) => "memory",
         Command::Link(_) => "link",
         Command::Workspace(_) => "workspace",

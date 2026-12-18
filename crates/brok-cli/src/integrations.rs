@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use brok_core::integrations::{IntegrationEntry, Transport};
 use brok_skills::Catalog;
 use serde_json::{Value, json};
 
@@ -163,6 +164,11 @@ pub fn configure_mcp(root: &Path, agent: Agent) -> Result<Option<McpSetup>> {
 /// Adds (or replaces) the `brokspace` entry under `key`, keeping every other
 /// server and setting in the file.
 fn merge_server(path: &Path, key: &str, entry: Value) -> Result<PathBuf> {
+    merge_named(path, key, brok_core::integrations::RESERVED, entry)
+}
+
+/// Adds (or replaces) the server `name` under `key`, keeping every other server and setting in the file.
+fn merge_named(path: &Path, key: &str, name: &str, entry: Value) -> Result<PathBuf> {
     let mut document: Value = match std::fs::read_to_string(path) {
         Ok(text) if !text.trim().is_empty() => serde_json::from_str(&text).with_context(|| {
             format!("{} is not valid JSON; fix it or add the brokspace server by hand", path.display())
@@ -176,7 +182,7 @@ fn merge_server(path: &Path, key: &str, entry: Value) -> Result<PathBuf> {
     let Some(servers) = servers.as_object_mut() else {
         bail!("`{key}` in {} must be an object", path.display());
     };
-    servers.insert("brokspace".to_owned(), entry);
+    servers.insert(name.to_owned(), entry);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -326,12 +332,17 @@ fn mcp_key(agent: Agent) -> Option<&'static str> {
 /// The file is kept even when no server is left: brok cannot tell a file it
 /// created from one the user had with an empty `key` object.
 fn remove_server(path: &Path, key: &str) -> Result<bool> {
+    remove_named(path, key, brok_core::integrations::RESERVED)
+}
+
+/// Removes the server `name` under `key`. Returns whether it was there.
+fn remove_named(path: &Path, key: &str, name: &str) -> Result<bool> {
     let Ok(text) = std::fs::read_to_string(path) else { return Ok(false) };
     let mut document: Value = serde_json::from_str(&text).with_context(|| {
         format!("{} is not plain JSON (comments?); remove the brokspace server by hand", path.display())
     })?;
     let Some(servers) = document.get_mut(key).and_then(Value::as_object_mut) else { return Ok(false) };
-    if servers.remove("brokspace").is_none() {
+    if servers.remove(name).is_none() {
         return Ok(false);
     }
     brok_core::fsutil::write_atomic(path, format!("{}\n", serde_json::to_string_pretty(&document)?).as_bytes())?;
@@ -493,6 +504,102 @@ fn drop_trailing_commas(text: &str) -> String {
     out
 }
 
+/// The MCP entry an agent gets for the integration `name`. A stdio server starts through `brok integration exec`,
+/// which checks the approval and resolves secrets, so no value is ever written here; a remote token is a reference
+/// to a variable the agent expands itself.
+pub fn integration_server(agent: Agent, name: &str, entry: &IntegrationEntry) -> Value {
+    let token = entry.token.as_deref().and_then(|t| t.strip_prefix("env:"));
+    if !entry.transport.is_remote() {
+        let mut server = json!({ "command": "brok", "args": ["integration", "exec", name] });
+        if matches!(agent, Agent::Claude | Agent::Vscode) {
+            server["type"] = json!("stdio");
+        }
+        return server;
+    }
+    let url = entry.url.clone().unwrap_or_default();
+    let kind = if entry.transport == Transport::Sse { "sse" } else { "http" };
+    let (mut server, reference) = match agent {
+        Agent::Claude => (json!({ "type": kind, "url": url }), token.map(|v| format!("${{{v}}}"))),
+        Agent::Cursor => (json!({ "url": url }), token.map(|v| format!("${{env:{v}}}"))),
+        _ => (json!({ "type": kind, "url": url }), token.map(|v| format!("${{env:{v}}}"))),
+    };
+    if let Some(reference) = reference {
+        server["headers"] = json!({ "Authorization": format!("Bearer {reference}") });
+    }
+    server
+}
+
+/// The Codex snippet (`~/.codex/config.toml`) for the integration `name`.
+pub fn codex_snippet(name: &str, entry: &IntegrationEntry) -> String {
+    if entry.transport.is_remote() {
+        let mut snippet = format!("[mcp_servers.{name}]\nurl = \"{}\"", entry.url.as_deref().unwrap_or_default());
+        if let Some(variable) = entry.token.as_deref().and_then(|t| t.strip_prefix("env:")) {
+            snippet.push_str(&format!("\nbearer_token_env_var = \"{variable}\""));
+        }
+        snippet
+    } else {
+        format!("[mcp_servers.{name}]\ncommand = \"brok\"\nargs = [\"integration\", \"exec\", \"{name}\"]")
+    }
+}
+
+/// What writing the integrations into one agent did.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct IntegrationSync {
+    /// The MCP file written (workspace relative); `None` when the agent has no project MCP file.
+    pub file: Option<String>,
+    /// Integrations written into it.
+    pub written: Vec<String>,
+    /// Integrations removed from it, because they are no longer approved or declared.
+    pub removed: Vec<String>,
+    /// For Codex: the snippet to add by hand.
+    pub manual: Option<String>,
+}
+
+/// Writes the `approved` integrations into the MCP file of `agent`, and removes from it the `managed` names
+/// (integrations brok wrote before, from the lockfile) that are not approved any more. Servers brok did not write
+/// are never touched.
+pub fn sync_integrations(
+    root: &Path,
+    agent: Agent,
+    approved: &[(String, IntegrationEntry)],
+    managed: &BTreeSet<String>,
+) -> Result<IntegrationSync> {
+    let mut sync = IntegrationSync::default();
+    if agent == Agent::Codex {
+        let snippets: Vec<String> = approved.iter().map(|(name, entry)| codex_snippet(name, entry)).collect();
+        sync.manual = (!snippets.is_empty()).then(|| snippets.join("\n\n"));
+        return Ok(sync);
+    }
+    let (Some(file), Some(key)) = (mcp_file(root, agent), mcp_key(agent)) else { return Ok(sync) };
+    stays_in_project(root, &file)?;
+    for name in managed {
+        if !approved.iter().any(|(n, _)| n == name) && remove_named(&file, key, name)? {
+            sync.removed.push(name.clone());
+        }
+    }
+    for (name, entry) in approved {
+        merge_named(&file, key, name, integration_server(agent, name, entry))?;
+        sync.written.push(name.clone());
+    }
+    if !sync.written.is_empty() || !sync.removed.is_empty() {
+        sync.file = brok_core::fsutil::to_workspace_relative(root, &file);
+    }
+    Ok(sync)
+}
+
+/// Removes the integration `name` from every project MCP file. Returns the files it was removed from.
+pub fn remove_integration(root: &Path, name: &str) -> Result<Vec<String>> {
+    let mut files = Vec::new();
+    for agent in [Agent::Claude, Agent::Cursor, Agent::Vscode] {
+        let (Some(file), Some(key)) = (mcp_file(root, agent), mcp_key(agent)) else { continue };
+        stays_in_project(root, &file)?;
+        if remove_named(&file, key, name)? {
+            files.extend(brok_core::fsutil::to_workspace_relative(root, &file));
+        }
+    }
+    Ok(files)
+}
+
 /// Whether an executable is reachable through `PATH`.
 pub fn on_path(program: &str) -> bool {
     let names: Vec<String> = if cfg!(windows) {
@@ -539,6 +646,45 @@ mod tests {
 
         std::fs::write(root.join(".cursor-broken.json"), "{").unwrap();
         assert!(merge_server(&root.join(".cursor-broken.json"), "mcpServers", json!({})).is_err());
+    }
+
+    #[test]
+    fn integrations_are_written_as_references_and_removed_only_when_managed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join(".mcp.json"), r#"{"mcpServers":{"mine":{"command":"x"},"old":{"command":"y"}}}"#)
+            .unwrap();
+        let remote = IntegrationEntry {
+            transport: Transport::StreamableHttp,
+            url: Some("https://mcp.example.com/mcp".into()),
+            token: Some("env:EXAMPLE_TOKEN".into()),
+            ..Default::default()
+        };
+        let local = IntegrationEntry {
+            command: Some("npx".into()),
+            env: [("DB".to_owned(), "secret:db".to_owned())].into(),
+            ..Default::default()
+        };
+        let approved = vec![("example".to_owned(), remote.clone()), ("db".to_owned(), local)];
+        let managed: BTreeSet<String> = ["old".to_owned(), "example".to_owned()].into();
+        let sync = sync_integrations(root, Agent::Claude, &approved, &managed).unwrap();
+        assert_eq!(sync.removed, ["old"]);
+        let text = std::fs::read_to_string(root.join(".mcp.json")).unwrap();
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["mcpServers"]["example"]["headers"]["Authorization"], "Bearer ${EXAMPLE_TOKEN}");
+        assert_eq!(value["mcpServers"]["db"]["args"], json!(["integration", "exec", "db"]));
+        assert_eq!(value["mcpServers"]["mine"]["command"], "x", "a server brok did not write stays");
+        assert!(!text.contains("secret:db"), "secrets stay in brok.yml as names, out of agent files");
+
+        sync_integrations(root, Agent::Vscode, &approved, &managed).unwrap();
+        let vscode: Value =
+            serde_json::from_str(&std::fs::read_to_string(root.join(".vscode/mcp.json")).unwrap()).unwrap();
+        assert_eq!(vscode["servers"]["example"]["headers"]["Authorization"], "Bearer ${env:EXAMPLE_TOKEN}");
+        let codex = sync_integrations(root, Agent::Codex, &approved, &managed).unwrap();
+        assert!(codex.manual.unwrap().contains("bearer_token_env_var = \"EXAMPLE_TOKEN\""));
+
+        assert_eq!(remove_integration(root, "example").unwrap(), [".mcp.json", ".vscode/mcp.json"]);
+        assert!(remove_integration(root, "example").unwrap().is_empty(), "idempotent");
     }
 
     #[test]

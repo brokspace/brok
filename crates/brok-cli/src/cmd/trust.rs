@@ -40,6 +40,9 @@ pub struct Pending {
     /// The review of changed files by a model that `brok.yml` turns on for
     /// brok-agent (its settings as JSON), which is not started.
     pub review: Option<String>,
+    /// MCP integrations of `brok.yml` not approved here as they are now: brok does not write them into the agents'
+    /// MCP files, and `brok integration exec` does not start them.
+    pub integrations: Vec<String>,
 }
 
 impl Pending {
@@ -61,7 +64,9 @@ impl Pending {
         };
         let vault = brok_core::memory::unapproved_vault(workspace.paths(), workspace.config());
         let review = pending_review(workspace);
+        let (_, integrations) = crate::cmd::integration::split_approved(workspace)?;
         Ok(Self {
+            integrations,
             shards,
             keys,
             servers: pending_servers(workspace),
@@ -82,6 +87,7 @@ impl Pending {
             && self.folders.is_empty()
             && self.vault.is_none()
             && self.review.is_none()
+            && self.integrations.is_empty()
     }
 
     /// One line per thing waiting.
@@ -122,7 +128,13 @@ impl Pending {
              and you have not approved it on this machine"
                 .to_owned()
         });
-        shards.chain(keys).chain(servers).chain(folders).chain(vault).chain(review).collect()
+        let integrations = self.integrations.iter().map(|name| {
+            format!(
+                "the MCP integration `{name}` is not given to your coding agents: you have not approved it on this \
+                 machine as brok.yml describes it"
+            )
+        });
+        shards.chain(keys).chain(servers).chain(folders).chain(vault).chain(review).chain(integrations).collect()
     }
 }
 
@@ -347,6 +359,30 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
             review["max_file_kb"]
         );
     }
+    for name in &pending.integrations {
+        let Some(entry) = workspace.config().integrations.get(name) else { continue };
+        let target = match (&entry.url, &entry.command) {
+            (Some(url), _) => format!("which sends what your agent gives it to {}", ui::printable(url)),
+            (_, Some(command)) => {
+                format!("which runs {} {} as you", ui::printable(command), ui::printable(&entry.args.join(" ")))
+            }
+            _ => String::new(),
+        };
+        println!(
+            "\n  give your coding agents the MCP integration {} {target}",
+            style(ui::printable(name)).cyan().bold()
+        );
+        for (variable, reference) in &entry.env {
+            println!(
+                "    with {} from {} (consent, not protection)",
+                ui::printable(variable),
+                ui::printable(reference)
+            );
+        }
+        if let Some(token) = &entry.token {
+            println!("    with your {} as a bearer token", ui::printable(token));
+        }
+    }
     println!("\nA shard or an agent CLI is a program that runs as you. Approve only what you trust.");
     if !args.yes {
         if !ui::interactive() {
@@ -380,6 +416,16 @@ pub fn run(cwd: &Path, args: &Args) -> Result<()> {
         for scope in brok_core::memory::vault_scopes(Path::new(source), workspace.config()) {
             trust.allow_folder(workspace.root(), &scope)?;
         }
+    }
+    if !pending.integrations.is_empty() {
+        let lock = brok_core::integrations::Lock::load(&workspace.paths().brokspace)?;
+        for name in &pending.integrations {
+            if let Some(entry) = workspace.config().integrations.get(name) {
+                let digest = brok_core::integrations::approval_digest(entry, lock.integrations.get(name));
+                trust.allow_integration(workspace.root(), name, &digest)?;
+            }
+        }
+        ui::hint("brok setup agents    # write the approved integrations into your agents' MCP files");
     }
     ui::success("Approved. Run `brok restart` to apply it.");
     Ok(())

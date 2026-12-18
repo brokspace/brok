@@ -96,6 +96,10 @@ pub struct BrokConfig {
     pub sync: SyncConfig,
     /// Per-shard switches and settings, keyed by shard name.
     pub shards: BTreeMap<String, ShardEntry>,
+    /// MCP integrations written into every coding agent's MCP file by `brok setup agents` (`brok integration add`).
+    /// Names of variables and secrets only, never values. Absent when there is none.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub integrations: BTreeMap<String, crate::integrations::IntegrationEntry>,
 }
 
 impl Default for BrokConfig {
@@ -120,6 +124,7 @@ impl Default for BrokConfig {
             llm: LlmConfig::default(),
             sync: SyncConfig::default(),
             shards: BTreeMap::new(),
+            integrations: BTreeMap::new(),
         }
     }
 }
@@ -1235,6 +1240,7 @@ impl BrokConfig {
         }
         errors.extend(crate::members::validate(&self.workspace.members, &self.workspace.relationships));
         errors.extend(crate::validation::validate(&self.validation));
+        errors.extend(crate::integrations::validate(&self.integrations));
         if let Some(vault) = &self.memory.obsidian.vault {
             if vault.trim().is_empty() {
                 errors.push("memory.obsidian.vault must not be empty (remove it to turn the vault off)".into());
