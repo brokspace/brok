@@ -179,16 +179,6 @@ pub fn skill(dir: &Path) -> Report {
         }
     };
     let mut checks = vec![Check::pass("frontmatter", "SKILL.md has a name and a description")];
-    let length = skill.description.chars().count();
-    checks.push(if length <= MAX_DESCRIPTION_CHARS {
-        Check::pass("description", format!("the description is {length} characters (at most {MAX_DESCRIPTION_CHARS})"))
-    } else {
-        Check::fail(
-            "description",
-            format!("the description is {length} characters, more than the limit of {MAX_DESCRIPTION_CHARS}"),
-            format!("Shorten `description` in {} to at most {MAX_DESCRIPTION_CHARS} characters", file.display()),
-        )
-    });
 
     let targets = links(&skill.body);
     let mut problems = Vec::new();
@@ -210,6 +200,17 @@ pub fn skill(dir: &Path) -> Report {
             "references",
             list(&problems),
             format!("Add the files to {}, or fix the links in its SKILL.md", dir.display()),
+        )
+    });
+    // Last, so the indices of the earlier checks stay as they were.
+    let length = skill.description.chars().count();
+    checks.push(if length <= MAX_DESCRIPTION_CHARS {
+        Check::pass("description", format!("the description is {length} characters (at most {MAX_DESCRIPTION_CHARS})"))
+    } else {
+        Check::fail(
+            "description",
+            format!("the description is {length} characters, more than the limit of {MAX_DESCRIPTION_CHARS}"),
+            format!("Shorten `description` in {} to at most {MAX_DESCRIPTION_CHARS} characters", file.display()),
         )
     });
     checks.into()
@@ -437,7 +438,7 @@ mod tests {
         }
         let report = skill(&dir);
         assert!(report.ok, "{report:?}");
-        assert!(report.checks.last().unwrap().detail.starts_with('4'), "{report:?}");
+        assert!(report.checks[1].detail.starts_with('4'), "{report:?}");
     }
 
     #[test]
