@@ -4,8 +4,9 @@ A Pocket Context is a small, curated set of notes, decisions and facts about a s
 ("how this team builds REST services"), shipped in a shard and meant to enrich the Context Packs of a workspace. The
 format and its limits are decided in [ADR 0045](adr/0045-pocket-context-format-and-scope.md).
 
-Pockets are installed into a workspace with a shard (see [Context shards](shards.md#context-shards)). Reading them
-in packs comes in a later release (brokspace/brok#612).
+Pockets are installed into a workspace with a shard (see [Context shards](shards.md#context-shards)), and `brok pack`
+reads them in a "Pocket contexts" section (see [memory.md](memory.md#pocket-contexts)). Search does not return them
+yet (brokspace/brok#616).
 
 ## Layout
 

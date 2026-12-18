@@ -499,6 +499,7 @@ start from one.
 | Conventions | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `GLOSSARY.md` and style guides, and memories tagged `convention` |
 | Code and documentation | Chunks of the index that match the words of the task, define or use the names in it, or belong to the files and folders given |
 | Recent changes | The newest of the last 300 commits that touch those files |
+| Pocket contexts | Items of the [Pocket Contexts](#pocket-contexts) installed in the workspace that match the task; only when one is installed and applies |
 
 **The task.** Describe what you are about to do. Paths and identifiers in it
 (`` `verify_token` ``, `verifyToken`, `src/auth.rs`) are looked up; `--path`
@@ -581,6 +582,34 @@ the prompt, within its context budget, next to the search results
 sources list its files, and a line says whether a pack was used. A question
 brok answers itself with an [agent CLI](local-llm.md#agent-clis-as-models) does
 not use packs yet.
+
+### Pocket contexts
+
+A [Pocket Context](pocket-context.md) installed with a shard (`contexts` in
+`shard.json`, [ADR 0045](adr/0045-pocket-context-format-and-scope.md)) adds a
+last section to `brok pack` and `brok_pack`: its items that match the words of
+the task, best first.
+
+- **When.** A pocket applies when its `applies_to` matches the workspace's
+  index (languages as `brok recommend` names them, `files` and `paths` as
+  globs); one with an empty `applies_to` always applies, and without an index
+  only those do. `pack.pockets.disabled` in
+  [`brok.yml`](configuration.md#pack) turns one off. Nothing else to configure.
+- **How much.** At most the pocket's `budget_tokens` per pocket, at most a
+  quarter of the pack's token limit for the whole section, and at most 8 items;
+  4 when you have matching decisions of your own. Pockets come after every other
+  section, so they never push out what the workspace says.
+- **How far to rely on it.** Pocket items read as `suggestion` and are marked
+  `pocket <shard>/<pocket>@<version>`, quoted with `>`, secrets masked. They
+  never supersede, retire or outrank anything outside their pocket.
+- **What is read.** Only pockets `shards.lock` records, compiled again from the
+  installed sources; the shipped `pocket.json` is not trusted. A pocket whose
+  sources changed since install, or no longer pass the checks, is left out with
+  a note in the pack, never an error.
+- **`--json`** adds `pocket` to each such item and
+  `pockets: [{shard, pocket, version, digest, items_used, items_left_out}]` for
+  the pockets that apply. Both are absent without pockets, so a workspace with
+  no pocket installed gets exactly the pack it got before.
 
 ## Timeline
 

@@ -162,9 +162,12 @@ levels reads a user configuration holding one as unreadable and ignores it.
 
 ## `pack`
 
+Context Packs (`brok pack`, [memory.md](memory.md#context-packs)). Absent while the defaults apply.
+
 | Key | Default | Description |
 |---|---|---|
 | `engine` | `lexical` | How `brok pack` and `brok_pack` pick code. `lexical`: the words and names of the task. `graph`: also a walk over imports, test pairs and files changed together in the local git history, with recent changes counted more ([Context Packs](memory.md#context-packs), [ADR 0044](adr/0044-context-engine-for-packs.md)). `--engine` overrides it for one pack. |
+| `pockets.disabled` | `[]` | Installed [Pocket Contexts](memory.md#pocket-contexts) that never enter a pack, as `<shard>/<pocket>`. Any other installed pocket is used when its `applies_to` matches. |
 
 ## `memory`
 
