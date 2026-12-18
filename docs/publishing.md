@@ -11,7 +11,7 @@ Brokspace ships through independent release streams. Keep the CLI, agent and VS 
 | Homebrew | `brokspace/homebrew-brok` tap | Formula pull request from `brokspace/brok`, merged by the tap's checks |
 | APT | `https://apt.brokspace.org` | Signed GitHub Pages deployment from `brokspace/brok` |
 | Visual Studio Marketplace | Publisher `brokspace`, extension `brokspace` | VS Code tag-triggered OIDC workflow |
-| Open VSX | Namespace `brokspace` (Cursor, Windsurf, VSCodium) | Same VS Code workflow, with the `OVSX_PAT` secret |
+| Open VSX | Namespace `brokspace` (Cursor, Devin Desktop, Kiro, VSCodium) | Same VS Code workflow, with the `OVSX_PAT` secret |
 
 ## crates.io Trusted Publishing
 

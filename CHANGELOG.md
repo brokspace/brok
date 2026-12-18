@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Documentation
 
+- Devin Desktop (formerly Windsurf) and Kiro in the editor lists of `getting-started.md`, `integrations.md`, `publishing.md` and the ecosystem map; `getting-started.md` links the site's guided CLI path and shows `--contexts-only` and `--global` shards ([#683](https://github.com/brokspace/brok/issues/683)).
 - Architecture pages in `docs/architecture/` with Mermaid diagrams: the ecosystem map, brok internals, the main flows (init and index, search and packs, `brok ask`, shard install, sync, publish) and the Pocket Context and context engine design ([#663](https://github.com/brokspace/brok/issues/663)).
 
 ## [0.34.0] - 2026-12-18

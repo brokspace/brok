@@ -5,10 +5,12 @@ skip what you do not need.
 
 **Prefer a visual interface?** Most people start in the editor: install the
 Brokspace extension from the VS Code Marketplace, or from Open VSX in Cursor,
-Windsurf and other VS Code based editors, then click the **Brokspace** button.
+Devin Desktop (formerly Windsurf), Kiro and other VS Code based editors, then click the **Brokspace** button.
 The sidebar walks you through the same steps with a checklist, downloads `brok`
 if needed, and has chat, memory, **Import Skill**, shards and the level menu.
 Everything below is the CLI path, which the extension uses under the hood.
+This guide is the reference; for a shorter guided path, quickstarts and
+cookbooks, see the user guide at [brokspace.org/docs](https://brokspace.org/docs/cli-tutorial).
 
 1. [Install brok](#1-install-brok)
 2. [Get a local LLM (optional)](#2-get-a-local-llm-optional)
@@ -354,6 +356,8 @@ brok shard list                                             # what is installed
 brok shard install https://github.com/someone/some-shard    # shows its permissions before installing
 brok shard new my-shard                                     # start your own (Rust project)
 brok shard new my-skills --skills-only                      # or just share skills, no code
+brok shard new my-pockets --contexts-only                   # or Pocket Contexts (see pocket-context.md)
+brok shard install --global namespace/name                  # skills and tools for every workspace
 brok restart                                                # start new shards
 brok bus tail                                               # watch events live while developing
 ```

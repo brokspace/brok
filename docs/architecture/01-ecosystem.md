@@ -51,7 +51,7 @@ flowchart TB
 
     subgraph OUTSIDE["Outside Brokspace"]
         direction LR
-        agents["Coding agents<br/>Claude Code, Codex, Cursor,<br/>Copilot, Windsurf"]:::ext
+        agents["Coding agents<br/>Claude Code, Codex, Cursor,<br/>Copilot, Devin Desktop"]:::ext
         llm["LLM providers<br/>OpenAI-compatible: Ollama,<br/>LM Studio, hosted APIs"]:::ext
         git["git"]:::ext
         bucket[("S3, R2, MinIO")]:::store
@@ -101,7 +101,7 @@ flowchart TB
 | [brok](https://github.com/brokspace/brok) | The `brok` binary: workspace discovery, index and hybrid search, memory and Context Packs, local bus, shard registry and supervisor, Hub client, built-in skills, MCP server, sync | Rust | `crates/`, `skills/`, `docs/`, `docs/adr/` | available |
 | [brok-sdk](https://github.com/brokspace/brok-sdk) | The contract between brok and shards: wire protocol, `shard.json` manifest and schema, async Rust client; thin SDKs for TypeScript (npm), Python and Java | Rust, TS, Python, Java | `src/manifest.rs`, `shard.schema.json`, `docs/protocol.md`, `sdks/` | available |
 | [brok-agent](https://github.com/brokspace/brok-agent) | The system shard: change tracking, pre-index review, RAG answers for `brok ask`, Context Pack use, runs, agent-execution provider contract | Rust | `src/ask.rs`, `src/pack.rs`, `src/context.rs`, `src/orchestrate/`, `src/agent_exec/` | available |
-| [vscode](https://github.com/brokspace/vscode) | Editor extension for VS Code, Cursor and Windsurf (Open VSX): search, chat, memory, levels, runs, shards, Hub install links with a consent screen | TypeScript | `src/core/brok.ts` (CLI bridge), `src/core/install-*.ts`, `src/chat.ts` | available |
+| [vscode](https://github.com/brokspace/vscode) | Editor extension for VS Code, Cursor, Devin Desktop and Kiro (Open VSX): search, chat, memory, levels, runs, shards, Hub install links with a consent screen | TypeScript | `src/core/brok.ts` (CLI bridge), `src/core/install-*.ts`, `src/chat.ts` | available |
 | [brok-obsidian](https://github.com/brokspace/brok-obsidian) | Shard that mirrors a remote Obsidian vault read-only, plus the Obsidian plugin that searches Brokspace | Rust, TypeScript | `src/`, `plugin/` | available |
 | [brok-api-watch](https://github.com/brokspace/brok-api-watch) | Shard: warns which Meta Workspace members an API change may affect | Rust | `src/` | available |
 | [brok-fde](https://github.com/brokspace/brok-fde) | Skill shard for Forward Deployed Engineers | Markdown | `skills/` | available |
