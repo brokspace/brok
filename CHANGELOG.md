@@ -10,6 +10,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 - `brok shard install` and `brok shard update` report a verified Hub install to that Hub (package, exact version and client kind, nothing else), best effort and never failing the install, so the Hub can count it (Hub ADR 0025). Not for a Hub named by `hub.url` in `brok.yml`; off with `hub.report_installs: false` or `BROK_HUB_REPORT_INSTALLS=0`. The receipt the Hub returns stays in the local secret store, and `brok shard vote ns/name@X.Y.Z up|down|none` uses it. A one-click install (`--consent-stdio`) reports as `editor` and its `installed` event gains `canVote` ([#600](https://github.com/brokspace/brok/issues/600)).
 
+### Fixed
+
+- A search no longer returns nothing silently from an Obsidian vault whose approved settings changed in `brok.yml`: `brok search` and `brok memory search` say on stderr that the settings changed since they were approved and that `brok trust` is needed, `brok search --json` and `brok status --json` carry `vault_pending` (`reason`: `settings_changed` or `not_approved`), and `brok status` and `brok doctor` show it. Nothing is approved automatically ([#554](https://github.com/brokspace/brok/issues/554)).
+
 ## [0.33.0] - 2026-12-18
 
 ### Added
