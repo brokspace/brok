@@ -362,3 +362,29 @@ fn links_in_a_vault_of_the_repository_are_not_followed_out_of_it() {
         assert_eq!(files_under(&outside), [outside.join("diary.md")]);
     }
 }
+
+/// A vault whose approved settings changed in `brok.yml` gives nothing until
+/// `brok trust` runs again: brok says so instead of an empty answer
+/// (brokspace/brok#554).
+#[test]
+fn a_vault_whose_approved_settings_changed_says_why_it_gives_nothing() {
+    let setup = Setup::outside();
+    std::fs::write(setup.notes().join("plan.md"), "# Zebra plan\n").unwrap();
+    let quiet = setup.brok(&setup.ws, &["memory", "search", "zebra"]);
+    assert!(!String::from_utf8_lossy(&quiet.stderr).contains("brok trust"), "nothing changed: no notice");
+    let status = setup.run(&["status", "--json"]);
+    assert!(!status.contains("vault_pending"), "{status}");
+
+    setup.run(&["config", "set", "memory.obsidian.search", "vault"]);
+    let output = setup.brok(&setup.ws, &["memory", "search", "zebra", "--json"]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("changed since you approved") && said.contains("brok trust"), "{said}");
+    let status = setup.run(&["status", "--json"]);
+    assert!(status.contains("\"settings_changed\""), "{status}");
+    let doctor = setup.brok(&setup.ws, &["doctor"]);
+    let doctor = String::from_utf8_lossy(&doctor.stdout).into_owned() + &String::from_utf8_lossy(&doctor.stderr);
+    assert!(doctor.contains("changed since you approved"), "{doctor}");
+
+    setup.run(&["trust", "--yes"]);
+    assert!(!setup.run(&["status", "--json"]).contains("vault_pending"));
+}
