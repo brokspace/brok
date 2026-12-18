@@ -77,9 +77,13 @@ impl Setup {
     }
 
     fn mcp(&self, arguments: Value) -> (String, bool) {
+        self.tool("brok_pack", arguments)
+    }
+
+    fn tool(&self, name: &str, arguments: Value) -> (String, bool) {
         let request = json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "brok_pack", "arguments": arguments }
+            "params": { "name": name, "arguments": arguments }
         });
         let mut child = self.command(&self.ws).arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         child.stdin.take().unwrap().write_all(format!("{request}\n").as_bytes()).unwrap();
@@ -961,4 +965,56 @@ fn a_pocket_installed_with_brok_shard_install_reaches_the_pack() {
     assert_eq!(found[0]["ref"], "pocket:team-rules/example/rotate");
     assert_eq!(pack["pockets"][0]["shard"], "team-rules");
     assert_eq!(pack["pockets"][0]["items_used"], 1);
+}
+
+/// Pocket items in `brok search`, `brok memory search`, `brok_search` and `brok_memory_search`: marked, never above
+/// the memories they are listed with, and read only.
+#[test]
+fn pocket_items_are_found_by_search_marked_and_read_only() {
+    let setup = Setup::new();
+    setup.project();
+    install_pocket(
+        &setup,
+        "team-rules",
+        "sessions",
+        ALWAYS,
+        1200,
+        &[("rotate", "Session tokens rotate on refresh", "Every refresh issues a new token and revokes the old one.")],
+    );
+    let label = "team-rules/sessions@1.2.0";
+    let hits: Value = serde_json::from_str(&setup.run(&["memory", "search", "token", "refresh", "--json"])).unwrap();
+    let hits = hits.as_array().unwrap();
+    let at = hits.iter().position(|h| h["scope"] == "pocket").unwrap_or_else(|| panic!("{hits:?}"));
+    assert_eq!(hits[at]["pocket"], label);
+    assert_eq!(hits[at]["standing"], "suggestion");
+    assert_eq!(hits[at]["chunk_id"], "pocket:team-rules/sessions/rotate");
+    // After every memory, never scored above one.
+    assert!(hits[at..].iter().all(|h| h["scope"] == "pocket"), "{hits:?}");
+    let floor = hits[..at].iter().map(|h| h["score"].as_f64().unwrap()).fold(1.0, f64::min);
+    assert!(hits[at]["score"].as_f64().unwrap() <= floor, "{hits:?}");
+
+    let found: Value = serde_json::from_str(&setup.run(&["search", "token", "rotate", "refresh", "--json"])).unwrap();
+    let pocket = found["hits"].as_array().unwrap().iter().find(|h| h["scope"] == "pocket");
+    assert_eq!(pocket.unwrap_or_else(|| panic!("{found}"))["pocket"], label);
+
+    for tool in ["brok_memory_search", "brok_search"] {
+        let (text, error) = setup.tool(tool, json!({ "query": "token rotate refresh" }));
+        assert!(!error && text.contains(&format!("pocket:{label}/rotate")), "{tool}: {text}");
+        assert!(text.contains(&format!("pocket {label}")), "{tool}: {text}");
+    }
+
+    for command in ["confirm", "forget"] {
+        let refused = setup.refused(&["memory", command, "pocket:team-rules/sessions/rotate"]);
+        assert!(refused.contains("read only") && refused.contains("brok memory add"), "{command}: {refused}");
+    }
+    let (answer, error) = setup.tool(
+        "brok_memory_save",
+        json!({ "title": "Tokens never rotate", "supersedes": ["pocket:team-rules/sessions/rotate"] }),
+    );
+    assert!(error && answer.contains("brok memory add"), "{answer}");
+
+    // Turned off: no longer found.
+    setup.config("pack:\n  pockets:\n    disabled: [team-rules/sessions]\n");
+    let hits = setup.run(&["memory", "search", "token", "refresh", "--json"]);
+    assert!(!hits.contains("\"pocket\""), "{hits}");
 }

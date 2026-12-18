@@ -112,3 +112,100 @@ pub(crate) fn view<'a>(files: impl Iterator<Item = &'a String>) -> WorkspaceView
     let languages = files.iter().filter_map(|f| brok_skills::recommend::language_of(f)).map(str::to_owned).collect();
     WorkspaceView { languages, files: files.into_iter().collect() }
 }
+
+/// Languages and paths of the workspace from its index manifests only, for `applies_to` outside a pack. `None` when
+/// there is no index.
+pub(crate) fn indexed_view(paths: &WorkspacePaths) -> Option<WorkspaceView> {
+    let mut dirs = vec![paths.databases.join("cold")];
+    if let Ok(entries) = std::fs::read_dir(paths.databases.join("hot")) {
+        dirs.extend(entries.filter_map(Result::ok).map(|e| e.path()));
+    }
+    let mut files = Vec::new();
+    let mut any = false;
+    for dir in dirs {
+        if let Ok(found) = crate::indexed_files(&dir) {
+            any = true;
+            files.extend(found);
+        }
+    }
+    any.then(|| view(files.iter()))
+}
+
+/// Whether `pocket` applies: `applies_to` matches `view`, or, without a view, it is empty.
+pub(crate) fn applies(pocket: &Installed, view: Option<&WorkspaceView>, disabled: &[String]) -> bool {
+    if disabled.contains(&pocket.name()) {
+        return false;
+    }
+    let at = &pocket.model.applies_to;
+    let everywhere = at.languages.is_empty() && at.files.is_empty() && at.paths.is_empty();
+    brok_pocket::preview(&pocket.model, view, "").active.unwrap_or(everywhere)
+}
+
+/// The scope pocket hits are marked with.
+pub const POCKET_SCOPE: &str = "pocket";
+
+/// The prefix of the id of a pocket item hit and of its pack reference: `pocket:<shard>/<pocket>/<item>`.
+pub const POCKET_PREFIX: &str = "pocket:";
+
+/// Pocket items matching `query`, best first, at most `limit`, each scored at most `ceiling`: a pocket item never
+/// outranks what it is listed with (ADR 0045). Each hit reads as a suggestion and names its pocket.
+pub(crate) fn search(
+    workspace: &brok_core::Workspace,
+    query: &str,
+    limit: usize,
+    ceiling: f32,
+) -> Vec<(brok_sdk::payload::SearchHit, brok_core::Knowledge)> {
+    let (installed, _) = installed(workspace.paths());
+    if installed.is_empty() || limit == 0 {
+        return Vec::new();
+    }
+    let view = indexed_view(workspace.paths());
+    let disabled = &workspace.config().pack.pockets.disabled;
+    let mut bm25 = crate::bm25::Bm25Index::default();
+    let mut items = Vec::new();
+    for pocket in installed.iter().filter(|p| applies(p, view.as_ref(), disabled)) {
+        for item in &pocket.model.items {
+            let id = format!("{POCKET_PREFIX}{}/{}", pocket.name(), item.id);
+            bm25.add(&items.len().to_string(), &id, &format!("{}\n{}\n{}", item.title, item.tags.join(" "), item.body));
+            items.push((pocket, item, id));
+        }
+    }
+    bm25.search_relevance(query, limit)
+        .into_iter()
+        .filter_map(|(slot, relevance)| {
+            let (pocket, item, id) = items.get(slot.parse::<usize>().ok()?)?;
+            let label = pocket.label();
+            let mut content = format!(
+                "[brok: suggestion, pocket {label}]\n# {}\n\n{}",
+                item.title.replace(char::is_control, " "),
+                brok_core::memory::mask_secrets(&item.body)
+            );
+            content = content.replace('\r', "");
+            let mut knowledge = brok_core::Knowledge::default();
+            knowledge.standing = Some(brok_core::knowledge::Standing::Suggestion);
+            let hit = brok_sdk::payload::SearchHit {
+                chunk_id: id.clone(),
+                partition: POCKET_SCOPE.into(),
+                path: format!("{POCKET_PREFIX}{label}/{}", item.id),
+                language: "markdown".into(),
+                kind: POCKET_SCOPE.into(),
+                symbol: Some(item.title.clone()),
+                signature: Some(format!("{} · {POCKET_SCOPE} {label} · suggestion", item.kind)),
+                start_line: 1,
+                end_line: u32::try_from(content.lines().count()).unwrap_or(u32::MAX).max(1),
+                score: relevance.min(ceiling),
+                content,
+            };
+            Some((hit, knowledge))
+        })
+        .collect()
+}
+
+/// `<shard>/<pocket>@<version>` of a pocket hit, from its path.
+pub fn pocket_of_hit(hit: &brok_sdk::payload::SearchHit) -> Option<&str> {
+    if hit.kind != POCKET_SCOPE {
+        return None;
+    }
+    let rest = hit.path.strip_prefix(POCKET_PREFIX)?;
+    Some(&rest[..rest.rfind('/')?])
+}

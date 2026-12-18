@@ -77,6 +77,14 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
             for (hit, evidence) in hits.iter_mut().zip(&evidence).filter(|(_, evidence)| !evidence.is_empty()) {
                 hit["evidence"] = json!(evidence);
             }
+            // Pocket items (ADR 0045): marked, additive.
+            for (value, hit) in hits.iter_mut().zip(&results.hits) {
+                if let Some(pocket) = brok_index::pocket_of_hit(hit) {
+                    value["scope"] = json!(brok_index::POCKET_SCOPE);
+                    value["pocket"] = json!(pocket);
+                    value["standing"] = json!("suggestion");
+                }
+            }
         }
         if args.scope == Scope::Workspace {
             if let Some(hits) = value.get_mut("hits").and_then(Value::as_array_mut) {

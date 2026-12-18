@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Search finds Pocket Context items: `brok search`, `brok memory search`, `brok_search` and `brok_memory_search` return the items of the installed pockets that apply, after the memories and never scored above them, marked `pocket <shard>/<pocket>@<version>` and `suggestion` (`--json` adds `scope: "pocket"` and `pocket`). They are read only: `brok memory confirm` and `forget` refuse them and `brok_memory_save` cannot supersede one, with a hint to copy it with `brok memory add`. A new brok-bench scenario `pack-pockets` measures `brok pack` with 0 and 10 installed pockets ([#616](https://github.com/brokspace/brok/issues/616), [ADR 0045](docs/adr/0045-pocket-context-format-and-scope.md)).
+
 - The `bulk-read` skill (model-invoked): answer questions about large files or many files with `brok pack --focus` and cited excerpts instead of reading them whole, with when not to (edits, small files, decisions where a missed line matters) and how to check staleness. Listed in the engineering README, `ask-brok` and `brok-context` ([#626](https://github.com/brokspace/brok/issues/626)).
 
 - `brok pack --focus` (and `focus` in `brok_pack`): local bulk-read of the given files, folders and symbols without a model. Only their code goes in, up to 12 excerpts of a file (40 in all) of up to 200 lines each, cited as `path:start-end`; decisions, conventions, recent changes and linked workspaces are left out. Limits, marks, index staleness, secret masking and credential rules are those of every pack, and it is deterministic. With `pack.engine: graph`, linked files (tests, imports) can join. Without `--focus` the pack is unchanged ([#624](https://github.com/brokspace/brok/issues/624)).
