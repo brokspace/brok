@@ -69,6 +69,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
         results.hits = merged.into_iter().map(|f| f.hit).collect();
     }
 
+    let vault = brok_core::memory::vault_pending(workspace.paths(), workspace.config());
+    if let Some(vault) = &vault {
+        ui::warn(&vault.message());
+    }
     let evidence = hit_evidence(&workspace, &mut results.hits, &owners);
     count_hits(&workspace, results.hits.iter().zip(owners.iter().map(Option::as_deref)));
     if args.json {
@@ -93,6 +97,10 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
                 }
             }
             value["skipped_members"] = json!(notes);
+        }
+        // Present only when it applies (brokspace/brok#554).
+        if let Some(vault) = &vault {
+            value["vault_pending"] = vault.json();
         }
         println!("{}", ui::printable_json(&serde_json::to_string_pretty(&value)?));
         return Ok(());

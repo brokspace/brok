@@ -1310,6 +1310,61 @@ pub fn unapproved_vault(paths: &WorkspacePaths, config: &BrokConfig) -> Option<S
     (!paths.approved(&asked)).then_some(asked)
 }
 
+/// Why the vault of `brok.yml` gives nothing until `brok trust` runs again, if
+/// it does (brokspace/brok#554): the vault, and whether the folder itself was
+/// approved and only its settings (what is read or written there) changed since.
+/// Only a vault outside the project: one inside it is read without approval.
+pub fn vault_pending(paths: &WorkspacePaths, config: &BrokConfig) -> Option<VaultPending> {
+    let obsidian = &config.memory.obsidian;
+    let vault = obsidian.vault.as_deref().map(str::trim).filter(|v| !v.is_empty())?;
+    let vault = crate::links::absolute(&paths.root, vault);
+    if paths.contains(&vault) {
+        return None;
+    }
+    let source = vault.to_string_lossy().into_owned();
+    let whole = obsidian.search == crate::config::ObsidianSearch::Vault;
+    let folder = paths.may_read(&source);
+    if folder && vault_in_scope(paths, config, &vault, whole) {
+        return None;
+    }
+    Some(VaultPending { vault: source, settings_changed: folder })
+}
+
+/// See [`vault_pending`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct VaultPending {
+    /// The vault folder, as `brok.yml` names it, made absolute.
+    pub vault: String,
+    /// The folder was approved; only the settings changed since.
+    pub settings_changed: bool,
+}
+
+impl VaultPending {
+    /// One sentence for a person, naming the fix.
+    pub fn message(&self) -> String {
+        if self.settings_changed {
+            format!(
+                "the Obsidian vault {} gives no results: its settings in brok.yml changed since you approved them; run `brok trust` to review and approve them again",
+                self.vault
+            )
+        } else {
+            format!(
+                "the Obsidian vault {} gives no results: it is not approved on this machine; run `brok trust`",
+                self.vault
+            )
+        }
+    }
+
+    /// The `--json` form.
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "vault": self.vault,
+            "reason": if self.settings_changed { "settings_changed" } else { "not_approved" },
+            "fix": "brok trust",
+        })
+    }
+}
+
 /// See [`MemoryDirs::obsidian_within`].
 fn obsidian_within(paths: &WorkspacePaths, config: &BrokConfig) -> Option<PathBuf> {
     let vault = config.memory.obsidian.vault.as_deref().map(str::trim).filter(|v| !v.is_empty())?;
