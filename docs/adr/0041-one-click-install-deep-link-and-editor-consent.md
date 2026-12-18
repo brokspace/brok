@@ -49,7 +49,7 @@ Other editors with the same extension id use their own scheme in place of `vscod
 | `package` | yes | `namespace/name`. Each part: 2 to 39 characters, `^[a-z0-9]+(-[a-z0-9]+)*$` (the rule of `Coordinate` in brok-shard). No leading `@`. |
 | `version` | yes | Exact SemVer 2.0.0 without build metadata, at most 64 characters: `MAJOR.MINOR.PATCH` and an optional `-prerelease`, no leading zeros in numeric parts. `latest`, ranges, a `v` prefix and `+build` are not accepted. |
 | `digest` | yes | `^sha256:[0-9a-f]{64}$`: the Hub's version digest (`digest` of the install answer), lower case. |
-| `type` | no | `shard`, `skill`, `agent` or `integration`. A hint for wording only: the app trusts nothing from it. |
+| `type` | no | `shard`, `skill`, `agent`, `context` (Pocket Context, ADR 0045) or `integration`. A hint for wording only: the app trusts nothing from it. |
 
 A parser is a pure function from text to a typed object or an error, with no I/O, and it runs before anything else. It rejects:
 

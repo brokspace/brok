@@ -727,3 +727,145 @@ fn expect_digest_misuse_is_a_usage_error_with_exit_code_2() {
     }
     assert!(hub.requests.lock().unwrap().is_empty(), "no request for a usage error");
 }
+
+// ----- Pocket Context (`context`, ADR 0045) -----
+
+/// The folder `brok shard new --contexts-only` makes, as a release artifact (`package/...`).
+fn context_artifact(dir: &Path) -> Vec<u8> {
+    let made = brok(dir).args(["shard", "new", "acme-context", "--contexts-only"]).output().unwrap();
+    assert!(made.status.success(), "{:?}", text(&made));
+    let mut builder = tar::Builder::new(Vec::new());
+    builder.append_dir_all("package", dir.join("acme-context")).unwrap();
+    let raw = builder.into_inner().unwrap();
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut gz, &raw).unwrap();
+    gz.finish().unwrap()
+}
+
+/// A Hub that lists a `context` package next to one of a type this brok does not know.
+fn context_hub(bytes: Vec<u8>) -> Hub {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let requests: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (log, base) = (requests.clone(), origin.clone());
+    let digest = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let (log, base, bytes, digest) = (log.clone(), base.clone(), bytes.clone(), digest.clone());
+            std::thread::spawn(move || {
+                let mut buffer = [0u8; 8192];
+                let n = stream.read(&mut buffer).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buffer[..n]).into_owned();
+                let target = head.split(' ').nth(1).unwrap_or("/").to_owned();
+                log.lock().unwrap().push(target.clone());
+                let path = target.split('?').next().unwrap();
+                let trust = json!({ "unverified": true, "quarantined": false, "blocked": false, "signals": [] });
+                let (status, body): (u16, Vec<u8>) = if path == "/artifact" {
+                    (200, bytes)
+                } else if path == "/api/v1/packages" {
+                    let page = json!({ "items": [
+                        { "namespace": "acme", "name": "acme-context", "description": "Acme conventions",
+                          "contentTypes": ["context"], "latestVersion": "0.1.0", "trust": trust },
+                        { "namespace": "acme", "name": "later", "contentTypes": ["hologram"], "latestVersion": "1.0.0", "trust": trust }
+                    ], "nextCursor": null });
+                    (200, page.to_string().into_bytes())
+                } else if path == "/api/v1/packages/acme/acme-context" {
+                    let detail = json!({
+                        "namespace": "acme", "name": "acme-context", "description": "Acme conventions",
+                        "contentTypes": ["context"], "latestVersion": "0.1.0", "trust": trust,
+                        "versions": [{ "version": "0.1.0", "digest": digest }],
+                        "latest": { "pockets": [{ "name": "acme-context", "topics": ["rest"], "items": 2, "tokens": 120, "budgetTokens": 1200 }] }
+                    });
+                    (200, detail.to_string().into_bytes())
+                } else if path.starts_with("/api/v1/packages/acme/acme-context/versions/") && path.ends_with("/install")
+                {
+                    let info = json!({
+                        "namespace": "acme", "name": "acme-context", "version": "0.1.0", "digest": digest,
+                        "packageModeration": "active", "versionModeration": "active",
+                        "sources": [{ "provider": "github_releases", "externalId": "acme/acme-context", "ref": format!("{base}/artifact"), "digest": digest }],
+                        "evidence": { "verdict": "passed", "analyzedDigest": digest, "policyPassed": true, "checkerVersion": "0.4.0", "rulesetVersion": "1.1.0", "signatureVerified": false, "provenanceVerified": false },
+                        "policy": { "ruleset": { "id": "hub-policy", "version": "1.1.0" }, "decision": "allow", "tier": "community", "reasons": [] },
+                        "installCommand": "brok shard install acme/acme-context"
+                    });
+                    (200, info.to_string().into_bytes())
+                } else {
+                    (
+                        404,
+                        json!({ "error": { "code": "not_found", "message": "no such thing", "requestId": "r1" } })
+                            .to_string()
+                            .into_bytes(),
+                    )
+                };
+                let head =
+                    format!("HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            });
+        }
+    });
+    Hub { url: format!("{origin}/api/v1"), requests }
+}
+
+#[test]
+fn a_context_package_is_searched_shown_installed_and_published_as_context() {
+    let source = tempfile::tempdir().unwrap();
+    let hub = context_hub(context_artifact(source.path()));
+    let dir = workspace();
+
+    let out =
+        brok(dir.path()).args(["shard", "search", "acme", "--type", "context", "--hub", &hub.url]).output().unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(hub.requests.lock().unwrap().iter().any(|r| r.contains("type=context")));
+    assert!(stdout.contains("acme/acme-context") && stdout.contains("[context]"), "{stdout}");
+    // A type from a newer Hub is shown as it was sent, not refused.
+    assert!(stdout.contains("acme/later") && stdout.contains("[hologram]"), "{stdout}");
+
+    let out = brok(dir.path()).args(["shard", "info", "acme/acme-context", "--hub", &hub.url]).output().unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stdout.contains("pocket:") && stdout.contains("budget 1200") && stdout.contains("topics: rest"),
+        "{stdout}"
+    );
+
+    let out =
+        brok(dir.path()).args(["shard", "install", "acme/acme-context", "--yes", "--hub", &hub.url]).output().unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stdout}{stderr}");
+    let out = brok(dir.path()).args(["shard", "list"]).output().unwrap();
+    assert!(text(&out).0.contains("contexts only"), "{:?}", text(&out));
+
+    let out = brok(source.path())
+        .args(["shard", "publish", "acme-context", "--namespace", "acme", "--source", "github:acme/acme-context"])
+        .args(["--create", "--dry-run", "--hub", &hub.url])
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stdout.contains("\"contentTypes\": [\n    \"context\"\n  ]"), "{stdout}");
+    assert!(stdout.contains("type:        context (Pocket Context)") && stdout.contains("pocket:"), "{stdout}");
+}
+
+#[test]
+fn a_pocket_that_fails_its_checks_is_not_published() {
+    let source = tempfile::tempdir().unwrap();
+    let made = brok(source.path()).args(["shard", "new", "acme-context", "--contexts-only"]).output().unwrap();
+    assert!(made.status.success(), "{:?}", text(&made));
+    let pocket =
+        std::fs::read_dir(source.path().join("acme-context/contexts")).unwrap().next().unwrap().unwrap().path();
+    std::fs::write(
+        pocket.join("items/too-long.md"),
+        format!("---\ntitle: Too long\nkind: note\n---\n{}\n", "x".repeat(9000)),
+    )
+    .unwrap();
+    let out = brok(source.path())
+        .args(["shard", "publish", "acme-context", "--namespace", "acme", "--source", "github:acme/acme-context"])
+        .args(["--dry-run", "--hub", "http://127.0.0.1:9/api/v1"])
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(!out.status.success(), "{stdout}");
+    assert!(stderr.contains("brok pocket check"), "{stderr}");
+}

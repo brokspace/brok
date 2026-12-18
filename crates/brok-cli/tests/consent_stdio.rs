@@ -400,6 +400,7 @@ fn check_consent_shape(consent: &Value) {
         "widened",
         "sandbox",
         "needs",
+        "pockets",
         "display",
     ] {
         assert!(keys.contains(&key), "no `{key}` in {consent}");
@@ -1051,6 +1052,39 @@ fn a_directory_is_installed_the_same_way_with_the_hub_fields_null() {
     let (events, status, _) = session.finish();
     assert_eq!((status.code(), last(&events)["code"].as_str()), (Some(1), Some("declined")));
     assert!(!text(&brok(dir.path()).args(["shard", "list"]).output().unwrap()).0.contains("other-one"));
+}
+
+#[test]
+fn a_context_shard_carries_its_pockets_in_the_consent() {
+    let dir = workspace();
+    let made = brok(dir.path())
+        .args(["shard", "new", "acme-context", "--contexts-only", "--description", "Acme conventions"])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", text(&made).1);
+    let local = dir.path().join("acme-context");
+    let mut session = Session::start(dir.path(), &[local.to_str().unwrap()]);
+    let consent = session.consent();
+    check_consent_shape(&consent);
+    let pockets = consent["pockets"].as_array().unwrap();
+    assert!(!pockets.is_empty(), "{consent}");
+    for pocket in pockets {
+        assert!(pocket["name"].is_string() && pocket["path"].is_string(), "{pocket}");
+        assert!(pocket["items"].is_u64() && pocket["tokens"].is_u64() && pocket["budgetTokens"].is_u64());
+        assert!(pocket["sourceDigest"].is_string(), "{pocket}");
+    }
+    assert_eq!(consent["sandbox"]["status"], "not_enforced");
+    session.send(&approve(&consent));
+    let (events, status, stderr) = session.finish();
+    assert!(status.success(), "{stderr}");
+    check_sequence(&events);
+    golden("consent-context", &{
+        let mut value = normalized(&consent, &hub(vec![]));
+        value["source"]["path"] = json!("<path>");
+        value["pockets"][0]["sourceDigest"] = json!("<digest>");
+        value["display"] = json!(["<display>"]);
+        value
+    });
 }
 
 #[test]

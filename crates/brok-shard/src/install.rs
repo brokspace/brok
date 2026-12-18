@@ -327,6 +327,7 @@ pub(crate) async fn install_from(
         installed: existing.as_ref().map(|e| &e.manifest.version),
         widened: &widened,
         needs: &needs,
+        pockets: &pockets,
     };
     let decision = consent.decide(&request);
     if !decision.approve {

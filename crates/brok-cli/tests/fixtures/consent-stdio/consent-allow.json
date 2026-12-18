@@ -101,6 +101,7 @@
     }
   ],
   "pinned": false,
+  "pockets": [],
   "publisher": {
     "firstInWorkspace": true,
     "namespace": "acme",
