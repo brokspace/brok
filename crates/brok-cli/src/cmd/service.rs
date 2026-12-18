@@ -26,6 +26,15 @@ pub async fn start(cwd: &Path) -> Result<()> {
         ui::success("brok is already running");
         return Ok(());
     }
+    // Started before `brok trust` moved its runtime files: a second one would run beside it.
+    if let Some(old) = daemon::running(&workspace).await {
+        ui::warn(&format!(
+            "brok is already running with the settings it started with (its runtime files are in {}); \
+             run `brok restart` to apply what you approved",
+            old.paths().run.display()
+        ));
+        return Ok(());
+    }
     let spinner = ui::spinner("Starting brok (bus, index, agent)");
     let pid = daemon::start(&workspace).await;
     spinner.finish_and_clear();

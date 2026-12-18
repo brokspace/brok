@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `brok restart` after `brok trust` approved the project's `run/` folder stops the brok that was already running, whose runtime files stayed under the Brokspace home, instead of leaving it running (Linux, macOS) or failing to find its token (Windows). `brok stop` finds it in either place, and `brok start` says it is still running with its old settings instead of starting a second one ([#516](https://github.com/brokspace/brok/issues/516)).
+
 ## [0.33.0] - 2026-12-18
 
 ### Added
