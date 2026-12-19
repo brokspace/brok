@@ -195,6 +195,52 @@ jobs:
           print(f"graph pack: {len(items)} items, {pack['engine'].get('history_commits')} commits read")
           PY
 
+  qwen3-model:
+    # Not a required check: runs the ignored end-to-end test of the
+    # Qwen3-Embedding-0.6B embedder with the real model (ADR 0048).
+    name: qwen3 model (onnx)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: brok
+      - uses: actions/checkout@v7
+        with:
+          repository: brokspace/brok-sdk
+          path: brok-sdk
+      - name: Use the brok-sdk checkout
+        run: |
+          mkdir -p .cargo
+          echo '[patch.crates-io]' > .cargo/config.toml
+          echo 'brok-sdk = { path = "brok-sdk" }' >> .cargo/config.toml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main' }}
+          workspaces: brok
+          key: qwen3-model
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/models
+          key: qwen3-embedding-0.6b-c25a394d
+      - name: Download and check the model
+        env:
+          DIR: ${{ runner.temp }}/models/qwen3-embedding-0.6b
+          BASE: https://huggingface.co/onnx-community/Qwen3-Embedding-0.6B-ONNX/resolve/c25a394dd583836952667c12f008335071b3f43d
+        run: |
+          set -euo pipefail
+          mkdir -p "$DIR"
+          [ -f "$DIR/model_int8.onnx" ] || curl -fsSL -o "$DIR/model_int8.onnx" "$BASE/onnx/model_int8.onnx"
+          [ -f "$DIR/tokenizer.json" ] || curl -fsSL -o "$DIR/tokenizer.json" "$BASE/tokenizer.json"
+          cd "$DIR"
+          echo "6d0ea863f78b4a84afa3c7fcba1ec341572b5e28121aef77b7092b1dfdf679c7  model_int8.onnx" | sha256sum -c
+          echo "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a  tokenizer.json" | sha256sum -c
+      - name: Run the model test
+        working-directory: brok
+        env:
+          BROK_MODELS_DIR: ${{ runner.temp }}/models
+        run: cargo test --release --no-default-features --features onnx -p brok-index --test qwen3_model -- --ignored --nocapture
+
   msrv:
     name: MSRV (1.89, lean)
     runs-on: ubuntu-latest
