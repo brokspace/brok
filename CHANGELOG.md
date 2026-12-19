@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-19
+
+### Changed
+
+- Bump tar from 0.4.46 to 0.4.47 (#700)
+- Bump tracing-subscriber from 0.3.23 to 0.3.24 (#699)
+- Bump tree-sitter from 0.27.2 to 0.27.3 in the tree-sitter group (#696)
+- Bump tokio from 1.54.1 to 1.54.2 (#698)
+- Bump dialoguer from 0.12.0 to 0.12.1 (#697)
+
 ## [0.35.0] - 2026-12-19
 
 ### Added
