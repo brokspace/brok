@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-19
+
 ### Added
 
 - The `brok.yml` template is back to `nomic-embed-text-v1.5`: Qwen3 embeddings ship opt-in in 0.35.0, to be reconsidered as the default after field feedback. Model files stay on upstream Hugging Face, pinned by commit and SHA-256, with no Brokspace mirror (ADR 0048).
