@@ -136,9 +136,15 @@ Changing `CONTRACT_VERSION` needs a new ADR.
    definition, attaches doc comments/attributes/decorators, splits large
    containers into a header plus members (`parent` = the container) and
    groups loose top-level code into `preamble` chunks.
-5. **Embed** in batches on a blocking thread (`spawn_blocking`), prefixing
-   `search_document:` as nomic models expect; mean pooling → layer norm →
-   Matryoshka truncation → L2 normalization.
+5. **Embed** in batches on a blocking thread (`spawn_blocking`) with the
+   workspace's model (ADR 0048). `qwen3-embedding-0.6b` (new workspaces): no
+   document prefix, queries get a code search instruction; last-token pooling →
+   first 768 of 1024 dimensions → L2 normalization; one text per run.
+   `nomic-embed-text-v1.5` (workspaces from before, or chosen): `search_document:`
+   prefix; mean pooling → layer norm → Matryoshka truncation → L2 normalization.
+   Both store 768 dimensions, so the store schema is the same; the partition
+   manifest records the model, and a partition made with another one is
+   embedded again.
 6. **Write**: delete the file's previous chunks, append the new ones, update
    BM25 and the manifest, then commit atomically. `bm25.bin` is checked when it
    is loaded: a file that is damaged, from another format version or whose parts
@@ -271,8 +277,9 @@ build feature. The MCP server has no tool that asks a model, so workflows are re
 
 - Text-only search (embeddings disabled or model missing): BM25 postings in
   memory plus memory-mapped chunk data; typically a few tens of MB.
-- Semantic search loads the quantized model (~140 MB of weights) once per
-  process. Run `brok run` and searches reuse its already-loaded model through
+- Semantic search loads the quantized model once per process: about 1.2 GB
+  resident for `qwen3-embedding-0.6b` (614 MB of weights), about 0.4 GB for
+  `nomic-embed-text-v1.5` (137 MB). Run `brok run` and searches reuse its already-loaded model through
   the bus instead of loading their own.
 - Indexing streams files in batches; the Arrow store keeps staged batches in
   memory until commit, LanceDB writes per batch.

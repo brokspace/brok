@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- New workspaces use `qwen3-embedding-0.6b` (`brok init --model nomic-embed-text-v1.5` keeps the smaller English model; existing workspaces keep theirs). Model files are pinned to a Hugging Face commit with size and SHA-256: `brok model download [model]` checks them and removes a partial or mismatching file, and `brok model status` lists every downloaded model with disk use and checksum health ([#681](https://github.com/brokspace/brok/issues/681)).
+
 - `embeddings.model: qwen3-embedding-0.6b` runs Qwen3-Embedding-0.6B (multilingual, code aware) in process: int8 ONNX export pinned to a commit, last-token pooling, 768 Matryoshka dimensions, the code search instruction on queries and none on documents. Existing workspaces keep nomic until they choose otherwise ([#680](https://github.com/brokspace/brok/issues/680)).
 
 - `brok status` and `brok doctor` warn when the index was built with another embedding model or width than `brok.yml` asks for, with `brok index --rebuild` as the fix. Embedding models are now typed profiles; a `brok.yml` without `embeddings.model` keeps meaning `nomic-embed-text-v1.5`, so upgrading brok never re-embeds an index. ADR 0048 proposes `qwen3-embedding-0.6b` for new workspaces ([#679](https://github.com/brokspace/brok/issues/679)).
@@ -19,6 +21,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 - `brok integration add` no longer prints an empty `source:` on its approval screen when the Hub's registry leaves out the entry's repository (older Hubs); the Hub now sends it.
 
 ### Documentation
+
+- Embedding model comparison (`scripts/embedding-eval/`, docs/benchmarks.md): qwen3 vs nomic Recall@5 0.84 vs 0.69 in English and 0.75 to 0.83 vs 0.33 to 0.58 in Portuguese, Spanish and Chinese, at 81 vs 14 ms per query and 1.2 vs 0.4 GB. README, architecture, configuration and offline install updated for the new default ([#682](https://github.com/brokspace/brok/issues/682)).
 
 - Devin Desktop (formerly Windsurf) and Kiro in the editor lists of `getting-started.md`, `integrations.md`, `publishing.md` and the ecosystem map; `getting-started.md` links the site's guided CLI path and shows `--contexts-only` and `--global` shards ([#683](https://github.com/brokspace/brok/issues/683)).
 - Architecture pages in `docs/architecture/` with Mermaid diagrams: the ecosystem map, brok internals, the main flows (init and index, search and packs, `brok ask`, shard install, sync, publish) and the Pocket Context and context engine design ([#663](https://github.com/brokspace/brok/issues/663)).

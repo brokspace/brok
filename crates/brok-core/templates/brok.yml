@@ -57,10 +57,12 @@ index:
 embeddings:
   # Disable to run on BM25 text search only (zero model downloads, minimal RAM).
   enabled: true
-  model: nomic-embed-text-v1.5
-  # quantized (~140 MB, recommended) | full (~550 MB)
+  # qwen3-embedding-0.6b (multilingual and code, ~625 MB) | nomic-embed-text-v1.5
+  # (English, ~140 MB). Changing it re-embeds the index at the next `brok index`.
+  model: qwen3-embedding-0.6b
+  # quantized (recommended) | full (nomic only, ~550 MB)
   variant: quantized
-  # Matryoshka dimensions: 64 | 128 | 256 | 512 | 768
+  # Matryoshka dimensions (768 matches every existing index)
   dimensions: 768
   # auto | cpu | cuda | coreml | directml
   device: auto

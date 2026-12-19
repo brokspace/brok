@@ -2047,7 +2047,11 @@ mod tests {
         let config = BrokConfig::from_yaml(DEFAULT_TEMPLATE).unwrap();
         let defaults = BrokConfig::default();
         assert_eq!(config.index, defaults.index);
-        assert_eq!(config.embeddings, defaults.embeddings);
+        // New workspaces get the new model; a file without the key keeps the old one (ADR 0048).
+        assert_eq!(config.embeddings.profile(), Ok(EmbeddingModel::NEW_WORKSPACE_DEFAULT));
+        assert_eq!(defaults.embeddings.profile(), Ok(EmbeddingModel::LEGACY_DEFAULT));
+        let embeddings = EmbeddingsConfig { model: defaults.embeddings.model.clone(), ..config.embeddings.clone() };
+        assert_eq!(embeddings, defaults.embeddings);
         assert_eq!(config.search, defaults.search);
         assert_eq!(config.llm.default, defaults.llm.default);
         assert_eq!(config.llm.providers["ollama"], defaults.llm.providers["ollama"]);
