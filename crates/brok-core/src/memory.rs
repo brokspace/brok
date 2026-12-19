@@ -2209,7 +2209,9 @@ static SECRETS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b",
         r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}\b",
         r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}\b",
-        r"\bAKIA[0-9A-Z]{16}\b",
+        // AWS access key IDs: long-term (AKIA), temporary (ASIA) and the
+        // other IAM prefixes.
+        r"\b(?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|APKA)[0-9A-Z]{16}\b",
         r"\bAIza[0-9A-Za-z_-]{35}\b",
         r"\bnpm_[A-Za-z0-9]{36}\b",
         // JSON web tokens.
@@ -2229,6 +2231,51 @@ static ASSIGNED_SECRET: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid assignment pattern")
 });
 
+/// A value assigned to a name that ends in `_KEY`, `-key` or `Key`, such as
+/// `STRIPE_KEY=...` or `signingKey: "..."`. Names like `sort_key` or
+/// `primary_key` hold no secret, so only a high-entropy value counts
+/// ([`is_random_value`]).
+static ASSIGNED_KEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\b([A-Za-z0-9_.-]*(?:_KEY|_key|-key|Key)\b)(\s*[:=]\s*)(["']?)([A-Za-z0-9+/=_-]{20,})"#)
+        .expect("valid key pattern")
+});
+
+/// Whether `value` looks generated: mixed letters and digits with high
+/// entropy. Hex digests (git or sha256 pins) and UUIDs are left out, so
+/// hashes are not taken for secrets.
+fn is_random_value(value: &str) -> bool {
+    let bare = value.trim_end_matches('=');
+    if bare.len() < 20 || bare.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return false;
+    }
+    let lower = bare.chars().any(|c| c.is_ascii_lowercase());
+    let upper = bare.chars().any(|c| c.is_ascii_uppercase());
+    let digit = bare.chars().any(|c| c.is_ascii_digit());
+    if [lower, upper, digit].iter().filter(|&&b| b).count() < 2 {
+        return false;
+    }
+    let mut counts = std::collections::HashMap::new();
+    for c in bare.chars() {
+        *counts.entry(c).or_insert(0usize) += 1;
+    }
+    let len = bare.chars().count() as f64;
+    let entropy: f64 = counts.values().map(|&n| n as f64 / len).map(|p| -p * p.log2()).sum();
+    entropy >= 3.5
+}
+
+/// Masks the values [`ASSIGNED_KEY`] finds that [`is_random_value`] accepts.
+fn mask_assigned_keys(text: &str) -> String {
+    ASSIGNED_KEY
+        .replace_all(text, |found: &regex::Captures<'_>| {
+            if is_random_value(&found[4]) {
+                format!("{}{}{}[secret]", &found[1], &found[2], &found[3])
+            } else {
+                found[0].to_owned()
+            }
+        })
+        .into_owned()
+}
+
 /// Replaces anything that looks like a secret with `[secret]`, and every
 /// value of the secret store this process stored or read
 /// ([`crate::secrets::mask_known`]).
@@ -2237,6 +2284,7 @@ pub fn mask_secrets(text: &str) -> String {
     for pattern in SECRETS.iter() {
         out = pattern.replace_all(&out, "[secret]").into_owned();
     }
+    out = mask_assigned_keys(&out);
     ASSIGNED_SECRET.replace_all(&out, "$1$2$3[secret]").into_owned()
 }
 
@@ -2247,6 +2295,7 @@ pub(crate) fn mask_reference(text: &str) -> String {
     for pattern in SECRETS.iter() {
         out = pattern.replace_all(&out, "[secret]").into_owned();
     }
+    out = mask_assigned_keys(&out);
     ASSIGNED_SECRET
         .replace_all(&out, |found: &regex::Captures<'_>| {
             if found[2].trim() == ":" && found[4].starts_with(':') {
@@ -2283,6 +2332,11 @@ pub fn find_secrets(text: &str) -> Vec<SecretMatch> {
         if pattern.is_match(&rest) {
             found.push(SecretMatch::Token);
             rest = pattern.replace_all(&rest, "[secret]").into_owned();
+        }
+    }
+    for captures in ASSIGNED_KEY.captures_iter(&rest) {
+        if is_random_value(&captures[4]) && !ASSIGNED_SECRET.is_match(&captures[1]) {
+            found.push(SecretMatch::Assigned { name: captures[1].to_owned(), value: captures[4].to_owned() });
         }
     }
     for captures in ASSIGNED_SECRET.captures_iter(&rest) {
@@ -2323,6 +2377,58 @@ mod knowledge_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Fake keys are assembled at run time so this file holds no literal
+    // that scanners take for a real credential.
+    fn fake(prefix: &str, body: &str) -> String {
+        format!("{prefix}{body}")
+    }
+
+    #[test]
+    fn realistic_fake_secrets_are_masked() {
+        let cases = [
+            fake("AKIA", "Q3EGRTZ5LMN7W2XY"),
+            fake("ASIA", "Q3EGRTZ5LMN7W2XY"),
+            format!("aws_secret_access_key = {}", fake("kZ3p9Qv/Lm2", "Xr8TbN4wYs1Hc6JdFg0aEoPiUq7R")),
+            format!("AWS_SECRET_ACCESS_KEY={}", fake("kZ3p9Qv/Lm2", "Xr8TbN4wYs1Hc6JdFg0aEoPiUq7R")),
+            fake("ghp_", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z"),
+            fake("github_pat_", "11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGH"),
+            fake("glpat-", "x9Yz8Wv7Ut6Sr5Qp4On3"),
+            fake("xoxb-", "123456789012-1234567890123-AbCdEfGhIjKlMnOp"),
+            fake("sk-proj-", "Ab3De5Gh7Jk9Mn1Pq3St5Vw7Yz9Bc1"),
+            fake("sk-ant-api03-", "Ab3De5Gh7Jk9Mn1Pq3St5Vw7Yz9Bc1Ef3Hi5"),
+            format!(
+                "-----BEGIN {0}PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END {0}PRIVATE KEY-----",
+                "RSA "
+            ),
+            format!("STRIPE_KEY={}", fake("Zq8Xw2Vt6", "Ub4Ny1Mk9Lj3Hg7Fd5Sa")),
+            format!("signingKey: \"{}\"", fake("Zq8Xw2Vt6", "Ub4Ny1Mk9Lj3Hg7Fd5Sa")),
+            format!("WEBHOOK_SECRET={}", fake("Zq8Xw2Vt6", "Ub4Ny1Mk9Lj3Hg7Fd5Sa")),
+        ];
+        for case in &cases {
+            let masked = mask_secrets(case);
+            assert!(masked.contains("[secret]"), "not masked: {case} -> {masked}");
+            assert!(!find_secrets(case).is_empty(), "not found: {case}");
+        }
+    }
+
+    #[test]
+    fn hashes_and_ids_are_not_secrets() {
+        let cases = [
+            "commit 3f786850e387550fdab836ed7e6dc881de23001b",
+            "sha256 = \"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\"",
+            "PACKAGE_KEY=9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "id: 123e4567-e89b-12d3-a456-426614174000",
+            "CACHE_KEY=123e4567-e89b-12d3-a456-426614174000",
+            "sort_key = created_at_and_name_ascending",
+            "primary_key: user_account_identifier",
+            "uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+        ];
+        for case in cases {
+            assert_eq!(mask_secrets(case), case, "masked: {case}");
+            assert!(find_secrets(case).is_empty(), "found: {case}");
+        }
+    }
 
     fn dirs(root: &Path) -> MemoryDirs {
         MemoryDirs {

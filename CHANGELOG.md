@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Secret detection now catches temporary AWS keys (`ASIA...`) and the other IAM key prefixes, and high-entropy values assigned to names ending in `_KEY` or `Key`; hex digests and UUIDs are still left alone (#705)
+
 ## [0.35.1] - 2026-12-19
 
 ### Changed
