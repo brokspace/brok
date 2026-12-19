@@ -1,6 +1,6 @@
-# 0048. Qwen3-Embedding-0.6B (ONNX int8, 768-dim Matryoshka) as the embedding model of new workspaces
+# 0048. Qwen3-Embedding-0.6B (ONNX int8, 768-dim Matryoshka) as an opt-in embedding model
 
-- **Status**: Proposed (needs a maintainer decision before the default flips, see "Open questions")
+- **Status**: Accepted (2026-12-19): opt-in first
 - **Date**: 2026-12-18
 - Issues: brokspace/brok#679 (profiles and provenance), #680 (embedder), #681 (pinned artifacts, `brok init`), #682 (benchmark)
 
@@ -13,7 +13,7 @@ Every partition manifest (`files.json`) already records `embedding: {model, dims
 ## Decision
 
 1. **Model profiles.** `brok_core::config::EmbeddingModel` lists the supported models (`nomic-embed-text-v1.5`, `qwen3-embedding-0.6b`) with their facts (native width, valid Matryoshka widths). `embeddings.model` stays a string in `brok.yml`.
-2. **Old configs keep their model.** The serde default of `embeddings.model` stays `nomic-embed-text-v1.5`, so a `brok.yml` without the key, or a binary upgrade, never re-embeds an index. Only `brok init` writes `qwen3-embedding-0.6b` into new workspaces (the template), once the embedder and its pinned download have shipped (#681).
+2. **Old configs keep their model.** The serde default of `embeddings.model` stays `nomic-embed-text-v1.5`, so a `brok.yml` without the key, or a binary upgrade, never re-embeds an index. The `brok init` template also writes `nomic-embed-text-v1.5`; `qwen3-embedding-0.6b` is opt-in with `brok init --model qwen3-embedding-0.6b` or an `embeddings.model` edit.
 3. **Provenance is shown.** `brok status` and `brok doctor` compare the model and width each partition was built with to `brok.yml` and warn, with `brok index --rebuild` as the fix, when they differ.
 4. **Inference** (#680), as the model card and the ONNX export prescribe: byte-level BPE `tokenizer.json`, whose post-processor appends `<|endoftext|>`; documents with no prefix; queries as `Instruct: Given a code search query, retrieve relevant code snippets or documentation\nQuery:{query}`; last-token pooling on the last non-padding position; first 768 dimensions; L2 normalization.
 5. **Artifacts are pinned** (#681): Hugging Face URLs name a commit, not `main`, and every file has a byte size and SHA-256 that the download checks before it is renamed into place.
@@ -54,12 +54,15 @@ Scores are fused by rank (RRF) and pack floors are relative, so the lower raw co
 A brok-bench scenario with the model was not added: the runners would download 614 MB per cache miss, and the
 `qwen3 model (onnx)` CI job already runs the model end to end.
 
-## Open questions (maintainer)
+## Maintainer decision (2026-12-19)
 
-- The default flips for new workspaces in #681 on the numbers above: +15 points English Recall@5, +29 to +50 points
-  for the other languages, against 4.5x the download, 3x the memory, about 6x the query latency and a third of the
-  indexing speed on CPU. Reverting is one line of the `brok.yml` template.
-- Mirror the two qwen3 files under a Brokspace-controlled Hugging Face repository, so a third-party conversion cannot disappear (the commit pin and checksums already stop it from changing).
+- **Opt-in first.** Qwen3 ships in 0.35.0 as an opt-in model; nomic stays the default of the `brok.yml` template and of
+  files without the key. The numbers above (+15 points English Recall@5, +29 to +50 for other languages) weigh against
+  4.5x the download, 3x the memory, about 6x the query latency and a third of the indexing speed on CPU. Making Qwen3
+  the default for new workspaces is revisited after field feedback; it is one line of the template.
+- **No mirror.** The files stay on upstream Hugging Face (`onnx-community/Qwen3-Embedding-0.6B-ONNX`), pinned by commit
+  `c25a394dd583836952667c12f008335071b3f43d` and SHA-256, so they cannot change under brok. A Brokspace-controlled
+  mirror is not set up for now.
 
 ## Consequences
 

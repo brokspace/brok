@@ -30,7 +30,7 @@ done
 gh attestation trusted-root > trusted_root.jsonl
 cp "$(command -v gh)" bin/            # only if the offline machine has no gh (same platform)
 
-# The search model of new workspaces (about 625 MB), pinned and checked like `brok model download` does
+# The opt-in multilingual search model (about 625 MB, `brok init --model qwen3-embedding-0.6b`), pinned and checked like `brok model download` does
 base=https://huggingface.co/onnx-community/Qwen3-Embedding-0.6B-ONNX/resolve/c25a394dd583836952667c12f008335071b3f43d
 curl -fL -o models/qwen3-embedding-0.6b/tokenizer.json $base/tokenizer.json
 curl -fL -o models/qwen3-embedding-0.6b/model_int8.onnx $base/onnx/model_int8.onnx
@@ -39,7 +39,7 @@ def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a  tokenizer.json
 6d0ea863f78b4a84afa3c7fcba1ec341572b5e28121aef77b7092b1dfdf679c7  model_int8.onnx
 SUMS
 )
-# Short on disk? Use the smaller English model instead (about 140 MB) and `brok init --model nomic-embed-text-v1.5`:
+# The default English model (about 140 MB), if you keep `nomic-embed-text-v1.5`:
 # base=https://huggingface.co/nomic-ai/nomic-embed-text-v1.5/resolve/e9b6763023c676ca8431644204f50c2b100d9aab
 # files tokenizer.json and onnx/model_quantized.onnx into models/nomic-embed-text-v1.5/
 
