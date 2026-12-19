@@ -2130,6 +2130,8 @@ fn ask_events_v1_streams_steps_and_announces_the_run_on_the_bus() {
     for command in [
         &["ask", "--json", "--events", "v1", "where are invoices?"][..],
         &["skill", "run", "tdd", "--json", "--events", "v1", "x"],
+        // Allowing writes adds nothing while no tool asks to write.
+        &["ask", "--json", "--events", "v1", "--allow-writes", "where are invoices?"],
     ] {
         let out = brok(&ws, command);
         assert!(out.status.success(), "{command:?}: {}", String::from_utf8_lossy(&out.stderr));
@@ -2161,11 +2163,15 @@ fn ask_events_v1_streams_steps_and_announces_the_run_on_the_bus() {
     let last: Value = serde_json::from_str(String::from_utf8_lossy(&failed.stdout).lines().last().unwrap()).unwrap();
     assert!(last["detail"].as_str().unwrap().contains("out of quota"), "{last}");
 
-    // On the bus: the four runs above, each started, its steps, then finished or failed.
+    // `--allow-writes` needs `--events`: a usage error, nothing asked.
+    let usage = brok(&ws, &["ask", "--json", "--allow-writes", "where are invoices?"]);
+    assert_eq!(usage.status.code(), Some(2), "{}", String::from_utf8_lossy(&usage.stderr));
+
+    // On the bus: the five runs above, each started, its steps, then finished or failed.
     let events = runtime.block_on(async {
         let mut events = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(10);
-        while events.iter().filter(|e: &&Value| e["type"] == "run" && e["event"] != "started").count() < 4 {
+        while events.iter().filter(|e: &&Value| e["type"] == "run" && e["event"] != "started").count() < 5 {
             let left = deadline.saturating_duration_since(Instant::now());
             match tokio::time::timeout(left, inbox.recv()).await {
                 Ok(Some(event)) => events.push(event.payload),
@@ -2189,6 +2195,8 @@ fn ask_events_v1_streams_steps_and_announces_the_run_on_the_bus() {
             "tdd started",
             "tdd finished",
             "ask started",
+            "ask finished",
+            "ask started",
             "ask failed"
         ],
         "{events:?}"
@@ -2198,7 +2206,7 @@ fn ask_events_v1_streams_steps_and_announces_the_run_on_the_bus() {
     assert_eq!(failure["run"]["step"]["state"], "failed");
     assert!(failure["run"]["step"].get("detail").is_none(), "the error once, in run.error: {failure}");
     let steps = events.iter().filter(|e| e["type"] == "step").count();
-    assert_eq!(steps, 4 * 4, "search and model, running and ended, for each run: {events:?}");
+    assert_eq!(steps, 5 * 4, "search and model, running and ended, for each run: {events:?}");
     assert!(events.iter().filter(|e| e["type"] == "step").all(|e| e["run_id"].is_string()));
 }
 
