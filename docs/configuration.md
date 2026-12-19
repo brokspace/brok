@@ -125,7 +125,7 @@ the `runtime` section and refuses a file that has one.
 | Key | Default | Description |
 |---|---|---|
 | `enabled` | `true` | `false` runs on BM25 text search only: no download, minimal memory. |
-| `model` | `qwen3-embedding-0.6b` in new workspaces; `nomic-embed-text-v1.5` when the key is absent | `qwen3-embedding-0.6b`: multilingual and code aware, ~625 MB download, ~1.2 GB in memory. `nomic-embed-text-v1.5`: English, ~140 MB, ~0.4 GB, faster; pick it for small disks or memory. Changing it embeds the index again at the next `brok index`; `brok status` and `brok doctor` warn until then (ADR 0048). |
+| `model` | `nomic-embed-text-v1.5` | `nomic-embed-text-v1.5`: English, ~140 MB, ~0.4 GB, faster. `qwen3-embedding-0.6b` (opt-in, `brok init --model qwen3-embedding-0.6b`): multilingual and code aware, ~625 MB download, ~1.2 GB in memory. Changing it embeds the index again at the next `brok index`; `brok status` and `brok doctor` warn until then (ADR 0048). |
 | `variant` | `quantized` | `quantized` (int8) or `full` (fp32, ~550 MB, nomic only). |
 | `dimensions` | `768` | Matryoshka truncation. nomic: `64`, `128`, `256`, `512` or `768`; qwen3: 32 to 1024. 768 is what every index so far stores. |
 | `device` | `auto` | `auto`, `cpu`, `cuda`, `coreml`, `directml` (GPU devices need the matching build feature). |

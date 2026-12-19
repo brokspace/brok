@@ -40,8 +40,8 @@ pub struct Args {
     /// Do not download the embedding model (text search only until `brok model download`).
     #[arg(long)]
     skip_model: bool,
-    /// Embedding model of this workspace (`qwen3-embedding-0.6b`, the
-    /// default for new workspaces, or `nomic-embed-text-v1.5`, smaller).
+    /// Embedding model of this workspace (`nomic-embed-text-v1.5`, the
+    /// default, or `qwen3-embedding-0.6b`, opt-in, multilingual and larger).
     #[arg(long, value_name = "ID")]
     model: Option<String>,
     /// Do not install the default `brok-agent` shard.

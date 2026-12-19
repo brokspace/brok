@@ -634,8 +634,8 @@ impl Default for EmbeddingsConfig {
 /// newer brok still parses; [`EmbeddingModel::from_id`] tells which profile it
 /// names. A `brok.yml` without the key keeps meaning
 /// `nomic-embed-text-v1.5`, so upgrading brok never changes the model of an
-/// existing index. `brok init` writes `qwen3-embedding-0.6b` for new
-/// workspaces.
+/// existing index. New workspaces also get nomic; `qwen3-embedding-0.6b` is
+/// opt-in (`brok init --model qwen3-embedding-0.6b`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmbeddingModel {
     /// `nomic-embed-text-v1.5`: BERT, mean pooling, task prefixes, 768 dims.
@@ -651,7 +651,7 @@ impl EmbeddingModel {
     /// The model of a `brok.yml` without `embeddings.model`.
     pub const LEGACY_DEFAULT: Self = Self::NomicEmbedTextV1_5;
     /// The model `brok init` writes into new workspaces.
-    pub const NEW_WORKSPACE_DEFAULT: Self = Self::Qwen3Embedding0_6B;
+    pub const NEW_WORKSPACE_DEFAULT: Self = Self::NomicEmbedTextV1_5;
 
     /// The id used in `brok.yml`, index manifests and sync snapshots.
     pub const fn id(self) -> &'static str {
@@ -2047,7 +2047,7 @@ mod tests {
         let config = BrokConfig::from_yaml(DEFAULT_TEMPLATE).unwrap();
         let defaults = BrokConfig::default();
         assert_eq!(config.index, defaults.index);
-        // New workspaces get the new model; a file without the key keeps the old one (ADR 0048).
+        // New workspaces get nomic too; qwen3 is opt-in (ADR 0048).
         assert_eq!(config.embeddings.profile(), Ok(EmbeddingModel::NEW_WORKSPACE_DEFAULT));
         assert_eq!(defaults.embeddings.profile(), Ok(EmbeddingModel::LEGACY_DEFAULT));
         let embeddings = EmbeddingsConfig { model: defaults.embeddings.model.clone(), ..config.embeddings.clone() };

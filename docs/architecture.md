@@ -137,10 +137,10 @@ Changing `CONTRACT_VERSION` needs a new ADR.
    containers into a header plus members (`parent` = the container) and
    groups loose top-level code into `preamble` chunks.
 5. **Embed** in batches on a blocking thread (`spawn_blocking`) with the
-   workspace's model (ADR 0048). `qwen3-embedding-0.6b` (new workspaces): no
+   workspace's model (ADR 0048). `qwen3-embedding-0.6b` (opt-in): no
    document prefix, queries get a code search instruction; last-token pooling →
    first 768 of 1024 dimensions → L2 normalization; one text per run.
-   `nomic-embed-text-v1.5` (workspaces from before, or chosen): `search_document:`
+   `nomic-embed-text-v1.5` (the default): `search_document:`
    prefix; mean pooling → layer norm → Matryoshka truncation → L2 normalization.
    Both store 768 dimensions, so the store schema is the same; the partition
    manifest records the model, and a partition made with another one is
