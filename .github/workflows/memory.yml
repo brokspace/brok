@@ -1,0 +1,89 @@
+name: Memory
+
+# Peak memory of indexing a large workspace of many files and partitions, in
+# text and semantic mode, and whether an idle embedding model really leaves
+# memory (brokspace/brok#72, docs/benchmarks.md "Resource profiles").
+# Informational: it reports numbers in the job summary and never gates.
+# Measured on GitHub-hosted runners only, never on a developer machine.
+
+on:
+  pull_request:
+    paths:
+      - "scripts/measure-index-memory.py"
+      - ".github/workflows/memory.yml"
+      - "crates/brok-index/src/embed/**"
+      - "crates/brok-index/src/throttle.rs"
+      - "crates/brok-core/src/resources.rs"
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  memory:
+    name: memory (${{ matrix.mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [text, semantic]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: brok
+      - uses: actions/checkout@v7
+        with:
+          repository: brokspace/brok-sdk
+          path: brok-sdk
+      - name: Use the brok-sdk checkout
+        run: |
+          mkdir -p .cargo
+          echo '[patch.crates-io]' > .cargo/config.toml
+          echo 'brok-sdk = { path = "brok-sdk" }' >> .cargo/config.toml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/staging' }}
+          workspaces: brok
+          key: memory-${{ matrix.mode }}
+      # Text mode measures the lean build; semantic mode needs the default
+      # features (ONNX), never LanceDB.
+      - name: Build brok (release)
+        working-directory: brok
+        run: |
+          if [ "${{ matrix.mode }}" = text ]; then features=--no-default-features; else features=; fi
+          cargo build --release -p brok-cli $features
+      - name: Cache the embedding model
+        if: matrix.mode == 'semantic'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/models
+          key: memory-model-${{ hashFiles('brok/crates/brok-index/src/embed/**') }}
+          restore-keys: memory-model-
+      - name: Measure
+        working-directory: brok
+        env:
+          BROK_MODELS_DIR: ${{ runner.temp }}/models
+        run: |
+          echo "Runner: $(nproc) cores, $(free -m | awk '/Mem:/ {print $2}') MB" | tee "$RUNNER_TEMP/summary.md"
+          echo >> "$RUNNER_TEMP/summary.md"
+          python3 scripts/measure-index-memory.py "${{ matrix.mode }}" target/release/brok \
+            --json "memory-${{ matrix.mode }}.json" | tee -a "$RUNNER_TEMP/summary.md"
+          cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: memory-${{ matrix.mode }}
+          path: brok/memory-${{ matrix.mode }}.json
+          if-no-files-found: warn
