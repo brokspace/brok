@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- An end-to-end test of `brok ask --json --events v1 --allow-writes`: a stub agent on the bus asks to run a tool on `agent:ask.tool` and gets the decision back on `brok:ask.approval` (approve, reject, already decided, wrong id, end of input, outside the workspace, writes off) (#690)
+
 ## [0.36.0] - 2026-12-19
 
 ### Changed
