@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - An end-to-end test of `brok ask --json --events v1 --allow-writes`: a stub agent on the bus asks to run a tool on `agent:ask.tool` and gets the decision back on `brok:ask.approval` (approve, reject, already decided, wrong id, end of input, outside the workspace, writes off) (#690)
+- `brok work <task>` hands the planning steps of `/work` (understand, inspect, specify, plan) to a coding agent switched on in brok-agent's `agent-exec.json`, in `plan` mode by default or `--read-only`; the agent changes nothing. `--connector` hands it the read-only tools of installed integrations, and `--providers` lists the providers (brokspace/brok-agent#183)
+- `brok integration list --json` now reports `token_env`, the name of the variable a remote token is read from (never its value)
 
 ## [0.36.0] - 2026-12-19
 
