@@ -15,7 +15,7 @@ the way its own documentation describes, and VS Code (or a fork) if you want the
 Needs `curl`, the [GitHub CLI](https://cli.github.com) (`gh`) and Ollama.
 
 ```sh
-mkdir -p bundle/bin bundle/models/qwen3-embedding-0.6b && cd bundle
+mkdir -p bundle/bin bundle/models/nomic-embed-text-v1.5 && cd bundle
 
 # brok and brok-agent, each with its checksum
 (cd bin && for repo in brok brok-agent; do
@@ -30,18 +30,15 @@ done
 gh attestation trusted-root > trusted_root.jsonl
 cp "$(command -v gh)" bin/            # only if the offline machine has no gh (same platform)
 
-# The opt-in multilingual search model (about 625 MB, `brok init --model qwen3-embedding-0.6b`), pinned and checked like `brok model download` does
-base=https://huggingface.co/onnx-community/Qwen3-Embedding-0.6B-ONNX/resolve/c25a394dd583836952667c12f008335071b3f43d
-curl -fL -o models/qwen3-embedding-0.6b/tokenizer.json $base/tokenizer.json
-curl -fL -o models/qwen3-embedding-0.6b/model_int8.onnx $base/onnx/model_int8.onnx
-(cd models/qwen3-embedding-0.6b && sha256sum -c <<'SUMS'
-def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a  tokenizer.json
-6d0ea863f78b4a84afa3c7fcba1ec341572b5e28121aef77b7092b1dfdf679c7  model_int8.onnx
+# The default search model, nomic-embed-text-v1.5 (about 140 MB), pinned and checked like `brok model download` does
+base=https://huggingface.co/nomic-ai/nomic-embed-text-v1.5/resolve/e9b6763023c676ca8431644204f50c2b100d9aab
+curl -fL -o models/nomic-embed-text-v1.5/tokenizer.json $base/tokenizer.json
+curl -fL -o models/nomic-embed-text-v1.5/model_quantized.onnx $base/onnx/model_quantized.onnx
+(cd models/nomic-embed-text-v1.5 && sha256sum -c <<'SUMS'
+d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66  tokenizer.json
+b4342336debaea79de872370664b0aaeb67dea4605513d00ee236ea871a81f27  model_quantized.onnx
 SUMS
 )
-# The default English model (about 140 MB), if you keep `nomic-embed-text-v1.5`:
-# base=https://huggingface.co/nomic-ai/nomic-embed-text-v1.5/resolve/e9b6763023c676ca8431644204f50c2b100d9aab
-# files tokenizer.json and onnx/model_quantized.onnx into models/nomic-embed-text-v1.5/
 
 # A language model: pick one for the offline machine (docs/local-llm.md)
 ollama pull qwen2.5-coder:7b
@@ -50,6 +47,25 @@ cp -r ~/.ollama/models ollama-models  # macOS: ~/.ollama/models, Windows: %USERP
 # The editor extension
 gh release download --repo brokspace/vscode --pattern '*.vsix'
 ```
+
+### Opt-in: the multilingual model qwen3-embedding-0.6b
+
+Only if the workspace uses `qwen3-embedding-0.6b` (`brok init --model qwen3-embedding-0.6b`, ADR 0048). It is
+about 625 MB, int8 weights only, and goes next to the default model in `bundle`:
+
+```sh
+mkdir -p models/qwen3-embedding-0.6b
+base=https://huggingface.co/onnx-community/Qwen3-Embedding-0.6B-ONNX/resolve/c25a394dd583836952667c12f008335071b3f43d
+curl -fL -o models/qwen3-embedding-0.6b/tokenizer.json $base/tokenizer.json
+curl -fL -o models/qwen3-embedding-0.6b/model_int8.onnx $base/onnx/model_int8.onnx
+(cd models/qwen3-embedding-0.6b && sha256sum -c <<'SUMS'
+def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a  tokenizer.json
+6d0ea863f78b4a84afa3c7fcba1ec341572b5e28121aef77b7092b1dfdf679c7  model_int8.onnx
+SUMS
+)
+```
+
+On the offline machine run `brok init --model qwen3-embedding-0.6b` instead of `brok init`.
 
 Copy the `bundle` folder to the offline machine.
 
@@ -80,7 +96,7 @@ Then install:
 mkdir -p ~/.local/bin ~/.cache/brokspace
 install -m 755 bin/brok-linux-x86_64 ~/.local/bin/brok
 install -m 755 bin/brok-agent-linux-x86_64 ~/.local/bin/brok-agent   # next to brok
-cp -r models ~/.cache/brokspace/        # macOS: ~/Library/Caches/brokspace, Windows: %LOCALAPPDATA%\brokspace
+cp -r models ~/.cache/brokspace/        # or set BROK_MODELS_DIR to the copied models folder; macOS: ~/Library/Caches/brokspace, Windows: %LOCALAPPDATA%\brokspace
 mkdir -p ~/.ollama && cp -r ollama-models/. ~/.ollama/models/        # then start Ollama
 code --install-extension brokspace-*.vsix
 ```
