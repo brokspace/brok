@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Secret detection is wider: `brok review` and stored or emitted text may now mask and report values that 0.35 let through (temporary AWS keys and high-entropy `*_KEY` / `*Key` assignments). Released as a minor version for that reason (#705)
+
 ### Fixed
 
 - Secret detection now catches temporary AWS keys (`ASIA...`) and the other IAM key prefixes, and high-entropy values assigned to names ending in `_KEY` or `Key`; hex digests and UUIDs are still left alone (#705)
