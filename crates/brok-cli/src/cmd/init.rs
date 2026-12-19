@@ -40,6 +40,10 @@ pub struct Args {
     /// Do not download the embedding model (text search only until `brok model download`).
     #[arg(long)]
     skip_model: bool,
+    /// Embedding model of this workspace (`nomic-embed-text-v1.5`, the
+    /// default, or `qwen3-embedding-0.6b`, opt-in, multilingual and larger).
+    #[arg(long, value_name = "ID")]
+    model: Option<String>,
     /// Do not install the default `brok-agent` shard.
     #[arg(long)]
     no_agent: bool,
@@ -212,6 +216,16 @@ async fn setup_embeddings(
     args: &Args,
     confirm: &dyn Fn(&str) -> Result<bool>,
 ) -> Result<()> {
+    if let Some(id) = &args.model {
+        let Some(model) = brok_core::config::EmbeddingModel::from_id(id) else {
+            anyhow::bail!("unknown model `{id}` (supported: {})", brok_core::config::EmbeddingModel::supported());
+        };
+        if workspace.config().embeddings.model != model.id() {
+            let mut config = workspace.config().clone();
+            config.embeddings.model = model.id().into();
+            workspace.save_config(config)?;
+        }
+    }
     if !workspace.config().embeddings.enabled {
         ui::step("Disabled in brok.yml: text search only");
         return Ok(());
@@ -220,16 +234,22 @@ async fn setup_embeddings(
         disable_embeddings(workspace, "this build has no ONNX support; using fast text search")?;
         return Ok(());
     }
-    let files = brok_index::ModelFiles::locate(&workspace.paths().models, &workspace.config().embeddings)?;
+    let embeddings = workspace.config().embeddings.clone();
+    let files = brok_index::ModelFiles::locate(&workspace.paths().models, &embeddings)?;
     if files.is_present() {
-        ui::success("Embedding model ready");
+        ui::success(&format!("Embedding model ready ({}, shared by your workspaces)", embeddings.model));
         return Ok(());
     }
-    if args.skip_model || !confirm("Download the embedding model for semantic search (about 140 MB, one time)?")? {
+    let prompt = format!(
+        "Download the embedding model {} for semantic search (about {} MB, one time)?",
+        embeddings.model,
+        files.download_size().div_ceil(1_000_000)
+    );
+    if args.skip_model || !confirm(&prompt)? {
         disable_embeddings(workspace, "text search only; enable later with `brok model download`")?;
         return Ok(());
     }
-    if let Err(e) = super::model::download(workspace).await {
+    if let Err(e) = super::model::download(workspace, &embeddings).await {
         ui::warn(&format!("download failed: {e:#}"));
         disable_embeddings(workspace, "text search only until `brok model download` succeeds")?;
     }

@@ -52,3 +52,4 @@ One file per decision, numbered, in the format described in [0000](0000-record-a
 | [0045](0045-pocket-context-format-and-scope.md) | Pocket Context: a curated micro-context model, compiled from Markdown or YAML, installed per workspace | Accepted |
 | [0046](0046-token-efficiency-routing.md) | Token-efficiency routing: local retrieval first, an optional worker second, usage that is never invented | Accepted |
 | [0047](0047-integration-registry-and-brok-integration.md) | MCP integrations: a vetted reference registry, `brok integration`, and brok.yml as the single source of truth | Accepted |
+| [0048](0048-qwen3-embedding-default-for-new-workspaces.md) | Qwen3-Embedding-0.6B (ONNX int8, 768-dim Matryoshka) as an opt-in embedding model | Accepted |

@@ -608,3 +608,31 @@ mapped, so it is a larger change). They would matter for a container with a tigh
 
 A comparison of the candidates for the ADR (30 000 synthetic vectors, 4 threads, a throwaway benchmark, not kept)
 is in the ADR.
+
+## Embedding models (ADR 0048)
+
+`scripts/embedding-eval/` compares the two models on code retrieval: 600 Rust functions of this repository (doc
+comment removed) are the corpus, the first line of each doc comment is an English query, and 24 of them were
+translated by hand into Portuguese, Spanish and Chinese. Same pipeline as brok (512 tokens, 768 dimensions, one text
+per run), ONNX Runtime 1.20 on CPU, 4 threads, a 20-core Linux machine under other load (`nice`), 2026-12-18.
+
+| | nomic-embed-text-v1.5 | qwen3-embedding-0.6b |
+|---|---|---|
+| Recall@5, English, 600 queries | 0.69 | **0.84** |
+| MRR, English, 600 queries | 0.54 | **0.72** |
+| Recall@5, English, 24 queries | 0.83 | **0.92** |
+| Recall@5, Portuguese | 0.46 | **0.75** |
+| Recall@5, Spanish | 0.58 | **0.75** |
+| Recall@5, Chinese | 0.33 | **0.83** |
+| MRR, Chinese | 0.17 | **0.67** |
+| Mean cosine, query to its function | 0.70 | 0.58 |
+| Mean cosine, query to any function | 0.59 | 0.30 |
+| Query latency | **14 ms** | 81 ms |
+| Indexing throughput | **7.5 chunks/s** | 2.4 chunks/s |
+| Peak RSS of the process | **0.4 GB** | 1.2 GB |
+| Download | **137 MB** | 625 MB |
+
+Qwen3 separates relevant from unrelated code far better (a gap of 0.28 against 0.11), which is what ranking needs.
+Its raw cosines are lower: nothing in brok compares a cosine with a fixed number (hybrid search fuses ranks with
+RRF, and pack floors are shares of the best hit), so no calibration is needed. Latency misses the roadmap's 25 ms
+target on this CPU; the `low` resource profile and `embeddings.unload_after_secs` still bound memory between uses.

@@ -261,6 +261,7 @@ mod tests {
             waiting,
             semantic,
             ann: None,
+            embedding: None,
         }
     }
 

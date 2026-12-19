@@ -6,8 +6,29 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-19
+
+### Added
+
+- The `brok.yml` template is back to `nomic-embed-text-v1.5`: Qwen3 embeddings ship opt-in in 0.35.0, to be reconsidered as the default after field feedback. Model files stay on upstream Hugging Face, pinned by commit and SHA-256, with no Brokspace mirror (ADR 0048).
+- `qwen3-embedding-0.6b` is opt-in: `brok init --model qwen3-embedding-0.6b` chooses it, and new and existing workspaces keep `nomic-embed-text-v1.5` by default (ADR 0048, accepted). Model files are pinned to a Hugging Face commit with size and SHA-256: `brok model download [model]` checks them and removes a partial or mismatching file, and `brok model status` lists every downloaded model with disk use and checksum health ([#681](https://github.com/brokspace/brok/issues/681)).
+
+- `embeddings.model: qwen3-embedding-0.6b` runs Qwen3-Embedding-0.6B (multilingual, code aware) in process: int8 ONNX export pinned to a commit, last-token pooling, 768 Matryoshka dimensions, the code search instruction on queries and none on documents. Existing workspaces keep nomic until they choose otherwise ([#680](https://github.com/brokspace/brok/issues/680)).
+
+- `brok status` and `brok doctor` warn when the index was built with another embedding model or width than `brok.yml` asks for, with `brok index --rebuild` as the fix. Embedding models are now typed profiles; a `brok.yml` without `embeddings.model` keeps meaning `nomic-embed-text-v1.5`, so upgrading brok never re-embeds an index. ADR 0048 makes `qwen3-embedding-0.6b` opt-in ([#679](https://github.com/brokspace/brok/issues/679)).
+
+- `brok ask --json --events v1 --allow-writes` (and `brok skill run`): when the agent asks to run a tool that writes files, brok prints `tool` (`{id, name, input_summary, writes: [{path, change, diff?}]}`) and `approval_required` (`{id, step_id, summary, preview?}`) events and waits for `{"type":"approval","id":...,"decision":"approve"|"reject"}` on stdin, then prints `approval_resolved`. Writes are off by default: without `--allow-writes` every request is rejected. Invalid answers, another id, end of input and 300 seconds without an answer reject; a decision is final; paths must be workspace-relative; secrets are masked and diffs cut to 8,000 characters. brok never runs the tool: the agent asks on `agent:ask.tool` and gets the decision on `brok:ask.approval`. No released brok-agent sends tool requests yet. See [integrations.md](docs/integrations.md#tool-and-approval-events---allow-writes) ([#152](https://github.com/brokspace/brok/issues/152)).
+- `brok skill import` and `brok shard new` report a skill description longer than 400 characters (the brok-shard-check limit) as a failed `description` check, with the limit in the message. It is a report, not a block ([#90](https://github.com/brokspace/brok/issues/90)).
+
+### Fixed
+
+- `brok integration add` no longer prints an empty `source:` on its approval screen when the Hub's registry leaves out the entry's repository (older Hubs); the Hub now sends it.
+
 ### Documentation
 
+- Embedding model comparison (`scripts/embedding-eval/`, docs/benchmarks.md): qwen3 vs nomic Recall@5 0.84 vs 0.69 in English and 0.75 to 0.83 vs 0.33 to 0.58 in Portuguese, Spanish and Chinese, at 81 vs 14 ms per query and 1.2 vs 0.4 GB. README, architecture, configuration and offline install describe qwen3 as opt-in ([#682](https://github.com/brokspace/brok/issues/682)).
+
+- Devin Desktop (formerly Windsurf) and Kiro in the editor lists of `getting-started.md`, `integrations.md`, `publishing.md` and the ecosystem map; `getting-started.md` links the site's guided CLI path and shows `--contexts-only` and `--global` shards ([#683](https://github.com/brokspace/brok/issues/683)).
 - Architecture pages in `docs/architecture/` with Mermaid diagrams: the ecosystem map, brok internals, the main flows (init and index, search and packs, `brok ask`, shard install, sync, publish) and the Pocket Context and context engine design ([#663](https://github.com/brokspace/brok/issues/663)).
 
 ## [0.34.0] - 2026-12-18

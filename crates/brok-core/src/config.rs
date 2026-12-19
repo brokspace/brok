@@ -617,7 +617,7 @@ impl Default for EmbeddingsConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            model: "nomic-embed-text-v1.5".into(),
+            model: EmbeddingModel::LEGACY_DEFAULT.id().into(),
             variant: ModelVariant::Quantized,
             dimensions: 768,
             device: Device::Auto,
@@ -627,6 +627,78 @@ impl Default for EmbeddingsConfig {
         }
     }
 }
+
+/// The embedding models brok can run, and what each one needs (ADR 0048).
+///
+/// `embeddings.model` stays a string in `brok.yml` so a file written by a
+/// newer brok still parses; [`EmbeddingModel::from_id`] tells which profile it
+/// names. A `brok.yml` without the key keeps meaning
+/// `nomic-embed-text-v1.5`, so upgrading brok never changes the model of an
+/// existing index. New workspaces also get nomic; `qwen3-embedding-0.6b` is
+/// opt-in (`brok init --model qwen3-embedding-0.6b`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmbeddingModel {
+    /// `nomic-embed-text-v1.5`: BERT, mean pooling, task prefixes, 768 dims.
+    NomicEmbedTextV1_5,
+    /// `Qwen3-Embedding-0.6B`: decoder, last-token pooling, query
+    /// instruction, 1024 dims truncated by Matryoshka to 768.
+    Qwen3Embedding0_6B,
+}
+
+impl EmbeddingModel {
+    /// Every supported model.
+    pub const ALL: [Self; 2] = [Self::NomicEmbedTextV1_5, Self::Qwen3Embedding0_6B];
+    /// The model of a `brok.yml` without `embeddings.model`.
+    pub const LEGACY_DEFAULT: Self = Self::NomicEmbedTextV1_5;
+    /// The model `brok init` writes into new workspaces.
+    pub const NEW_WORKSPACE_DEFAULT: Self = Self::NomicEmbedTextV1_5;
+
+    /// The id used in `brok.yml`, index manifests and sync snapshots.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::NomicEmbedTextV1_5 => "nomic-embed-text-v1.5",
+            Self::Qwen3Embedding0_6B => "qwen3-embedding-0.6b",
+        }
+    }
+
+    /// The profile `id` names (case-insensitive), `None` for an unknown model.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.id().eq_ignore_ascii_case(id.trim()))
+    }
+
+    /// Width of the model's output before Matryoshka truncation.
+    pub const fn native_dims(self) -> usize {
+        match self {
+            Self::NomicEmbedTextV1_5 => 768,
+            Self::Qwen3Embedding0_6B => 1024,
+        }
+    }
+
+    /// Whether `dims` is a Matryoshka width the model was trained for.
+    pub fn supports_dims(self, dims: usize) -> bool {
+        match self {
+            Self::NomicEmbedTextV1_5 => matches!(dims, 64 | 128 | 256 | 512 | 768),
+            Self::Qwen3Embedding0_6B => (32..=1024).contains(&dims),
+        }
+    }
+
+    /// The ids of every supported model, for error messages.
+    pub fn supported() -> String {
+        Self::ALL.map(Self::id).join(", ")
+    }
+}
+
+impl EmbeddingsConfig {
+    /// The profile `model` names, or an error saying which ids are valid.
+    pub fn profile(&self) -> Result<EmbeddingModel, UnsupportedModel> {
+        EmbeddingModel::from_id(&self.model).ok_or_else(|| UnsupportedModel(self.model.clone()))
+    }
+}
+
+/// `embeddings.model` names a model this brok cannot run.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unsupported embedding model `{0}` (supported: {supported})", supported = EmbeddingModel::supported())]
+pub struct UnsupportedModel(pub String);
 
 /// Model weights variant.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1637,6 +1709,27 @@ fn inline_comment_start(line: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_config_without_embeddings_model_keeps_nomic() {
+        let config: BrokConfig = serde_yaml_ng::from_str("embeddings:\n  enabled: true\n").unwrap();
+        assert_eq!(config.embeddings.profile().unwrap(), EmbeddingModel::NomicEmbedTextV1_5);
+        let config: BrokConfig = serde_yaml_ng::from_str("{}").unwrap();
+        assert_eq!(config.embeddings.profile().unwrap(), EmbeddingModel::LEGACY_DEFAULT);
+    }
+
+    #[test]
+    fn embedding_model_ids_round_trip() {
+        for model in EmbeddingModel::ALL {
+            assert_eq!(EmbeddingModel::from_id(model.id()), Some(model));
+        }
+        assert_eq!(EmbeddingModel::from_id("Qwen3-Embedding-0.6B"), Some(EmbeddingModel::Qwen3Embedding0_6B));
+        assert!(EmbeddingModel::from_id("other").is_none());
+        let config = EmbeddingsConfig { model: "other".into(), ..EmbeddingsConfig::default() };
+        assert!(config.profile().unwrap_err().to_string().contains("qwen3-embedding-0.6b"));
+        assert!(EmbeddingModel::Qwen3Embedding0_6B.supports_dims(768));
+        assert!(!EmbeddingModel::NomicEmbedTextV1_5.supports_dims(1024));
+    }
+
     use super::*;
 
     #[test]
@@ -1954,7 +2047,11 @@ mod tests {
         let config = BrokConfig::from_yaml(DEFAULT_TEMPLATE).unwrap();
         let defaults = BrokConfig::default();
         assert_eq!(config.index, defaults.index);
-        assert_eq!(config.embeddings, defaults.embeddings);
+        // New workspaces get nomic too; qwen3 is opt-in (ADR 0048).
+        assert_eq!(config.embeddings.profile(), Ok(EmbeddingModel::NEW_WORKSPACE_DEFAULT));
+        assert_eq!(defaults.embeddings.profile(), Ok(EmbeddingModel::LEGACY_DEFAULT));
+        let embeddings = EmbeddingsConfig { model: defaults.embeddings.model.clone(), ..config.embeddings.clone() };
+        assert_eq!(embeddings, defaults.embeddings);
         assert_eq!(config.search, defaults.search);
         assert_eq!(config.llm.default, defaults.llm.default);
         assert_eq!(config.llm.providers["ollama"], defaults.llm.providers["ollama"]);

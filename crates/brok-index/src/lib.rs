@@ -46,7 +46,8 @@ pub use embed::{EmbedKind, Embedder, LazyEmbedder, Loader, ModelFiles, load_embe
 pub use engine::{ENGINE_PARAMS, EngineParams, EngineReport};
 pub use evidence::prepare_evidence;
 pub use index::{
-    Access, EXACT_SEARCH_CHUNKS, Index, IndexReport, PartitionStatus, Progress, VectorBatch, VectorJob, lock_databases,
+    Access, EXACT_SEARCH_CHUNKS, Index, IndexReport, PartitionStatus, Progress, VectorBatch, VectorJob,
+    embedding_mismatch, lock_databases,
 };
 pub use insights::{
     Conversion, DEFAULT_INSIGHTS_PER_KIND, INSIGHT_KINDS, INSIGHTS_SCHEMA, Insight, InsightRequest, Insights,

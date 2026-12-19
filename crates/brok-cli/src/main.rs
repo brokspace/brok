@@ -1,6 +1,7 @@
 //! `brok`: the Brokspace command line.
 
 mod agent_cli;
+mod approvals;
 mod cmd;
 mod daemon;
 mod integrations;

@@ -10,7 +10,7 @@ Native vendor clients and reading other tools' credential files are
 
 | Integration | How | Setup |
 |---|---|---|
-| Editors: VS Code, and Cursor, Windsurf and other VS Code based editors through Open VSX | The [Brokspace extension](https://github.com/brokspace/vscode) (sidebar chat, memory, skills, shards, level) | install the extension |
+| Editors: VS Code, and Cursor, Devin Desktop (formerly Windsurf), Kiro and other VS Code based editors through Open VSX | The [Brokspace extension](https://github.com/brokspace/vscode) (sidebar chat, memory, skills, shards, level) | install the extension |
 | Coding agents (Claude Code, Cursor, VS Code / Copilot, Codex) | MCP tools + skills | `brok setup agents` |
 | MCP servers for every coding agent (vetted registry or by hand) | `integrations` in `brok.yml` | `brok integration add <name>` |
 | Local LLMs (Ollama, LM Studio) | OpenAI-compatible API | `brok setup llm` |
@@ -42,7 +42,7 @@ brok mcp status [--json]                  # brok MCP server readiness and declar
 ```
 
 `--status --json` prints `{"agents": [{id, name, detected, connected, config_path, mcp, skills_dir, skills}]}`
-for `claude`, `agents`, `cursor`, `vscode` and `codex` (Windsurf and other agents are not covered yet).
+for `claude`, `agents`, `cursor`, `vscode` and `codex` (Devin Desktop, Kiro and other agents are not covered yet).
 `skills` counts the Quick Skills brok exported; the field names `skills` and `skills_dir` are a stable API.
 `connected` is `null` for Codex, which keeps MCP servers in `~/.codex/config.toml`: brok opens no file in your
 home directory (detection only checks whether `~/.claude`, `~/.cursor` and `~/.codex` exist).
@@ -345,8 +345,39 @@ translated text (Brazilian Portuguese included) chosen by `id` and `kind`, and f
 only for an `id` it does not know. Events carry labels and timings only, never the question, the
 context or the answer. A `detail` is the error as brok received it: brok masks secrets, but an error
 written by a model server or agent CLI may quote part of what it was sent, so show it to the user
-rather than logging it somewhere shared. `tool` and `approval_required` events come with the first
-tool that writes (none exists yet, see [#152](https://github.com/brokspace/brok/issues/152)).
+rather than logging it somewhere shared. `tool` and `approval_required` are described next.
+
+### Tool and approval events (`--allow-writes`)
+
+An agent that wants to run a tool which changes files asks brok first; brok never runs the tool
+itself, it only decides. Writes are **off by default**: without `--allow-writes` every such request is
+rejected (`writes_disabled`), and in a terminal brok says so on stderr. With
+`brok ask --json --events v1 --allow-writes` (or `brok skill run ... --allow-writes`), brok prints:
+
+```json
+{"type": "tool", "id": "t1", "name": "edit_file", "input_summary": "rename foo to bar", "writes": [{"path": "src/lib.rs", "change": "modify", "diff": "-foo\n+bar"}]}
+{"type": "approval_required", "id": "t1", "step_id": "t1", "summary": "edit_file: modify src/lib.rs", "preview": "-foo\n+bar"}
+```
+
+and waits for one line on stdin:
+
+```json
+{"type": "approval", "id": "t1", "decision": "approve"}
+```
+
+then prints `{"type": "approval_resolved", "id": "t1", "decision": "approve" | "reject", "reason"?}`.
+Only an exact approval of that `id` approves. Invalid JSON, another id, end of input or no answer
+within 300 seconds is a rejection (`invalid_answer`, `wrong_id`, `end_of_input`, `timeout`; `rejected`
+when the user said no), and a decision is final: a second request with the same id is rejected
+(`already_decided`) without asking. `change` is `create`, `modify` or `delete`; paths are
+workspace-relative, and a request naming an absolute path or one with `..` is rejected
+(`outside_workspace`) without asking. Secrets are masked in `name`, `input_summary`, `diff` and
+`preview`; a diff is cut to 8,000 characters, and no other file content is ever in an event.
+
+For agents: the request is a reply to the `ask` request on topic `agent:ask.tool` with
+`{id, name, input_summary, writes: [{path, change, diff?}]}`, and the decision is published on
+`brok:ask.approval` as `{id, decision, reason?}`. No released brok-agent sends tool requests yet, so
+today these events appear only with an agent that does.
 
 ### Run events on the bus
 
