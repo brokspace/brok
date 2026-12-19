@@ -21,6 +21,10 @@ name = "review_model"
 harness = false
 
 [[test]]
+name = "ask_approval"
+harness = false
+
+[[test]]
 name = "pack_bus"
 harness = false
 

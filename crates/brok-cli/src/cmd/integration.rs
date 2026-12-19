@@ -499,6 +499,8 @@ fn list(cwd: &Path, json: bool) -> Result<()> {
                 "url": entry.url,
                 "command": entry.command,
                 "approved": !pending.contains(name),
+                // The variable a remote token is read from; a name, never a value.
+                "token_env": entry.token.as_deref().and_then(|t| t.strip_prefix("env:")),
                 "locked": locked.is_some(),
                 "tools": locked.map(|l| l.tools.clone()).unwrap_or_default(),
             })
