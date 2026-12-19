@@ -64,6 +64,8 @@ enum Command {
     Trust(cmd::trust::Args),
     /// Run the project's checks from brok.yml, after you approve them.
     Verify(cmd::verify::Args),
+    /// Hand a task's plan (or a read-only question) to a coding agent through brok-agent; nothing is changed.
+    Work(cmd::work::Args),
     /// Write a commit message for the staged changes, then commit.
     Commit(cmd::git_assist::CommitArgs),
     /// Start brok in the background (bus, live indexing, agent).
@@ -276,6 +278,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Timeline(args) => cmd::timeline::run(&cwd, args),
         Command::Insights(args) => cmd::insights::run(&cwd, args).await,
         Command::Ask(args) => cmd::ask::run(&cwd, args).await,
+        Command::Work(args) => cmd::work::run(&cwd, args).await,
         Command::Chat(args) => cmd::chat::run(&cwd, args).await,
         // Its exit code says what the review found.
         Command::Review(args) => return cmd::git_assist::review(&cwd, args).await,
@@ -346,6 +349,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Timeline(_) => "timeline",
         Command::Insights(_) => "insights",
         Command::Ask(_) => "ask",
+        Command::Work(_) => "work",
         Command::Chat(_) => "chat",
         Command::Review(_) => "review",
         Command::Commit(_) => "commit",

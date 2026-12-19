@@ -53,6 +53,7 @@ pub mod trust;
 pub mod upgrade;
 pub mod usage;
 pub mod verify;
+pub mod work;
 pub mod workspace;
 
 use std::path::Path;
