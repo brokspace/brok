@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The embedding model is now loaded when a text first needs it and freed after 5 minutes without use by default (`balanced`; `fast` loads on demand and keeps it). Commands that need no vector and an idle `brok run` or `brok mcp` use about 230 MB less; the first search after a pause waits about 0.2 s for the model. `embeddings.preload: true` restores loading at start (ADR 0049, #72)
+
 ### Added
 
 - Indexing adapts to the machine between batches (`index.adaptive`, on by default): on battery, when memory runs short or other programs keep the CPU busy it uses the limits of the `low` profile, and when memory is nearly gone it pauses briefly and goes on with smaller batches. Linux, macOS and Windows; what a platform cannot report counts as no pressure (#72)

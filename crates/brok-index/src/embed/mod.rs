@@ -284,7 +284,8 @@ fn sha256_file(path: &Path) -> std::io::Result<String> {
 /// A model is loaded once per process: workspaces that use the same files and
 /// settings share it.
 pub fn load_embedder(config: &EmbeddingsConfig, workspace_models_dir: &Path) -> Result<Option<Arc<dyn Embedder>>> {
-    let resources = Resources::resolve(ResourceProfile::Balanced, &IndexConfig::default(), config);
+    let mut resources = Resources::resolve(ResourceProfile::Balanced, &IndexConfig::default(), config);
+    (resources.lazy_model, resources.unload_after) = (false, None);
     load_with(config, workspace_models_dir, &resources)
 }
 
