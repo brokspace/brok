@@ -133,6 +133,20 @@ impl Catalog {
         self.skills.get(name)
     }
 
+    /// The catalog reduced to the skills named in `names` (all of them when
+    /// `names` is empty). Fails on a name the catalog does not hold.
+    pub fn only(&self, names: &[String]) -> Result<Self> {
+        if names.is_empty() {
+            return Ok(self.clone());
+        }
+        let mut skills = BTreeMap::new();
+        for name in names {
+            let skill = self.require(name)?;
+            skills.insert(skill.name.clone(), skill.clone());
+        }
+        Ok(Self { skills, shadowed: Vec::new(), errors: Vec::new() })
+    }
+
     /// Looks a skill up, with a "did you mean" hint on failure.
     pub fn require(&self, name: &str) -> Result<&Skill> {
         self.get(name).with_context(|| {

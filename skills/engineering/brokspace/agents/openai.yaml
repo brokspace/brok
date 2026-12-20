@@ -1,0 +1,3 @@
+interface:
+  display_name: "Brokspace"
+  short_description: "Use the brok CLI: search, ask, memory, review, shards"

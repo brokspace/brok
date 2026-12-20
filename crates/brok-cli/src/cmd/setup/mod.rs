@@ -24,7 +24,7 @@ pub struct Args {
 enum Command {
     /// Detect Ollama / LM Studio and pick a model that fits this machine, or use an agent CLI.
     Llm(llm::Args),
-    /// Connect coding agents (Claude Code, Cursor, VS Code, Codex): skills + MCP.
+    /// Connect coding agents (Claude Code, Cursor, VS Code, Codex, OpenCode, Gemini CLI): skills + MCP.
     Agents(agents::Args),
     /// Opt-in Claude Code hook that redirects full reads of large files (read policy).
     Hooks(hooks::Args),

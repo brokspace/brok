@@ -107,13 +107,39 @@ it (50,000 entries, 8 folders deep).
 
 ```sh
 brok setup agents        # skills + MCP search tool, for the agents it detects
-brok skill export        # skills only; --agent claude|agents|cursor|vscode|codex, --global
+brok skill export        # skills only; --agent claude|agents|cursor|vscode|codex|opencode|gemini, --global
 ```
 
 Skills land in `.claude/skills/` and the portable `.agents/skills/` (read by
 Codex, Cursor, Copilot and others). Folders are marked `.brokspace-managed`
 and refreshed on every export; brok never overwrites a folder it did not
 create. Commit them to share with your team.
+
+### Brokspace from any agent: the `brokspace` skill
+
+The built-in `brokspace` skill teaches an agent the whole `brok` CLI: install
+check, search, ask, Context Packs, memory and ADRs, review, timeline, skills,
+shards and the Hub, integrations, `brok work` through brok-agent, Pocket
+Contexts and models, with the safety rules (approval first, `--allow-writes`
+only on request, never paste secrets). Its `references/` hold one file per
+area, and a test fails when it names a command or flag the CLI does not have.
+Install only this skill, per agent:
+
+```sh
+brok skill export --skill brokspace --agent claude   --dry-run   # .claude/skills/   (Claude Code)
+brok skill export --skill brokspace --agent codex                # .agents/skills/   (Codex)
+brok skill export --skill brokspace --agent opencode             # .opencode/skills/ (OpenCode)
+brok skill export --skill brokspace --agent gemini               # .gemini/skills/   (Gemini CLI)
+brok skill export --skill brokspace --global -a claude -a codex -a opencode -a gemini   # every project
+```
+
+With `--global` the folders are `~/.claude/skills/`, `~/.agents/skills/`,
+`~/.config/opencode/skills/` and `~/.gemini/skills/`. OpenCode and Gemini CLI
+also read `.agents/skills/`, so `--agent agents` alone reaches Codex, OpenCode
+and Gemini CLI. `--dry-run` lists the folders and writes nothing; running the
+export again refreshes the copy. `brok setup agents --agent opencode` or
+`--agent gemini` also registers the MCP server (`opencode.json`,
+`settings.json` in the project's `.gemini` folder).
 
 ### Export destinations
 

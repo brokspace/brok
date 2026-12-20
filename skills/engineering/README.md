@@ -18,6 +18,7 @@ Daily code work. Promoted: embedded in the `brok` binary and exported by
 
 ## Model-invoked
 
+- **[brokspace](brokspace/SKILL.md)**: Use the whole `brok` CLI from Claude Code, Codex, OpenCode or Gemini CLI: search, ask, memory, review, shards, integrations, `brok work`.
 - **[commit-message](commit-message/SKILL.md)**: A Conventional Commits message for a staged change (used by `brok commit`).
 - **[brok-context](brok-context/SKILL.md)**: Explore a codebase through the Brokspace index (`brok search`, `brok_search`) before reading files blindly.
 - **[bulk-read](bulk-read/SKILL.md)**: Answer a question about large files or many files from cited excerpts (`brok pack --focus`) instead of reading them whole.
