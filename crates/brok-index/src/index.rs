@@ -254,6 +254,8 @@ pub struct Index {
     pub(crate) config: BrokConfig,
     /// What indexing may use (`runtime.resource_profile` and its keys).
     resources: Resources,
+    /// Adapts the limits to the machine between batches (`index.adaptive`).
+    throttle: crate::throttle::Throttle,
     pub(crate) partitions: PartitionMap,
     pub(crate) parts: Vec<PartitionIndex>,
     pub(crate) embedder: Option<Arc<dyn Embedder>>,
@@ -334,6 +336,7 @@ impl Index {
             root: workspace.root().to_path_buf(),
             filter: FileFilter::new(&config.index)?,
             resources: config.resources(),
+            throttle: crate::throttle::Throttle::new(config.index.adaptive),
             config,
             partitions,
             parts,
@@ -536,6 +539,8 @@ impl Index {
         let mut pace = self.pace();
         let mut done = 0;
         while let Some(job) = self.vector_job(pace.chunks) {
+            // Waits, briefly, while memory is nearly gone.
+            let _ = self.throttle.next_batch(self.resources).await;
             let started = Instant::now();
             let batch = job.run().await?;
             let embedding = started.elapsed();
@@ -756,12 +761,13 @@ impl Index {
             report.files_removed += deleted.len();
         }
 
-        let resources = self.resources;
         let mut done = 0;
         // File bytes indexed since the last commit.
         let mut uncommitted = 0u64;
         let mut remaining = candidates;
         while !remaining.is_empty() {
+            // The profile's limits, or smaller ones while the machine is pressed.
+            let resources = self.throttle.next_batch(self.resources).await;
             // The next batch is read only once this one is written, so the bytes in
             // flight are the bytes of one batch: a file over `max_bytes` is not read.
             let admitted = crate::budget::admit(&remaining, resources.file_batch, resources.inflight_bytes, |file| {
