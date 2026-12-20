@@ -13,6 +13,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 - `brok work <task>` hands the planning steps of `/work` (understand, inspect, specify, plan) to a coding agent switched on in brok-agent's `agent-exec.json`, in `plan` mode by default or `--read-only`; the agent changes nothing. `--connector` hands it the read-only tools of installed integrations, and `--providers` lists the providers (brokspace/brok-agent#183)
 - `brok integration list --json` now reports `token_env`, the name of the variable a remote token is read from (never its value)
 
+### Fixed
+
+- Adaptive indexing reads the battery state on macOS through IOKit instead of starting `pmset`; the child process could hold the index lock for a moment and make the next open fail (#72)
+
 ## [0.36.0] - 2026-12-19
 
 ### Changed

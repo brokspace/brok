@@ -23,7 +23,7 @@ use brok_core::resources::{ResourceProfile, Resources};
 
 /// Readings older than this are taken again.
 const SAMPLE_EVERY: Duration = Duration::from_secs(2);
-/// Battery state changes rarely and may cost a process start (macOS).
+/// Battery state changes rarely.
 const BATTERY_EVERY: Duration = Duration::from_secs(30);
 /// Longest wait for memory before indexing goes on with the smallest batches.
 pub(crate) const MAX_PAUSE: Duration = Duration::from_secs(5);
@@ -198,16 +198,7 @@ pub(crate) fn on_battery() -> Option<bool> {
     }
     #[cfg(target_os = "macos")]
     {
-        let out = std::process::Command::new("pmset").args(["-g", "batt"]).output().ok()?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        let first = text.lines().next()?;
-        if first.contains("Battery Power") {
-            Some(true)
-        } else if first.contains("AC Power") {
-            Some(false)
-        } else {
-            None
-        }
+        macos_on_battery()
     }
     #[cfg(windows)]
     {
@@ -237,6 +228,46 @@ fn linux_on_battery(dir: &std::path::Path) -> Option<bool> {
         }
     }
     seen_battery.then_some(discharging)
+}
+
+/// Asks IOKit which source powers the machine. No process is started: a
+/// child forked while another thread holds the index lock would keep that
+/// lock open for a moment (it broke a test that reopens an index at once).
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn macos_on_battery() -> Option<bool> {
+    use std::ffi::{CStr, c_char, c_void};
+
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IOPSCopyPowerSourcesInfo() -> *const c_void;
+        fn IOPSGetProvidingPowerSourceType(snapshot: *const c_void) -> *const c_void;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(cf: *const c_void);
+        fn CFStringGetCString(string: *const c_void, buffer: *mut c_char, size: isize, encoding: u32) -> u8;
+    }
+    const UTF8: u32 = 0x0800_0100;
+
+    // SAFETY: a Copy call; the snapshot is released below and the string it
+    // returns (owned by the snapshot) is copied before that.
+    unsafe {
+        let snapshot = IOPSCopyPowerSourcesInfo();
+        if snapshot.is_null() {
+            return None;
+        }
+        let kind = IOPSGetProvidingPowerSourceType(snapshot);
+        let mut buffer = [0 as c_char; 64];
+        let copied = !kind.is_null() && CFStringGetCString(kind, buffer.as_mut_ptr(), buffer.len() as isize, UTF8) != 0;
+        let name = copied.then(|| CStr::from_ptr(buffer.as_ptr()).to_string_lossy().into_owned());
+        CFRelease(snapshot);
+        match name.as_deref() {
+            Some("Battery Power") => Some(true),
+            Some("AC Power") => Some(false),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(windows)]
