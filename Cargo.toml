@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.36.0"
+version = "0.37.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -16,13 +16,13 @@ authors = ["Brokspace contributors"]
 # crates.io; for polyrepo development `scripts/bootstrap` patches it to the
 # sibling checkout (see CONTRIBUTING.md).
 brok-sdk = "0.8"
-brok-core = { version = "0.36.0", path = "crates/brok-core" }
-brok-bus = { version = "0.36.0", path = "crates/brok-bus" }
-brok-index = { version = "0.36.0", path = "crates/brok-index", default-features = false }
-brok-pocket = { version = "0.36.0", path = "crates/brok-pocket" }
-brok-shard = { version = "0.36.0", path = "crates/brok-shard" }
-brok-skills = { version = "0.36.0", path = "crates/brok-skills" }
-brok-sync = { version = "0.36.0", path = "crates/brok-sync" }
+brok-core = { version = "0.37.0", path = "crates/brok-core" }
+brok-bus = { version = "0.37.0", path = "crates/brok-bus" }
+brok-index = { version = "0.37.0", path = "crates/brok-index", default-features = false }
+brok-pocket = { version = "0.37.0", path = "crates/brok-pocket" }
+brok-shard = { version = "0.37.0", path = "crates/brok-shard" }
+brok-skills = { version = "0.37.0", path = "crates/brok-skills" }
+brok-sync = { version = "0.37.0", path = "crates/brok-sync" }
 
 # Async runtime & plumbing
 tokio = { version = "1.47", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
@@ -70,7 +70,7 @@ ignore = "0.4"
 rayon = "1.11"
 memmap2 = "0.9"
 libc = "0.2"
-windows-sys = { version = "0.101", features = ["Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_System_Power", "Win32_System_Threading"] }
 tempfile = "3.20"
 # Linux write limit of `brok verify --confine` (ADR 0025).
 landlock = "0.4.8"

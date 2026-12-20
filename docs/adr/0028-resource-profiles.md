@@ -44,5 +44,7 @@ to `index.max_file_kb`), plus their chunks.
 - Memory under a byte budget is about three to four times the budget (bytes, string and chunks), plus the
   model: the budget is a lever, not an exact cap.
 - `batch_size` is optional in `brok.yml` (the template no longer writes it); `1` stays the effective default.
-- Adaptive throttling from free memory, CPU load and battery state (a later comment on #72) is not part of this
-  decision; profiles are static.
+- Adaptive throttling (later addition, #72): between batches the indexer samples available memory (a container's
+  limit where there is one), the CPU used by other programs and the battery state, and only ever shrinks the
+  profile's limits: to those of `low` on battery, under 15% memory or a busy CPU, and to a quarter of them after
+  a pause of up to 5 seconds under 5% memory. `index.adaptive: false` turns it off.

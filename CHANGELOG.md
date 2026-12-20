@@ -6,11 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-20
+
+### Changed
+
+- The embedding model is now loaded when a text first needs it and freed after 5 minutes without use by default (`balanced`; `fast` loads on demand and keeps it). Commands that need no vector and an idle `brok run` or `brok mcp` use about 230 MB less; the first search after a pause waits about 0.2 s for the model. `embeddings.preload: true` restores loading at start (ADR 0049, #72)
+
 ### Added
 
+- Indexing adapts to the machine between batches (`index.adaptive`, on by default): on battery, when memory runs short or other programs keep the CPU busy it uses the limits of the `low` profile, and when memory is nearly gone it pauses briefly and goes on with smaller batches. Linux, macOS and Windows; what a platform cannot report counts as no pressure (#72)
 - An end-to-end test of `brok ask --json --events v1 --allow-writes`: a stub agent on the bus asks to run a tool on `agent:ask.tool` and gets the decision back on `brok:ask.approval` (approve, reject, already decided, wrong id, end of input, outside the workspace, writes off) (#690)
 - `brok work <task>` hands the planning steps of `/work` (understand, inspect, specify, plan) to a coding agent switched on in brok-agent's `agent-exec.json`, in `plan` mode by default or `--read-only`; the agent changes nothing. `--connector` hands it the read-only tools of installed integrations, and `--providers` lists the providers (brokspace/brok-agent#183)
 - `brok integration list --json` now reports `token_env`, the name of the variable a remote token is read from (never its value)
+- A `Memory` workflow measures peak memory of indexing a large workspace of many files and partitions, in text and semantic mode, and whether the idle embedding model really leaves memory in a running `brok mcp` (`scripts/measure-index-memory.py`, CI only) (#72)
+
+### Fixed
+
+- Adaptive indexing reads the battery state on macOS through IOKit instead of starting `pmset`; the child process could hold the index lock for a moment and make the next open fail (#72)
 
 ## [0.36.0] - 2026-12-19
 

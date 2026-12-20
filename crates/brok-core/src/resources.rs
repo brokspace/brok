@@ -4,8 +4,9 @@
 //! `runtime.resource_profile` picks one of three sets of defaults. A key set
 //! in `brok.yml` always wins over the profile, so a profile only fills in what
 //! the file leaves out. [`ResourceProfile::Balanced`] is the default and holds
-//! exactly the values brok used before profiles existed: a workspace that does
-//! not mention them indexes as it always did.
+//! the values brok used before profiles existed, except that the embedding
+//! model is loaded when a text first needs it and freed after five minutes
+//! without use (ADR 0049).
 
 use std::time::Duration;
 
@@ -299,13 +300,20 @@ impl Resources {
                 vector_job_chunks: BALANCED_VECTOR_JOB,
                 embed_batch_size: 1,
                 embed_threads: None,
-                lazy_model: false,
-                unload_after: None,
+                lazy_model: true,
+                unload_after: Some(BALANCED_UNLOAD_AFTER),
                 commit_after_bytes: None,
                 trim_each_batch: false,
             },
             ResourceProfile::Fast => {
-                Self { profile, file_batch: 1024, chunk_batch: 512, ..Self::of(ResourceProfile::Balanced) }
+                // Loaded on demand, then kept: no wait to load it again.
+                Self {
+                    profile,
+                    file_batch: 1024,
+                    chunk_batch: 512,
+                    unload_after: None,
+                    ..Self::of(ResourceProfile::Balanced)
+                }
             }
         }
     }
@@ -336,6 +344,13 @@ impl Resources {
         if let Some(secs) = embeddings.unload_after_secs {
             // 0 keeps the model once loaded.
             resources.unload_after = (secs > 0).then(|| Duration::from_secs(secs));
+        }
+        if let Some(preload) = embeddings.preload {
+            resources.lazy_model = !preload;
+            if preload && embeddings.unload_after_secs.is_none() {
+                // Loaded at start and kept, as before ADR 0049.
+                resources.unload_after = None;
+            }
         }
         resources
     }
@@ -375,6 +390,10 @@ impl Resources {
     }
 }
 
+/// How long `balanced` keeps an unused model (ADR 0049): a search after a
+/// pause of five minutes or more waits about 0.2 s to load it again.
+const BALANCED_UNLOAD_AFTER: Duration = Duration::from_secs(300);
+
 impl BrokConfig {
     /// What indexing may use: the profile of `runtime.resource_profile` with
     /// the keys of `index:` and `embeddings:` applied on top.
@@ -387,8 +406,9 @@ impl BrokConfig {
 mod tests {
     use super::*;
 
-    /// The values brok 0.26 used before profiles existed. If this fails the
-    /// default behaviour of existing workspaces changed.
+    /// The values brok 0.26 used before profiles existed, but for the model
+    /// loaded on demand (ADR 0049). If this fails the default behaviour of
+    /// existing workspaces changed.
     #[test]
     fn the_default_is_what_brok_did_before_profiles() {
         let r = BrokConfig::default().resources();
@@ -400,11 +420,24 @@ mod tests {
         assert_eq!(r.vector_job_chunks, 4096, "MAX_JOB");
         assert_eq!(r.embed_batch_size, 1, "embeddings.batch_size");
         assert_eq!(r.embed_threads, None, "min(cores, 8)");
-        assert!(!r.lazy_model, "the model was loaded at start");
-        assert_eq!(r.unload_after, None, "the model was never unloaded");
+        assert!(r.lazy_model, "ADR 0049: loaded when a text needs it");
+        assert_eq!(r.unload_after, Some(Duration::from_secs(300)), "ADR 0049: freed after 5 minutes idle");
         assert_eq!(r.commit_after_bytes, None, "one commit at the end of a partition");
         assert!(!r.trim_each_batch, "memory was handed back once, after the text pass");
-        assert!(!r.loads_on_demand());
+        assert!(r.loads_on_demand());
+    }
+
+    #[test]
+    fn preload_restores_loading_the_model_at_start() {
+        for profile in ["low", "balanced", "fast"] {
+            let yaml = format!("runtime:\n  resource_profile: {profile}\nembeddings:\n  preload: true\n");
+            let r = BrokConfig::from_yaml(&yaml).unwrap().resources();
+            assert!(!r.loads_on_demand(), "{profile}");
+            assert_eq!(r.unload_after, None, "{profile}");
+        }
+        let lazy =
+            BrokConfig::from_yaml("runtime:\n  resource_profile: fast\nembeddings:\n  preload: false\n").unwrap();
+        assert!(lazy.resources().loads_on_demand());
     }
 
     #[test]
@@ -460,7 +493,8 @@ mod tests {
         assert!(low.chunk_batch < balanced.chunk_batch && balanced.chunk_batch < fast.chunk_batch);
         assert!(low.vector_job_chunks < balanced.vector_job_chunks);
         assert!(low.inflight_bytes.is_some() && balanced.inflight_bytes.is_none());
-        assert!(low.loads_on_demand() && !fast.loads_on_demand());
+        assert!(low.loads_on_demand() && balanced.loads_on_demand() && fast.loads_on_demand());
+        assert!(fast.unload_after.is_none(), "fast keeps the model once loaded");
         assert_eq!(fast.embed_batch_size, 1, "a CPU gains nothing from a larger batch");
     }
 
@@ -484,7 +518,10 @@ mod tests {
 
     #[test]
     fn the_summary_names_the_profile_and_what_overrides_it() {
-        assert_eq!(BrokConfig::default().resources().summary(), "balanced");
+        assert_eq!(
+            BrokConfig::default().resources().summary(),
+            "balanced (model loaded when needed, freed after 300s idle)"
+        );
         let low =
             BrokConfig::from_yaml("runtime:\n  resource_profile: low\nindex:\n  max_parallel_files: auto\n").unwrap();
         let text = low.resources().summary();

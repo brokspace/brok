@@ -508,6 +508,12 @@ pub struct IndexConfig {
     pub store: StoreBackend,
     /// Runs background indexing at low OS priority (brokspace/brok#425).
     pub low_priority: bool,
+    /// Adapts indexing between batches to the machine (brokspace/brok#72):
+    /// smaller batches and fewer workers when memory is short, other programs
+    /// keep the CPU busy or the machine runs on battery, and a short pause when
+    /// memory is nearly gone. `false`: the resource profile alone decides.
+    #[serde(skip_serializing_if = "is_true")]
+    pub adaptive: bool,
     /// Files read and chunked at the same time (`auto`: every core). Absent:
     /// the resource profile decides (brokspace/brok#72).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -546,6 +552,7 @@ impl Default for IndexConfig {
             max_chunk_lines: 120,
             store: StoreBackend::Auto,
             low_priority: true,
+            adaptive: true,
             max_parallel_files: None,
             max_inflight_bytes: None,
             ann: AnnMode::Auto,
@@ -611,6 +618,10 @@ pub struct EmbeddingsConfig {
     /// loads it again when needed. Absent: the resource profile decides.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unload_after_secs: Option<u64>,
+    /// Loads the model when brok starts instead of when a text first needs
+    /// it (ADR 0049). Absent: the resource profile decides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preload: Option<bool>,
 }
 
 impl Default for EmbeddingsConfig {
@@ -624,6 +635,7 @@ impl Default for EmbeddingsConfig {
             batch_size: None,
             threads: None,
             unload_after_secs: None,
+            preload: None,
         }
     }
 }
@@ -1742,6 +1754,16 @@ mod tests {
         assert!(provider.key_missing());
         provider.api_key_env = Some("PATH".into());
         assert!(!provider.key_missing());
+    }
+
+    #[test]
+    fn adaptive_indexing_is_on_by_default_and_not_written_while_on() {
+        let config = BrokConfig::from_yaml("version: 1\n").unwrap();
+        assert!(config.index.adaptive);
+        assert!(!serde_yaml_ng::to_string(&config).unwrap().contains("adaptive"));
+        let off = BrokConfig::from_yaml("version: 1\nindex:\n  adaptive: false\n").unwrap();
+        assert!(!off.index.adaptive);
+        assert!(serde_yaml_ng::to_string(&off).unwrap().contains("adaptive: false"));
     }
 
     #[test]

@@ -85,6 +85,7 @@ to these files out of what the model sees, and say so. After upgrading from brok
 | `ann` | `auto` | Approximate vector index of the built-in store ([ADR 0029](adr/0029-ann-vector-index-for-the-built-in-store.md)). `auto`: a partition with at least `ann_threshold` chunks gets an HNSW graph file next to each big segment (`seg-*.ann`) and searches through them; smaller partitions search exactly, as before. `off`: always exact (graph files already written are left unused). A missing or damaged graph file never breaks a search: that segment is searched exactly. `brok status` and `brok doctor` show whether it is in use and its measured recall. Not used by LanceDB, which has its own index. |
 | `ann_threshold` | `100000` | Live chunks of a partition from which `ann: auto` builds and uses graphs. Graphs are built by the next write or `brok index` after the partition passes it (about 0.4 ms per vector on four cores: some minutes for 400 000 chunks, once). |
 | `low_priority` | `true` | Background indexing (reading, chunking, embedding) runs on its own threads at low OS priority: nice 10 and best-effort I/O level 7 on Linux, background QoS on macOS, below normal on Windows. Searches keep normal priority. `false` turns it off. |
+| `adaptive` | `true` | Adapts indexing to the machine between batches: on battery, with less than 15% of memory available, or while other programs use most of the CPU, batches shrink to the limits of the `low` profile; with less than 5% (or 256 MiB) available, indexing waits up to 5 seconds for memory and goes on with a quarter of those batches. A container's memory limit counts where there is one. What a platform cannot report counts as no pressure. Results are the same; only the pace changes. `false`: the resource profile alone decides. |
 | `max_parallel_files` | by [profile](#runtime) | Files read and chunked at the same time: a number of at least 1, or `auto` (every core). |
 | `max_inflight_bytes` | by [profile](#runtime) | Bytes of files read and chunked before they are written. A batch of files ends before the file that would pass it, and the next one is read only after the batch is written, so memory stays bounded; a file larger than the whole budget is indexed alone, never skipped and never blocking. Memory is about 3 to 4 times this, as the text exists as bytes, a string and chunks. `0` turns the budget off. |
 
@@ -111,10 +112,10 @@ score exactly the same, which follows how the store was written and could alread
 | Chunks embedded between two saves, at most | 512 | 4096 | 4096 |
 | Texts per inference batch (`embeddings.batch_size`) | 1 | 1 | 1, or 4 on a GPU (`cuda`, `coreml`, `directml`) |
 | Threads of the embedding model (`embeddings.threads`) | 2 | the machine's, at most 8 | the machine's, at most 8 |
-| Model loaded | when a text needs it | at start | at start |
-| Model freed after (`embeddings.unload_after_secs`) | 300 s without use | never | never |
+| Model loaded (`embeddings.preload`) | when a text needs it | when a text needs it | when a text needs it |
+| Model freed after (`embeddings.unload_after_secs`) | 300 s without use | 300 s without use | never |
 
-`balanced` is the behaviour before profiles existed, and a test keeps it so. `low` is for a laptop that
+`balanced` is the behaviour before profiles existed, and a test keeps it so, except that the embedding model is loaded when a text first needs it and freed after 5 minutes idle ([ADR 0049](adr/0049-embedding-model-loaded-on-demand-by-default.md)): commands that need no vector and an idle daemon use about 230 MB less, and the first search after a pause waits about 0.2 s for the model. `embeddings.preload: true` loads it at start and keeps it, as before. `low` is for a laptop that
 shares its memory with an IDE, containers or a local model: indexing takes longer. Measurements are in
 [benchmarks](benchmarks.md#resource-profiles). `brok status` and `brok doctor` show the profile in use.
 The background `brok run` reads it at start (`brok restart` after changing it). An older brok does not know
@@ -131,7 +132,8 @@ the `runtime` section and refuses a file that has one.
 | `device` | `auto` | `auto`, `cpu`, `cuda`, `coreml`, `directml` (GPU devices need the matching build feature). |
 | `batch_size` | `1` (by [profile](#runtime)) | Texts per inference batch. Memory grows steeply with it and a CPU gains no speed ([measurements](benchmarks.md#embedding-batch-size)); GPU builds may want more. |
 | `threads` | by [profile](#runtime) | Threads the model uses: a number of at least 1, or `auto` (the machine's, at most 8). |
-| `unload_after_secs` | by [profile](#runtime) | Frees the model after this many seconds without a text to embed, and loads it again with the next one (a few seconds). The model is then also loaded when first needed instead of at start, so opening the index or finding nothing changed does not load it. `0` keeps the model once loaded. Off with `balanced`. |
+| `unload_after_secs` | by [profile](#runtime) | Frees the model after this many seconds without a text to embed, and loads it again with the next one (a few seconds). The model is then also loaded when first needed instead of at start, so opening the index or finding nothing changed does not load it. `0` keeps the model once loaded. Off with `fast`. |
+| `preload` | `false` | `true` loads the model when brok starts and keeps it (the behaviour before [ADR 0049](adr/0049-embedding-model-loaded-on-demand-by-default.md)), unless `unload_after_secs` is also set. |
 
 Model files are downloaded once per user and shared by every workspace:
 `~/.cache/brokspace/models` (Linux), `~/Library/Caches/brokspace/models`

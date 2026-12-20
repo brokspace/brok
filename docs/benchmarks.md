@@ -357,12 +357,27 @@ the machine:
 What it says: `balanced` is the old behaviour (same memory, same time). `low` takes about 45% less memory on
 a workspace with large files, for about 20% more time; with ordinary small files there is little to save, as
 the process itself is most of it. `fast` was not faster or lighter on this fixture, so it is not worth
-recommending until a measurement shows a gain. What is not measured: semantic mode (it needs the model
-downloaded, the memory of the model dominates it, and freeing the idle model was only tested with a stand-in
-model, not timed), other platforms, workspaces of thousands of files, and CPU contention with other programs.
+recommending until a measurement shows a gain. What is not measured here: semantic mode and workspaces of thousands of files (both in the next section),
+other platforms, and CPU contention with other programs.
 One machine, one fixture and one binary each: read the ratios, not the megabytes. The method is
 `scripts/measure-index-rss.sh <brok> 300 300 runtime.resource_profile=low` (the key is applied with
 `brok config set`; an older brok cannot read it).
+
+### Large workspace and semantic mode (CI)
+
+The `Memory` workflow (`scripts/measure-index-memory.py`, GitHub-hosted `ubuntu-latest`, 4 cores, 16 GB, run on
+pull requests that touch it and weekly) covers what the table above does not. Text mode, 8 partitions (nested
+repositories), 20 000 files of 4 KiB and 8 000 git-ignored files:
+
+| profile | full index | index, nothing changed |
+|---|---:|---:|
+| `balanced` | 232 MB, 4.3 s | 175 MB, 0.46 s |
+| `low` | 226 MB, 4.6 s | 175 MB, 0.49 s |
+
+Memory stays bounded with many small files and partitions; `low` saves little here because no file is large.
+Semantic mode, with the default model (4 partitions, 120 files), and whether the idle model really leaves
+memory, are in [ADR 0049](adr/0049-embedding-model-loaded-on-demand-by-default.md): a running `brok mcp` drops
+from 272 MB to 62 MB once the model is freed, and loads it again in 0.2 s.
 
 ## Vector index
 
