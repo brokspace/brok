@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-20
+
 ### Changed
 
 - The embedding model is now loaded when a text first needs it and freed after 5 minutes without use by default (`balanced`; `fast` loads on demand and keeps it). Commands that need no vector and an idle `brok run` or `brok mcp` use about 230 MB less; the first search after a pause waits about 0.2 s for the model. `embeddings.preload: true` restores loading at start (ADR 0049, #72)
