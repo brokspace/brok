@@ -156,7 +156,7 @@ pub fn destinations(
             }
             None => match builtin(&id) {
                 Some(agent) if global => match home {
-                    Some(home) => agent.skills_dir(home, false),
+                    Some(home) => agent.global_skills_dir(home),
                     None => bail!("--global needs a home directory, and none is set"),
                 },
                 Some(agent) => agent.skills_dir(root, false),
@@ -167,6 +167,21 @@ pub fn destinations(
         out.push(Destination { agent: id, dir, outside, blocked: None, user_chosen: false });
     }
     Ok(out)
+}
+
+/// What `brok skill export --dry-run` reports: each agent with its folder, and the skills it would get.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Plan {
+    pub destinations: Vec<(String, PathBuf)>,
+    pub skills: Vec<String>,
+}
+
+/// The plan of exporting `skills` into `destinations`, without touching the disk.
+pub fn plan(destinations: &[Destination], skills: &[&str]) -> Plan {
+    Plan {
+        destinations: destinations.iter().map(|d| (d.agent.clone(), d.dir.clone())).collect(),
+        skills: skills.iter().map(|s| (*s).to_owned()).collect(),
+    }
 }
 
 /// Exports every Quick Skill of `catalog` into each destination, calling
@@ -299,6 +314,42 @@ mod tests {
         let got = destinations(root, &cfg, &[], &[Agent::Claude], true, Some(home)).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].dir, home.join(".claude").join("skills"));
+    }
+
+    #[test]
+    fn every_interface_gets_its_own_skills_folder() {
+        let root = Path::new("/ws");
+        let home = Path::new("/home/u");
+        let ids: Vec<String> = ["claude", "codex", "opencode", "gemini"].map(String::from).to_vec();
+        let local = destinations(root, &config(&[]), &ids, &[], false, Some(home)).unwrap();
+        let dirs: Vec<_> = local.iter().map(|d| d.dir.clone()).collect();
+        assert_eq!(dirs, [".claude", ".agents", ".opencode", ".gemini"].map(|d| root.join(d).join("skills")));
+        let global = destinations(root, &config(&[]), &ids, &[], true, Some(home)).unwrap();
+        let dirs: Vec<_> = global.iter().map(|d| d.dir.clone()).collect();
+        assert_eq!(dirs, [".claude", ".agents", ".config/opencode", ".gemini"].map(|d| home.join(d).join("skills")));
+    }
+
+    #[test]
+    fn the_brokspace_skill_alone_installs_idempotently_and_a_plan_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let catalog = Catalog::builtin().only(&["brokspace".to_owned()]).unwrap();
+        assert_eq!(catalog.len(), 1);
+        let ids: Vec<String> = ["claude", "opencode", "gemini", "codex"].map(String::from).to_vec();
+        let targets = destinations(root, &config(&[]), &ids, &[], false, None).unwrap();
+        let plan = plan(&targets, &["brokspace"]);
+        assert_eq!(plan.destinations.len(), 4);
+        assert!(std::fs::read_dir(root).unwrap().next().is_none(), "a plan writes nothing");
+        for _ in 0..2 {
+            let summaries = export(root, &catalog, &targets, |_| {});
+            assert!(summaries.iter().all(|s| s.errors.is_empty() && s.skipped.is_empty()), "{summaries:?}");
+        }
+        for folder in [".claude", ".opencode", ".gemini", ".agents"] {
+            let skill = root.join(folder).join("skills/brokspace");
+            assert!(skill.join("SKILL.md").is_file(), "{folder}");
+            assert!(skill.join("references").is_dir(), "{folder}");
+        }
+        assert!(Catalog::builtin().only(&["no-such-skill".to_owned()]).is_err());
     }
 
     #[test]

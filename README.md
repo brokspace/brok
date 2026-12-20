@@ -41,6 +41,12 @@ level menu and a getting-started checklist, and it offers to download `brok`
 when it is missing. The `brok` CLI below is optional: use it if you live in a
 terminal, or to wire Brokspace into scripts, CI and other tools.
 
+Already in Claude Code, Codex, OpenCode or Gemini CLI? Install the `brokspace`
+skill and ask your agent to use Brokspace:
+`brok skill export --skill brokspace --agent claude` (or `codex`, `opencode`,
+`gemini`; add `--global` for every project). See
+[the brokspace skill](docs/skills.md#brokspace-from-any-agent-the-brokspace-skill).
+
 Brokspace Hub, the catalog of shards and integrations, is an Alpha version: see
 [Brokspace Hub](docs/shards.md#brokspace-hub). Brokspace Desktop and a floating app are planned
 ([Desktop and floating launcher](https://github.com/brokspace/brok/issues/376));
