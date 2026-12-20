@@ -6,7 +6,7 @@ thousands of files and, in semantic mode, downloads and runs the embedding
 model. Linux only (GNU time and /proc).
 
     scripts/measure-index-memory.py text <brok> [--partitions 8] [--files 2500] [--kib 4] [--ignored 1000]
-    scripts/measure-index-memory.py semantic <brok> [--partitions 4] [--files 60] [--kib 4] [--idle 15]
+    scripts/measure-index-memory.py semantic <brok> [--partitions 4] [--files 30] [--kib 4] [--idle 15]
 
 Text mode: peak resident memory and time of a full `brok index` per resource
 profile, and of a second index with nothing changed.
@@ -170,7 +170,8 @@ def run_text(b: str, work: Path, env: dict, args) -> dict:
     return results
 
 
-def run_semantic(b: str, work: Path, env: dict, args) -> dict:
+def run_semantic(b: str, work: Path, base_env: dict, args) -> dict:
+    env = base_env
     # One download for every workspace.
     probe = work / "probe"
     probe.mkdir()
@@ -179,13 +180,20 @@ def run_semantic(b: str, work: Path, env: dict, args) -> dict:
     brok(b, probe, env, "model", "download")
     shutil.rmtree(probe)
 
+    on_demand = {"embeddings.unload_after_secs": str(args.idle)}
+    # glibc keeps one malloc arena per group of threads; the model loaded on an
+    # indexing thread may land in another arena than the text pass used.
+    arenas = {"MALLOC_ARENA_MAX": "2"}
     variants = {
-        "at start (balanced)": {},
-        "on demand": {"embeddings.unload_after_secs": str(args.idle)},
+        "at start (balanced)": ({}, {}),
+        "on demand": (on_demand, {}),
+        "at start, 2 malloc arenas": ({}, arenas),
+        "on demand, 2 malloc arenas": (on_demand, arenas),
     }
     results = {}
-    for name, settings in variants.items():
-        ws = fresh(b, work, env, "sem-" + name.split()[0].replace("(", ""), args, settings, True)
+    for n, (name, (settings, extra)) in enumerate(variants.items()):
+        env = dict(base_env, **extra)
+        ws = fresh(b, work, env, f"sem-{n}", args, settings, True)
         r = {"full": timed([b, "index"], ws, env), "unchanged": timed([b, "index"], ws, env)}
         r["search_cli"] = timed([b, "search", "retry policy for queued billing"], ws, env)
         mcp = Mcp(b, ws, env)
@@ -227,7 +235,7 @@ def main() -> None:
     args = parser.parse_args()
     semantic = args.mode == "semantic"
     args.partitions = args.partitions or (4 if semantic else 8)
-    args.files = args.files or (60 if semantic else 2500)
+    args.files = args.files or (30 if semantic else 2500)
     args.ignored = args.ignored if args.ignored is not None else (100 if semantic else 1000)
     b = str(Path(args.brok).resolve())
 
