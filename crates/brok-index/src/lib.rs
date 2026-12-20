@@ -37,6 +37,7 @@ pub mod service;
 mod signals;
 pub mod storage;
 pub mod store;
+mod throttle;
 mod timeline;
 mod vault;
 

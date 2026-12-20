@@ -177,6 +177,10 @@
       "additionalProperties": false,
       "description": "`index:` section.",
       "properties": {
+        "adaptive": {
+          "description": "Adapts indexing between batches to the machine (brokspace/brok#72):\nsmaller batches and fewer workers when memory is short, other programs\nkeep the CPU busy or the machine runs on battery, and a short pause when\nmemory is nearly gone. `false`: the resource profile alone decides.",
+          "type": "boolean"
+        },
         "ann": {
           "$ref": "#/$defs/AnnMode",
           "default": "auto",
