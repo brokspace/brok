@@ -116,6 +116,13 @@
           "description": "Model id.",
           "type": "string"
         },
+        "preload": {
+          "description": "Loads the model when brok starts instead of when a text first needs\nit (ADR 0049). Absent: the resource profile decides.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "threads": {
           "anyOf": [
             {

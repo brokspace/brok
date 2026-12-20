@@ -618,6 +618,10 @@ pub struct EmbeddingsConfig {
     /// loads it again when needed. Absent: the resource profile decides.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unload_after_secs: Option<u64>,
+    /// Loads the model when brok starts instead of when a text first needs
+    /// it (ADR 0049). Absent: the resource profile decides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preload: Option<bool>,
 }
 
 impl Default for EmbeddingsConfig {
@@ -631,6 +635,7 @@ impl Default for EmbeddingsConfig {
             batch_size: None,
             threads: None,
             unload_after_secs: None,
+            preload: None,
         }
     }
 }
