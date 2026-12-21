@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Docs: `cargo install brok-cli` on glibc older than 2.38 fails to link ONNX Runtime; the install and troubleshooting guides now say what to use instead.
+
 - crates.io publishing: `brok-pocket` is now published, and crates go out in dependency order (`brok-index` needs `brok-pocket`, `brok-shard` and `brok-skills` first). Publishing had failed since 0.36.0.
 
 ## [0.38.0] - 2026-12-21
