@@ -99,12 +99,13 @@ It confirms that the file was built by the repository's release workflow. It
 is not code signing: Windows and macOS can still warn about the download.
 
 **Prefer Cargo?** `cargo install brok-cli brok-agent` (needs a C compiler and
-`protoc`), or `cargo install brok-cli brok-agent --no-default-features` for a
-lighter build with text search only. On Linux with glibc older than 2.38
+`protoc`), or, for a lighter build without local embeddings (text search
+only), `cargo install brok-cli --no-default-features --features ast,wasm` and
+`cargo install brok-agent`. On Linux with glibc older than 2.38
 (Ubuntu 22.04 and older, Debian 12 and older) the full Cargo build fails to
 link ONNX Runtime (`undefined symbol: __isoc23_strtol`): use the release
 binary, Homebrew or APT above, which are built for glibc 2.31, or the
-`--no-default-features` build.
+build without local embeddings.
 
 ---
 

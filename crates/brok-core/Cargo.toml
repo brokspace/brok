@@ -1,6 +1,7 @@
 [package]
 name = "brok-core"
 description = "Workspace discovery, configuration and layout for Brokspace"
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

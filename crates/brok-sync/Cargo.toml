@@ -1,6 +1,7 @@
 [package]
 name = "brok-sync"
 description = "Manifest-driven synchronization of Brokspace index snapshots through S3-compatible object storage"
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

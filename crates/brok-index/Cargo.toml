@@ -1,6 +1,7 @@
 [package]
 name = "brok-index"
 description = "AST chunking, embeddings and hybrid (BM25 + vector) search for Brokspace"
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
