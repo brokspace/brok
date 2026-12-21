@@ -259,3 +259,12 @@ computed. `brok status` shows the share embedded and how many chunks wait, and `
 Leave `brok index` or `brok init` running, or leave brok running (`brok start`), and search by meaning
 turns on when 95% of a partition is done. Interrupting is safe: the next run continues.
 
+
+## `cargo install brok-cli` fails with `undefined symbol: __isoc23_strtol`
+
+The prebuilt ONNX Runtime that the `ort` crate downloads needs glibc 2.38 and
+the GCC 13 C++ library. On older Linux (Ubuntu 22.04 and older, Debian 12 and
+older) linking fails with `__isoc23_strtol`, `__libc_single_threaded` or
+`std::to_chars` errors. Install the release binary, Homebrew or APT package
+instead (built for glibc 2.31), or build without local embeddings:
+`cargo install brok-cli --no-default-features --features ast,wasm`.
