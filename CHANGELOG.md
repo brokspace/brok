@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-21
+
 ### Added
 
 - An opt-in, read-only HTTP endpoint on `127.0.0.1` for editor plugins that cannot start processes: `runtime.http.enabled` (or `brok run --http-port`) serves `GET /v1/status` and `POST /v1/search` (the JSON of `brok search --json`), with a per-workspace bearer token from `brok daemon token`, no browser origins but `app://obsidian.md`, and size and time limits. `brok status --json` reports the address when it is on (ADR 0050, #728)
