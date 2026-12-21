@@ -21,11 +21,16 @@ pub enum Agent {
     Vscode,
     /// OpenAI Codex: reads `.agents/skills/`; MCP in `~/.codex/config.toml`.
     Codex,
+    /// OpenCode: `.opencode/skills/` and `opencode.json`.
+    Opencode,
+    /// Gemini CLI: `skills/` and `settings.json` in the `.gemini` folder.
+    Gemini,
 }
 
 impl Agent {
     /// Every agent.
-    pub const ALL: [Agent; 5] = [Agent::Claude, Agent::Agents, Agent::Cursor, Agent::Vscode, Agent::Codex];
+    pub const ALL: [Agent; 7] =
+        [Agent::Claude, Agent::Agents, Agent::Cursor, Agent::Vscode, Agent::Codex, Agent::Opencode, Agent::Gemini];
 
     /// Display name.
     pub fn label(self) -> &'static str {
@@ -35,6 +40,8 @@ impl Agent {
             Agent::Cursor => "Cursor",
             Agent::Vscode => "VS Code / GitHub Copilot",
             Agent::Codex => "OpenAI Codex",
+            Agent::Opencode => "OpenCode",
+            Agent::Gemini => "Gemini CLI",
         }
     }
 
@@ -44,6 +51,18 @@ impl Agent {
         match self {
             Agent::Claude => base.join(".claude").join("skills"),
             Agent::Agents | Agent::Cursor | Agent::Vscode | Agent::Codex => base.join(".agents").join("skills"),
+            Agent::Opencode => base.join(".opencode").join("skills"),
+            Agent::Gemini => base.join(".gemini").join("skills"),
+        }
+    }
+
+    /// Where this agent reads skills from in the home directory `home`
+    /// (`--global`). Same as the project folder, except OpenCode, which keeps
+    /// its user configuration in `~/.config/opencode/`.
+    pub fn global_skills_dir(self, home: &Path) -> PathBuf {
+        match self {
+            Agent::Opencode => home.join(".config").join("opencode").join("skills"),
+            _ => self.skills_dir(home, false),
         }
     }
 }
@@ -66,6 +85,16 @@ pub fn detect(root: &Path) -> Vec<Agent> {
     }
     if on_path("codex") || in_home(".codex") {
         agents.push(Agent::Codex);
+    }
+    if root.join(".opencode").is_dir()
+        || root.join("opencode.json").is_file()
+        || on_path("opencode")
+        || in_home(".config/opencode")
+    {
+        agents.push(Agent::Opencode);
+    }
+    if root.join(".gemini").is_dir() || root.join("GEMINI.md").is_file() || on_path("gemini") || in_home(".gemini") {
+        agents.push(Agent::Gemini);
     }
     agents.sort();
     agents
@@ -118,6 +147,8 @@ fn mcp_file(root: &Path, agent: Agent) -> Option<PathBuf> {
         Agent::Claude => Some(root.join(".mcp.json")),
         Agent::Cursor => Some(root.join(".cursor").join("mcp.json")),
         Agent::Vscode => Some(root.join(".vscode").join("mcp.json")),
+        Agent::Opencode => Some(root.join("opencode.json")),
+        Agent::Gemini => Some(root.join(".gemini").join("settings.json")),
     }
 }
 
@@ -155,6 +186,8 @@ pub fn configure_mcp(root: &Path, agent: Agent) -> Result<Option<McpSetup>> {
         Agent::Claude => ("mcpServers", server(true)),
         Agent::Cursor => ("mcpServers", server(false)),
         Agent::Vscode => ("servers", server(true)),
+        Agent::Opencode => ("mcp", json!({ "type": "local", "command": ["brok", "mcp"] })),
+        Agent::Gemini => ("mcpServers", server(false)),
     };
     let Some(file) = mcp_file(root, agent) else { return Ok(None) };
     stays_in_project(root, &file)?;
@@ -196,6 +229,8 @@ pub fn mcp_configured(root: &Path, agent: Agent) -> Option<bool> {
         Agent::Claude => (root.join(".mcp.json"), "mcpServers"),
         Agent::Cursor => (root.join(".cursor").join("mcp.json"), "mcpServers"),
         Agent::Vscode => (root.join(".vscode").join("mcp.json"), "servers"),
+        Agent::Opencode => (root.join("opencode.json"), "mcp"),
+        Agent::Gemini => (root.join(".gemini").join("settings.json"), "mcpServers"),
         Agent::Agents | Agent::Codex => return None,
     };
     let text = std::fs::read_to_string(path).ok()?;
@@ -212,6 +247,8 @@ impl Agent {
             Agent::Cursor => "cursor",
             Agent::Vscode => "vscode",
             Agent::Codex => "codex",
+            Agent::Opencode => "opencode",
+            Agent::Gemini => "gemini",
         }
     }
 }
@@ -308,7 +345,7 @@ pub fn disable(root: &Path, agent: Agent) -> Result<Removed> {
             removed.mcp = brok_core::fsutil::to_workspace_relative(root, &file);
         }
     }
-    if matches!(agent, Agent::Claude | Agent::Agents) {
+    if matches!(agent, Agent::Claude | Agent::Agents | Agent::Opencode | Agent::Gemini) {
         stays_in_project(root, &agent.skills_dir(root, false))?;
         for dir in managed_skills(&agent.skills_dir(root, false)) {
             std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
@@ -322,8 +359,9 @@ pub fn disable(root: &Path, agent: Agent) -> Result<Removed> {
 
 fn mcp_key(agent: Agent) -> Option<&'static str> {
     match agent {
-        Agent::Claude | Agent::Cursor => Some("mcpServers"),
+        Agent::Claude | Agent::Cursor | Agent::Gemini => Some("mcpServers"),
         Agent::Vscode => Some("servers"),
+        Agent::Opencode => Some("mcp"),
         Agent::Agents | Agent::Codex => None,
     }
 }
@@ -379,7 +417,7 @@ struct ServerFields {
 /// values that may carry credentials are never kept or reported.
 pub fn declared_servers(root: &Path) -> Vec<DeclaredServer> {
     let mut found = Vec::new();
-    for agent in [Agent::Claude, Agent::Cursor, Agent::Vscode] {
+    for agent in [Agent::Claude, Agent::Cursor, Agent::Vscode, Agent::Gemini] {
         let (Some(file), Some(key)) = (mcp_file(root, agent), mcp_key(agent)) else { continue };
         let Ok(text) = std::fs::read_to_string(&file) else { continue };
         let source = brok_core::fsutil::to_workspace_relative(root, &file).unwrap_or_default();
@@ -509,6 +547,9 @@ fn drop_trailing_commas(text: &str) -> String {
 /// to a variable the agent expands itself.
 pub fn integration_server(agent: Agent, name: &str, entry: &IntegrationEntry) -> Value {
     let token = entry.token.as_deref().and_then(|t| t.strip_prefix("env:"));
+    if agent == Agent::Opencode {
+        return opencode_server(name, entry, token);
+    }
     if !entry.transport.is_remote() {
         let mut server = json!({ "command": "brok", "args": ["integration", "exec", name] });
         if matches!(agent, Agent::Claude | Agent::Vscode) {
@@ -521,10 +562,26 @@ pub fn integration_server(agent: Agent, name: &str, entry: &IntegrationEntry) ->
     let (mut server, reference) = match agent {
         Agent::Claude => (json!({ "type": kind, "url": url }), token.map(|v| format!("${{{v}}}"))),
         Agent::Cursor => (json!({ "url": url }), token.map(|v| format!("${{env:{v}}}"))),
+        // Gemini CLI: `httpUrl` is streamable HTTP, `url` is SSE; `$VAR` is expanded in settings.
+        Agent::Gemini if entry.transport == Transport::Sse => (json!({ "url": url }), token.map(|v| format!("${v}"))),
+        Agent::Gemini => (json!({ "httpUrl": url }), token.map(|v| format!("${v}"))),
         _ => (json!({ "type": kind, "url": url }), token.map(|v| format!("${{env:{v}}}"))),
     };
     if let Some(reference) = reference {
         server["headers"] = json!({ "Authorization": format!("Bearer {reference}") });
+    }
+    server
+}
+
+/// The OpenCode entry (`opencode.json`, key `mcp`): `local` servers take the command as one array, `remote`
+/// ones a URL; `{env:VAR}` is expanded by OpenCode.
+fn opencode_server(name: &str, entry: &IntegrationEntry, token: Option<&str>) -> Value {
+    if !entry.transport.is_remote() {
+        return json!({ "type": "local", "command": ["brok", "integration", "exec", name] });
+    }
+    let mut server = json!({ "type": "remote", "url": entry.url.clone().unwrap_or_default() });
+    if let Some(variable) = token {
+        server["headers"] = json!({ "Authorization": format!("Bearer {{env:{variable}}}") });
     }
     server
 }
@@ -590,7 +647,7 @@ pub fn sync_integrations(
 /// Removes the integration `name` from every project MCP file. Returns the files it was removed from.
 pub fn remove_integration(root: &Path, name: &str) -> Result<Vec<String>> {
     let mut files = Vec::new();
-    for agent in [Agent::Claude, Agent::Cursor, Agent::Vscode] {
+    for agent in [Agent::Claude, Agent::Cursor, Agent::Vscode, Agent::Opencode, Agent::Gemini] {
         let (Some(file), Some(key)) = (mcp_file(root, agent), mcp_key(agent)) else { continue };
         stays_in_project(root, &file)?;
         if remove_named(&file, key, name)? {
@@ -706,7 +763,17 @@ mod tests {
         let planned = planned_files(root, &agents, true, true);
         assert_eq!(
             planned,
-            [".agents/skills/", ".claude/skills/", ".cursor/mcp.json", ".mcp.json", ".vscode/mcp.json"]
+            [
+                ".agents/skills/",
+                ".claude/skills/",
+                ".cursor/mcp.json",
+                &gemini("settings.json"),
+                &gemini("skills/"),
+                ".mcp.json",
+                ".opencode/skills/",
+                ".vscode/mcp.json",
+                "opencode.json"
+            ]
         );
         assert!(std::fs::read_dir(root).unwrap().next().is_none(), "planning writes nothing");
         for agent in agents {
@@ -793,5 +860,48 @@ mod tests {
         assert!(servers.iter().any(|s| s.source == ".mcp.json" && s.status == "unparsed"));
         assert!(!serde_json::to_string(&servers).unwrap().contains("SECRET"), "headers are never reported");
         assert_eq!(strip_jsonc(r#"{"a": "b,}", "c": "//x",}"#), r#"{"a": "b,}", "c": "//x"}"#);
+    }
+
+    /// A path in the `.gemini` folder (spelled apart: see `no_code_opens_another_tools_credential_files`).
+    fn gemini(rest: &str) -> String {
+        [".gemini", rest].join("/")
+    }
+
+    #[test]
+    fn opencode_and_gemini_get_their_own_mcp_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        configure_mcp(root, Agent::Opencode).unwrap();
+        configure_mcp(root, Agent::Gemini).unwrap();
+        let read =
+            |file: &str| -> Value { serde_json::from_str(&std::fs::read_to_string(root.join(file)).unwrap()).unwrap() };
+        assert_eq!(read("opencode.json")["mcp"]["brokspace"], json!({ "type": "local", "command": ["brok", "mcp"] }));
+        assert_eq!(
+            read(&gemini("settings.json"))["mcpServers"]["brokspace"],
+            json!({ "command": "brok", "args": ["mcp"] })
+        );
+        assert_eq!(mcp_configured(root, Agent::Opencode), Some(true));
+        assert_eq!(mcp_configured(root, Agent::Gemini), Some(true));
+        let remote = IntegrationEntry {
+            transport: Transport::StreamableHttp,
+            url: Some("https://mcp.example.com/mcp".into()),
+            token: Some("env:EXAMPLE_TOKEN".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            integration_server(Agent::Opencode, "example", &remote),
+            json!({ "type": "remote", "url": "https://mcp.example.com/mcp", "headers": { "Authorization": "Bearer {env:EXAMPLE_TOKEN}" } })
+        );
+        assert_eq!(
+            integration_server(Agent::Gemini, "example", &remote),
+            json!({ "httpUrl": "https://mcp.example.com/mcp", "headers": { "Authorization": "Bearer $EXAMPLE_TOKEN" } })
+        );
+        let local = IntegrationEntry { command: Some("npx".into()), ..Default::default() };
+        assert_eq!(
+            integration_server(Agent::Opencode, "db", &local),
+            json!({ "type": "local", "command": ["brok", "integration", "exec", "db"] })
+        );
+        let removed = disable(root, Agent::Gemini).unwrap();
+        assert_eq!(removed.mcp.as_deref(), Some(gemini("settings.json").as_str()));
     }
 }

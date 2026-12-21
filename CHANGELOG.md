@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-21
+
+### Added
+
+- An opt-in, read-only HTTP endpoint on `127.0.0.1` for editor plugins that cannot start processes: `runtime.http.enabled` (or `brok run --http-port`) serves `GET /v1/status` and `POST /v1/search` (the JSON of `brok search --json`), with a per-workspace bearer token from `brok daemon token`, no browser origins but `app://obsidian.md`, and size and time limits. `brok status --json` reports the address when it is on (ADR 0050, #728)
+- `brok skill export --global` works outside a brok workspace (no `brok init` needed) and exports the built-in skills; without `--global` a workspace is still required (#724)
+- A built-in `brokspace` skill that lets Claude Code, Codex, OpenCode and Gemini CLI use the whole `brok` CLI (and brok-agent through `brok ask`, `brok work`, `brok review`): install check, core workflows and safety rules in `SKILL.md`, one reference per area. A test fails when it names a command or flag the CLI does not have (#721)
+- `brok skill export --skill <name>` exports only the named skills, and `--dry-run` lists the folders without writing (#721)
+- OpenCode and Gemini CLI as agents of `brok skill export`, `brok setup agents` and `brok integration add`: skills in `.opencode/skills/` (`~/.config/opencode/skills/` with `--global`) and `.gemini/skills/`, MCP in `opencode.json` and the project's Gemini `settings.json` (#721)
+
+### Documentation
+
+- README: brok-obsidian is released (shard on the Hub, Obsidian plugin), and the repository table lists brok-pocket and brokspace-skill (#726)
+
 ## [0.37.0] - 2026-12-20
 
 ### Changed
@@ -22,6 +36,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `brok --help`, the Hub client docs and ADRs 0033/0034 no longer say the Shard Hub is not live: it is served at https://hub.brokspace.org (#724)
 - Adaptive indexing reads the battery state on macOS through IOKit instead of starting `pmset`; the child process could hold the index lock for a moment and make the next open fail (#72)
 
 ## [0.36.0] - 2026-12-19

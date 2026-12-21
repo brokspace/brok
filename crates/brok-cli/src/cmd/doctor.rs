@@ -436,7 +436,7 @@ async fn check_workspace(workspace: &Workspace, report: &mut Report) {
     }
 
     let root = workspace.root();
-    for agent in [Agent::Claude, Agent::Cursor, Agent::Vscode] {
+    for agent in [Agent::Claude, Agent::Cursor, Agent::Vscode, Agent::Opencode, Agent::Gemini] {
         let detected = integrations::detect(root).contains(&agent);
         match integrations::mcp_configured(root, agent) {
             Some(true) => report.line(Status::Ok, "integration", &format!("{}: MCP + skills", agent.label()), None),

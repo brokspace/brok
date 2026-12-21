@@ -88,7 +88,7 @@ pub enum Command {
     /// agents included). Nothing is written outside the chosen folders, and a folder brok did not create is
     /// never replaced.
     Export {
-        /// Target agents: claude, agents, cursor, vscode, codex or a custom agent from `skills.export`
+        /// Target agents: claude, agents, cursor, vscode, codex, opencode, gemini or a custom agent from `skills.export`
         /// (default: detected agents, `.agents/skills` and every agent in `skills.export`).
         #[arg(short, long, value_name = "ID")]
         agent: Vec<String>,
@@ -98,6 +98,12 @@ pub enum Command {
         /// Export into this directory instead.
         #[arg(long, conflicts_with_all = ["agent", "global"])]
         dir: Option<PathBuf>,
+        /// Export only this skill (repeatable), e.g. `--skill brokspace` (default: every Quick Skill).
+        #[arg(short, long, value_name = "NAME")]
+        skill: Vec<String>,
+        /// Only list where each skill would be written; write nothing.
+        #[arg(long)]
+        dry_run: bool,
         /// Agree to write into every configured folder outside the workspace for this run (remembered on this machine for each of them).
         #[arg(long)]
         allow_outside: bool,
@@ -112,6 +118,15 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
     // Creating a skill in an explicit directory (e.g. a skill shard) needs no workspace.
     if let Command::New { name, user_invoked, dir: Some(dir) } = &command {
         return new_skill(dir, name, *user_invoked);
+    }
+    // `--global` writes into the home folders of the agents: outside a workspace it exports the built-in skills.
+    if let Command::Export { global: true, agent, dir: None, skill, dry_run, allow_outside, json } = &command
+        && brok_core::Workspace::discover(cwd).is_err()
+    {
+        let catalog = Catalog::builtin().only(skill)?;
+        let options =
+            ExportOptions { global: true, dir: None, dry_run: *dry_run, allow_outside: *allow_outside, json: *json };
+        return export(cwd, &brok_core::config::SkillsConfig::default(), &catalog, agent, options);
     }
     let workspace = super::workspace(cwd)?;
     let catalog = Catalog::load(&workspace);
@@ -156,22 +171,31 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         Command::Import { source, skills, all, force, yes, json } => {
             import(&workspace, &source, &skills, all, force, yes, json)
         }
-        Command::Export { agent, global, dir, allow_outside, json } => {
-            export(&workspace, &catalog, &agent, global, dir, allow_outside, json)
+        Command::Export { agent, global, dir, skill, dry_run, allow_outside, json } => {
+            let catalog = catalog.only(&skill)?;
+            let options = ExportOptions { global, dir, dry_run, allow_outside, json };
+            export(workspace.root(), &workspace.config().skills, &catalog, &agent, options)
         }
     }
 }
 
-fn export(
-    workspace: &brok_core::Workspace,
-    catalog: &Catalog,
-    agents: &[String],
+/// Flags of `brok skill export` besides the agents.
+struct ExportOptions {
     global: bool,
     dir: Option<PathBuf>,
+    dry_run: bool,
     allow_outside: bool,
     json: bool,
+}
+
+fn export(
+    root: &Path,
+    skills: &brok_core::config::SkillsConfig,
+    catalog: &Catalog,
+    agents: &[String],
+    options: ExportOptions,
 ) -> Result<()> {
-    let root = workspace.root();
+    let ExportOptions { global, dir, dry_run, allow_outside, json } = options;
     if catalog.is_empty() {
         bail!("no Quick Skills to export");
     }
@@ -190,9 +214,22 @@ fn export(
         None => {
             let detected = if agents.is_empty() { integrations::detect(root) } else { Vec::new() };
             let home = integrations::home();
-            skill_export::destinations(root, &workspace.config().skills, agents, &detected, global, home.as_deref())?
+            skill_export::destinations(root, skills, agents, &detected, global, home.as_deref())?
         }
     };
+    if dry_run {
+        let names: Vec<&str> = catalog.iter().map(|s| s.name.as_str()).collect();
+        let plan = skill_export::plan(&destinations, &names);
+        if json {
+            println!("{}", ui::printable_json(&serde_json::to_string(&plan)?));
+        } else {
+            for (agent, dir) in &plan.destinations {
+                ui::step(&ui::printable(&format!("{agent}: {}", dir.display())));
+            }
+            ui::hint(&format!("Would export: {} (dry run, nothing written)", names.join(", ")));
+        }
+        return Ok(());
+    }
     if !global {
         // Folders from brok.yml outside the workspace: the repository chose them, the user has to agree.
         let trust = brok_core::trust::Trust::user();

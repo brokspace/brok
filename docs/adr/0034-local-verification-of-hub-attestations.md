@@ -53,8 +53,9 @@ A signature says who signed an artifact and provenance where it was built. Neith
 ## Consequences
 
 - Without a flag, the only new behaviour is the local policy check, which cannot make a correct Hub answer fail.
-- The Hub is not live and serves no bundles yet, so `--attestation` with a file you hold, or `--verify-attestation` against
-  GitHub, are the ways to use this today. When the Hub serves bundles the same verifier can read them.
+- When this was decided the Hub was not live; it now is (https://hub.brokspace.org). Where the Hub does not serve a bundle
+  for a version, `--attestation` with a file you hold, or `--verify-attestation` against GitHub, are the ways to use this;
+  the same verifier reads bundles the Hub serves.
 - A bundle verified here proves a signature by that repository's workflow, not that the repository is the one the
   publisher intended: the repository comes from the Hub's source or from your flag.
 - Windows and macOS verify the same way (nothing here is platform specific).

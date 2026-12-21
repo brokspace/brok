@@ -37,8 +37,8 @@ pub use community::{
     parse_github_repository_url,
 };
 
-/// The Hub's public API. **Not live yet**: it is where the Hub is meant to be served, so a brok built today fails
-/// with "cannot reach the Hub" until it is. Point `BROK_HUB_URL` (or `--hub`) at another one, for example a local one.
+/// The Hub's public API, served by the Shard Hub at https://hub.brokspace.org. Point `BROK_HUB_URL` (or `--hub`) at
+/// another one, for example a local one.
 pub const DEFAULT_URL: &str = "https://hub.brokspace.org/api/v1";
 /// Environment variable that replaces [`DEFAULT_URL`].
 pub const ENV_URL: &str = "BROK_HUB_URL";

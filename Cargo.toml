@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.37.0"
+version = "0.38.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -16,13 +16,13 @@ authors = ["Brokspace contributors"]
 # crates.io; for polyrepo development `scripts/bootstrap` patches it to the
 # sibling checkout (see CONTRIBUTING.md).
 brok-sdk = "0.8"
-brok-core = { version = "0.37.0", path = "crates/brok-core" }
-brok-bus = { version = "0.37.0", path = "crates/brok-bus" }
-brok-index = { version = "0.37.0", path = "crates/brok-index", default-features = false }
-brok-pocket = { version = "0.37.0", path = "crates/brok-pocket" }
-brok-shard = { version = "0.37.0", path = "crates/brok-shard" }
-brok-skills = { version = "0.37.0", path = "crates/brok-skills" }
-brok-sync = { version = "0.37.0", path = "crates/brok-sync" }
+brok-core = { version = "0.38.0", path = "crates/brok-core" }
+brok-bus = { version = "0.38.0", path = "crates/brok-bus" }
+brok-index = { version = "0.38.0", path = "crates/brok-index", default-features = false }
+brok-pocket = { version = "0.38.0", path = "crates/brok-pocket" }
+brok-shard = { version = "0.38.0", path = "crates/brok-shard" }
+brok-skills = { version = "0.38.0", path = "crates/brok-skills" }
+brok-sync = { version = "0.38.0", path = "crates/brok-sync" }
 
 # Async runtime & plumbing
 tokio = { version = "1.47", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
@@ -63,6 +63,8 @@ flate2 = { version = "1.1", default-features = false, features = ["rust_backend"
 # no encryption, no bzip2, no zstd, no xz, no time or chrono. Entries are read and written by brok, never by this crate.
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 getrandom = "0.4"
+# Request parsing of the loopback HTTP endpoint (ADR 0050); already in the tree through hyper.
+httparse = "1.10"
 globset = "0.4"
 process-wrap = { version = "11", default-features = false, features = ["std", "process-group", "job-object"] }
 regex = { version = "1.11", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }

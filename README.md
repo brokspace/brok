@@ -41,6 +41,12 @@ level menu and a getting-started checklist, and it offers to download `brok`
 when it is missing. The `brok` CLI below is optional: use it if you live in a
 terminal, or to wire Brokspace into scripts, CI and other tools.
 
+Already in Claude Code, Codex, OpenCode or Gemini CLI? Install the `brokspace`
+skill and ask your agent to use Brokspace:
+`brok skill export --skill brokspace --agent claude` (or `codex`, `opencode`,
+`gemini`; add `--global` for every project). See
+[the brokspace skill](docs/skills.md#brokspace-from-any-agent-the-brokspace-skill).
+
 Brokspace Hub, the catalog of shards and integrations, is an Alpha version: see
 [Brokspace Hub](docs/shards.md#brokspace-hub). Brokspace Desktop and a floating app are planned
 ([Desktop and floating launcher](https://github.com/brokspace/brok/issues/376));
@@ -258,7 +264,9 @@ searches favour the code you are working in. Details in
 | [`brok-fde`](https://github.com/brokspace/brok-fde) | Skills for Forward Deployed Engineers: discovery, contract drift, security review drafts |
 | [`brok-dock`](https://github.com/brokspace/brok-dock) | Skills that map and start the local infrastructure of your repositories |
 | [`brok-api-watch`](https://github.com/brokspace/brok-api-watch) | Warns which Meta Workspace members an API change may affect |
-| [`brok-obsidian`](https://github.com/brokspace/brok-obsidian) | Mirrors a remote Obsidian vault into a read-only copy (not released yet) |
+| [`brok-obsidian`](https://github.com/brokspace/brok-obsidian) | Mirrors a remote Obsidian vault into a read-only copy, and the Brokspace plugin for Obsidian |
+| [`brok-pocket`](https://github.com/brokspace/brok-pocket) | Starter Pocket Contexts and the `train-pocket` skill |
+| [`brokspace-skill`](https://github.com/brokspace/brokspace-skill) | The `brokspace` skill as a shard, to pin a version |
 | [`brok-shard-template`](https://github.com/brokspace/brok-shard-template) | Template for your own shard |
 | [`example-nestjs`](https://github.com/brokspace/example-nestjs) | A NestJS project set up with Brokspace, to try it in minutes |
 

@@ -20,7 +20,7 @@ use crate::ui;
 /// Which Hub to ask.
 #[derive(Debug, Clone, Default, clap::Args)]
 pub struct HubFlags {
-    /// The Shard Hub API (default: `BROK_HUB_URL`, else https://hub.brokspace.org/api/v1, which is not live yet).
+    /// The Shard Hub API (default: `BROK_HUB_URL`, else https://hub.brokspace.org/api/v1).
     #[arg(long, value_name = "URL")]
     pub hub: Option<String>,
 }

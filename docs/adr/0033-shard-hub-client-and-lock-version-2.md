@@ -18,8 +18,8 @@ CLI is the party that puts files on a machine, so it must not depend on the Hub 
 
 ### The client calls a small, public HTTP contract
 
-The base URL is `--hub`, else `BROK_HUB_URL`, else `https://hub.brokspace.org/api/v1`, a default that is **not live
-yet**: until it is, commands say they cannot reach the Hub. https is required (http only for localhost). Calls: search
+The base URL is `--hub`, else `BROK_HUB_URL`, else `https://hub.brokspace.org/api/v1`, the Shard Hub
+(live at https://hub.brokspace.org; when it is unreachable, commands say they cannot reach the Hub). https is required (http only for localhost). Calls: search
 and package reads, `GET .../versions/{version|latest}/install` (sources, evidence, verdict), and `POST` for creating a
 package and publishing a version, with `BROK_HUB_TOKEN` as a bearer token (read from the environment when needed, never
 stored or printed, sent only to the Hub's own origin). Answers are parsed leniently and read with a 4 MiB limit.

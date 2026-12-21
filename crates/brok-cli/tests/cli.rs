@@ -2412,3 +2412,29 @@ fn read_policy_claude_code_hook_denies_large_full_reads_only() {
         assert!(out.status.success() && out.stdout.is_empty());
     }
 }
+
+#[test]
+fn skill_export_global_works_outside_a_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_brok"))
+            .args(args)
+            .current_dir(dir.path())
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("BROK_CONFIG_DIR", dir.path().join(".config"))
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("brok runs")
+    };
+    let output = run(&["skill", "export", "--global", "--agent", "claude", "--skill", "brokspace"]);
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(home.join(".claude/skills/brokspace/SKILL.md").is_file());
+    assert!(!dir.path().join("brok.yml").exists(), "no workspace was created");
+
+    // Without --global the workspace is still required.
+    let output = run(&["skill", "export", "--agent", "claude"]);
+    assert!(!output.status.success());
+}

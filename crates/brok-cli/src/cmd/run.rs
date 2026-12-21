@@ -35,6 +35,10 @@ pub struct Args {
     /// Do not start any shard (bus and index only).
     #[arg(long)]
     no_shards: bool,
+    /// Serve the read-only HTTP endpoint on 127.0.0.1 at this port, as
+    /// `runtime.http` in brok.yml does (ADR 0050).
+    #[arg(long, value_name = "PORT")]
+    http_port: Option<u16>,
 }
 
 pub async fn run(cwd: &Path, args: Args) -> Result<()> {
@@ -82,6 +86,16 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     catch_up_links(&workspace);
     catch_up_members(&workspace);
     brok_core::metrics::prune(workspace.paths(), &workspace.config().metrics);
+
+    // Opt-in loopback HTTP endpoint (ADR 0050): off unless brok.yml or the flag asks for it.
+    let http_shutdown = CancellationToken::new();
+    let mut http = None;
+    if let Some(port) = http_port(&workspace, args.http_port) {
+        match crate::http_api::serve(workspace.clone(), port, http_shutdown.clone()).await {
+            Ok(address) => http = Some(address),
+            Err(e) => ui::warn(&format!("HTTP endpoint not started: {e:#}")),
+        }
+    }
 
     // Opt-in OTLP export (`runtime.telemetry.otlp`): nothing happens unless the config switches it on.
     let telemetry_shutdown = CancellationToken::new();
@@ -204,6 +218,9 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     ui::success(&format!("brok is running for {}", workspace.root().display()));
     ui::hint(&format!("bus:    {endpoint}"));
     ui::hint(&format!("shards: {}", if started.is_empty() { "none".to_owned() } else { started.join(", ") }));
+    if let Some(address) = http {
+        ui::hint(&format!("http:   http://{address} (token: `brok daemon token`)"));
+    }
     ui::hint("Press Ctrl+C (or run `brok stop`) to stop.");
     println!();
 
@@ -223,6 +240,7 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     if let Some(exporter) = exporter {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), exporter).await;
     }
+    http_shutdown.cancel();
     index_shutdown.cancel();
     let _ =
         tokio::time::timeout(std::time::Duration::from_secs(5), async { while tasks.join_next().await.is_some() {} })
@@ -233,6 +251,12 @@ pub async fn run(cwd: &Path, args: Args) -> Result<()> {
     let _ = std::fs::remove_file(paths.pid_file());
     ui::success("Stopped");
     Ok(())
+}
+
+/// The port of the HTTP endpoint, when it is switched on.
+fn http_port(workspace: &Workspace, flag: Option<u16>) -> Option<u16> {
+    let config = &workspace.config().runtime.http;
+    flag.or(config.enabled.then_some(config.port))
 }
 
 /// What `daemon:status` needs to say which services are still starting.
