@@ -1,6 +1,7 @@
 [package]
 name = "brok-pocket"
 description = "Pocket Context: parser, checker and compiler of curated micro-contexts for Brokspace (ADR 0045)"
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
