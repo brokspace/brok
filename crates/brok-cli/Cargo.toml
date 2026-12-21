@@ -58,6 +58,10 @@ clap.workspace = true
 console.workspace = true
 dialoguer = { workspace = true, features = ["password"] }
 tempfile.workspace = true
+# Loopback HTTP endpoint (ADR 0050).
+hex.workspace = true
+getrandom.workspace = true
+httparse.workspace = true
 indicatif.workspace = true
 reqwest.workspace = true
 semver.workspace = true
@@ -85,7 +89,6 @@ wat.workspace = true
 tar.workspace = true
 flate2.workspace = true
 sha2.workspace = true
-hex.workspace = true
 serde_json.workspace = true
 
 [lints]

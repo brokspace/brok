@@ -312,6 +312,11 @@ async fn json_status(workspace: &Workspace) -> Result<Value> {
     if !members.is_empty() {
         status["members"] = json!(members);
     }
+    // Present only when switched on (ADR 0050); the token is never printed here.
+    if config.runtime.http.enabled {
+        let port = config.runtime.http.port;
+        status["daemon"]["http"] = json!({ "address": crate::http_api::address(port).to_string(), "port": port });
+    }
     if config.debug.shard_log {
         status["shard_log"] = json!(true);
     }

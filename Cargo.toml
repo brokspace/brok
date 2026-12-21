@@ -63,6 +63,8 @@ flate2 = { version = "1.1", default-features = false, features = ["rust_backend"
 # no encryption, no bzip2, no zstd, no xz, no time or chrono. Entries are read and written by brok, never by this crate.
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 getrandom = "0.4"
+# Request parsing of the loopback HTTP endpoint (ADR 0050); already in the tree through hyper.
+httparse = "1.10"
 globset = "0.4"
 process-wrap = { version = "11", default-features = false, features = ["std", "process-group", "job-object"] }
 regex = { version = "1.11", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }

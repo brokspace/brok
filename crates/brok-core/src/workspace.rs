@@ -221,6 +221,12 @@ impl WorkspacePaths {
         self.run.join("operator.token")
     }
 
+    /// Bearer token of the loopback HTTP endpoint (ADR 0050). Kept across
+    /// restarts so an editor plugin keeps working; owner-only permissions.
+    pub fn http_token(&self) -> PathBuf {
+        self.run.join("http.token")
+    }
+
     /// PID file of the running daemon.
     pub fn pid_file(&self) -> PathBuf {
         self.run.join("brok.pid")

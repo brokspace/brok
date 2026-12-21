@@ -29,6 +29,11 @@ workspace:
 #   # Whether the operating system enforces what shards declare: off | auto | strict.
 #   # `auto` uses Landlock on Linux 5.13+ and warns once where it cannot; see docs/shards.md.
 #   shard_sandbox: off
+#   # Opt-in read-only HTTP on 127.0.0.1 for editor plugins (token: `brok daemon token`);
+#   # see docs/http-endpoint.md.
+#   http:
+#     enabled: true
+#     port: 7710
 
 index:
   # Glob patterns, relative to the workspace root. .gitignore is always honored.
