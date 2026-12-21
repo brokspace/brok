@@ -119,6 +119,15 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
     if let Command::New { name, user_invoked, dir: Some(dir) } = &command {
         return new_skill(dir, name, *user_invoked);
     }
+    // `--global` writes into the home folders of the agents: outside a workspace it exports the built-in skills.
+    if let Command::Export { global: true, agent, dir: None, skill, dry_run, allow_outside, json } = &command
+        && brok_core::Workspace::discover(cwd).is_err()
+    {
+        let catalog = Catalog::builtin().only(skill)?;
+        let options =
+            ExportOptions { global: true, dir: None, dry_run: *dry_run, allow_outside: *allow_outside, json: *json };
+        return export(cwd, &brok_core::config::SkillsConfig::default(), &catalog, agent, options);
+    }
     let workspace = super::workspace(cwd)?;
     let catalog = Catalog::load(&workspace);
     for error in catalog.errors() {
@@ -165,7 +174,7 @@ pub async fn run(cwd: &Path, command: Command) -> Result<()> {
         Command::Export { agent, global, dir, skill, dry_run, allow_outside, json } => {
             let catalog = catalog.only(&skill)?;
             let options = ExportOptions { global, dir, dry_run, allow_outside, json };
-            export(&workspace, &catalog, &agent, options)
+            export(workspace.root(), &workspace.config().skills, &catalog, &agent, options)
         }
     }
 }
@@ -180,13 +189,13 @@ struct ExportOptions {
 }
 
 fn export(
-    workspace: &brok_core::Workspace,
+    root: &Path,
+    skills: &brok_core::config::SkillsConfig,
     catalog: &Catalog,
     agents: &[String],
     options: ExportOptions,
 ) -> Result<()> {
     let ExportOptions { global, dir, dry_run, allow_outside, json } = options;
-    let root = workspace.root();
     if catalog.is_empty() {
         bail!("no Quick Skills to export");
     }
@@ -205,7 +214,7 @@ fn export(
         None => {
             let detected = if agents.is_empty() { integrations::detect(root) } else { Vec::new() };
             let home = integrations::home();
-            skill_export::destinations(root, &workspace.config().skills, agents, &detected, global, home.as_deref())?
+            skill_export::destinations(root, skills, agents, &detected, global, home.as_deref())?
         }
     };
     if dry_run {
