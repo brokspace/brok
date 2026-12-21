@@ -13,6 +13,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 - `brok skill export --skill <name>` exports only the named skills, and `--dry-run` lists the folders without writing (#721)
 - OpenCode and Gemini CLI as agents of `brok skill export`, `brok setup agents` and `brok integration add`: skills in `.opencode/skills/` (`~/.config/opencode/skills/` with `--global`) and `.gemini/skills/`, MCP in `opencode.json` and the project's Gemini `settings.json` (#721)
 
+### Documentation
+
+- README: brok-obsidian is released (shard on the Hub, Obsidian plugin), and the repository table lists brok-pocket and brokspace-skill (#726)
+
 ## [0.37.0] - 2026-12-20
 
 ### Changed

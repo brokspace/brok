@@ -264,7 +264,9 @@ searches favour the code you are working in. Details in
 | [`brok-fde`](https://github.com/brokspace/brok-fde) | Skills for Forward Deployed Engineers: discovery, contract drift, security review drafts |
 | [`brok-dock`](https://github.com/brokspace/brok-dock) | Skills that map and start the local infrastructure of your repositories |
 | [`brok-api-watch`](https://github.com/brokspace/brok-api-watch) | Warns which Meta Workspace members an API change may affect |
-| [`brok-obsidian`](https://github.com/brokspace/brok-obsidian) | Mirrors a remote Obsidian vault into a read-only copy (not released yet) |
+| [`brok-obsidian`](https://github.com/brokspace/brok-obsidian) | Mirrors a remote Obsidian vault into a read-only copy, and the Brokspace plugin for Obsidian |
+| [`brok-pocket`](https://github.com/brokspace/brok-pocket) | Starter Pocket Contexts and the `train-pocket` skill |
+| [`brokspace-skill`](https://github.com/brokspace/brokspace-skill) | The `brokspace` skill as a shard, to pin a version |
 | [`brok-shard-template`](https://github.com/brokspace/brok-shard-template) | Template for your own shard |
 | [`example-nestjs`](https://github.com/brokspace/example-nestjs) | A NestJS project set up with Brokspace, to try it in minutes |
 
