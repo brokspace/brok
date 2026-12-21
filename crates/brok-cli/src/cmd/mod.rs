@@ -7,6 +7,7 @@ pub mod chat;
 pub mod config;
 pub mod consent_stdio;
 pub mod context;
+pub mod daemon;
 pub mod decisions;
 pub mod doctor;
 pub mod export;

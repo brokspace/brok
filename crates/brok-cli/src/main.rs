@@ -4,6 +4,7 @@ mod agent_cli;
 mod approvals;
 mod cmd;
 mod daemon;
+mod http_api;
 mod integrations;
 mod local_llm;
 mod metrics;
@@ -76,6 +77,9 @@ enum Command {
     Restart,
     /// Show the background brok's log.
     Logs(cmd::service::LogsArgs),
+    /// Settings of the background brok for editors (`brok daemon token`).
+    #[command(subcommand)]
+    Daemon(cmd::daemon::Command),
     /// Run brok in the foreground (bus, index service, shards); `brok start` runs it in the background.
     Run(cmd::run::Args),
     /// Suggest Quick Skills and shards for this workspace, from local files only (installs nothing).
@@ -288,6 +292,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Restart => cmd::service::restart(&cwd).await,
         Command::Logs(args) => cmd::service::logs(&cwd, args).await,
         Command::Run(args) => cmd::run::run(&cwd, args).await,
+        Command::Daemon(command) => cmd::daemon::run(&cwd, command),
         Command::Recommend(args) => cmd::recommend::run(&cwd, &args),
         Command::Status(args) => cmd::status::run(&cwd, args).await,
         Command::Setup(args) => cmd::setup::run(&cwd, args).await,
@@ -360,6 +365,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Restart => "restart",
         Command::Logs(_) => "logs",
         Command::Run(_) => "run",
+        Command::Daemon(_) => "daemon",
         Command::Recommend(_) => "recommend",
         Command::Status(_) => "status",
         Command::Setup(_) => "setup",

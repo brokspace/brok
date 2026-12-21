@@ -81,6 +81,36 @@ pub struct RuntimeConfig {
     /// Opt-in export of what the supervisor measures (brokspace/brok#96). Nothing is sent unless it is switched on.
     #[serde(skip_serializing_if = "TelemetryConfig::is_default")]
     pub telemetry: TelemetryConfig,
+    /// Opt-in, read-only HTTP endpoint on `127.0.0.1` for editor plugins that
+    /// cannot start processes (brokspace/brok#728, ADR 0050). Off by default.
+    #[serde(skip_serializing_if = "HttpConfig::is_default")]
+    pub http: HttpConfig,
+}
+
+/// Port of the loopback HTTP endpoint when `runtime.http.port` is not set.
+pub const DEFAULT_HTTP_PORT: u16 = 7710;
+
+/// `runtime.http:` section (ADR 0050).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct HttpConfig {
+    /// Serve `GET /v1/status` and `POST /v1/search` on `127.0.0.1` while `brok run` is running. Default off.
+    pub enabled: bool,
+    /// TCP port on `127.0.0.1` (default 7710). Only the loopback address is ever bound.
+    pub port: u16,
+}
+
+impl Default for HttpConfig {
+    fn default() -> Self {
+        Self { enabled: false, port: DEFAULT_HTTP_PORT }
+    }
+}
+
+impl HttpConfig {
+    /// Whether this is what an absent section means.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// `runtime.telemetry:` section.

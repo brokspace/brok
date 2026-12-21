@@ -151,6 +151,26 @@
       },
       "type": "object"
     },
+    "HttpConfig": {
+      "additionalProperties": false,
+      "description": "`runtime.http:` section (ADR 0050).",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Serve `GET /v1/status` and `POST /v1/search` on `127.0.0.1` while `brok run` is running. Default off.",
+          "type": "boolean"
+        },
+        "port": {
+          "default": 7710,
+          "description": "TCP port on `127.0.0.1` (default 7710). Only the loopback address is ever bound.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "HubConfig": {
       "additionalProperties": false,
       "description": "`hub:` section: which Shard Hub brok talks to and what `brok shard install namespace/name` accepts (ADR 0038, 0040).",
@@ -1077,6 +1097,10 @@
       "additionalProperties": false,
       "description": "`runtime:` section.",
       "properties": {
+        "http": {
+          "$ref": "#/$defs/HttpConfig",
+          "description": "Opt-in, read-only HTTP endpoint on `127.0.0.1` for editor plugins that\ncannot start processes (brokspace/brok#728, ADR 0050). Off by default."
+        },
         "resource_profile": {
           "$ref": "#/$defs/ResourceProfile",
           "default": "balanced",
