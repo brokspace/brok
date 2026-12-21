@@ -16,6 +16,9 @@
   | opencode | `.opencode/skills/` | `~/.config/opencode/skills/` |
   | gemini | `.gemini/skills/` | `~/.gemini/skills/` |
 
+  `--global` also works outside a brok workspace (no `brok init` needed); it then
+  exports the built-in skills only.
+
 - `brok mcp` serves the Brokspace tools over stdio; `brok mcp status` reports
   whether agents can start it.
 
