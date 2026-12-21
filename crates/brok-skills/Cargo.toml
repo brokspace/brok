@@ -1,6 +1,7 @@
 [package]
 name = "brok-skills"
 description = "Agent skills (SKILL.md) for Brokspace: built-in catalog, skill shards, export to coding agents"
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,6 +1,7 @@
 [package]
 name = "brok-bus"
 description = "Local IPC event bus for Brokspace (Unix sockets / named pipes)"
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
