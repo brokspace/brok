@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Docs: Brokspace Hub is now called a Beta (was Alpha) in the README, glossary, shards guide and ecosystem architecture (brokspace/hub#217).
+
 ### Fixed
 
 - Docs: the shards guide linked a private Hub issue; it now links ADR 0041.

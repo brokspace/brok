@@ -38,7 +38,7 @@ flowchart TB
 
     subgraph TRUST["Trust and distribution"]
         direction LR
-        hub{{"Brokspace Hub<br/>catalog, evidence, publish<br/><i>private, Alpha</i>"}}:::hub
+        hub{{"Brokspace Hub<br/>catalog, evidence, publish<br/><i>private, Beta</i>"}}:::hub
         check{{"brok-shard-check<br/>manifest, skills, tree hash,<br/>SARIF, SBOM, attestations"}}:::hub
         pkgs{{"homebrew-brok, APT,<br/>crates.io, npm, releases"}}:::hub
     end
@@ -109,7 +109,7 @@ flowchart TB
 | [brok-pocket](https://github.com/brokspace/brok-pocket) | Context shard: Pocket Contexts for dev environments and the `train-pocket` skill | Markdown, shell | `contexts/`, `skills/` | available |
 | [brok-shard-template](https://github.com/brokspace/brok-shard-template) | Template for new shards (Rust, with Python, TypeScript and Java variants), CI with brok-shard-check | Rust | `src/`, `variants/` | available |
 | [brok-shard-check](https://github.com/brokspace/brok-shard-check) | Reproducible checks for shards and skills: manifest, package, skill validator, canonical tree hash, JSON, SARIF, SBOM, Sigstore attestations, GitHub Action | Rust | `src/checks.rs`, `src/skills.rs`, `src/treehash.rs` | available |
-| hub (private) | Brokspace Hub: catalog, publishers, evidence, trust signals, publish API (Supabase: Postgres, Auth, Edge Functions, PGMQ) | TypeScript, SQL | private | Alpha |
+| hub (private) | Brokspace Hub: catalog, publishers, evidence, trust signals, publish API (Supabase: Postgres, Auth, Edge Functions, PGMQ) | TypeScript, SQL | private | Beta |
 | [homebrew-brok](https://github.com/brokspace/homebrew-brok) | Homebrew tap for `brok` and `brok-agent` | Ruby | `Formula/` | available |
 | [website](https://github.com/brokspace/website) | brokspace.org and docs (English and Portuguese), synced from `brok/docs` | TypeScript | `app/`, `content/` | available |
 | [example-nestjs](https://github.com/brokspace/example-nestjs) | Example workspace to try search, ask, review and commit | TypeScript | | available |
@@ -163,7 +163,7 @@ Rules that hold across repositories:
 
 ```mermaid
 flowchart LR
-    hub{{"Brokspace Hub<br/>Alpha"}}:::hub
+    hub{{"Brokspace Hub<br/>Beta"}}:::hub
     subgraph SH["Area: Shards"]
         direction TB
         skill["Agent Skills<br/><code>skill</code>"]:::shard
