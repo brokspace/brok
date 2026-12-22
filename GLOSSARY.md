@@ -132,7 +132,7 @@ _Avoid_: mode, collaboration mode (the 0.21.0 name), role
 `brok mcp`, the stdio Model Context Protocol server that exposes **Hybrid search** and workspace status to coding agents as tools.
 
 **Brokspace Hub**:
-The catalog of what extends Brokspace, an **Alpha** version. It has two areas: **Shards** (Agent Skills, Agent Profile, Agent Tools and, coming soon, Pocket Context) and **Integrations** (Connectors: official remote MCP servers). Browsing and installing need no login; login is for developers who publish. See [docs/shards.md](docs/shards.md#brokspace-hub).
+The catalog of what extends Brokspace, a **Beta** version. It has two areas: **Shards** (Agent Skills, Agent Profile, Agent Tools and, coming soon, Pocket Context) and **Integrations** (Connectors: official remote MCP servers). Browsing and installing need no login; login is for developers who publish. See [docs/shards.md](docs/shards.md#brokspace-hub).
 _Avoid_: "Shard Hub" for the product (older ADR titles keep the name)
 
 **Skill pack**:

@@ -47,7 +47,7 @@ skill and ask your agent to use Brokspace:
 `gemini`; add `--global` for every project). See
 [the brokspace skill](https://github.com/brokspace/brok/blob/staging/docs/skills.md#brokspace-from-any-agent-the-brokspace-skill).
 
-Brokspace Hub, the catalog of shards and integrations, is an Alpha version: see
+Brokspace Hub, the catalog of shards and integrations, is a Beta version: see
 [Brokspace Hub](https://github.com/brokspace/brok/blob/staging/docs/shards.md#brokspace-hub). Brokspace Desktop and a floating app are planned
 ([Desktop and floating launcher](https://github.com/brokspace/brok/issues/376));
 they are not available yet.
