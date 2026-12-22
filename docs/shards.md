@@ -144,7 +144,7 @@ and `install` send no credentials. Listing a public GitHub repository as a Commu
 developers who publish from an account (see [Signing in](#signing-in-brok-hub)). While the Hub is in Alpha, publishing
 accounts can be limited to invited developers.
 
-**Not available yet.** One-click install from the Hub's pages is planned ([brokspace/hub#53](https://github.com/brokspace/hub/issues/53)):
+**Not available yet.** One-click install from the Hub's pages is planned ([ADR 0041](adr/0041-one-click-install-deep-link-and-editor-consent.md)):
 brok's part exists ([below](#one-click-install-the-editor-protocol---consent-stdio)), the Hub's button and the editor
 extension's link handler have not shipped. Today you install with the command below.
 
