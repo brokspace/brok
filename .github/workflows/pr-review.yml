@@ -25,8 +25,8 @@ concurrency:
 env:
   # The brok release that reviews, and the SHA-256 of its Linux x86_64 binary.
   # The Release workflow opens a PR that bumps both (scripts/bump-review-pin.sh).
-  BROK_VERSION: v0.38.0
-  BROK_SHA256: 97177481a943b49dc07136f961e2b2565d50c9e0d6129ed5ff05a34ee21ebf38
+  BROK_VERSION: v0.38.1
+  BROK_SHA256: 9fdd19a94c403f2e2cd9ea5bb50d7a3a6a8a5dfd85395c62b9d30646a7e6a25f
 
 jobs:
   analyze:
