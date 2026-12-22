@@ -117,7 +117,7 @@ brok shard update --global                      # also: verify --global, remove 
 Brokspace Hub (the Hub) is the catalog of what extends Brokspace: an index with the evidence the Hub has about each
 package. `brok shard search`, `info`, `install`, `update`, `verify`, `submit` and `publish` (and `brok hub`, below) talk to it.
 
-**The Hub is an Alpha version.** Expect changes: listings, categories, labels and trust signals can change, packages may
+**The Hub is a Beta version.** Expect changes: listings, categories, labels and trust signals can change, packages may
 be re-categorised or removed, and there is no stability promise yet. Published versions stay immutable. The catalog is
 still being filled, so expect few packages for now. The default address is `https://hub.brokspace.org/api/v1`;
 `--hub <url>` or `BROK_HUB_URL` points brok at another Hub. Everything below is about the client; installing from a git
@@ -141,7 +141,7 @@ other).
 **Who needs to sign in.** Browsing, searching, installing and using a package need no login: `brok shard search`, `info`
 and `install` send no credentials. Listing a public GitHub repository as a Community package needs no login either:
 `brok shard submit <github-url>` sends the repository address and nothing else ([Publishing](#publishing)). Login is for
-developers who publish from an account (see [Signing in](#signing-in-brok-hub)). While the Hub is in Alpha, publishing
+developers who publish from an account (see [Signing in](#signing-in-brok-hub)). While the Hub is in Beta, publishing
 accounts can be limited to invited developers.
 
 **Not available yet.** One-click install from the Hub's pages is planned ([ADR 0041](adr/0041-one-click-install-deep-link-and-editor-consent.md)):
