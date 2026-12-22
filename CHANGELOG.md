@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.38.1] - 2026-12-22
+
 ### Documentation
 
 - crates.io: the README (the `brok-cli` page) uses absolute image and link URLs, so the logo and links work on crates.io; each library crate (`brok-core`, `brok-bus`, `brok-pocket`, `brok-shard`, `brok-skills`, `brok-index`, `brok-sync`) has a short README saying it is an internal building block with no stable API. README lists `brok work` and `brok daemon token`, and the README, getting started and troubleshooting give one Cargo build without local embeddings: `cargo install brok-cli --no-default-features --features ast,wasm`, then `cargo install brok-agent` (#739)
