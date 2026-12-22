@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Docs: the shards guide linked a private Hub issue; it now links ADR 0041.
+
 ## [0.38.1] - 2026-12-22
 
 ### Documentation
