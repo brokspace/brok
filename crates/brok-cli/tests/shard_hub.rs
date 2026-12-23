@@ -589,17 +589,7 @@ fn publish_dry_run_sends_nothing_and_needs_no_token_but_a_real_publish_does() {
     .unwrap();
     std::fs::create_dir_all(shard.join("bin")).unwrap();
     std::fs::write(shard.join("bin/my-shard"), b"x").unwrap();
-    let args = [
-        "shard",
-        "publish",
-        "my-shard",
-        "--namespace",
-        "acme",
-        "--source",
-        "github:acme/my-shard",
-        "--create",
-        "--hub",
-    ];
+    let args = ["shard", "publish", "my-shard", "--namespace", "acme", "--source", "github:acme/my-shard", "--hub"];
 
     let out = brok(dir.path()).args(args).arg(&hub.url).arg("--dry-run").output().unwrap();
     let (stdout, stderr) = text(&out);
@@ -617,6 +607,159 @@ fn publish_dry_run_sends_nothing_and_needs_no_token_but_a_real_publish_does() {
         .output()
         .unwrap();
     assert!(!bad.status.success());
+}
+
+/// A Hub that takes first publishes: `validate` answers with `checks`, `publish` creates. `fail` makes the release
+/// check fail. Every request line and body is logged.
+fn wizard_hub(fail: bool) -> Hub {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let requests: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = requests.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let head = read_request(&mut stream);
+            let line = head.lines().next().unwrap_or("").to_owned();
+            let body = head.split_once("\r\n\r\n").map(|(_, b)| b.to_owned()).unwrap_or_default();
+            log.lock().unwrap().push(format!("{line} BODY {body}"));
+            let (status, answer) = if line.starts_with("POST /api/v1/publishers/acme/packages/validate ") {
+                let release = if fail {
+                    json!({ "id": "release", "status": "fail", "code": "release_not_found", "params": { "tag": "v0.1.0" } })
+                } else {
+                    json!({ "id": "release", "status": "pass", "code": "ok" })
+                };
+                (
+                    200,
+                    json!({ "ok": !fail, "digest": if fail { Value::Null } else { json!("sha256:abc") }, "platforms": [], "warnings": [],
+                    "checks": [{ "id": "name", "status": "pass", "code": "ok" }, { "id": "categories", "status": "warn", "code": "category_suggested", "params": { "slug": "linting" } }, release] }),
+                )
+            } else if line.starts_with("POST /api/v1/publishers/acme/packages/publish ") {
+                (
+                    201,
+                    json!({ "namespace": "acme", "name": "my-shard", "version": "0.1.0", "digest": "sha256:abc", "warnings": [] }),
+                )
+            } else {
+                (404, json!({ "error": { "code": "not_found", "message": "Package not found" } }))
+            };
+            let answer = answer.to_string();
+            let _ = stream.write_all(
+                format!("HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len())
+                    .as_bytes(),
+            );
+        }
+    });
+    Hub { url: format!("{origin}/api/v1"), requests }
+}
+
+fn my_shard(dir: &Path) {
+    let shard = dir.join("my-shard");
+    std::fs::create_dir_all(shard.join("bin")).unwrap();
+    std::fs::write(
+        shard.join("shard.json"),
+        json!({ "name": "my-shard", "version": "0.1.0", "description": "Does a thing", "license": "MIT", "entrypoint": "bin/my-shard" }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(shard.join("bin/my-shard"), b"x").unwrap();
+}
+
+#[test]
+fn publish_new_validates_then_needs_the_terms_then_creates_the_package() {
+    let dir = tempfile::tempdir().unwrap();
+    my_shard(dir.path());
+    let hub = wizard_hub(false);
+    let publish = |extra: &[&str]| {
+        brok(dir.path())
+            .args(["shard", "publish", "my-shard", "--namespace", "acme", "--source", "github:acme/my-shard", "--hub"])
+            .arg(&hub.url)
+            .args(extra)
+            .env("BROK_HUB_TOKEN", "bhub_test")
+            .output()
+            .unwrap()
+    };
+
+    // Without --new, a package the Hub does not know gets the hint.
+    let out = publish(&["--yes"]);
+    assert!(!out.status.success());
+    assert!(text(&out).1.contains("--new"), "{:?}", text(&out));
+
+    // --dry-run --new only validates, and prints each check in words.
+    hub.requests.lock().unwrap().clear();
+    let out = publish(&["--new", "--dry-run", "--type", "skill", "--category", "linting", "--license", "Apache-2.0"]);
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    for needle in [
+        "Name: passed",
+        "Categories: warning, category suggested (slug linting)",
+        "Release: passed",
+        "nothing was created",
+    ] {
+        assert!(stdout.contains(needle), "{needle}: {stdout}");
+    }
+    let log = hub.requests.lock().unwrap().clone();
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert!(log[0].starts_with("POST /api/v1/publishers/acme/packages/validate "), "{log:?}");
+    let body: Value = serde_json::from_str(log[0].split_once(" BODY ").unwrap().1).unwrap();
+    assert_eq!(body["contentTypes"], json!(["skill"]));
+    assert_eq!(body["license"], "Apache-2.0");
+    assert_eq!(body["categories"], json!(["linting"]));
+    assert_eq!(body["source"]["externalId"], "acme/my-shard");
+    assert_eq!(body["version"], "0.1.0");
+    assert!(body.get("acknowledgements").is_none());
+
+    // --yes alone does not accept the terms.
+    hub.requests.lock().unwrap().clear();
+    let out = publish(&["--new", "--yes"]);
+    assert!(!out.status.success());
+    assert!(text(&out).1.contains("--accept-terms"), "{:?}", text(&out));
+    assert!(hub.requests.lock().unwrap().iter().all(|r| !r.contains("/packages/publish ")));
+
+    // --accept-terms --yes creates it, after validating, with the three acknowledgements and the warning reviewed.
+    hub.requests.lock().unwrap().clear();
+    let out = publish(&["--new", "--yes", "--accept-terms"]);
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    assert!(
+        stdout.contains("Created acme/my-shard and published 0.1.0") || stderr.contains("Created acme/my-shard"),
+        "{stdout}{stderr}"
+    );
+    let log = hub.requests.lock().unwrap().clone();
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert!(log[1].starts_with("POST /api/v1/publishers/acme/packages/publish "), "{log:?}");
+    let body: Value = serde_json::from_str(log[1].split_once(" BODY ").unwrap().1).unwrap();
+    assert_eq!(body["acknowledgements"], json!({ "alpha": true, "immutable": true, "rights": true }));
+    assert_eq!(body["reviewedWarnings"], true);
+    assert_eq!(body["license"], "MIT");
+}
+
+#[test]
+fn publish_new_stops_when_a_check_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    my_shard(dir.path());
+    let hub = wizard_hub(true);
+    let out = brok(dir.path())
+        .args([
+            "shard",
+            "publish",
+            "my-shard",
+            "--namespace",
+            "acme",
+            "--source",
+            "github:acme/my-shard",
+            "--new",
+            "--yes",
+            "--accept-terms",
+            "--hub",
+        ])
+        .arg(&hub.url)
+        .env("BROK_HUB_TOKEN", "bhub_test")
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&out);
+    assert!(!out.status.success());
+    assert!(stdout.contains("Release: FAILED, release not found (tag v0.1.0)"), "{stdout}");
+    assert!(stderr.contains("nothing was created"), "{stderr}");
+    assert!(hub.requests.lock().unwrap().iter().all(|r| !r.contains("/packages/publish ")));
 }
 
 #[test]
@@ -863,12 +1006,11 @@ fn a_context_package_is_searched_shown_installed_and_published_as_context() {
 
     let out = brok(source.path())
         .args(["shard", "publish", "acme-context", "--namespace", "acme", "--source", "github:acme/acme-context"])
-        .args(["--create", "--dry-run", "--hub", &hub.url])
+        .args(["--dry-run", "--hub", &hub.url])
         .output()
         .unwrap();
     let (stdout, stderr) = text(&out);
     assert!(out.status.success(), "{stderr}");
-    assert!(stdout.contains("\"contentTypes\": [\n    \"context\"\n  ]"), "{stdout}");
     assert!(stdout.contains("type:        context (Pocket Context)") && stdout.contains("pocket:"), "{stdout}");
 }
 

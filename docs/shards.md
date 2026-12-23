@@ -155,7 +155,7 @@ brok shard install acme/license-check         # newest version; acme/license-che
 brok shard update                             # every shard installed from the Hub (--check only lists)
 brok shard verify --online                    # files against shards.lock, and the Hub's current verdict
 brok shard submit https://github.com/acme/license-check --wait   # list a public repository, no account (Community)
-brok shard publish ./my-shard --namespace acme --source github:acme/license-check --create   # as a signed-in publisher
+brok shard publish ./my-shard --namespace acme --source github:acme/license-check --new   # as a signed-in publisher, first version
 brok shard versions acme/license-check        # every version, newest first (--json)
 ```
 
@@ -316,7 +316,7 @@ There are two ways in. They differ in who you are on the Hub, not in how strictl
 | Who reads the repository | The Hub, itself, from GitHub | You send the manifest; the Hub resolves the artifact |
 | Result | A **Community** package: listed, not verified, not trusted, not official | A package of your publisher, with the publisher's labels (verified, trusted or official only when the Hub granted them) |
 | Sources | A GitHub release of the repository | `github:`, `npm:`, `crates:`, `pypi:`, `maven:` or `go:` (outside GitHub an install needs a publisher the Hub lists as verified and trusted) |
-| `--dry-run` | Checks the address, prints what would be sent, sends nothing | Prints what would be sent, needs no token, sends nothing |
+| `--dry-run` | Checks the address, prints what would be sent, sends nothing | Prints what would be sent, needs no token, sends nothing; with `--new` the Hub runs every check and creates nothing (needs the token) |
 
 A Community listing says the repository passed the automated checks. It does not say who you are, that the code was
 reviewed or that it is safe, and installing it still shows the permissions and asks (see [What install does](#brokspace-hub)).
@@ -364,9 +364,30 @@ CI with `BROK_HUB_TOKEN`. On the Hub's website the publish wizard (`/publish`) w
 checks and the first version, and `/how-to-publish` explains the flow and shows a release workflow to copy; the
 commands do the same from a terminal. It sends the Hub where your artifact is (`github:owner/repo` release,
 `npm:package`, `crates:name`, `pypi:name`, `maven:group:artifact` or `go:module`) and your manifest; the Hub resolves
-and checks the artifact itself. `--dry-run` prints what would be sent and needs no token. Nothing about
-`brok shard publish` changed: scripts and CI that publish keep working as they are. Without a token it stops with the
-way to get one and the pointer to `submit`.
+and checks the artifact itself. `--dry-run` prints what would be sent and needs no token. Without a token it stops
+with the way to get one and the pointer to `submit`.
+
+**The first version of a new package (`--new`).** A package the Hub does not know yet is created and gets its first
+version in one all-or-nothing step: if a check fails, nothing is created. Without `--new`, a publish to a package that
+does not exist fails with `not_found` and a hint to run the same command again with `--new`.
+
+```sh
+brok shard publish ./my-shard --namespace acme --source github:acme/my-shard --new --dry-run   # the Hub's checks only
+brok shard publish ./my-shard --namespace acme --source github:acme/my-shard --new             # checks, terms, publish
+brok shard publish ./my-shard --namespace acme --source github:acme/my-shard --new --yes --accept-terms   # CI
+```
+
+- The name, description, license and type come from `shard.json` (the type is `shard` when it runs a process, `context`
+  for a contexts-only shard, `skill` otherwise). `--type shard|skill|agent|context|integration` and `--license SPDX`
+  override them; `--category SLUG` (repeatable, at most 3) suggests categories, which the Hub's staff approve.
+- brok first asks the Hub to check everything (`POST /publishers/{namespace}/packages/validate`: name, type,
+  categories, license, repository, release, connector descriptor, permissions, version) and prints each check in words
+  (`Release: FAILED, release not found (tag v1.0.0)`). Any failed check stops it. `--dry-run` stops there.
+- Then you accept the three terms: the Hub is in Beta and may change or remove the listing; a published version cannot
+  be replaced; you have the right to publish it under its license. brok asks for each one, or `--accept-terms` accepts
+  all three. **`--yes` does not accept them**: it only skips the final confirmation, so a script needs both.
+- Warnings (a suggested category, a flagged tool) are shown; publishing after them tells the Hub you reviewed them.
+- `--create` is kept as another name for `--new`.
 
 Decision record: [ADR 0043](adr/0043-community-submission-from-the-cli.md).
 

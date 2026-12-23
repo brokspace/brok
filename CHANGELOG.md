@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `brok shard publish --new` creates a package and publishes its first version in one step: the Hub checks everything first (printed in words, `--dry-run` stops there) and nothing is created if a check fails. Name, type, license and description come from `shard.json`; `--type`, `--category` (repeatable) and `--license` override them. The three publishing terms need `--accept-terms` or a yes at each prompt; `--yes` alone does not accept them. `--create` is another name for `--new`.
+
+### Fixed
+
+- `brok shard publish` to a package the Hub does not know yet now says to run it again with `--new` instead of only `not_found`.
+
 ### Changed
 
 - Docs: Brokspace Hub is now called a Beta (was Alpha) in the README, glossary, shards guide and ecosystem architecture (brokspace/hub#217).
