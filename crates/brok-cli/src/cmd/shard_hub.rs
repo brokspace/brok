@@ -1035,7 +1035,21 @@ fn pocket_lines(latest: Option<&Value>) -> Vec<String> {
 }
 
 pub async fn publish(command: Command) -> Result<()> {
-    let Command::Publish { path, namespace, source, create, tags, dry_run, yes, hub: flags } = command else {
+    let Command::Publish {
+        path,
+        namespace,
+        source,
+        new,
+        package_type,
+        categories,
+        license,
+        accept_terms,
+        tags,
+        dry_run,
+        yes,
+        hub: flags,
+    } = command
+    else {
         unreachable!()
     };
     let (provider, external_id) = parse_source(&source)?;
@@ -1068,7 +1082,17 @@ pub async fn publish(command: Command) -> Result<()> {
         brok_shard::contexts::check(&path, &manifest.contexts)
             .context("the pocket contexts do not pass `brok pocket check`: fix them before publishing")?
     };
-    let content_type = content_type(manifest);
+    let content_type = match package_type.as_deref() {
+        Some(t) => {
+            ensure!(
+                PACKAGE_TYPES.contains(&t),
+                "`{t}` is not a package type (shard, skill, agent, context, integration)"
+            );
+            t
+        }
+        None => content_type(manifest),
+    };
+    ensure!(categories.len() <= 3, "at most 3 categories (got {})", categories.len());
 
     let mut package = json!({
         "name": manifest.name,
@@ -1076,8 +1100,11 @@ pub async fn publish(command: Command) -> Result<()> {
         "description": manifest.description.chars().take(500).collect::<String>(),
         "contentTypes": [content_type],
     });
-    if let Some(license) = &manifest.license {
+    if let Some(license) = license.as_ref().or(manifest.license.as_ref()) {
         package["license"] = json!(license);
+    }
+    if !categories.is_empty() {
+        package["categories"] = json!(categories);
     }
     if provider == "github_releases" {
         package["repository"] = json!(external_id);
@@ -1098,8 +1125,8 @@ pub async fn publish(command: Command) -> Result<()> {
         version["meta"]["readme"] = json!(readme);
     }
 
-    // A dry run needs no token and touches no credential store.
-    let (hub, target) = if dry_run { (client(&flags)?, target(&flags)) } else { authenticated_client(&flags)? };
+    // A local dry run needs no token and touches no credential store; the Hub's checks of --new need one.
+    let (hub, target) = if dry_run && !new { (client(&flags)?, target(&flags)) } else { authenticated_client(&flags)? };
     println!();
     println!("Publishing {}/{} {}", ui::printable(&namespace), ui::printable(&manifest.name), manifest.version);
     println!("  to:          {}", ui::printable(&hub.base_url()));
@@ -1114,13 +1141,14 @@ pub async fn publish(command: Command) -> Result<()> {
     ui::hint(
         "The Hub resolves the artifact from the source and checks every digest itself; permissions are checked against your manifest when people install it.",
     );
-    if dry_run {
-        if create {
-            println!(
-                "\ncreate package: POST publishers/{namespace}/packages\n{}",
-                ui::printable_json(&serde_json::to_string_pretty(&package)?)
-            );
+    if new {
+        let mut wizard = package;
+        for (key, value) in version.as_object().into_iter().flatten() {
+            wizard[key] = value.clone();
         }
+        return publish_new(&hub, &target, &namespace, &manifest.name, wizard, dry_run, yes, accept_terms).await;
+    }
+    if dry_run {
         println!(
             "\npublish version: POST packages/{namespace}/{}/versions\n{}",
             manifest.name,
@@ -1146,18 +1174,19 @@ pub async fn publish(command: Command) -> Result<()> {
             .interact()?;
         ensure!(go, "publishing cancelled");
     }
-    if create {
-        hub.create_package(&namespace, &package)
-            .await
-            .map_err(|e| explain(e, &target, &hub))
-            .context("creating the package")?;
-        ui::success(&format!("Created {namespace}/{}", manifest.name));
-    }
-    let result = hub
-        .publish_version(&namespace, &manifest.name, &version)
-        .await
-        .map_err(|e| explain(e, &target, &hub))
-        .context("publishing the version")?;
+    let result = hub.publish_version(&namespace, &manifest.name, &version).await.map_err(|e| {
+        let not_found = matches!(e.downcast_ref::<HubError>(), Some(HubError::Api { code, .. }) if code == "not_found");
+        let e = explain(e, &target, &hub);
+        if not_found {
+            e.context(format!(
+                "the Hub has no package {namespace}/{} yet: to create it with its first version, run the same command again with --new",
+                manifest.name
+            ))
+        } else {
+            e
+        }
+    });
+    let result = result.context("publishing the version")?;
     ui::success(&format!(
         "Published {namespace}/{} {} (digest {})",
         manifest.name,
@@ -1171,6 +1200,150 @@ pub async fn publish(command: Command) -> Result<()> {
             ui::printable(&warning["reasons"].to_string())
         ));
     }
+    Ok(())
+}
+
+/// The types a package can be published as (`contentTypes`).
+const PACKAGE_TYPES: [&str; 5] = ["shard", "skill", "agent", "context", "integration"];
+
+/// The three acknowledgements a first publish needs, as the Hub names them, with what each one means.
+const TERMS: [(&str, &str); 3] = [
+    ("alpha", "The Hub is in Beta: it may change or remove the listing"),
+    ("immutable", "A published version cannot be replaced or changed"),
+    ("rights", "You have the right to publish this under its license"),
+];
+
+/// One check of a first publish in plain words: `name: passed`, `release: FAILED, release not found (tag v1.0.0)`.
+fn check_line(check: &Value) -> String {
+    let id = check.get("id").and_then(Value::as_str).unwrap_or("check");
+    let what = match id {
+        "name" => "Name",
+        "type" => "Type",
+        "categories" => "Categories",
+        "license" => "License",
+        "source" => "Repository",
+        "release" => "Release",
+        "descriptor" => "Connector descriptor",
+        "permissions" => "Permissions",
+        "version" => "Version",
+        other => other,
+    };
+    let status = match check.get("status").and_then(Value::as_str).unwrap_or("") {
+        "pass" => "passed",
+        "warn" => "warning",
+        "fail" => "FAILED",
+        "skipped" => "skipped",
+        other => other,
+    };
+    let code = check.get("code").and_then(Value::as_str).unwrap_or("").replace('_', " ");
+    let params: Vec<String> = check
+        .get("params")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(k, v)| format!("{k} {}", v.as_str().map_or_else(|| v.to_string(), str::to_owned)))
+        .collect();
+    let mut line = format!("{what}: {status}");
+    if !code.is_empty() && status != "passed" {
+        line.push_str(&format!(", {code}"));
+    }
+    if !params.is_empty() {
+        line.push_str(&format!(" ({})", params.join(", ")));
+    }
+    ui::printable(&line).to_string()
+}
+
+fn print_flags(warnings: &Value) {
+    for warning in warnings.as_array().into_iter().flatten() {
+        ui::warn(&format!(
+            "the Hub flagged {}: {}",
+            ui::printable(warning["tool"].as_str().unwrap_or("?")),
+            ui::printable(&warning["reasons"].to_string())
+        ));
+    }
+}
+
+/// `--new`: the Hub's checks (`validate`), then, unless `dry_run`, the terms and the all-or-nothing first publish.
+#[allow(clippy::too_many_arguments)]
+async fn publish_new(
+    hub: &Hub,
+    target: &Target,
+    namespace: &str,
+    name: &str,
+    mut wizard: Value,
+    dry_run: bool,
+    yes: bool,
+    accept_terms: bool,
+) -> Result<()> {
+    let checked = hub
+        .validate_new_package(namespace, &wizard)
+        .await
+        .map_err(|e| explain(e, target, hub))
+        .context("checking the new package on the Hub")?;
+    println!("\nChecks on the Hub:");
+    let checks = checked.get("checks").and_then(Value::as_array).cloned().unwrap_or_default();
+    for check in &checks {
+        println!("  {}", check_line(check));
+        for detail in check.get("details").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+            println!("      {}", ui::printable(detail));
+        }
+    }
+    if let Some(digest) = checked.get("digest").and_then(Value::as_str) {
+        println!("  digest:      {}", ui::printable(digest));
+    }
+    print_flags(&checked["warnings"]);
+    let ok = checked.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    ensure!(ok, "the Hub's checks failed: fix what is marked FAILED and run the command again (nothing was created)");
+    let warned = checks.iter().any(|c| c.get("status").and_then(Value::as_str) == Some("warn"))
+        || checked.get("warnings").and_then(Value::as_array).is_some_and(|w| !w.is_empty());
+    if dry_run {
+        ui::success(&format!("{namespace}/{name} passes the Hub's checks"));
+        println!("--dry-run: nothing was created.");
+        return Ok(());
+    }
+
+    let mut acknowledgements = serde_json::Map::new();
+    if accept_terms {
+        for (key, _) in TERMS {
+            acknowledgements.insert(key.to_owned(), json!(true));
+        }
+    } else {
+        ensure!(
+            ui::interactive(),
+            "not a terminal: a first publish needs the three terms accepted, pass --accept-terms (--yes does not accept them)"
+        );
+        for (key, words) in TERMS {
+            let accepted =
+                dialoguer::Confirm::new().with_prompt(format!("{words}. Accept?")).default(false).interact()?;
+            ensure!(accepted, "publishing cancelled: the term `{key}` was not accepted");
+            acknowledgements.insert(key.to_owned(), json!(true));
+        }
+    }
+    wizard["acknowledgements"] = Value::Object(acknowledgements);
+    if !yes {
+        ensure!(ui::interactive(), "not a terminal: pass --yes to publish");
+        let prompt = if warned {
+            "Create the package and publish this version despite the warnings above? It cannot be changed afterwards"
+        } else {
+            "Create the package and publish this version? It cannot be changed afterwards"
+        };
+        let go = dialoguer::Confirm::new().with_prompt(prompt).default(false).interact()?;
+        ensure!(go, "publishing cancelled");
+    }
+    if warned {
+        wizard["reviewedWarnings"] = json!(true);
+    }
+    let result = hub
+        .publish_new_package(namespace, &wizard)
+        .await
+        .map_err(|e| explain(e, target, hub))
+        .context("creating the package and publishing its first version")?;
+    ui::success(&format!(
+        "Created {namespace}/{name} and published {} (digest {})",
+        ui::printable(result.get("version").and_then(Value::as_str).unwrap_or("?")),
+        ui::printable(result.get("digest").and_then(Value::as_str).unwrap_or("not reported"))
+    ));
+    print_flags(&result["warnings"]);
     Ok(())
 }
 

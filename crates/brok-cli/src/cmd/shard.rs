@@ -231,16 +231,33 @@ pub enum Command {
         /// verified and trusted.
         #[arg(long)]
         source: String,
-        /// Create the package first (the first time).
+        /// First publish: create the package and publish its first version in one step. The Hub checks everything
+        /// first and nothing is created if a check fails. Name, type, license and description come from shard.json.
+        #[arg(long = "new", alias = "create")]
+        new: bool,
+        /// With --new: the package type instead of the one derived from shard.json (`shard`, `skill`, `agent`,
+        /// `context`, `integration`).
+        #[arg(long = "type", value_name = "TYPE", requires = "new")]
+        package_type: Option<String>,
+        /// With --new: a category slug to suggest (repeatable, at most 3; the Hub's staff approve them).
+        #[arg(long = "category", value_name = "SLUG", requires = "new")]
+        categories: Vec<String>,
+        /// With --new: the SPDX license instead of the one in shard.json.
+        #[arg(long, value_name = "SPDX", requires = "new")]
+        license: Option<String>,
+        /// With --new: accept the three publishing terms (the Hub is in Beta and may change or remove the listing,
+        /// a published version cannot be replaced, you have the right to publish it under its license). `--yes`
+        /// does not accept them.
         #[arg(long)]
-        create: bool,
+        accept_terms: bool,
         /// Tags for the version: `latest`, `stable`, `beta` (comma separated).
         #[arg(long = "tag", value_delimiter = ',')]
         tags: Vec<String>,
-        /// Print what would be sent and stop. Needs no token and sends nothing.
+        /// Check and stop. With --new the Hub runs every check and writes nothing (needs a token); without it, print
+        /// what would be sent (needs no token, sends nothing).
         #[arg(long)]
         dry_run: bool,
-        /// Publish without asking.
+        /// Publish without asking (does not accept the terms of --new: use --accept-terms).
         #[arg(short, long)]
         yes: bool,
         #[command(flatten)]

@@ -12,6 +12,8 @@
 //! | install info | `GET /packages/{namespace}/{name}/versions/{version|latest}/install[?observedDigest=]` | none |
 //! | create package | `POST /publishers/{namespace}/packages` | bearer token (scope `publish`) |
 //! | publish version | `POST /packages/{namespace}/{name}/versions` | bearer token (scope `publish`) |
+//! | check a new package (dry run) | `POST /publishers/{namespace}/packages/validate` | bearer token (scope `publish`) |
+//! | create a package and its first version | `POST /publishers/{namespace}/packages/publish` | bearer token (scope `publish`) |
 //! | whoami | `GET /me` | bearer token (scope `read`) |
 //! | contract | `GET /openapi.json` | none |
 //!
@@ -711,6 +713,20 @@ impl Hub {
     /// `POST /publishers/{namespace}/packages`.
     pub async fn create_package(&self, namespace: &str, body: &Value) -> Result<Value> {
         let url = self.url(&["publishers", namespace, "packages"]);
+        self.send(self.authorized(reqwest::Method::POST, url)?.json(body)).await
+    }
+
+    /// `POST /publishers/{namespace}/packages/validate`: every check of a first publish, nothing written. The answer
+    /// (`ok`, `checks`, `digest`, `platforms`, `warnings`) is `200` whether or not a check failed.
+    pub async fn validate_new_package(&self, namespace: &str, body: &Value) -> Result<Value> {
+        let url = self.url(&["publishers", namespace, "packages", "validate"]);
+        self.send(self.authorized(reqwest::Method::POST, url)?.json(body)).await
+    }
+
+    /// `POST /publishers/{namespace}/packages/publish`: creates the package and publishes its first version, all or
+    /// nothing. `body` carries the three `acknowledgements`.
+    pub async fn publish_new_package(&self, namespace: &str, body: &Value) -> Result<Value> {
+        let url = self.url(&["publishers", namespace, "packages", "publish"]);
         self.send(self.authorized(reqwest::Method::POST, url)?.json(body)).await
     }
 
