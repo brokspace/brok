@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.39.1] - 2026-12-26
+
+### Changed
+
+- Bump tracing from 0.1.44 to 0.1.45 (#761)
+- Bump zip from 9.9.0 to 9.10.1 (#759)
+- Bump wasmtime from 36.0.24 to 36.0.25 (#760)
+- Bump x509-cert from 0.3.1 to 0.3.2 (#758)
+
 ## [0.39.0] - 2026-12-23
 
 ### Added
