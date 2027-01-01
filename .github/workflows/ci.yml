@@ -219,7 +219,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main' }}
           workspaces: brok
           key: qwen3-model
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/models
           key: qwen3-embedding-0.6b-c25a394d
