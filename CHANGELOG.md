@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.39.2] - 2027-01-01
+
+### Changed
+
+- Bump actions/create-github-app-token from 3.4.0 to 3.5.0 (#767)
+
 ## [0.39.1] - 2026-12-26
 
 ### Changed
