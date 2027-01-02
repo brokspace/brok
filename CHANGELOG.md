@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.39.3] - 2027-01-02
+
+### Changed
+
+- Bump uuid from 1.29.3 to 1.30.0 (#772)
+- Bump async-trait from 0.1.92 to 0.1.95 (#773)
+- Bump thiserror from 2.0.21 to 2.0.27 (#774)
+- Bump flate2 from 1.1.10 to 1.2.0 (#771)
+
 ## [0.39.2] - 2027-01-01
 
 ### Changed
