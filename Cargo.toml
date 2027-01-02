@@ -114,7 +114,7 @@ object_store = { version = "0.14", default-features = false, features = ["aws-ba
 ort = "=2.0.0-rc.15"
 tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
 tree-sitter = "0.27"
-tree-sitter-c-sharp = "0.24"
+tree-sitter-c-sharp = "0.25"
 tree-sitter-go = "0.25"
 tree-sitter-java = "0.23"
 tree-sitter-javascript = "0.25"
